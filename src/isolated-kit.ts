@@ -13,6 +13,9 @@ import { mlPipe } from "./pointers/text-pipe";
 import { mlSchema } from "./ml/ml-schema";
 import { mlRange } from "./util";
 export { mlFs } from "./ml/ml-fs";
+export { guardCurrent, CURRENT_READ_ONLY } from "./agent/current-read-only";
+// The names that last across execs: a value as a copy for read-only scripts, and one of theirs built here (js-scope.ts).
+export { buildCopy, takeCopy } from "./readonly-exec/name-copy";
 import type { DerefMeta, DerefValue } from "./contract/contract-pointers";
 
 /** One request an isolated exec sends the worker: re-read named read `i` through `stages`, or read named columns of the

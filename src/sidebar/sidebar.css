@@ -5,6 +5,7 @@
     --fs: 12px;   /* base content font-size; the settings panel overrides it inline for scaling */
     /* THE code font stack, whole. Chromium does not resolve `ui-monospace`, so a shorter one ends at its own default. */
     --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+    --hljs-bg: #282c34;   /* the default code theme's surface (atom-one), for what has to match it */
     --bg: #1e1f24; --panel: #27272a; --panel-2: #3f3f46; --panel-2-hover: #52525b;
     --user-bg: #141519;   /* your messages: SUNKEN below --bg so they stand out (Claude-Code inset look) */
     --border: #3f3f46; --fg: #e4e4e7; --fg-dim: #a1a1aa; --fg-faint: #71717a;
@@ -32,6 +33,7 @@
 }
 :root[data-theme="light"] {
     color-scheme: light;
+    --hljs-bg: #fafafa;
     --bg: #ffffff; --panel: #f4f4f5; --panel-2: #e4e4e7; --panel-2-hover: #d4d4d8;
     --user-bg: #eceef1;   /* your messages: a touch darker than the white canvas so they stand out */
     --border: #d4d4d8; --fg: #18181b; --fg-dim: #52525b; --fg-faint: #a1a1aa;
@@ -62,6 +64,21 @@ html[data-unhosted] body { visibility: hidden !important; }
 .view::-webkit-scrollbar-thumb { background: var(--panel-2); border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
 .view::-webkit-scrollbar-thumb:hover { background: var(--panel-2-hover); background-clip: padding-box; }
 
+/* EVERY SCROLLING BOX INSIDE A VIEW OR A DIALOG draws the same bar: no track, so the box's own background reaches its
+   edge, and a thin thumb held 2px inside it. `:where()` adds no specificity, so a box that hides its bar or sizes its
+   own still does, and `.view`'s bar is the rule above. Mouse only: a touch screen keeps its overlay bars. */
+@media (hover: hover) and (pointer: fine) {
+    :where(.view, .chat-dialog) ::-webkit-scrollbar { width: 10px; height: 10px; }
+    :where(.view, .chat-dialog) ::-webkit-scrollbar-track, :where(.view, .chat-dialog) ::-webkit-scrollbar-corner { background: transparent; }
+    /* A mix of the faint text colour, which shows on the panel's greys and on a code theme's surface alike. */
+    :where(.view, .chat-dialog) ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--fg-faint) 55%, transparent); background-clip: padding-box; border: 2px solid transparent; border-radius: 6px; }
+    :where(.view, .chat-dialog) ::-webkit-scrollbar-thumb:hover { background: var(--fg-faint); background-clip: padding-box; }
+    /* Chrome ignores the rules above once `scrollbar-width` or `scrollbar-color` is set, so these are for other engines. */
+    @supports not selector(::-webkit-scrollbar) { :where(.view, .chat-dialog) * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--fg-faint) 55%, transparent) transparent; } }
+    /* A capped pane keeps the bar's room whether or not it scrolls yet, so output growing past the cap moves no text. */
+    .r-outscroll, .r-df-scroll, .task-out, .live-scroll, .live-call .astep-body, .task-ask-excerpt .code { scrollbar-gutter: stable; }
+}
+
 /* ------------------------------- app shell ------------------------------ */
 body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -apple-system, sans-serif; }
 .app { height: 100%; display: flex; flex-direction: column; }
@@ -70,7 +87,19 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
     border-bottom: 1px solid var(--border); flex: 0 0 auto;
 }
 .head b { font-size: 1.08em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.head .sp { flex: 1; }
+/* `.panel-head`: the sidebar's own header; the chat page's headers are `.head` too and keep one line. */
+.panel-head { flex-wrap: wrap; row-gap: 6px; }
+/* `.head-controls`: the buttons of the sidebar's header, kept to its right edge. A panel too narrow for the whole row puts
+   them on a second line, as one group; `.head-model` below lets the model's name give way first. */
+.head-controls { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px 8px; margin-left: auto; }
+@media (max-width: 460px) { .panel-head, .head-controls { column-gap: 5px; } }
+/* At the narrowest a menu is wider than the room left of its button, so it hangs from the header's right edge instead. */
+@media (max-width: 320px) {
+    .panel-head { position: relative; }
+    .head-controls { column-gap: 3px; }
+    .head-controls .menuwrap { position: static; }
+    .head-controls .menuwrap > [role="menu"] { right: 12px; }
+}
 .nav {
     background: var(--panel-2); color: var(--fg); border: none; border-radius: 5px;
     padding: 1px 9px 3px; font-size: 1.25em; line-height: 1; cursor: pointer;
@@ -115,22 +144,44 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 .vram-grip::after { content: ""; width: 34px; height: 3px; border-radius: 2px; background: var(--panel-2);
                     opacity: .55; transition: width .12s ease, opacity .12s ease; }
 .vram-grip:hover::after { width: 52px; opacity: 1; background: var(--panel-2-hover); }
-/* ONE ROW, always. The header gains and loses controls as you use the panel — the zoom chip appears when you
+/* ONE ROW while it fits. The header gains and loses controls as you use the panel — the zoom chip appears when you
    scrub, the view picker only once capacity is known — and a row that reflows when one arrives shifts every
-   surface below it, including the strip you are mid-drag on. So it never wraps, and the total (the longest
-   item) is what gives up width: its "in use" goes first, whole, and its figure is never cut.
-   The one exception is a panel too narrow to hold the figure and both scope labels (a 360px phone): there it wraps. */
+   surface below it, including the strip you are mid-drag on. So the total (the longest item) gives up width first:
+   its "in use" goes, whole, and its figure is never cut. Only when the figure and the controls still do not fit does
+   the row wrap, so nothing in it is cut at any width or text size. */
 .vram-head { display: flex; align-items: center; flex-wrap: nowrap; gap: 4px; min-height: 2.4em; }
-/* Only where the header sits in the panel itself: a dock's tab bar sizes its slot from the content, which a size
-   container would report as nothing. */
-.vram > .vram-headbox { container: vramhead / inline-size; }
-@container vramhead (max-width: 289px) {
-    .vram-head { flex-wrap: wrap; }
-    .vram-head > .rc-scope { flex-shrink: 0; }
-}
+/* The figure and the scrub's time stamp are one reading. In a dock's tab bar the group is not there at all. */
+.vram-reading { display: contents; }
+/* The view picker, "Free VRAM" and the cog. In the panel they wrap as one. */
+.vram-controls { display: contents; }
+/* Where the window chip goes. In the panel its room is held while there is no chip. */
+.vram-zoomslot { display: contents; }
+/* Only where the header sits in the panel itself: a dock's tab bar holds it to one line. The header is laid out the
+   same live and scrubbed back, so nothing below it moves mid-drag: the room of what a scrub adds is always held. The
+   time's is an unseen copy of it, the chip's is its slot, and the reading is as high as two lines in either state.
+   A line is broken by what the reading needs at its narrowest (basis 0, held at min-content), and it then grows back
+   to its words ahead of the spacer. Where the time does not fit after the figure and its "in use" it goes under. */
+.vram > .vram-headbox > .vram-head { flex-wrap: wrap; column-gap: 12px; }
+.vram > .vram-headbox > .vram-head > .sp { margin-inline: -8px; }
+.vram > .vram-headbox .vram-reading { display: flex; flex-wrap: wrap; align-content: center; align-items: center;
+    column-gap: 10px; flex: 1000 1 0px; min-width: min-content; max-width: max-content;
+    min-height: 2.76em; margin-block: -3px; }
+.vram > .vram-headbox .vram-reading:not(:has(> .vram-at))::after { content: "at 00:00:00"; visibility: hidden;
+    font-size: 0.92em; font-variant-numeric: tabular-nums; white-space: nowrap; height: 0; line-height: 0; }
+.vram > .vram-headbox .vram-reading > .vram-total { flex: 0 1 auto; }
+.vram > .vram-headbox .vram-reading > .vram-at { margin-left: 0; }
+.vram > .vram-headbox > .vram-head > .rc-scope { flex-shrink: 0; }
+/* The slot is as wide as the chip's longest label, a range as long as the history ("44m 59s"), and the chip fills it. */
+.vram > .vram-headbox .vram-zoomslot { display: flex; flex: 0 0 auto; width: 5.4em; margin-right: -2px; }
+.vram > .vram-headbox .vram-zoomslot > .vram-zoom { flex: 1; justify-content: center; margin-right: 0; padding-inline: 2px; white-space: nowrap; }
+/* The space between items is the line's gap, which is not drawn at a line's end or start: the switch ends at the
+   panel's edge when the group wraps, and the group starts at the figure's. */
+.vram > .vram-headbox .vram-controls { display: flex; align-items: center; gap: 4px; }
+.vram > .vram-headbox .vram-controls > .rc-preset { margin-left: 0; }
+.vram > .vram-headbox .vram-zoomslot:has(+ .vram-controls) { margin-right: 6px; }
 /* "in use" wraps onto a second line when it does not fit beside the figure, and the box is one line tall, so it is not
    drawn there. It stays in the text a screen reader reads. */
-.vram-head > .vram-total { display: flex; flex-wrap: wrap; align-content: flex-start; height: 1lh; min-width: min-content;
+.vram-head .vram-total { display: flex; flex-wrap: wrap; align-content: flex-start; height: 1lh; min-width: min-content;
     overflow: hidden; white-space: nowrap; }
 .vram-unit { white-space: pre; }
 .vram-total { color: var(--fg); font-weight: 600; font-size: 0.92em; font-variant-numeric: tabular-nums; }
@@ -199,13 +250,14 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 /* Tracks TILE rather than stretch. Stacked in a 300px sidebar, side by side once there is room for a second
    readable column — a 1400px-wide, 44px-tall sparkline is a worse chart than two 700px ones, and dragging the
    sidebar out to a full page is exactly when you are looking closely. auto-fit does the deciding, so there is
-   no breakpoint to keep in sync with the panel's real width. */
+   no breakpoint to keep in sync with the panel's real width. A panel narrower than a column takes its own width, so the
+   one column never runs past the panel's edge. */
 /* Tracks on one line SHARE THEIR ROWS: each track is a subgrid of four (header, phase strip, plot, legend), so a
    legend that wraps to two lines on one card (a long model name) grows that row for the whole line instead of
    squeezing that card's plot, and a strip on one card pushes every plot beside it down by the same amount. With
    one `1fr` row per track the plots on a line came out different heights and started at different tops. The
    plot row is the one that takes a dragged panel's extra height. */
-.rc { display: grid; grid-template-columns: repeat(auto-fit, minmax(var(--rc-col, 300px), 1fr));
+.rc { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(var(--rc-col, 300px), 100%), 1fr));
       grid-auto-rows: auto auto 1fr auto; gap: 8px; margin: 0 0 2px; flex: 1 1 auto; }
 /* One rule, not two: a second `.rc-track {` later in the file made the first look like it carried the flex
    sizing when it didn't. `position: relative` so a tip escaping the plot is still contained by something sane. */
@@ -852,8 +904,27 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 .set-section[open] > summary.set-group::before { transform: rotate(90deg); }
 .set-section > summary.set-group:hover { color: var(--fg); }
 .set-field { display: flex; flex-direction: column; gap: 3px; padding-top: 4px; }
+/* Notices: a stack at the bottom, above the composer's reach but never over the send button for long. */
+/* `left` is the reading column's middle, set by `Notices` from the column itself; 50% is the fallback before it has. */
+.chat-notices { position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; z-index: 50; width: min(92vw, 460px); }
+/* A notice RISES into place. It arrives unannounced, over whatever is being read, and at the bottom of the window
+   where nothing else moves — appearing fully formed in one frame reads as a glitch rather than as something new, and
+   the eye has nothing to follow to it. Fourteen pixels and a fade is enough to say "this just came in" without the
+   message being unreadable while it travels. It is not animated OUT, because the only thing that would buy is a
+   prettier departure for something the reader has already finished with. */
+.chat-notice { display: flex; align-items: center; gap: 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; box-shadow: 0 6px 20px rgb(0 0 0 / .3);
+    animation: chat-notice-in .24s cubic-bezier(0, 0, .2, 1) both; }
+@keyframes chat-notice-in { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .chat-notice { animation: none; } }
+.chat-notice.error { border-color: var(--err); }
+.chat-notice span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.chat-notice-x { background: none; border: none; color: var(--fg-dim); font-size: 1.2em; cursor: pointer; min-width: 32px; min-height: 32px; }
+/* The pin on a pinned row OUTSIDE a Pinned group (a "Needs you" row, the sidebar's list): being in that group is the mark everywhere else,
+   and up here there is no group to be in — so the press that pinned it would otherwise have shown nothing. */
+.chat-row-pin { display: inline-flex; color: var(--fg-faint); }
+.chat-row-pin svg { width: 12px; height: 12px; }
 /* A field's label, in a settings field or over a dialog's box (`.chat-dialog-label`). */
-.set-field > span, .chat-dialog-label { color: var(--fg-dim); font-size: 0.92em; }
+.set-field > span, .chat-dialog-label, .perm-label { color: var(--fg-dim); font-size: 0.92em; }
 /* `.pol-source-input`: the multi-line source box of a policy or a program manifest. It takes the text field skin below. */
 /* THE TEXT FIELD SKIN, one rule for the panel and the chat page's Extension tab (chat.css only sets the two size
    variables on `.chat-settings-body`, bigger for a thumb): a filled rounded box with no visible border until focus,
@@ -935,10 +1006,14 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 .py-env .test-btn { align-self: auto; margin: 8px 4px; }
 .py-env-ok { color: var(--fg-dim); font: 0.85em var(--mono); }
 .py-env-err { color: var(--err); font-size: 0.85em; }
-.test-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 16px; }
-.test-row { display: flex; align-items: center; gap: 7px; font-size: 0.92em; min-width: 0; position: relative; }
+/* Two roles to a line. Each row takes the grid's own tracks (mark, name of the role, model), so the models of a column
+   start at one x, past its longest role name. The margin widens the gap between the two columns to 16px. */
+.test-grid { display: grid; grid-template-columns: repeat(2, auto max-content minmax(0, 1fr)); gap: 6px 7px; }
+/* One role of the model status card: its pass mark, the role's name and the model's, in the card's columns. */
+.test-row { display: grid; grid-column: span 3; grid-template-columns: subgrid; align-items: center; font-size: 0.92em; min-width: 0; position: relative; }
+.test-row:nth-child(2n) { margin-left: 9px; }
 
-.test-row .role { color: var(--fg-dim); min-width: 62px; flex: 0 0 auto; }
+.test-row .role { color: var(--fg-dim); }
 .test-row .name { color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .test-ic { width: 14px; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; }
 .test-ic.ok { color: var(--ok); } .test-ic.err { color: var(--err); font-weight: 700; }
@@ -1261,6 +1336,7 @@ textarea.cinput { resize: none; overflow-y: auto; line-height: 1.5; font: inheri
    editor has rather than the darker page behind it, and the cell's own code surface (`--code-bg`/`--bg`) does not
    paint a darker card over it. Scoped to the bench: the transcript's output cells keep theirs. */
 .bench-outbody .r-outcell.fill > .r-outscroll > .code, .bench-outbody .r-outcell.fill > .r-outscroll > .code > code.hljs { background: transparent; }
+.bench-outbody .r-outcell.fill > .r-outscroll > .code { --code-surface: var(--code-bg, var(--panel)); }   /* what shows through, for the line-number cell */
 /* Room to breathe around the grid: in the log a table is one block among many and its own border does the
    separating, but here it IS the pane, and butting against the edges reads as clipped. */
 .bench-outbody > .r-df { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 5px;
@@ -1374,6 +1450,12 @@ html[data-surface="card"] .aturn:has(.astep.open) .aturn-head .step-pill {
 @media (prefers-reduced-motion: reduce) { .steer-dot { animation: none; } }
 /* The tool's name at the head of a step row, in code type. */
 .astep .tool-name { font-weight: 700; color: var(--fg); font-family: var(--mono); flex: 0 0 auto; }
+/* A name wider than its row is cut with an ellipsis, never a sideways scroll; a shorter one is untouched. */
+.astep-head > .tool-name, .astep-head > .tool-name-wrap { min-width: 0; max-width: calc(100% - 5em); }
+.astep-head .tool-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.astep-head > .tool-name-wrap > .tool-name { flex: 0 1 auto; min-width: 0; }   /* the wrap is itself a flex box */
+/* The tip on a cut name: the whole name, however long, on as many lines as it takes. */
+.name-tip { display: flex; flex-direction: column; gap: 3px; max-width: min(260px, 80vw); white-space: normal; overflow-wrap: anywhere; }
 .astep .el-count { color: var(--fg-faint); font-size: 0.8em; border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; flex: 0 0 auto; }
 .astep-preview { color: var(--fg-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 /* Brighten the collapsed preview on hover — same affordance as a collapsed
@@ -1984,7 +2066,9 @@ details.io[open] > summary .io-preview { display: none; }
 /* Header model reads as "responds next" — hover for the definition. A <span>
    (not <b>) so the `.head b { overflow:hidden }` ellipsis rule can't clip the
    tooltip pop; matches the title's weight/size manually. */
-.head-model { cursor: help; font-weight: 700; font-size: 1.08em; }
+/* The basis is what the row wraps by: a short name keeps its one line, a long one breaks at its hyphens down to 8em before
+   the controls leave the line. */
+.head-model { cursor: help; font-weight: 700; font-size: 1.08em; flex: 1 1 8em; min-width: min-content; max-width: max-content; }
 .time { color: var(--fg-faint); font-size: 0.83em; }
 .hash {
     color: var(--fg-dim); font: 0.83em var(--mono);
@@ -2204,6 +2288,8 @@ html[data-focus] .r-py-sec.focus-fold:not(.touched):not([open]) > summary::after
 .r-outcell { position: relative; }
 /* The line over the raw view of a proposed rule: what the model sent is not the rule put to the person. */
 .io-sent { font-size: .85em; color: var(--fg); margin: 0 0 4px; }
+/* What became of a call the person stopped, under the lines it had printed (StoppedOut). */
+.r-outcell + .stopped-call { margin-top: 4px; }
 /* ONE SURFACE FOR A RAW PAYLOAD, whichever slot it is in and whatever shape it takes. The Out's raw view is a
    `Code` block, which paints its own box; the In's raw view is a tree of arguments, which painted none — so the
    two halves of the same step, both showing exactly what the model sent or received, sat on different surfaces and
@@ -2211,6 +2297,22 @@ html[data-focus] .r-py-sec.focus-fold:not(.touched):not([open]) > summary::after
    stops drawing a second one. */
 .io-raw > .r-outcell { background: var(--code-bg, var(--bg)); border: 1px solid var(--border); border-radius: 5px; }
 .io-raw > .r-outcell > .r-outscroll > .code { background: none; border: none; border-radius: 0; }
+/* The same for a code block or a tree in any capped cell: its scrollbar is drawn by `.r-outscroll`, outside the block, so
+   the block's surface and edge are the cell's and the bar sits inside them. `--hljs-bg` is what the default highlighter
+   theme paints on `code.hljs`; a chosen theme sets `--code-bg`. A filled cell has its pane's surface already. */
+.r-outcell:not(.fill):has(> .r-outscroll > .code) { background: var(--code-bg, var(--hljs-bg)); border: 1px solid var(--border); border-radius: 5px; }
+.r-outcell:not(.fill):has(> .r-outscroll > .jt-value) { background: var(--code-bg, var(--bg)); border: 1px solid var(--border); border-radius: 5px; }
+.r-outcell:not(.fill) > .r-outscroll { border-radius: inherit; }
+.r-outcell:not(.fill) > .r-outscroll > :is(.code, .jt-value) { border: none; border-radius: 0; }
+/* The part of cut output the model never got (`SeenSplit`) is one level deeper: no box of its own either, its label starts
+   where the text does, and its dashed edge stands in from the cell's, with the text still under the text above it. */
+.r-outcell:not(.fill) > .r-outscroll > .r-unseen > .code { border: none; border-radius: 0; }
+.r-outcell:not(.fill) > .r-outscroll > .r-unseen-lbl { padding-inline: 12px; }
+.r-outcell:not(.fill) > .r-outscroll > .r-unseen { margin-left: 4px; padding-left: 0; border-left-color: var(--fg-faint); }
+.r-outcell:not(.fill) > .r-outscroll > .r-unseen > .code > code.hljs:not(.r-timed) { padding-left: calc(1em - 6px); }
+.io-raw > .r-outcell:not(.fill):has(> .r-outscroll > .code) { background: var(--code-bg, var(--hljs-bg)); }
+/* A tall excerpt scrolls the `pre` itself: its surface is the highlighter's, so the bar's column matches the text's. */
+.task-ask-excerpt .code { --code-surface: var(--code-bg, var(--hljs-bg)); }
 /* A cell that takes its height from what CONTAINS it instead of from the cap — the bench's output pane,
    where the divider you dragged already said how much room you wanted, and a capped box would leave dead
    space under it that reads as output having been cut off. */
@@ -2244,11 +2346,12 @@ html[data-focus] .r-py-sec.focus-fold:not(.touched):not([open]) > summary::after
 :root[data-codewrap="off"] .r-outtext { overflow-x: auto; white-space: pre; }
 /* A short CENTRED handle, not a full-width bar: a bar spanning the cell reads as an inert horizontal
    scrollbar track ("why is there a scrollbar with nothing to scroll?"). The hit area stays full-width and
-   9px tall so it is still easy to grab; only the pill is painted. */
+   9px tall so it is still easy to grab; only the pill is painted, in the scrollbar thumb's colour: it lies on a code
+   theme's surface, where the panel greys do not show. */
 .r-outgrip { height: 9px; margin-top: 1px; cursor: ns-resize; display: flex; align-items: center; justify-content: center; }
-.r-outgrip::after { content: ""; width: 34px; height: 3px; border-radius: 2px; background: var(--panel-2);
+.r-outgrip::after { content: ""; width: 34px; height: 3px; border-radius: 2px; background: var(--fg-faint);
                     opacity: .55; transition: width .12s ease, opacity .12s ease; }
-.r-outgrip:hover::after { width: 52px; opacity: 1; background: var(--panel-2-hover); }
+.r-outgrip:hover::after { width: 52px; opacity: 1; }
 
 /* The rendered/raw toggle held OPEN (but inert) while a step is still streaming — reserving its height so the
    block doesn't shift down when the descriptor lands. */
@@ -2733,6 +2836,14 @@ a.out-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px
 /* Display math wider than the column scrolls inside its own box. KaTeX lays an equation out as one unbreakable line, so
    a narrow panel or a phone otherwise cuts it off at the edge with no way to read the rest. */
 .katex-display { overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
+/* One unbreakable piece of a formula inside a sentence: wider than the text, it scrolls inside its own box. An
+   inline-block that scrolls loses its baseline unless `baseline-source` names it; a browser without that gets a flex
+   box, which keeps the baseline and puts line breaks around the piece in copied text. KaTeX draws up to 2px past a
+   piece's side and 5px below it: the padding holds that, so a piece that fits has nothing to scroll, and the margin
+   takes the padding back. */
+.tex-piece { display: inline-flex; max-width: 100%; overflow-x: auto; overflow-y: hidden; padding: 6px 3px; margin: -6px -3px; }
+.tex-piece > .katex-base { flex: none; }
+@supports (baseline-source: first) { .tex-piece { display: inline-block; baseline-source: first; } }
 /* The reply's own markdown body gets breathing room (the header sits tight to the
    edge; the prose shouldn't). Scoped to the direct child so thinking / agent-thought
    / tool-output markdown elsewhere is unaffected. */
@@ -2769,7 +2880,8 @@ span.md-link:hover { text-decoration-style: solid; }
    the panel's; with the default they are unset and a block draws on the panel's colours as it always has. */
 .code, .md pre.code {
     margin: 0; white-space: pre-wrap; word-break: break-word;
-    background: var(--code-bg, var(--bg)); border: 1px solid var(--border); border-radius: 5px;
+    --code-surface: var(--code-bg, var(--bg));
+    background: var(--code-surface); border: 1px solid var(--border); border-radius: 5px;
     color: var(--code-fg, var(--fg)); font: 0.92em/1.45 var(--mono);
     /* A wide line (e.g. a giant one-line selector in scroll mode) scrolls inside
        its own box — never widening the panel. */
@@ -2790,6 +2902,8 @@ span.md-link:hover { text-decoration-style: solid; }
 /* Assistant-reply code blocks get breathing room; the bare `.code` exec
    previews (not inside `.md`) stay tight. */
 .md pre.code { padding: 0.75em; }
+/* `.tex-source`: a formula that is not typeset, as its source in code; a long one on lines of its own scrolls in its box. */
+.md pre.code.tex-source { max-height: 16em; overflow-y: auto; margin: 4px 0; }
 
 /* Wrap ⇄ scroll (root attr set by the sidebar; the hljs theme already puts
    overflow-x:auto on code.hljs, so flipping white-space is enough). */
@@ -2802,11 +2916,20 @@ span.md-link:hover { text-decoration-style: solid; }
 pre.code.numbered code.hljs { display: block; padding-left: 0; }
 /* ONE LINE OF A NUMBERED CODE BLOCK — its line-number gutter cell, then the code. */
 .cline { display: flex; align-items: stretch; }
-:root[data-codewrap="off"] .cline { width: max-content; min-width: 100%; }
+/* WHERE LINES DO NOT WRAP (the file viewer never wraps them), every row is as wide as the longest: a sticky number
+   leaves with its row's right edge, so a short line's went off screen. One grid column does it; a diff has its own
+   rows, and a block with margin notes (`noted`) would be widened by a note, so there each row is as wide as its own. */
+:root[data-codewrap="off"] pre.code.numbered:not(.dlines, .noted) code.hljs, pre.code.numbered.chat-preview-lines code.hljs {
+    display: grid; grid-template-columns: minmax(max-content, 1fr); align-content: start;
+}
+:root[data-codewrap="off"] .noted .cline { width: max-content; min-width: 100%; }
+/* The number cell stays put while the code scrolls sideways UNDER it, so it paints the block's surface, opaque. The
+   dimming is in its colours: `opacity` would let the code through. A tinted row's cell mixes the same tint in. */
 .cline .lno {
-    flex: 0 0 auto; width: 2.2em; padding-right: 8px; margin-right: 8px;
-    text-align: right; color: var(--fg-faint); opacity: 0.75; user-select: none;
-    border-right: 1px solid var(--border); position: sticky; left: 0;
+    flex: 0 0 auto; width: var(--lno-w, 2.2em); padding-right: 8px; margin-right: 8px;
+    text-align: right; color: color-mix(in srgb, var(--fg-faint) 75%, transparent); user-select: none;
+    border-right: 1px solid color-mix(in srgb, var(--border) 75%, transparent); position: sticky; left: 0;
+    background: var(--code-surface, var(--code-bg, var(--bg)));
 }
 .cline .lcode { flex: 1 1 auto; min-width: 0; white-space: inherit; }
 
@@ -2974,6 +3097,15 @@ html[data-surface="card"] ::-webkit-scrollbar-thumb:hover { background: var(--pa
 /* the APPROVAL footer stacks (an optional grant note above the button row); the composer footer stays a row. */
 .card-foot-appr { flex-direction: column; }
 .card-foot-row { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+/* The line in a waiting approval card's header naming the shortcut that brings the keyboard to it: one line, however long the key's name. */
+/* With too little room for the title, the words after the key drop to a second line, which is not drawn: the key stays whole. */
+.appr-keys { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 1em .3em; flex: 0 1000000 auto; min-width: min-content; height: 17px; overflow: hidden; color: var(--fg-dim); font-size: .84em; white-space: nowrap; }
+.appr-keys > .kb { line-height: 11px; }
+.appr-keys > span { line-height: 17px; }
+/* A key's hint on an answer button, kept in its place while the key does not work, so that no answer moves. */
+.appr-btn .kb.off { visibility: hidden; }
+/* What a screen reader is told when an approval card appears: read, never seen. */
+.appr-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .card-foot .appr-btn { padding: 6px 18px; font-size: 1em; }
 /* 3-button approval footer (Deny · Approve · Keep): tighten padding so all three — WITH their kbd hints —
    fit ONE line in the card. */
@@ -3444,6 +3576,10 @@ html[data-focus] .action-verb { font-weight: 500; }
 
 /* Permissions tab: the self-approval domain whitelist + the Sheets grant. */
 .perm-add { display: flex; gap: 6px; margin-top: 8px; }
+/* The visible label of a permission list's add or filter box, close above the field it names. */
+.perm-label { display: block; margin-top: 8px; }
+.perm-label + .perm-add, .perm-label + .perm-search { margin-top: 3px; }
+.perm-add .test-btn { align-self: center; }
 /* The panel's TEXT BOXES outside a `.set-field`: the Permissions tab's add-a-domain input and its filter, and the
    Settings search above the tabs, so all three read as the same kind of box. */
 .set-search { box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--border);
@@ -3538,16 +3674,28 @@ html[data-focus] .action-verb { font-weight: 500; }
     .secrets-bad .row-name { flex: 0 1 auto; }
     .secrets-bad .row-actions { order: 1; flex: 0 0 100%; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 }
-/* The line saying what a stored policy does not enforce: a limit to read before trusting it, so brighter than the grey facts. */
-.pol-row > .pol-unenforced { color: var(--fg-dim); }
+/* The lines saying what a stored policy does not enforce, and when it ended: to read before trusting it, so brighter than the
+   grey facts. */
+.pol-row > :is(.pol-unenforced, .pol-ended) { color: var(--fg-dim); }
 /* A stored entry's chips, together under its name. */
 .row-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 2px; }
 /* The buttons of an unreadable secret's row and of a warning card sit on --panel-2 or a tint, so they take the page's fill. */
-.secrets-row .row-actions .test-btn, .secrets-unnamed .test-btn, .secrets-whole .test-btn, .warn-card .test-btn { background: var(--bg); border: 1px solid var(--border); }
-.secrets-row .row-actions .test-btn:hover, .secrets-unnamed .test-btn:hover, .secrets-whole .test-btn:hover, .warn-card .test-btn:hover { background: var(--panel); }
-/* A stored secret's remove x under a finger: 40px to press, a larger mark. The margins give the row back what the box adds. */
+.secrets-row .row-actions .test-btn, .secrets-unnamed .test-btn, .secrets-whole .test-btn, .warn-card .test-btn, .req-row .test-btn, .req-confirm .test-btn { background: var(--bg); border: 1px solid var(--border); }
+.secrets-row .row-actions .test-btn:hover, .secrets-unnamed .test-btn:hover, .secrets-whole .test-btn:hover, .warn-card .test-btn:hover, .req-row .test-btn:hover, .req-confirm .test-btn:hover { background: var(--panel); }
+/* A remove x under a finger: 40px to press, a larger mark. The margins give the row back what the box adds. */
 @media (hover: none), (pointer: coarse) {
-    .secrets-row .perm-x { width: 40px; height: 40px; margin: -8px -4px -8px 0; font-size: 15px; }
+    .perm-x { flex: none; width: 40px; height: 40px; margin: -8px -4px -8px 0; font-size: 15px; }
+    /* A site's x stays level with its address's first line, and clear of the dropdown under it. */
+    .perm-top .perm-x { margin-block: -4px; }
+    .perm-top:where(:not(.chat-settings-body *)) { margin-bottom: 4px; }
+    /* A chip is drawn close: the button stays the 18px circle the hover fill and focus ring are drawn on, and its 40px
+       press area (`::before`) lies over the end of the text, which does nothing when pressed, and into the space around
+       the chip. 32px chips with 8px between lines and 6px between chips keep two areas from crossing. The chat page sizes
+       its own chips. */
+    .perm-list:has(> .perm-chip > .perm-x) { row-gap: 8px; }
+    .perm-chip:has(> .perm-x):where(:not(.chat-settings-body *)) { padding-block: 6px; }
+    .perm-chip > .perm-x:where(:not(.chat-settings-body *)) { position: relative; width: 18px; height: 18px; margin: 0; }
+    .perm-chip > .perm-x:where(:not(.chat-settings-body *))::before { content: ""; position: absolute; inset: -11px; }
 }
 /* A stored secret's one-line row: the name's first line is padded to the height of the button box beside it (--btn-box), so
    the two are level and the name sits in the middle of the row, and a name that wraps keeps its own line spacing. The `code`
@@ -3569,6 +3717,14 @@ html[data-focus] .action-verb { font-weight: 500; }
 /* A second, quieter block of a warning card. */
 .warn-note { color: var(--fg-dim); }
 .warn-card .pol-actions { margin-top: 6px; }
+/* The toast's slot (toast.tsx): a row of no height above a view's composer, which the note stands on. */
+.toast-slot { position: relative; flex: 0 0 0; height: 0; z-index: 2147481000; }
+/* The toast's clipping box, whose height is animated as it opens and collapses. In a slot it grows up from the row. */
+.toast-box { overflow: hidden; pointer-events: none; }
+.toast-slot > .toast-box { position: absolute; left: 0; right: 0; bottom: 0; }
+/* The toast's place in its box: the margin is inside the box and holds the shadow. */
+.toast { max-width: 34em; margin: 8px auto; padding: 0 8px; pointer-events: auto; }
+.toast .chat-notice { animation: none; box-shadow: 0 4px 14px rgb(0 0 0 / .18); }
 /* The chips of a stored entry's row, one shape: what it does (`.pol-effect`, in its tone) and facts about it (`.pol-tag`). */
 .pol-effect, .pol-tag { font-size: 0.8em; line-height: 1.5; padding: 0 8px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--fg-dim) 40%, transparent); }
 /* The chip saying whether a policy allows or refuses ("allows" / "asks" / "refuses"). */
@@ -3581,6 +3737,8 @@ html[data-focus] .action-verb { font-weight: 500; }
 .pol-deny { color: var(--err); }
 /* A small tag on a policy row: its consumer, or where it came from ("from a card", "proposed by the model"). */
 .pol-tag { color: var(--fg-dim); }
+/* `.pol-past`: what a policy did while it held, on one whose time has passed. */
+.pol-past { color: var(--fg-dim); }
 /* An amber chip: the entry cannot be read. */
 .row-chip-warn { color: color-mix(in srgb, var(--warn) 75%, var(--fg)); border-color: currentColor; font-weight: 600; }
 /* A built-in policy's source, shown as code. */
@@ -3589,7 +3747,7 @@ html[data-focus] .action-verb { font-weight: 500; }
 /* A stored row's source wraps whatever the code-wrap setting says, so nothing a person is judging sits off to the side. */
 .pol-row pre.code { margin-top: 4px; }
 :root[data-codewrap] .pol-row pre.code { white-space: pre-wrap; word-break: break-word; }
-:root[data-codewrap] .pol-row .cline { width: auto; min-width: 0; }
+:root[data-codewrap] .pol-row pre.code.numbered code.hljs { display: block; }
 /* A program manifest's JSON tree on its row, on the code surface, wrapping at any width. */
 .pol-tree { margin-top: 4px; padding: 4px 6px; background: var(--code-bg, var(--bg)); color: var(--code-fg, var(--fg)); border-radius: 5px; overflow-wrap: anywhere; }
 /* Its rows flow as text, so a key stays whole where it fits and a long value runs on under it; the margin is the flex gap. */
@@ -3639,7 +3797,7 @@ html[data-focus] .action-verb { font-weight: 500; }
 .pol-add { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 /* The room under such a form. */
 .pol-add { margin-bottom: 10px; }
-.pol-add select { align-self: flex-start; font-size: 0.9em; padding: 2px 4px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--fg); }
+.pol-add select { align-self: flex-start; max-width: 100%; font-size: 0.9em; padding: 2px 4px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--fg); }
 /* One session's run policies, under its hash. */
 .pol-run { margin-top: 8px; }
 /* The one-time notice that the self-approval list moved from hosts to origins, with its Dismiss. */
@@ -3801,11 +3959,11 @@ html[data-focus] .action-verb { font-weight: 500; }
 .cline.cline-fail { background: color-mix(in srgb, var(--err) 13%, transparent); cursor: help; }
 /* The cursor-following tip. `.rc-tip` for the shared look; it only differs in following the pointer. */
 .cursor-tip { max-width: min(320px, 92vw); white-space: normal; }
-.cline.cline-fail .lno { color: var(--err); font-weight: 600; }
+.cline.cline-fail .lno { color: color-mix(in srgb, var(--err) 75%, transparent); font-weight: 600; background: color-mix(in srgb, var(--err) 13%, var(--code-surface)); }
 /* WHERE A CELL PAUSED, while its approval waits, as a debugger shows it: the awaiting-approval amber (`--warn`, as
    `.card-tab-dot`'s), no colour of its own. A row the paused expression covers is tinted. */
 .cline.cline-paused { background: color-mix(in srgb, var(--warn) 14%, transparent); }
-.cline.cline-paused .lno { color: var(--warn); opacity: 1; font-weight: 600; }
+.cline.cline-paused .lno { color: var(--warn); font-weight: 600; background: color-mix(in srgb, var(--warn) 14%, var(--code-surface)); }
 /* The arrow in the gutter of the line a paused cell is on (an img with its own label), drawn as a shape rather than a glyph so no
    font's metrics place it: centred on the row, whose `.lno` is the positioned ancestor. */
 .cline-pause-arrow { position: absolute; left: 2px; top: 50%; width: 5px; height: 7px; transform: translateY(-50%); background: currentColor; clip-path: polygon(0 0, 100% 50%, 0 100%); }
@@ -3819,6 +3977,19 @@ html[data-focus] .action-verb { font-weight: 500; }
 .site-box-first.site-box-last { box-shadow: inset 0 0 0 1px var(--warn); border-radius: 3px; }
 /* A paused call's own box, lit while the pointer or focus is on its card. */
 .site-box.is-hot { background: color-mix(in srgb, var(--warn) 55%, transparent); }
+/* What a paused call's variables held (`PauseValues`), after the call's last line: the cell's own claim, so muted and no
+   part of the code. It wraps under the line rather than widening it. */
+.pause-values { display: inline-block; max-width: 100%; box-sizing: border-box; padding-left: 2ch; vertical-align: top; white-space: normal; overflow-wrap: anywhere; font-style: italic; color: color-mix(in srgb, var(--code-fg, var(--fg)) 62%, transparent); cursor: default; user-select: none; -webkit-user-select: none; }
+/* One `name = value`: its spaces as the value has them, apart from the next. */
+.pause-value { white-space: pre-wrap; margin-right: 1.4ch; }
+.pause-values .ctl-mark { white-space: nowrap; }
+/* A row holding values is taller than its line: the arrow stays beside the line, not the middle of the row. */
+.cline:has(.pause-values) .cline-pause-arrow { top: .725em; }
+/* Where lines scroll rather than wrap, the values are a row of their own that adds nothing to the block's width, stays
+   beside the gutter as the code scrolls, and wraps within what the block shows. */
+:root[data-codewrap="off"] .pause-values { display: block; contain: inline-size; position: sticky; left: calc(var(--lno-w, 2.2em) + 8px); max-width: calc(100cqw - var(--lno-w, 2.2em) - 16px); }
+/* What that width is measured against. */
+:root[data-codewrap="off"] pre.code.numbered:has(.pause-values) { container-type: inline-size; }
 /* The string that stands for an unquoted JSX template the model wrote. It is the control that opens the template's
    source: nothing at rest, a faint tint while the pointer or focus is anywhere in its code block, and the outline on the
    pointer, the keyboard or an open preview, on every piece and wrapped line of the one argument. Only paint changes, so
@@ -3863,6 +4034,8 @@ html[data-focus] .action-verb { font-weight: 500; }
 .tpl-label { font-size: .85em; color: var(--fg-dim); margin: 0 0 4px; }
 /* The small number that ties a paused call in the code to its card, drawn on both only when 2+ asks of a cell wait. */
 .pause-badge { display: inline-block; min-width: 1.4em; margin-left: .3em; padding: 0 .35em; border-radius: 999px; background: var(--warn); color: var(--bg, #000); font: 600 .72em/1.5 var(--font-ui, system-ui); text-align: center; vertical-align: baseline; user-select: none; }
+/* A detached cell's call: numbered as the task deck counts, so an outline, the same size. */
+.pause-badge.task { background: transparent; box-shadow: inset 0 0 0 1px var(--warn); color: var(--warn); }
 .astep-approve.ask { position: relative; }
 .astep-approve.ask > .pause-badge { position: absolute; top: 8px; right: 10px; margin: 0; }
 /* A card deck (CardDeck, ui-kit.tsx): one card shown, "i of m" with previous and next above it. The task-ask deck
@@ -3911,6 +4084,10 @@ html[data-calm] .task-ask-deck-head { top: calc(1.887em - 14px); right: .7em; }
 .appr-btn.held { opacity: 0.45; cursor: default; }
 /* Held for a moment (answer-hold.ts): lighter than an answer that waits for something, and the dimming's own start. */
 .appr-btn.held.hold { opacity: 0.6; }
+/* A split Deny is dimmed as one control, by its wrapper, so the outline and the divider dim with the words. */
+.appr-deny-wrap:has(> .held) { opacity: 0.45; }
+.appr-deny-wrap:has(> .hold) { opacity: 0.6; }
+.appr-deny-wrap > .appr-btn.held { opacity: 1; }
 /* The deck's foot: one line per card that left without an answer, so its count never changes unexplained. */
 .task-ask-deck-foot { color: var(--fg-dim); font-size: 0.84em; }
 /* The deck's screen-reader announcement of an arrival: read, never seen. */
@@ -3933,9 +4110,17 @@ html[data-calm] .task-ask-deck-head { top: calc(1.887em - 14px); right: .7em; }
                           100% { background: color-mix(in srgb, var(--err) 13%, transparent); } }
 /* The same flash in the failure colour, for the line a traceback names. */
 .cline-pulse-fail { animation: clinePulseFail 1.4s ease-out forwards; }
+/* The number cell is opaque, so it flashes on its own: the same colours, over the surface. */
+@keyframes lnoPulse { 0% { background: color-mix(in srgb, var(--cite) 40%, var(--code-surface)); } 100% { background: var(--code-surface); } }
+@keyframes lnoPulseFail { 0% { background: color-mix(in srgb, var(--err) 45%, var(--code-surface)); }
+                          100% { background: color-mix(in srgb, var(--err) 13%, var(--code-surface)); } }
+.cline-pulse .lno { animation: lnoPulse 1.4s ease-out forwards; }
+.cline-pulse-fail .lno { animation: lnoPulseFail 1.4s ease-out forwards; }
 @media (prefers-reduced-motion: reduce) {
     .cline-pulse { animation: none; background: color-mix(in srgb, var(--cite) 20%, transparent); }
     .cline-pulse-fail { animation: none; background: color-mix(in srgb, var(--err) 30%, transparent); }
+    .cline-pulse .lno { animation: none; background: color-mix(in srgb, var(--cite) 20%, var(--code-surface)); }
+    .cline-pulse-fail .lno { animation: none; background: color-mix(in srgb, var(--err) 30%, var(--code-surface)); }
 }
 
 /* HOW LONG IT RAN, under the output. Small, grey, italic: it is an annotation on the thing above it, not a
@@ -4309,18 +4494,22 @@ button.ui-step-now:hover { background: var(--panel-2); color: var(--fg); }
    rather than decorative. */
 .srv-bundle { border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; background: var(--panel); }
 /* The bundle's own row — its name and id, above the functions it holds. */
-.srv-bundle-head { display: flex; align-items: center; gap: 8px; }
+/* A bundle's name and its Commander switch or box, which takes a line of its own where the two do not fit on one. */
+.srv-bundle-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 /* The bundle's id, which is what `ml.agent({serverTools})` is given. */
 .srv-bundle-name { font-weight: 600; }
 /* ONE FUNCTION inside a bundle — indented under it, because this is the entry a run would actually be
    handed (named `<bundle>__<fn>`), not the bundle. */
 .srv-fn { margin-left: 10px; gap: 6px; }
 .srv-fn code { color: var(--fg); }
+/* A function's name, with its description under it, beside the function's switch. */
+.srv-fn-text { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; overflow-wrap: anywhere; }
 .srv-fn .hint { min-width: 0; overflow-wrap: anywhere; }
 
 /* A fixed slot, so "playing" and "paused" are the same width and the button does not move under the cursor
    at the moment the view leaves or rejoins live. */
-.rc-live-icon { display: inline-block; width: 1em; margin-right: 4px; text-align: center; }
+/* Out of the line's height: ▶ and ⏸ come from different fonts, and the taller one moved the strip on a scrub. */
+.rc-live-icon { display: inline-block; width: 1em; margin-right: 4px; text-align: center; line-height: 0; }
 
 /* The session a block belongs to, in the all-sessions view. Monospace because it is an id you might match
    against the header's hash, not a word. */
@@ -4367,8 +4556,37 @@ button.ui-step-now:hover { background: var(--panel-2); color: var(--fg); }
     opacity: 0.35; transition: opacity 0.15s ease;
 }
 .code-block:hover .code-tools, .code-tools:focus-within { opacity: 1; }
-/* `.code-body`: the code part of a block that REVISES another call (CodeBody), the positioning box for `.code-tools`
-   so the toolbar sits over the code and not over the REVISES header above it. */
+/* A STEP'S TOOLBAR SITS IN A ROW THAT IS ALREADY THERE, so no button lies over code: the rendered | raw row
+   (`.io-bar`), a revising call's diff header, or in the reading view the step's head (`.astep-tools`). */
+.io-bar { display: flex; align-items: center; gap: 6px; }
+.io-bar > .code-tools, .astep-tools > .code-tools, .r-diff-tools > .code-tools { position: static; }
+.io-bar > .code-tools { margin-left: auto; margin-bottom: 4px; }
+.io-body:hover .io-bar > .code-tools, .r-diff:hover .r-diff-tools > .code-tools { opacity: 1; }
+/* THE HEAD AND ITS TOOLBAR SHARE A LINE ONLY WHERE THE TITLE DOES NOT PAY FOR IT. The head never shrinks below its own
+   width (name and title) for the buttons: where they do not fit beside it, they wrap to a row of their own under it. So
+   the title is laid out the same with the step closed and open. */
+/* `clear`: a flex box stands beside a float instead of running under it, and the turn's hidden step pill is one, so
+   without it the step would be a few px narrower open than closed. */
+.astep.tool.tooled { display: flex; flex-wrap: wrap; align-items: center; position: relative; container-type: inline-size; clear: both; }
+.astep.tool.tooled > * { flex: 0 0 100%; min-width: 0; }
+.astep.tool.tooled > .astep-head { flex: 1 0 auto; width: auto; max-width: 100%; order: -2; }
+.astep.tool.tooled > .astep-tools { flex: 0 0 auto; margin-left: auto; order: -1; }
+/* The Tasks dot is pulled up from the line after the head, which here may be the toolbar's: placed from the top instead. */
+.astep.tool.tooled > .dot-btn { position: absolute; top: 0; width: .67em; margin-top: 0; }   /* no `left`: the step's padding places it */
+/* AN EMBED IN AN ANSWER has no row above it: its toolbar is drawn above the block while the pointer or the keyboard is
+   in it, over what precedes, and the code does not move. With no hover it keeps a row of its own. */
+@media (hover: hover) {
+    .tok-body .code-block > .code-tools { top: auto; bottom: 100%; right: 0; opacity: 0; pointer-events: none; }
+    .tok-body .code-block:hover > .code-tools, .tok-body .code-block:focus-within > .code-tools { opacity: 1; pointer-events: auto; }
+}
+@media (hover: none) {
+    /* Nothing hovers, so nothing would ever bring them up from their faded strength. */
+    .code-tools { opacity: 1; }
+    .tok-body .code-block > .code-tools { position: static; justify-content: flex-end; margin-bottom: 4px; }
+    .tok-body .code-block.finding > .code-tools { display: flex; visibility: hidden; }
+}
+/* `.code-body`: the code part of a block that REVISES another call (CodeBody), the positioning box for a rule card's
+   `.code-tools`, so the toolbar sits over the code and not over the REVISES header above it. */
 .code-body { position: relative; }
 /* A command to paste (CopyableCode): one line, so the copy button sits beside it rather than over its end. */
 .copyable-code .code { padding: 3px 28px 3px 7px; }
@@ -4877,6 +5095,8 @@ pre.code.dlines > code.hljs { display: block; }
 .stor-toolrow > :first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stor-toolbar { height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; }
 .stor-toolbar > span { display: block; height: 100%; background: var(--warn); }
+/* A largest session has no bar, so its title takes the bar's column too. */
+.stor-largest .stor-toolrow > :first-child { grid-column: span 2; }
 /* A largest session you can OPEN (when the surface can open one): a button spanning its row, its cells still on the
    list's grid through `subgrid`, so the size column lines up with the plain rows and the button has a box to hover,
    focus and click — a `display: contents` button has none. */
@@ -4988,6 +5208,14 @@ pre.code.dlines > code.hljs { display: block; }
 .bk-title-cell { overflow-wrap: anywhere; }
 /* A text button inside a hint: looks like a link, keeps the button's keyboard behaviour. */
 .bk-link { background: none; border: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; }
+
+/* A policy's name inside a sentence (policy-name.tsx): a button that reads as the text around it, with a link cue. */
+.policy-name { background: none; border: none; margin: 0; padding: 0; font: inherit; color: inherit; text-align: left; max-width: 100%; overflow-wrap: anywhere; cursor: pointer;
+    text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 2px; }
+.policy-name:hover { color: var(--accent); text-decoration-color: currentColor; }
+.policy-name:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+/* A policy's name with its quotes, as one box: a button is one box to the line breaker, so the quotes travel with it. */
+.policy-quoted { display: inline-block; max-width: 100%; }
 
 /* THE PAIRING SCREENS (pairing-ui.tsx): joining an account, creating one, pairing a device. Standalone, so they carry
    their own buttons and fields rather than borrowing a surface's; each is one card that sits in any settings pane. */
@@ -5244,6 +5472,7 @@ button.chat-chip.on { background: var(--accent); color: var(--accent-fg); }
 .task-line .disc-label { font-style: normal; }
 /* The exact text the run inbox gave the model, inside an opened task line. */
 .task-line-raw { white-space: pre-wrap; word-break: break-word; font-size: .95em; margin: 4px 0 0; }
+.task-line .r-image { margin-top: 6px; }
 /* The transcript draws a task's result both ways and one is hidden, as every calm difference is a hide: the calm view
    and the overlay's focus mode show the line (quieter, and it still opens to everything the model saw), the unfocused
    dev transcript and DevTools the labelled bubble. The HUD card draws only the line. */
@@ -5417,32 +5646,48 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 /* `.sum-tabs`: the summary page's tab strip; on a narrow card it scrolls sideways and never wraps. A box that
    scrolls has no minimum height in a flex column, so `flex-shrink: 0` keeps a long page from squashing it. */
 .sum-tabs { display: flex; flex-shrink: 0; overflow-x: auto; gap: 4px; margin: 8px 0 4px; border-bottom: 1px solid var(--border); }
-/* The strip fades at an edge it can still be scrolled toward (`fade-edges.ts` marks it), or a strip that ends between two
+/* The strip, and the Settings sheet's row of tabs, fade at an edge it can still be scrolled toward (`fade-edges.ts` marks it), or a strip that ends between two
    tabs says nothing about the ones past it. A MASK, so it needs no colour of the card behind it, takes no click and
    no height. */
-.sum-tabs.more-left, .sum-tabs.more-right { --fade-l: 0px; --fade-r: 0px;
+.sum-tabs.more-left, .sum-tabs.more-right, .chat-set-tabs.more-left, .chat-set-tabs.more-right { --fade-l: 0px; --fade-r: 0px;
     -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent);
     mask-image: linear-gradient(to right, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent); }
-.sum-tabs.more-left { --fade-l: 40px; }
-.sum-tabs.more-right { --fade-r: 40px; }
+.sum-tabs.more-left, .chat-set-tabs.more-left { --fade-l: 40px; }
+.sum-tabs.more-right, .chat-set-tabs.more-right { --fade-r: 40px; }
 /* `.sum-tab`: one tab in the summary page's strip; `.on` marks the open one. */
 .sum-tab { flex: 0 0 auto; white-space: nowrap; padding: 6px 10px; border: none; border-bottom: 2px solid transparent; background: none; color: var(--fg-dim); font: inherit; cursor: pointer; }
 .sum-tab:hover, .sum-tab:focus-visible { color: var(--fg); outline: none; }
 .sum-tab.on { color: var(--fg); border-bottom-color: var(--fg); }
+/* Under a finger the dialog's X, its copy button and its tabs take taps in a 44px area, drawn as they are. The X grows
+   6px every way; the copy button mostly upward, clear of the tabs; a tab upward into the strip's own padding, since the
+   strip scrolls and clips what reaches outside it. */
+@media (pointer: coarse) {
+    .sum-close, .sum-hash .icon-btn, .sum-tab { position: relative; }
+    .sum-close::before, .sum-hash .icon-btn::before, .sum-tab::before { content: ""; position: absolute; }
+    .sum-close::before { inset: -6px; }
+    .sum-hash .icon-btn::before { inset: -14px -10px -6px; }
+    .sum-tabs { margin-top: 1px; padding-top: 7px; }
+    .sum-tab::before { inset: -7px 0 0; }
+}
 /* `.sum-panel`: the open tab's body on the summary page, held at a height so switching tabs does not jump the card. */
 .sum-panel { min-height: 120px; }
 /* `.sum-access`: the summary page's Access tab (session-access.tsx): a session's rules, one `.pol-row` each, one under another. */
 .sum-access, .sum-access-list { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-/* `.sum-access-all`: the way from one rule back to all of them, at the left above it. */
-.sum-access .sum-access-all { align-self: flex-start; }
+/* `.sum-access-count`: the line above a single rule, saying how many there are; `.sum-access-all`, the link at its end
+   (drawn as `.sum-go`), is the way back to all of them. */
+.sum-access-count { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 0 2px; color: var(--fg-dim); font-size: .9em; }
+.sum-access .sum-access-all { color: var(--fg); }
 /* A row is padded the same on both sides, so its code block sits centred in it; the settings page's row is tighter at the right, for buttons this one has not. */
 .sum-access .pol-row { padding: 6px 10px 8px; }
 /* The line under the open built-in fold sits evenly between the fold's head and the first rule. */
 .sum-access .disc .set-hint { margin: 6px 0; }
 /* A rule folded inside the open built-in list keeps a closed chevron: `.disc.open .tri` would turn every one under it. */
 .sum-access .disc:not(.open) > .disc-headrow > .disc-head .tri { transform: none; }
-/* Under a finger the tab's button and folds are 44px tall. */
-@media (hover: none), (pointer: coarse) { .sum-access .disc-head, .sum-access .sum-access-all { min-height: 44px; } }
+/* Under a finger the tab's link and folds are 44px tall; the link's equal negative margin leaves its line as it was. */
+@media (hover: none), (pointer: coarse) {
+    .sum-access .disc-head { min-height: 44px; }
+    .sum-access .sum-access-all { min-height: 44px; padding: 13px 6px; margin: -13px -6px; box-sizing: border-box; }
+}
 /* `.sum-lines`: the summary tab's label/value lines as a two-column grid. */
 .sum-lines { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 6px 0; }
 /* `.sum-line`: one summary-tab line, a `dt` label and its `dd` value, laid into the grid's two columns. */
@@ -5497,6 +5742,9 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .task-main { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; line-height: 1.5; }
 /* What a background task runs, model-written, cut to one line; whole in its tip and while the row is open. */
 .task-sum { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The summary where it opens its step: the same text, underlined under the pointer. */
+.task-go { max-width: 100%; align-self: flex-start; padding: 0; border: 0; background: none; color: inherit; font: inherit; line-height: inherit; text-align: left; cursor: pointer; }
+.task-go:hover { text-decoration: underline; text-underline-offset: 2px; }
 /* A task row with its detail open shows the whole of what it runs: a phone has no hover for the tip. */
 .task-open .task-sum { white-space: normal; overflow-wrap: anywhere; }
 /* A background task's second line: its kind, where it stands, and whether it survives the browser closing. */
@@ -5543,15 +5791,48 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .task-fields .time { font-size: inherit; color: inherit; }
 /* The "Output" heading of a task's detail. */
 .task-detail-h { margin: 2px 0 0; font-size: .85em; font-weight: 600; color: var(--fg-dim); }
+/* A task's output: the "Output" heading with the box's two controls, the find bar when open, then the framed box. */
+.task-outwrap { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.task-out-head { display: flex; align-items: center; gap: 6px; }
+.task-out-head .task-detail-h { flex: 1 1 auto; margin: 0; }
+/* The icon buttons of the output's head: line times, find, and on a phone the one that opens the pane. */
+.task-out-btn { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--fg-dim); cursor: pointer; }
+.task-out-btn svg { width: 15px; height: 15px; }
+.task-out-btn[aria-expanded="true"], .task-out-btn:focus-visible { background: var(--panel-2); color: var(--fg); }
+/* The find bar takes a line of its own here, so it never stands over the output or the two controls. */
+.task-outwrap > .r-find { position: static; flex-wrap: wrap; justify-content: flex-end; }
+.task-outwrap > .r-find .r-find-q { flex: 1 1 90px; min-width: 0; }
+/* The frame of a task's output box: the sentence about missing earlier output, then the scrolling text. */
+.task-outbox { background: var(--panel-2); border-radius: 6px; overflow: hidden; }
+/* Our own words above an output that does not reach back to its start: not part of the output, so not selected with it. */
+.task-out-earlier { margin: 0; padding: 5px 8px; font-size: .85em; color: var(--fg-dim); user-select: none; -webkit-user-select: none; }
+.task-out-earlier:not(:last-child) { border-bottom: 1px solid var(--border); }
+.task-out-earlier + .task-out:empty { display: none; }
 /* A task's output as typed: preformatted monospace in a scrollable box with a height cap. */
-.task-out { margin: 0; padding: 6px 8px; max-height: 240px; overflow: auto; background: var(--panel-2); border-radius: 6px; font-family: var(--mono); font-size: .85em; white-space: pre; }
+.task-out { margin: 0; padding: 6px 8px; max-height: 240px; overflow: auto; font-family: var(--mono); font-size: .85em; white-space: pre; }
+.task-out:focus-visible { outline: 1px solid var(--fg-faint); outline-offset: -1px; }
+/* The code block the transcript's output is drawn with, inside the box: the box is its frame and its one scroller. */
+.task-out .code, .task-out .code > code.hljs { margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; overflow: visible; font-size: inherit; }
+.task-out .code, .task-out .r-ts-line, :root[data-codewrap] .task-out .code { white-space: pre; word-break: normal; }
+.task-out .code > code.hljs { display: block; min-width: max-content; }
+/* A phone's row shows the output's last lines only, whole lines clipped at the right; the rest is in the pane. */
+.task-out-peek { max-height: none; overflow: hidden; }
 /* The output box when it holds a sentence (reading, absent, could not read) instead of the task's text: wraps, dimmed. */
-.task-out-note { white-space: normal; font-family: inherit; color: var(--fg-dim); max-height: none; }
+.task-out-note { white-space: normal; font-family: inherit; color: var(--fg-dim); max-height: none; background: var(--panel-2); border-radius: 6px; }
+/* A finger: every control of the output is 44px. */
+@media (pointer: coarse) {
+    .task-out-btn { width: 44px; height: 44px; }
+    .task-outwrap > .r-find button { min-width: 44px; min-height: 44px; }
+    /* Two rows: the query across the first, the controls under it. Beside five 44px buttons it has no width. */
+    .task-outwrap > .r-find .r-find-q { min-height: 44px; flex-basis: 100%; }
+    .task-outwrap > .r-find .r-find-n { flex: 1 1 auto; }
+}
 /* The tasks pill in the composer's tools row: the shared pill's look, restated so a surface without chat.css still draws it. */
 .tasks-pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; border: none; border-radius: 999px; background: var(--panel-2); color: var(--fg-dim); font: inherit; font-size: .88em; cursor: pointer; }
 .tasks-pill:hover { color: var(--fg); }
-/* The detail header's per-session menu (session-menu.tsx): the one menu look, hung under its button like `.menu`. */
-.sb-session-menu { position: absolute; top: calc(100% + 5px); right: 0; z-index: 20; }
+/* The header's one ⋮ menu (session-menu.tsx): the one menu look, hung under its button like `.menu`. It is the row's
+   last control, so right-aligned it opens inward. */
+.sb-head-menu { position: absolute; top: calc(100% + 5px); right: 0; z-index: 20; }
 
 /* `.sum-hc`: the body of a session row's hover card (SessionHoverCard): wraps normally, because the row's title it hangs from is a nowrap ellipsis line. */
 .sum-hc { white-space: normal; min-width: 180px; }

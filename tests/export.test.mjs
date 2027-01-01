@@ -265,6 +265,27 @@ test("UPGRADE: run.md writes a resume with no tab (no `url`) as such, beside an 
     assert.doesNotMatch(md, /undefined/);
 });
 
+// --- the names a script takes from earlier steps ---
+
+const namesSession = (usesNames) => ({
+    hash: "abe", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 2000, status: "ok", turns: [], task: "count", answers: [],
+    steps: [{ step: 1, localStep: 1, seq: 4, tool: "exec", arguments: { js: "const rows = [1]" }, result: "[1]" },
+        { step: 2, localStep: 2, seq: 5, tool: "exec", arguments: { js: "rows.length" }, result: "1", ...(usesNames ? { usesNames } : {}) }],
+});
+
+test("both exports list the names a script takes from earlier steps, with the step that wrote each", () => {
+    const s = namesSession([{ name: "rows", step: 4 }, { name: "gone", step: null }]);
+    assert.match(serializeSession(s).md, /names from earlier steps: `rows` \(step 1\), `gone`/);
+    assert.match(sessionToHtml(s, "run"), /names from earlier steps: <code>rows<\/code> \(step 1\), <code>gone<\/code>/);
+    assert.deepEqual(JSON.parse(serializeSessionJson(s)).session.steps[1].usesNames, [{ name: "rows", step: 4 }, { name: "gone", step: null }]);
+});
+
+test("UPGRADE: a session stored before steps recorded names exports with no such line and no such field", () => {
+    const s = namesSession();
+    assert.doesNotMatch(serializeSession(s).md, /names from earlier steps/);
+    assert.equal("usesNames" in JSON.parse(serializeSessionJson(s)).session.steps[1], false);
+});
+
 // --- how an approval decision reads ---
 
 test("every approval decision has its own note, and only a denial reads as one", async () => {

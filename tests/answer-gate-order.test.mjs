@@ -19,14 +19,15 @@ const { toAsker } = await import("../src/sw/top-frame.ts");
 
 const T = { timeout: 10000 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-/** Everything a gate let out, in order, once it has had time to. */
-const play = async (ask, use) => { const out = []; use(answerGate(ask), out); await sleep(80); return out; };
+const until = async (f, what) => { const t0 = Date.now(); while (!f()) { if (Date.now() - t0 > 5000) throw new Error(`timed out waiting: ${what}`); await sleep(2); } };
+/** Everything a gate let out, in order: waits for `n` items, then a little longer for one too many. */
+const play = async (n, ask, use) => { const out = []; use(answerGate(ask), out); await until(() => out.length >= n, `${n} items, got ${JSON.stringify(out)}`); await sleep(80); return out; };
 
 // --- the order ---
 
 test("frames and the answer leave in the order they were given, however long each question takes", T, async () => {
     const waits = [30, 5, 0, 0];
-    const out = await play(async () => { await sleep(waits.shift()); return null; }, (g, o) => {
+    const out = await play(4, async () => { await sleep(waits.shift()); return null; }, (g, o) => {
         for (const n of [1, 2, 3]) g.frame(() => o.push(n));
         g.answer({ data: "end" }, (r) => o.push(r));
     });
@@ -34,7 +35,7 @@ test("frames and the answer leave in the order they were given, however long eac
 });
 test("one question at a time: a later frame is judged after the one before it has gone", T, async () => {
     let refused = false;
-    const out = await play(async () => { const r = refused ? "Refused: no." : null; await sleep(5); return r; }, (g, o) => {
+    const out = await play(2, async () => { const r = refused ? "Refused: no." : null; await sleep(5); return r; }, (g, o) => {
         g.frame(() => { o.push("sent"); refused = true; });
         g.frame(() => o.push("sent late"), (r) => o.push(r));
     });
@@ -46,7 +47,7 @@ test("the question is the last thing before the send: the answer's secrets are r
     try {
         const g = answerGate(async () => { seen.push("asked"); return null; });
         g.answer({ error: `failed with ${API_KEY}` }, () => seen.push("sent"));
-        await sleep(80);
+        await until(() => seen.includes("sent"), "the answer is sent");
     } finally { area.get = get; }
     assert.ok(seen.includes("settings read"), "control: the settings are read for this answer");
     assert.deepEqual(seen.slice(-2), ["asked", "sent"]);
@@ -55,7 +56,7 @@ test("the question is the last thing before the send: the answer's secrets are r
 // --- a question that cannot be answered ---
 
 test("a question that fails is a refusal: no frame and nothing of the answer leaves", T, async () => {
-    const out = await play(async () => { throw new Error("storage is gone"); }, (g, o) => {
+    const out = await play(3, async () => { throw new Error("storage is gone"); }, (g, o) => {
         g.frame(() => o.push("frame"), (r) => o.push(["refused", r]));
         g.answer({ data: "secret" }, (r) => o.push(r), (r) => { o.push(["withheld", r]); });
     });
@@ -65,7 +66,7 @@ test("a question that fails is a refusal: no frame and nothing of the answer lea
 // --- what the answer carries ---
 
 test("an answer's error leaves without the server's address or its key", T, async () => {
-    const [sent] = await play(async () => null, (g, o) => g.answer({ error: `POST http://llm.internal:9999/api/chat/completions with ${API_KEY} failed` }, (r) => o.push(r)));
+    const [sent] = await play(1, async () => null, (g, o) => g.answer({ error: `POST http://llm.internal:9999/api/chat/completions with ${API_KEY} failed` }, (r) => o.push(r)));
     assert.equal(typeof sent.error, "string");
     for (const word of ["llm.internal", API_KEY]) assert.ok(!sent.error.includes(word), word);
 });

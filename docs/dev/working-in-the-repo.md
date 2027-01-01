@@ -185,9 +185,11 @@ not a ratchet: the tree was clean when it was added.
 
 ## Comparing page elements in a test
 
-When `assert.equal(a, b)` fails, Node writes out both values to build its message. A page element leads to its document
-and the whole jsdom window, so one failing line can cost the test process gigabytes. A comparison with `null` is the
-same case: it fails exactly when the element is there.
+When `assert.equal(a, b)` fails, Node writes out both values to build its message. A plain jsdom element prints about 120
+characters. An element with a property that leads to the window writes out the window too: 717,204 characters and a peak
+of 1.3 GB, measured on a page of two paragraphs. CodeMirror's content and line elements have such a property
+(`cmTile.view.observer.win`). A test cannot easily tell the two apart, so the rule covers every element. A comparison
+with `null` is included: it fails exactly when the element is there.
 
 Compare elements with the helpers in `tests/same-node.mjs`. A failure names each side in one line (`<p#a.one> is not
 null`) and the error holds neither element.
@@ -420,7 +422,8 @@ spaces in the generated string (see `tests/token-pipe.test.mjs`, memoryFault).
   per-file weights in `tests/test-shard-weights.json`, and a file not listed there takes its `default`, so a new
   file lands in exactly one shard with no edit. Each CI shard uploads `unit-times-<k>` (leaf tests only,
   `{file, name, ms}`, repo-relative) and `node scripts/test-shards.mjs build <unit-times-*.jsonl>` rewrites the
-  weights from those files (`list 1/3` prints a shard's files).
+  weights from those files (`list 1/3` prints a shard's files). Shard 1's job has more steps than the others, so it
+  starts with their time on its total (`SHARD_EXTRA_MS`): measure it again when a step moves in or out of that job.
   Still run the full `npm test` before you commit; CI runs everything regardless.
 - **Test timings: the runner warns, it never fails.** `scripts/test.mjs` runs a second reporter beside the spec one
   (`scripts/test-times-reporter.mjs`; the console output is unchanged) and, once the run is over, prints ONE block at
@@ -546,8 +549,10 @@ spaces in the generated string (see `tests/token-pipe.test.mjs`, memoryFault).
   checks it against the sha256 PINNED THERE (never the release's own sums), and lands it where
   `tests/e2e/native-host.mjs` looks; `E2E_WMLHOST` still wins. `--bump <tag>` moves the pin from a release's
   SHA256SUMS, hashing each archive itself and peeling an annotated tag down to its commit; `--bump --check`
-  compares and writes nothing. CI's `hub-host` job fetches it (its host half) and runs the spec as a GATE: a visibility step fails on
-  a missing binary, so an unreachable release is a red job, never a green run of skipped tests.
+  compares and writes nothing. CI's `hub-host` job fetches it (its host half) and runs as a GATE every spec that needs
+  it: those with a `test.skip(!…)` line that names `wmlhost` (`node scripts/host-specs.mjs list`). A missing binary, a
+  skipped test or an empty list is a red job, never a green run of skipped tests. The e2e shards have no host, so such a
+  spec runs nowhere else in CI.
 - **Coverage: `npm run coverage`** — Node's built-in coverage (no dependency), writing
   `coverage/lcov.info` (the **Coverage Gutters** VSCode extension reads it with no configuration) plus a
   table on stdout. `node scripts/coverage-lines.mjs <file>` prints the gaps AS SOURCE, separating **NEVER
@@ -682,7 +687,7 @@ lie is the one it never merges and the person reads. `merge-when-green` skill.
 Work goes on a **branch and through a PR**, not straight onto main: several sessions work this repo at
 once (this one on the UI, another on the benchmark/pointers), and the PR is what runs CI — which is what
 catches what one session broke for another. A green local `npm test` is not that check: it does not run
-the e2e suite or the real-CPython tests. Node is pinned to the exact patch 26.13.1 in `.nvmrc`, which every CI job
+the e2e suite or the real-CPython tests. Node is pinned to the exact patch 26.15.1 in `.nvmrc`, which every CI job
 reads (setup-node installs it); `engines` with `engine-strict` and `npm test` require major 26 or newer. The gate's
 matrix names only that major, because `test (node 26)` is the required ruleset check's name. The 22 and 24 legs were
 dropped on 2026-10-15 (the reason is beside the matrix in `tests.yml`).

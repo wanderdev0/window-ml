@@ -10,12 +10,14 @@ import { rev, focusMode, notTaken } from "../store";
 import { ARRIVAL_ASK, ARRIVAL_DENIED, type AskSite, type StepAsk } from "../../contract";
 import { ASK_ID } from "../../approval-key";
 import { askSiteOf } from "../../ask-site";
+import { pauseValuesOf } from "../pause-values";
 import { answeredByPolicy } from "../../task-asks";
+import { WhyText } from "../policy-name";
 import { decidedSteps, sendApproval, askKey, cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { services } from "../services";
 import { CopyableCode, PauseBadge, hotAsk, type PauseSite } from "../code-block";
 import { ApprovalRow } from "./approval-row";
-import { AnswerScope } from "./answer-scope";
+import { AnswerScope, mayAnswerNow } from "./answer-scope";
 import { ApprovalSurface, VisibleText } from "../visible-text";
 import { visibleControls } from "../../agent/security";
 import { IconWarn } from "../icons";
@@ -31,6 +33,7 @@ import { made } from "../made";
 import { Disclosure } from "../disclosure";
 import { TaskAskStepLines, taskAskStepCount } from "./task-ask-card";
 import type { HeldTaskAsk } from "../../task-asks";
+import { useHistoryPaint } from "./history-paint";
 
 /** What each kind of ask is, said as the card's question. A kind this build does not know is asked about plainly. */
 const ASK_TITLE: Readonly<Record<string, string>> = {
@@ -93,7 +96,8 @@ export function pausedSites(st: AgentStep, hash: string | undefined, live: boole
     const several = waiting.length > 1;
     // The four numbers only (`askSiteOf`), never the stored object spread: a site read from storage or a hub can carry any
     // other key, `n` and `of` included, and those reach the badge's markup. The number is computed here, never read.
-    return waiting.flatMap((a, i) => { const site = askSiteOf(a.site); return site ? [{ ...site, ask: markKey(st, a.id), ...(several ? { n: i + 1, of: waiting.length } : {}) }] : []; });
+    // The values' tip says where the facts stand: `AskList` draws a step's cards below its code.
+    return waiting.flatMap((a, i) => { const site = askSiteOf(a.site), values = pauseValuesOf(a.values); return site ? [{ ...site, ask: markKey(st, a.id), ...(values ? { values, factsAt: "below" as const } : {}), ...(several ? { n: i + 1, of: waiting.length } : {}) }] : []; });
 }
 
 /**
@@ -145,7 +149,7 @@ export function FactList({ lines, cls = "ask-facts", skipCommand }: { lines: ShC
 }
 
 /** The handlers that light a card's own box in the code while the pointer or focus is on the card. */
-function hotOn(id: string): Record<string, () => void> {
+export function hotOn(id: string): Record<string, () => void> {
     const on = () => { hotAsk.value = id; }, off = () => { if (hotAsk.value === id) hotAsk.value = null; };
     return { onPointerEnter: on, onPointerLeave: off, onFocusIn: on, onFocusOut: off };
 }
@@ -162,9 +166,10 @@ const ASK_HAS_ANSWER: ReadonlySet<string> = new Set<StepAsk["state"]>(["pending"
  * @gallery an allowed and an unanswered ask {"asks":[{"id":"a0123456789abcdef01234567","kind":"fetch","state":"allowed","raisedAt":0,"answeredAt":7000,"facts":{"url":"https://site.example/a"}},{"id":"a1123456789abcdef01234567","kind":"fetch","state":"timeout","raisedAt":0,"facts":{"url":"https://site.example/b"}}]}
  * @group approval
  * @param asks the asks to draw, none of them waiting
+ * @param session the run, which a policy's name in a line opens that policy for
  */
-export function AskLines({ asks }: { asks: readonly StepAsk[] }) {
-    return <>{asks.filter((a) => !isCallAsk(a.kind)).map((a) => <AskDone key={a.id} a={a} />)}</>;
+export function AskLines({ asks, session }: { asks: readonly StepAsk[]; session?: string }) {
+    return <>{asks.filter((a) => !isCallAsk(a.kind)).map((a) => <AskDone key={a.id} a={a} session={session} />)}</>;
 }
 
 /**
@@ -177,16 +182,18 @@ export function AskLines({ asks }: { asks: readonly StepAsk[] }) {
  * @param asks the step's asks that no longer wait
  * @param taskAsks the run's held task asks at this step
  * @param live whether the run is live on this surface
+ * @param tasksRun whether the runtime reports a running task for the run: a question it still waits on is not held here
+ * @param session the run
  */
-export function StepApprovals({ asks, taskAsks, live }: { asks: readonly StepAsk[]; taskAsks: readonly HeldTaskAsk[]; live: boolean }) {
-    const count = asks.filter((a) => !isCallAsk(a.kind)).length + taskAskStepCount(taskAsks, live);
+export function StepApprovals({ asks, taskAsks, live, tasksRun, session }: { asks: readonly StepAsk[]; taskAsks: readonly HeldTaskAsk[]; live: boolean; tasksRun?: boolean; session?: string }) {
+    const count = asks.filter((a) => !isCallAsk(a.kind)).length + taskAskStepCount(taskAsks, live, tasksRun);
     if (!count) return null;
     return (
         <div class="astep-asked">
             <Disclosure label={`Approval requests from this step (${count})`}>
                 <div class="astep-asked-list">
-                    <AskLines asks={asks} />
-                    <TaskAskStepLines asks={taskAsks} live={live} />
+                    <AskLines asks={asks} session={session} />
+                    <TaskAskStepLines asks={taskAsks} live={live} tasksRun={tasksRun} only="ended" />
                 </div>
             </Disclosure>
         </div>
@@ -205,7 +212,7 @@ export function StepApprovals({ asks, taskAsks, live }: { asks: readonly StepAsk
  * @param live whether the runtime still holds the run's gates
  */
 export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live: boolean }) {
-    return <AskCards st={st} hash={hash} live={live} other={(a) => <AskLines key={a.id} asks={[a]} />} />;
+    return <AskCards st={st} hash={hash} live={live} other={(a) => <AskLines key={a.id} asks={[a]} session={hash} />} />;
 }
 
 /**
@@ -235,6 +242,10 @@ export function AskCards({ st, hash, live, other }: { st: AgentStep; hash?: stri
     // component on its props, which stops the parent's cascade reaching it, and that cascade is how an answer given here
     // (`decidedSteps`, a plain Set) takes the card away. Without this the card stayed until the worker's event landed.
     void rev.value;
+    // The cards that were waiting when the chat was drawn: they stand there, without the entrance a new ask plays.
+    const history = useHistoryPaint();
+    const drawn = useRef(new Set<string>());
+    if (history) for (const w of waitingNow) drawn.current.add(w.id);
     // Worked out IN the render that takes the card away, not in an effect after it: an effect put the exit card on screen one
     // frame later, and for that frame there was neither card.
     const now = Date.now();
@@ -267,18 +278,18 @@ export function AskCards({ st, hash, live, other }: { st: AgentStep; hash?: stri
                 const arrival = a.kind === ARRIVAL_ASK ? "ask" as const : a.kind === ARRIVAL_DENIED ? "deny" as const : undefined;
                 if (!waiting) return other?.(a) ?? null;
                 return (
-                    <div key={a.id} class="astep-approve ask" {...hotOn(markKey(st, a.id))}>
+                    <div key={a.id} class={`astep-approve ask${drawn.current.has(a.id) ? " drawn" : ""}`} {...hotOn(markKey(st, a.id))}>
                         {live && waitingNow.length > 1 ? <PauseBadge n={waitingNow.indexOf(a) + 1} of={waitingNow.length} /> : null}
                         {arrival
                             // An arrival's card is its line: the page, and the policy that holds the run there.
-                            ? <span class="appr-ask"><VisibleText text={a.why?.line ?? String(a.facts?.url ?? "")} line /></span>
+                            ? <span class="appr-ask">{a.why ? <WhyText why={a.why} session={hash} /> : <VisibleText text={String(a.facts?.url ?? "")} line />}</span>
                             : <>
                                 <span class="appr-ask">{Object.hasOwn(ASK_TITLE, a.kind) ? ASK_TITLE[a.kind] : <>While it runs, this step asks for <b><VisibleText text={String(a.kind)} line /></b>:</>}</span>
                                 {a.kind === PAGE_ASK_KIND
                                     // The reason is one of its rows, so it is drawn once.
-                                    ? <PageAskFacts a={a} />
+                                    ? <PageAskFacts a={a} session={hash} />
                                     : <>
-                                        {a.why ? <div class="appr-note" {...cursorTipPlain(visibleControls(a.why.detail))}><IconWarn /><span><VisibleText text={a.why.line} line /></span></div> : null}
+                                        {a.why ? <div class="appr-note" {...cursorTipPlain(visibleControls(a.why.detail))}><IconWarn /><span><WhyText why={a.why} session={hash} /></span></div> : null}
                                         <FactList lines={askLines(a)} />
                                     </>}
                             </>}
@@ -289,11 +300,13 @@ export function AskCards({ st, hash, live, other }: { st: AgentStep; hash?: stri
                             : a.external || !hash || seq == null || typeof a.id !== "string" || !ASK_ID.test(a.id)
                                 ? <span class="appr-dead">Waiting for the run's external approver.</span>
                                 : <AnswerScope session={hash}><ApprovalRow grants={false} arrival={arrival} guard={a.kind === PAGE_ASK_KIND ? pageAskGuard(a.id) : undefined} decide={(ok, _persist, feedback) => {
+                                    if (!mayAnswerNow(hash)) return;
                                     decidedSteps.add(key);
                                     rev.value++;
                                     sendApproval(hash, seq, ok, false, feedback, a.id);
                                 }} always={alwaysOf(a, (program) => {
                                     // Listed first, then approved: the run's next call reads the list as written.
+                                    if (!mayAnswerNow(hash)) return;
                                     const by = made();   // the approval goes after the list is written
                                     decidedSteps.add(key);
                                     rev.value++;
@@ -319,11 +332,11 @@ export function alwaysOf(a: StepAsk, allow: (program: string) => void): { progra
 }
 
 /** One answered ask, as a line under its step. */
-function AskDone({ a }: { a: StepAsk }) {
+function AskDone({ a, session }: { a: StepAsk; session?: string }) {
     if (a.kind === ARRIVAL_ASK || a.kind === ARRIVAL_DENIED) {
         const outcome = a.kind === ARRIVAL_DENIED && a.state === "allowed" ? "went back" : a.kind === ARRIVAL_DENIED && a.state === "denied" ? "ended the run"
             : Object.hasOwn(ASK_DONE, a.state) ? ASK_DONE[a.state] : String(a.state);
-        return <div class={`astep-ask-done ${a.state === "allowed" ? "ok" : "no"}`}>{a.why?.line ?? String(a.facts?.url ?? "")}: {outcome}</div>;
+        return <div class={`astep-ask-done ${a.state === "allowed" ? "ok" : "no"}`}>{a.why ? <WhyText why={a.why} session={session} /> : String(a.facts?.url ?? "")}: {outcome}</div>;
     }
     const argv = a.kind === "put" ? putSubject(a.facts) : Array.isArray(a.facts?.argv) ? (a.facts.argv as unknown[]).map(String).join(" ") : a.kind;
     const waited = a.answeredAt != null ? ` after ${Math.max(0, Math.round((a.answeredAt - a.raisedAt) / 1000))} s` : "";

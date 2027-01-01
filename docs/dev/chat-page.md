@@ -30,7 +30,7 @@ The spec is [`docs/spec/CHAT_PAGE.md`](../spec/CHAT_PAGE.md) and the contract it
 
 **The sub-line says the device only when there are several, and holds the page pick** (`session-where.tsx`). The device's name ("This browser") is drawn when the store knows two or more runtimes, online or not (an offline second device still makes the first one's name worth reading), in the session header and in the transcript's first line alike. The page pick (`PagePick`, which opens the attach form) lives there and not in the composer: the sub-line holds at most one page element (`pageParts`): where `pagePickState` allows picking (between turns, this device may resume, the runtime can run or detach a tab) the pick is drawn alone, naming the page when there is one; a busy run, or a device that may not resume, shows the page's read-only chip alone. A run with no page has only the pick, or what it says (`page: none`, or that picking waits for the turn to end). The sub-line wraps instead of clipping, or at 390px the pick was cut off behind an ellipsis. The phone app asks the same question through `SessionChrome.pagePick` and is unchanged.
 
-The address is the hash (`route.ts`): `#/s/<runtime:hash>`, `#/search`, `#/attention`, `#/settings[/<tab>[/<anchor>]]`. An
+The address is the hash (`route.ts`): `#/s/<runtime:hash>[/step/<n>]`, `#/search`, `#/attention`, `#/settings[/<tab>[/<anchor>]]`. An
 anchor (`#/settings/extension/backup`) names a block inside a tab; `settingsAnchor` carries it to the settings view,
 which opens the section through its persisted collapsed state and scrolls to the block once. An unknown anchor is
 dropped.
@@ -165,8 +165,17 @@ runtime must not write into a record by mislabelling); an event from another epo
 rather than a high-water mark, because the contract allows reordering around a reconnect: a lower cursor after a
 higher one is new, not a repeat.
 
-- `reset` adopts the new epoch and the store drops the reduced session: the backfill that follows rebuilds it. Merely
-  appending would double every turn the client already had.
+- `reset` adopts the new epoch and the backfill that follows rebuilds the session; merely appending would double every
+  turn the client already had. For a session ON SCREEN the store does not drop it yet (`ChatStore.holding`): the old
+  transcript stays drawn, what arrives is held, and `backfilled` forgets the one and reduces the other in one signals
+  batch, so views with the same keys stay mounted (an open step, the scroll position) and nothing says "Loading…".
+  An event of the OLD epoch that arrives meanwhile is still dropped as stale: the feed (`session-feed.ts`) decides
+  that before anything is held. Paging is refused while it holds. A `backfilled` that never comes swaps anyway,
+  `LOADED_CEILING_MS` after the last held event or `WAIT_SILENT_MS` after the first. A `backfilled` that holds nothing
+  and is `truncated` keeps what is shown. The swap forgets this surface's answers to what the new history still shows
+  waiting (`forgetUntakenAnswers`): the runtime restarted before it took them, so the buttons come back. Leaving the
+  session mid-rebuild drops both histories and its feed, so the next open starts fresh. A session with nothing on
+  screen is dropped at the `reset`, as before.
 - `backfilled` with `truncated` under a NEW epoch and no `reset` (a runtime that lost the session's history) keeps
   what is shown and adopts the epoch. Keeping the old epoch was the first version, and it dropped every live event
   after the restart as stale.
@@ -189,10 +198,12 @@ is applied by REPLAY, not by prepending: the store keeps the raw events it appli
 session can still page, and on each page clears the reduced session (`forgetSessionReduced`, which also drops events
 parked for a start) and re-applies page + held in history order. That makes the transcript the one the runtime's own
 order produces, whatever the reducer assumes about order (an `agent-say` appends and records `atStep`, so applying
-it before its steps puts it in the wrong place). A held event inside the page's range is the session's start, sent
-ahead of a short ring, and is dropped by `pos`. A page from another epoch is discarded. When the ring holds no start
-at all (`awaitingStart`), the store pages back on its own, at most `AUTO_PAGES` times, since the reducer shows
-nothing until a start arrives. `FakeHost.ringLimit` (and `ringDropsStart`) script all of this.
+it before its steps puts it in the wrong place). A held event before the tail is the session's start, sent ahead of a
+short ring: a page that covers its `pos` replaces it, and one that does not reach it leaves it first. A page from another epoch is discarded. When the subscription
+brought no start at all, the store asks for that one event (`before: 1, limit: 1`) and puts it first, so the tail is drawn
+at once and the rest is paged as the reader scrolls. Only a runtime whose history does not reach the start is paged back
+for it, at most `AUTO_PAGES` times. The one-event request goes out once when a history has arrived without its start, and
+once more with each page the reader asks for while nothing is drawn; never two at a time for one history. `FakeHost.ringLimit` (and `ringDropsStart`) script all of this.
 
 Timestamps are moved onto this client's clock (`ts - clockOffsetMs`) on the way in, for `ts` only.
 
@@ -218,7 +229,9 @@ A subscription that HEARS something but forms no session is a different case: it
 shared reducer built nothing from it, as when a run's first `chat` event never reached its runtime's index and all it
 holds is a `chat-result` with no turn to put it in. That session is in `ChatStore.empty`, and the pane says "This
 session's start was not recorded, so there is nothing to show." instead of "Loading…" with no end. An event that forms
-the session takes it out again, and so do a reset and the session going.
+the session takes it out again, and so do a reset and the session going. While older events are known to exist
+(`earlier.more`) nothing has been lost, so the pane does not say so: the edge above the transcript is all it shows, which
+is loading them or says why it could not, with "Try again".
 
 ## Rendering by capability and grant
 
@@ -230,8 +243,18 @@ here costs a missing button or a `forbidden` notice, never access.
 A session's approval cards follow the `approve` scope, never `drive`: the chat host answers
 `services().answersApprovals(session)` and, without the grant, sends no `approval.answer`. The step's gate, a nested
 ask and the detached tasks' deck then keep what was asked and draw one line in place of the answers
-(`sidebar/transcript/answer-scope.tsx`). A new answer control goes inside `AnswerScope`. An offline runtime where the
-grant is held draws as before, and the extension's own surfaces do not define the member.
+(`sidebar/transcript/answer-scope.tsx`). A new answer control goes inside `AnswerScope`, and what it calls asks
+`mayAnswerNow` first: a press that lands after the grant went, before the redraw, marks nothing decided and sends
+nothing. An offline runtime where the grant is held draws as before, and the extension's own surfaces do not define
+the member.
+
+A gate this device may only watch is not waiting on the person: it is out of "Needs you", the waiting bar and the
+notifications (`approvalsToAnswer` / `answerableIndex`, `grants.ts`). Its row keeps its place in the list and its
+"N pending" badge. The phone app's header asks the same rule; its list and notifications read the raw index.
+
+An answer refused AFTER it was sent (`forbidden`, `invalid`, `not-found`, `unsupported`, `conflict`) brings its card back
+with the sentence the page's notice would say, and raises no notice (`answerNotTaken`). `unavailable`, `failed` and
+`aborted` may mean the answer arrived, so the card stays gone and the notice is raised.
 
 ## The web build
 
@@ -606,6 +629,11 @@ roots". What to keep when changing it:
 - **A name from disk goes through `Name`** (visible-text.tsx), and a tip or an accessible name through
   `visibleControlsLine`.
 
+The row a "go to" asked for is marked (`fp-target`) until the person acts in the panel: selecting a row, clearing the
+selection, Escape or a click on empty space (`onAct`, `files-pointer.tsx`). A click on empty space also clears the
+selection. A row left focused by X or Escape draws no ring and no `⋮` until the next key press or the next press on a
+row (`data-quiet`); a pointer on it, and touch, show the `⋮`.
+
 ### The files panel's rename, move, delete and download
 
 `files-actions.tsx` holds what a row offers (`rowActions`, the one place), the commands and the drag; the dialogs and the
@@ -626,7 +654,7 @@ panel closed is still told; `ChatStore.onSessionGone` drops it with a session th
 for one merely missing from a snapshot. The note is a card, `SavedNote`, in a live region that is always mounted
 (`SavedNotes`); it leaves after `SAVED_NOTE_MS` drawn in a
 visible document (not behind another tab of the dock; held under the pointer or focus), collapsing before it is removed;
-refusals, `PanelNote`, do not expire.
+refusals, `PanelNote`, do not expire. The clock and the collapse are `useLeavingNote` (`leaving-note.ts`).
 
 ### Attaching files
 
@@ -1102,6 +1130,7 @@ three, a tail still growing, a revision's header. Two do not, and neither is abo
   about the tool or about it having needed approval.)
 - **prose is never grouped.** What the model SAID is the thing this view exists to show. A turn that said something AND called tools is split (`splitProse`, `step-streak.tsx`): the remark stays where it is and its calls fold with the neighbouring run; a split whose calls folded with nothing is rejoined, so an unfolded turn looks as it always did.
 - **the thinking after a group's last call comes out of it.** With a final answer directly after the group, the thinking turns after its last tool call lift to just before that answer (`splitTrailingThinking`, `step-streak.tsx`), so they open without opening the group; a block under `MOVE_THINKING_MIN_TOKENS` (20) or with no text stays in, thinking between calls stays in, and a run with no final answer (stopped, failed, running) keeps all of it in the group. With finished thinking left out (above) there is usually nothing to lift.
+- **a call the person opened is never grouped, under either rule** (`noteOpenedByPerson`, `step-settle.ts`). Grouping builds a row again, closed, in another place in the tree. So a click on a call's head (or its fold rail) while it stands outside every group leaves it out for good, closed again or not, and the calls on each side group among themselves. A call the page opened itself (an approval card, an ask, a jump) takes no mark; a call opened inside a group stays in that group.
 
 Two consequences worth knowing before changing it. The minimum is counted in CALLS, not turns, which is the only
 counting that answers both halves of the question — one lone step is not a group, while ONE turn whose model call

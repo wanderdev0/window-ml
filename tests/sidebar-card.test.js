@@ -5,7 +5,7 @@ const { test, after } = require("node:test");
 const assert = require("node:assert");
 const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
-const { agentStart, agentStep, agentResult, agentSay, agentSaySeen, streamConfig } = require("./sidebar-helpers");
+const { agentStart, agentStep, agentResult, agentSay, agentSaySeen, streamConfig, actInCard } = require("./sidebar-helpers");
 
 // Close every jsdom window after the file — the VRAM panel's setInterval keeps a
 // window's timers alive, which would otherwise hang the runner after all pass.
@@ -69,6 +69,7 @@ test("card surface: a pending approval shows the action directly + Approve posts
     // The Deny/Approve controls live in the fixed footer (outside the scroll area), with key hints.
     const approve = doc.querySelector(".card-foot .appr-btn.yes");
     assert.ok(approve && approve.textContent.includes("Approve"), "Approve control rendered in the footer");
+    await actInCard(w.window);
     approve.click(); await w.flush();
 
     const decision = posted.find(m => m.__mlSidebarApp === "approval");

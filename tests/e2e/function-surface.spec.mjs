@@ -247,14 +247,24 @@ test("ml.current: messages are the conversation, usage is what the server sent, 
     } finally { await run.close(); }
 });
 
-// Held until the product matches CURRENT_CONTEXT.md ("Usage and focus"): here the field reads "other-tab".
-test.fixme("ml.current: focus is chat-this-session while the person reads this conversation on the chat page", async () => {
+test("ml.current: focus follows the chat page, on this conversation and off it, with no reload between", async () => {
     const run = await setup();
     try {
         run.approveAll();
-        await run.start([async () => { await run.openChat(); return exec("JSON.stringify({ focus: ml.current.focus ?? 'no key' })"); }, async () => ({ content: "Read it." })]);
-        await run.finished(2);
-        expect(json(answered(run.fake, 1))).toEqual({ focus: { where: "chat-this-session" } });
+        const FOCUS = exec("JSON.stringify({ focus: ml.current.focus ?? 'no key' })");
+        /** Change the page's address in place, as its own links do. */
+        const go = (hash) => run.chat.evaluate((h) => { window.__sameDocument ??= 0; window.__sameDocument++; location.hash = h; }, hash);
+        await run.start([
+            async () => { await run.openChat(); return FOCUS; },
+            async () => { await go("#/search"); return FOCUS; },
+            async () => { await go(`#/s/${encodeURIComponent(`local:${run.hash}`)}`); return FOCUS; },
+            { content: "Read it." },
+        ]);
+        await run.finished(4);
+        expect([1, 2, 3].map((i) => json(answered(run.fake, i)))).toEqual(["chat-this-session", "chat-other", "chat-this-session"].map((where) => ({ focus: { where } })));
+        expect(await run.chat.evaluate(() => window.__sameDocument), "the chat page was never reloaded").toBe(2);
+        expect(run.gates, "no card was raised").toEqual([]);
+        expect(run.errors).toEqual([]);
     } finally { await run.close(); }
 });
 
@@ -372,16 +382,18 @@ test("ml.tasks: a detached Python cell is listed, tailed, waited for and cancell
     } finally { await run.close(); }
 });
 
-// Held until the product matches ASYNC_CALLS.md: a cell inside the read-only dialect is not given ml.tasks, so the tail
-// fails with `Absent` where it should answer.
-test.fixme("ml.tasks: a read-only Python cell tails a detached task with no card", async () => {
+test("ml.tasks: a read-only Python cell tails a detached task with no card", async () => {
+    test.skip(!HAS_PYODIDE, NO_PYODIDE);
+    test.setTimeout(180_000);
     const run = await setup({ autoApprovePython: true });
     let id;
     try {
         run.approveAll();
-        await run.start([ticking("CHARLIE", 100),
+        await run.start([ticking("CHARLIE", 600),
             (body) => { id = taskId(body); return { tool: "python_exec", args: { code: `return ml.tasks.tail("${id}")["status"]` } }; },
-            { content: "Read it." }, { content: "Noted." }]);
+            // The tail has answered, so CHARLIE may end: the cell loads Python first, which takes any length of time.
+            () => { void run.page.evaluate(() => { document.documentElement.dataset.end = "CHARLIE"; }); return { content: "Read it." }; },
+            { content: "Noted." }]);
         await run.finished(3);
         expect(answered(run.fake, 2)).toContain("running");
         expect(run.gates.map((g) => g.tool)).toEqual(["exec"]);

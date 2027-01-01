@@ -22,9 +22,9 @@ import { SessionsDrawer } from "./sessions-drawer";
 import { Hash } from "../sidebar/copy-hash";
 import { benchOpen, openBench, rev, sessionMap, view } from "../sidebar/store";
 import { truncate } from "../sidebar/format";
-import { STEP_JUMP_EVENT, STEP_GONE_EVENT } from "../sidebar/transcript/step-scroll";
-import type { ChatStore } from "./chat-store";
-import { mayCommand, resumableHere } from "./grants";
+import { announceGone, scrollToStepSeq, STEP_JUMP_EVENT, STEP_GONE_EVENT } from "../sidebar/transcript/step-scroll";
+import { WAIT_SILENT_MS, type ChatStore } from "./chat-store";
+import { approvalsToAnswer, mayCommand, resumableHere } from "./grants";
 import { noTabText, mayBringHere } from "./no-tab";
 import { pagePickState } from "./page-pick-state";
 import { ResumeSession, startableOn, type StartKind } from "./new-session";
@@ -46,7 +46,7 @@ import { TasksPage, tasksPreset } from "./task-list";
 import { GearMenu, Rail, mainView, openSession } from "./nav";
 import { SearchPage } from "./search-page";
 import { SettingsPage, settingsAnchor, settingsPlace, settingsTab } from "./settings-page";
-import { addressWrite, parseRoute } from "./route";
+import { addressWrite, formatRoute, parseRoute } from "./route";
 import { DockFrame, type DockPanel } from "./dock";
 import type { ChatExtras } from "./extras";
 import { clientUi, lightboxSrc, type ClientPlatform } from "./platform";
@@ -60,6 +60,7 @@ import { FilePreviewOverlay } from "./file-preview";
 import { useLayout, type Layout } from "./narrow";
 import { keepsFollow, pinGlide } from "./pin-glide";
 import { SessionWaiting } from "./session-waiting";
+import { Notices } from "./notices";
 
 /** How long after a gesture a scroll still counts as the reader's own. Covers a phone's momentum coasting. */
 const USER_SCROLL_MS = 1200;
@@ -69,12 +70,17 @@ const USER_SCROLL_MS = 1200;
  *  further back than the transcript draws is still announced at once. */
 const GATE_WAIT_FRAMES = 30;
 
+/** The keys that scroll a transcript: one of them is a person moving through it, where another is them acting on a row. */
+const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
+
 /** Whether this page pushed the history entry the open session sits on. Back then pops it (so the phone's own back
  *  gesture and the button agree); a session opened from a link has no entry of ours beneath it to go back to. */
 let pushedEntry = false;
 /** The address as the router last READ or WROTE it. One that differs has been changed by someone else (a link, back,
  *  a typed address) and its `hashchange` is still on the way, so the writer leaves it alone for the reader. */
 let seenHash = "";
+/** A step address that was read and not yet scrolled to: its session's pane takes it once the transcript can be asked. */
+const pendingJump = signal<{ key: SessionKey; seq: number } | null>(null);   // state: ui
 
 /**
  * The page's ADDRESS mirrors what is on screen, both ways (route.ts): the open session, or a main view and its tab. So
@@ -83,10 +89,19 @@ let seenHash = "";
  */
 function useHashRoute(): void {
     useEffect(() => {
-        const read = () => {
+        const read = (changed?: Event) => {
             seenHash = location.hash;
             const r = parseRoute(location.hash);
             const key = r.session && parseSessionKey(r.session) ? r.session : null;
+            // A STEP'S ADDRESS is an instruction, not a place: taken here, and replaced at once by the session's, so a reload
+            // or Back does not jump again and the same one asked twice does. One that arrives in a running page has an entry
+            // of ours beneath it. Every other address drops a jump still waiting.
+            pendingJump.value = key && r.step !== undefined ? { key, seq: r.step } : null;
+            if (pendingJump.peek()) {
+                history.replaceState(null, "", formatRoute({ session: key! }));
+                seenHash = location.hash;
+                if (changed) pushedEntry = true;
+            }
             // One setting's row (`#/setting/<key>`) is drawn in the Extension tab of Settings, over whatever is open.
             const main = r.main ?? (r.setting ? "settings" : undefined);
             const v = view.value;
@@ -195,7 +210,8 @@ function SessionMenu({ store, s, rt, title, sessionKey, partial, floating }: {
     const [at, setAt] = useState<{ top: number; right: number } | null>(null);
     const btn = useRef<HTMLButtonElement>(null);
     const menu = useRef<HTMLDivElement>(null);
-    useEffect(() => {
+    // A layout effect: it listens in the step that draws the menu.
+    useLayoutEffect(() => {
         if (!at) return;
         const off = (e: Event) => { const t = e.target as Node; if (!menu.current?.contains(t) && !btn.current?.contains(t)) setAt(null); };
         const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setAt(null); };
@@ -241,8 +257,8 @@ function EarlierEdge({ store, sessionKey, scroller, rtName, truncated }: {
 }) {
     const at = store.earlier.value.get(sessionKey);
     const sentinel = useRef<HTMLDivElement>(null);
-    // Where the reader was when a page was asked for: its distance from the BOTTOM of the content, which is what a
-    // page landing above leaves unchanged.
+    // Where the reader is while a page is on its way: the distance from the BOTTOM of the content, which is what a page
+    // landing above leaves unchanged. Kept up as they scroll on, or the page would put them back where they asked for it.
     const anchor = useRef<number | null>(null);
     // The window draws what is HELD before the store is asked for anything older: a page landing while the window is
     // still growing would have two holders of the reading position, each right about a different moment.
@@ -261,6 +277,13 @@ function EarlierEdge({ store, sessionKey, scroller, rtName, truncated }: {
         io.observe(el);
         return () => io.disconnect();
     }, [sessionKey, more, at?.loading, at?.from, drained]);
+    useEffect(() => {
+        const el = scroller.current;
+        if (!el || !at?.loading) return;
+        const moved = (): void => { if (anchor.current != null) anchor.current = el.scrollHeight - el.scrollTop; };
+        el.addEventListener("scroll", moved, { passive: true });
+        return () => el.removeEventListener("scroll", moved);
+    }, [at?.loading]);
     // A page landed: put the reader back where they were, measured from the bottom.
     useLayoutEffect(() => {
         const el = scroller.current;
@@ -327,8 +350,7 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
     const [paintedKey, setPaintedKey] = useState<string | null>(null);
     const firstPaint = ready && paintedKey !== sessionKey;
     useLayoutEffect(() => {
-        if (!ready) return;
-        setPaintedKey(sessionKey);
+        setPaintedKey(ready ? sessionKey : null);   // a chat still waiting for its history has been painted nowhere
     }, [ready, sessionKey]);
     // Pin to the end BEFORE paint, in the commit that first draws the transcript.
     useLayoutEffect(() => {
@@ -387,6 +409,9 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
     const byTap = useRef(0), tapY = useRef(0);
     const markTap = (e: PointerEvent | KeyboardEvent) => {
         markUser(e);
+        // A person moving through the transcript gives up a step address's jump still waiting, so it cannot move them later:
+        // a scroll key, or a press on the scroller itself (its scrollbar). `markScroll` is the wheel and the finger.
+        if ("key" in e ? SCROLL_KEYS.has(e.key) : e.target === scroller.current) pendingJump.value = null;
         if (e.target === scroller.current) return;
         if ("key" in e) { if (e.key === "Enter" || e.key === " ") byTap.current = Date.now(); return; }
         byTap.current = Date.now();
@@ -394,6 +419,7 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
     };
     const markScroll = (e: WheelEvent | TouchEvent) => {
         markUser(e);
+        pendingJump.value = null;
         const t = "touches" in e ? e.touches[0] : null;
         if (!t || Math.abs(t.clientY - tapY.current) > 10) byTap.current = 0;
     };
@@ -460,7 +486,7 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
     // WHERE IT RUNS, for the header's sub-line and the transcript's first line: the device only when there are several, and the page pick.
     // The phone app draws the page chip and its sheet natively: the embed gets no pick (a second "Pick a tab" control there is dead).
     const where = sessionWhere(store, rt, id, summary, sessionKey, native ? undefined : () => setAttaching(true));
-    const waiting = (summary?.pendingApprovals ?? 0) > 0 && !!rt && mayCommand(rt, "approval.answer", { key: sessionKey, summary }, store.host.self);
+    const waiting = approvalsToAnswer(rt, sessionKey, summary, store.host.self) > 0;
     const jumpToApproval = () => (scroller.current?.querySelector(".astep-approve") as HTMLElement | null)?.scrollIntoView({ block: "center", behavior: "smooth" });
     // The bar at the top exists for a gate several screens down a long run. When the gate is ON SCREEN it says,
     // in the loudest colour the page has, what the card right there already says with buttons — so in calm it
@@ -503,6 +529,33 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
         document.addEventListener(STEP_GONE_EVENT, said);
         return () => document.removeEventListener(STEP_GONE_EVENT, said);
     }, [store]);
+    // A STEP ADDRESS's jump (`useHashRoute`) waits for the transcript to be drawn. A step already held is gone to at once;
+    // any other waits for the subscription to finish backfilling too, since a session opened again is drawn from what was
+    // held before, and a step that arrived since would be reported gone.
+    const jump = pendingJump.value;
+    const jumpNow = ready && jump?.key === sessionKey && (store.backfilled.value === sessionKey || !!s?.steps?.some((st) => st.seq === jump.seq));
+    useEffect(() => {
+        if (!jumpNow) return;
+        pendingJump.value = null;
+        scrollToStepSeq(jump!.seq, sessionKey);
+    }, [jumpNow, jump, sessionKey]);
+    // THE WAIT ENDS. With the runtime offline, or no `backfilled` ever, the jump is tried after WAIT_SILENT_MS, so it lands
+    // or says the step is gone rather than moving the reader minutes later. With nothing drawn there is nothing to scroll,
+    // and telling the transcript to stop following would leave it at its top when it does arrive: only the notice.
+    const readyNow = useRef(ready);
+    readyNow.current = ready;
+    useEffect(() => {
+        if (jump?.key !== sessionKey) return;
+        const t = setTimeout(() => {
+            if (pendingJump.peek() !== jump) return;
+            pendingJump.value = null;
+            if (readyNow.current) scrollToStepSeq(jump.seq, sessionKey);
+            else announceGone();
+        }, WAIT_SILENT_MS);
+        return () => clearTimeout(t);
+    }, [jump, sessionKey]);
+    // Leaving the session before it was drawn gives the jump up: coming back to it later is not that click.
+    useEffect(() => () => { if (pendingJump.peek()?.key === sessionKey) pendingJump.value = null; }, [sessionKey]);
 
     // NO HEADER BAND on a wide calm page: what it held has gone where each part belongs — the title into the
     // transcript (`Lede`), navigation and the page's tools to the left edge (the rail and the gear, `nav.tsx`). A
@@ -559,9 +612,11 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
                 <div ref={content}>
                     {bare ? <Lede title={title} where={where} rt={rt} summary={summary} id={id} store={store} sessionKey={sessionKey} native={native || modelBelow} /> : null}
                     <EarlierEdge store={store} sessionKey={sessionKey} scroller={scroller} rtName={rt?.name} truncated={truncated} />
-                    {s && ready ? <HistoryPaint.Provider value={firstPaint}><DetailView hash={sessionKey} /></HistoryPaint.Provider>
+                    {s && ready ? <HistoryPaint.Provider value={firstPaint}><DetailView key={sessionKey} hash={sessionKey} /></HistoryPaint.Provider>
                         : s ? <SessionWaiting wait={wait} name={rt?.name} onRetry={() => store.retry(sessionKey)} />
                         : !summary && !rt ? <div class="empty">Session not found.</div>
+                        // Older events exist, so what is missing is not lost: the edge above says it is loading them, or why it could not.
+                        : store.empty.value.has(sessionKey) && partial === "more" ? null
                         : store.empty.value.has(sessionKey) ? <div class="empty">This session's start was not recorded, so there is nothing to show.</div>
                             : <SessionWaiting wait={wait} name={rt?.name} onRetry={() => store.retry(sessionKey)} />}
                 </div>
@@ -588,8 +643,8 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
                     : <button class="chat-resume" onClick={() => setResuming(true)}>
                         <span class="chat-resume-what">The tab this run worked in has closed.</span><span class="chat-resume-go">Resume on a page</span>
                     </button>
-            ) : s && canDrive && !(noTab && canResume) ? <Composer s={s} multiline keys={{ learned: knowsKeys(keyUse.value), used: noteKeyUse }}
-                tools={composerTools(store, rt, summary, sessionKey, modelBelow)} />
+            ) : s && canDrive && !(noTab && canResume) ? <HistoryPaint.Provider value={!ready || firstPaint}><Composer s={s} multiline keys={{ learned: knowsKeys(keyUse.value), used: noteKeyUse }}
+                tools={composerTools(store, rt, summary, sessionKey, modelBelow)} /></HistoryPaint.Provider>
                 : s && rt && !(noTab && canDrive) ? <div class="chat-readonly">{!rt.online ? `${rt.name} is offline. You can read this session, and send to it once it is back.` : `This device may watch sessions on ${rt.name}, not drive them.`}</div>
                     : null}
             {/* The attach form is a dialog OVER the composer, beside it rather than in its place: in its place, opening
@@ -657,52 +712,6 @@ function Lede({ title, where, rt, summary, id, store, sessionKey, native }: {
                     ? <>{where ? <span class="chat-lede-sep" aria-hidden="true">·</span> : null}<ModelTop store={store} rt={rt} model={summary.model} sessionKey={sessionKey} summary={summary} quiet /></>
                     : null}
             </span>
-        </div>
-    );
-}
-
-/** Command failures and other short news, bottom of the page, each dismissable and gone on its own after a while. */
-function Notices({ store }: { store: ChatStore }) {
-    const list = store.notices.value;
-    useEffect(() => {
-        if (!list.length) return;
-        const oldest = list[0];
-        const t = setTimeout(() => store.dismiss(oldest.id), 6000);
-        return () => clearTimeout(t);
-    }, [list]);
-    // Centred on the column being read, not the window: beside a session list (and a dock) the window's middle is
-    // off to one side of the thread. The column is measured, because the list folds and the dock opens.
-    const [mid, setMid] = useState<number | null>(null);
-    // RE-MEASURED WHEN THE VIEW CHANGES, not only when a notice appears. Going back to the list unmounts the pane
-    // this was centred on, and the measurement outlived it: the notice stayed at a column that was no longer there,
-    // which on a phone put it half off the left of the screen. No pane means the window's own middle.
-    const where = view.value.name === "detail" ? `detail:${view.value.hash}` : view.value.name;
-    useEffect(() => {
-        if (!list.length) return;
-        const main = document.querySelector<HTMLElement>(".chat-main");
-        if (!main) { setMid(null); return; }
-        // And CLAMPED, because a column can be narrower than the notice or sit against an edge; centring on it then
-        // hangs the notice off the screen, which is the one place it cannot be read or dismissed.
-        const place = () => {
-            const r = main.getBoundingClientRect();
-            const half = Math.min(innerWidth * 0.92, 460) / 2;
-            setMid(Math.min(Math.max(r.left + r.width / 2, half + 8), innerWidth - half - 8));
-        };
-        place();
-        const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
-        ro?.observe(main);
-        addEventListener("resize", place);
-        return () => { ro?.disconnect(); removeEventListener("resize", place); };
-    }, [list.length > 0, where]);
-    if (!list.length) return null;
-    return (
-        <div class="chat-notices" role="status" aria-live="polite" style={mid == null ? undefined : `left:${mid}px`}>
-            {list.map((n) => (
-                <div class={`chat-notice ${n.tone}`} key={n.id}>
-                    <span>{n.text}</span>
-                    <button class="chat-notice-x" aria-label="Dismiss" onClick={() => store.dismiss(n.id)}>×</button>
-                </div>
-            ))}
         </div>
     );
 }
@@ -830,7 +839,7 @@ export function ChatApp({ store, platform, extras }: { store: ChatStore; platfor
     const att = useAttention(store, extras, cert);
     // WHAT REACHES SOMEONE WHO IS NOT LOOKING AT THIS PAGE: the certificate's deadlines while the page is alive, and
     // an approval arriving while they are elsewhere. Silent until the Settings row has been pressed (notify.ts).
-    useNotifications(cert, store.index);
+    useNotifications(cert, store);
     // THE SAME COUNT, ON THE ICON, where this page is installed as an app: the badge is what the inbox says, so a
     // phone or an iPad on a home screen shows a run waiting without being opened. A tab and a packaged app are both
     // left alone (app-badge.ts).

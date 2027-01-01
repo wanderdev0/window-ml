@@ -179,6 +179,23 @@ cancel — no waiting on a slow local generation. A TOOL call running when Stop 
 waited for either: the loop races each call against the signal (`orStopped`), ends the step
 saying so, and a read-only survey's interpreter is halted where it runs
 (docs/dev/readonly-exec.md, "Stopped by the run").
+A call that was stopped writes nothing after its stop. One that answered in the turn of its stop has
+finished: its answer is its step's, and nothing more is done for it. The one exception is a count: what a call's own model
+calls spent is added to the run's total whenever it arrives, also after the turn has ended. A spend whose reply never
+reached the worker is not counted. The run's total is the sum of its calls' reports (`callSpend`, `subcall-tally.ts`; on the
+page `takeSubcallUsage`, `bus.ts`): `docs/spec/ASYNC_CALLS.md`, "What a call's sub-calls cost".
+
+A late spend reaches the surfaces as `agent-spend` (`contract-debug.ts`): the run's whole total, never the part that was
+added. It starts no turn, changes no state of the run and draws no row; the panel and the chat page put it on the run's
+last step, where the total is read (`debug-reducer.ts`). Only the worker writes one (`event-admission.ts`).
+
+The step of such a call says it was stopped (`stoppedMidCall`) and keeps the lines the call had printed (`streamOutput`),
+masked again over the whole text (`forKeptOutput`, sw-scrub.ts); a tab covered before the step ended keeps none. The
+person saw those lines and the model was not given them, so the panel and both exports draw them apart from what the
+model read. After the abort `emitStep` (sw-run-host.ts) lets through one end for a step already shown as running or as
+waiting, and nothing else. The call itself may still be running: a real result that comes later is DROPPED, and the step
+keeps the stopped line. A step stored before 2026-12-26 has neither the mark nor a result and is drawn as it was.
+`tests/stopped-call-step.test.mjs`.
 
 ## The cut call
 

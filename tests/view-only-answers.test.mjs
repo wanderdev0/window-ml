@@ -5,18 +5,20 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
-import { sameNodeLoose } from "./same-node.mjs";
+import { sameNode, sameNodeLoose } from "./same-node.mjs";
 import "./stub-css.mjs";
 
 const dom = new JSDOM("<body></body>", { pretendToBeVisual: true });
-Object.assign(globalThis, { window: dom.window, document: dom.window.document, getComputedStyle: dom.window.getComputedStyle, HTMLElement: dom.window.HTMLElement, Node: dom.window.Node, Event: dom.window.Event });
+Object.assign(globalThis, { window: dom.window, document: dom.window.document, getComputedStyle: dom.window.getComputedStyle, HTMLElement: dom.window.HTMLElement, Node: dom.window.Node, Event: dom.window.Event, ShadowRoot: dom.window.ShadowRoot });   // the answer hold reads ShadowRoot at a press
 const require = createRequire(import.meta.url);
 const { h, render } = require("preact");
-const { agentStart, agentStep } = require("./sidebar-helpers.js");
+const { agentStart, agentStep, untilUnheld } = require("./sidebar-helpers.js");
 
 const { ChatStore } = await import("../src/chat/chat-store.ts");
 const { FakeHost } = await import("../src/chat/fake-host.ts");
 const { sessionMap } = await import("../src/sidebar/store.ts");
+const { decidedSteps, stepKey, askKey } = await import("../src/sidebar/ui-kit.tsx");
+const { REVEALS_CAUSE } = await import("../src/shell/sh-call.ts");
 const { installServices } = await import("../src/sidebar/services.ts");
 const { extensionServices } = await import("../src/sidebar/services-ext.ts");
 const { hostServices } = await import("../src/chat/host-services.ts");
@@ -40,7 +42,7 @@ const ASK_ID = "a000000000000000000000001";
 
 /** Each drawing is a run of its own: an answered or shown gate is remembered by run. */
 let runs = 0;
-function world({ scopes = ["view"], online = true, status = "waiting", pending = {}, list } = {}) {
+function world({ scopes = ["view"], online = true, status = "waiting", pending = {}, list, also } = {}) {
     const hash = `beef${String(++runs).padStart(4, "0")}`, id = { runtime: "lab", hash }, key = `lab:${hash}`;
     const step = agentStep(hash, 1, { seq: 1, pending: true, awaitingApproval: true, tool: "exec", arguments: { js: "location.href" }, ...pending });
     const host = new FakeHost({
@@ -48,7 +50,7 @@ function world({ scopes = ["view"], online = true, status = "waiting", pending =
         sessions: [{ summary: { id, kind: "agent", status, task: "look", createdTs: 1000, lastTs: 1000, pendingApprovals: 1, saved: true }, events: [agentStart(hash, "look"), step] }],
     });
     const store = new ChatStore(host);
-    installServices(hostServices(store, platform));
+    installServices({ ...hostServices(store, platform), ...also });
     return { hash, key, host, store };
 }
 
@@ -239,4 +241,182 @@ test("a grant list with no entry that covers the answer reads as mayCommand read
         assert.equal(hostServices(w.store, platform).answersApprovals(w.key) === true, may, what);
         w.store.dispose();
     }
+});
+
+// --- the fake host refuses an answer this device may not give, as the runtime does ---
+
+test("the fake host refuses an answer without approve in the runtime's words, and the gate stays", async () => {
+    for (const scopes of [["view"], ["view", "drive", "screen"]]) {
+        const w = world({ scopes });
+        const session = { runtime: "lab", hash: w.hash };
+        for (const answer of [{ seq: 1 }, { seq: 1, ask: ASK_ID }, { seq: 7, ask: ASK_ID }]) {
+            const r = await w.host.send({ type: "approval.answer", session, decision: "approve", ...answer });
+            assert.deepEqual(r, { ok: false, error: { code: "forbidden", message: "this device is no longer allowed `approve` on this account" } });
+        }
+        w.host.setRuntime("lab", { grants: grants("view", "approve") });
+        assert.deepEqual(await w.host.send({ type: "approval.answer", session, seq: 1, decision: "approve" }), { ok: true, data: { resolved: true } }, "the gate was still waiting");
+        w.store.dispose();
+    }
+});
+
+// --- an answer pressed just as the grant goes: nothing decided, nothing folded, nothing sent ---
+
+/** Take `approve` away in the store's own signal and press in the same tick: the buttons are still the ones drawn with it. */
+function pressAsGrantGoes(p, card, button = ".appr-btn.yes") {
+    const pressed = card().querySelector(button);
+    assert.ok(pressed, `no ${button}`);
+    p.store.runtimes.value = p.store.runtimes.value.map((r) => ({ ...r, grants: grants("view") }));
+    sameNode(card().querySelector(button), pressed, "not redrawn yet");
+    pressed.click();
+}
+const sent = (p) => p.host.commands.filter((c) => c.type === "approval.answer");
+const MAY = ["view", "approve"];
+
+for (const [what, draw, card, asked, keyOf] of [
+    ["a step's gate", () => pane({ scopes: MAY }), gate, ASKED, (p) => stepKey(p.key, 1)],
+    ["a nested ask", () => pane({ scopes: MAY, pending: nestedAsk }), askCard, /start a program/, (p) => askKey(p.key, 1, ASK_ID)],
+    ["the task ask deck", () => deck({ scopes: MAY }), (r) => r.querySelector(".task-ask-card"), /git/, (p) => askKey(p.key, 7, ASK_ID)],
+]) {
+    for (const button of [".appr-btn.yes", ".appr-btn.no"]) {
+        test(`${what}: a press on ${button} as the grant goes leaves the card, which says why`, async () => {
+            const p = await draw();
+            try {
+                await untilUnheld(p.root);
+                pressAsGrantGoes(p, () => card(p.root), button);
+                await ticks();
+                watching(card(p.root), asked);
+                assert.equal(decidedSteps.has(keyOf(p)), false, "marked decided");
+                assert.deepEqual(sent(p), []);
+                // Nothing was taken: with the grant back the same call is answerable.
+                await regrant(p, ...MAY);
+                answered(card(p.root));
+                await untilUnheld(p.root);
+                card(p.root).querySelector(button).click();
+                await ticks();
+                assert.equal(sent(p).length, 1, "a press with the grant is sent");
+            } finally { p.done(); }
+        });
+    }
+}
+
+test("\"Always allow\" pressed as the grant goes writes no list and sends nothing", async () => {
+    const listed = [];
+    const why = { cause: REVEALS_CAUSE, program: "ps", line: "it reveals other processes", detail: "it reveals other processes" };
+    const also = { revealsAllow: async (program) => { listed.push(program); } };   // the chat host writes no list: given here
+    const p = await pane({ scopes: MAY, pending: { ...nestedAsk, asks: [{ ...nestedAsk.asks[0], why }] }, also });
+    try {
+        await untilUnheld(p.root);
+        pressAsGrantGoes(p, () => askCard(p.root), ".appr-btn.appr-always");
+        await ticks();
+        assert.deepEqual(listed, []);
+        assert.deepEqual(sent(p), []);
+        assert.equal(decidedSteps.has(askKey(p.key, 1, ASK_ID)), false);
+        watching(askCard(p.root), /start a program/);
+        await regrant(p, ...MAY);
+        await untilUnheld(p.root);
+        askCard(p.root).querySelector(".appr-btn.appr-always").click();
+        await ticks();
+        assert.deepEqual(listed, ["ps"]);
+        assert.equal(sent(p).length, 1);
+    } finally { p.done(); }
+});
+
+// --- an answer the runtime refused after it was sent: the card comes back and says so, once ---
+
+const fails = (p, code, message = "why not") => { p.host.handlers["approval.answer"] = () => ({ ok: false, error: { code, message } }); };
+const notices = (p) => p.store.notices.value.map((n) => n.text);
+const lines = (p) => [...p.root.querySelectorAll(".card-cmp-err")].map((e) => e.textContent);
+/** The pane or the deck over {@link world}, one per kind of card, this device holding `approve`. */
+const KINDS = [
+    ["a step's gate", () => pane({ scopes: MAY }), gate],
+    ["a nested ask", () => pane({ scopes: MAY, pending: nestedAsk }), askCard],
+    ["the task ask deck", () => deck({ scopes: MAY }), (r) => r.querySelector(".task-ask-card")],
+];
+async function press(p, card, button = ".appr-btn.yes") {
+    await untilUnheld(p.root);
+    card(p.root).querySelector(button).click();
+    await ticks();
+}
+
+for (const [what, draw, card] of KINDS) {
+    test(`${what}: a refused answer brings the card back with the reason on it and no notice`, async () => {
+        const p = await draw();
+        try {
+            fails(p, "forbidden");
+            await press(p, card);
+            answered(card(p.root));
+            assert.deepEqual(lines(p), ["Not allowed from this device: why not"]);
+            assert.deepEqual(notices(p), []);
+            delete p.host.handlers["approval.answer"];
+            await press(p, card);
+            assert.equal(sent(p).length, 2, "and can be answered again");
+        } finally { p.done(); }
+    });
+
+    test(`${what}: an answer that got no reply stays given, and the page's notice says so`, async () => {
+        const p = await draw();
+        try {
+            fails(p, "unavailable", "the box did not answer");
+            await press(p, card);
+            sameNodeLoose(card(p.root)?.querySelector(".appr-btn.yes") ?? null, null, "offered a second answer");
+            assert.deepEqual(lines(p), []);
+            assert.deepEqual(notices(p), ["The runtime is unreachable: the box did not answer"]);
+        } finally { p.done(); }
+    });
+
+    test(`${what}: an answer that was taken leaves no line and no notice`, async () => {
+        const p = await draw();
+        try {
+            // No event follows, so what is off the screen is off it for the press alone.
+            p.host.handlers["approval.answer"] = () => ({ ok: true, data: { resolved: true } });
+            await press(p, card);
+            sameNodeLoose(card(p.root)?.querySelector(".appr-btn.yes") ?? null, null, "offered a second answer");
+            assert.deepEqual(lines(p), []);
+            assert.deepEqual(notices(p), []);
+        } finally { p.done(); }
+    });
+}
+
+test("every code that says the answer was not taken brings the gate back; the others do not", async () => {
+    for (const [code, back] of [["forbidden", true], ["invalid", true], ["not-found", true], ["unsupported", true], ["conflict", true], ["unavailable", false], ["failed", false], ["aborted", false]]) {
+        const p = await pane({ scopes: MAY });
+        try {
+            fails(p, code);
+            await press(p, gate);
+            assert.equal(!!gate(p.root)?.querySelector(".appr-btn.yes"), back, code);
+            assert.equal(lines(p).length, back ? 1 : 0, `${code}: the card's line`);
+            assert.equal(notices(p).length, back || code === "aborted" ? 0 : 1, `${code}: the notice`);
+        } finally { p.done(); }
+    }
+});
+
+test("\"Always allow\" refused brings the ask back", async () => {
+    const why = { cause: REVEALS_CAUSE, program: "ps", line: "it reveals other processes", detail: "it reveals other processes" };
+    const p = await pane({ scopes: MAY, pending: { ...nestedAsk, asks: [{ ...nestedAsk.asks[0], why }] }, also: { revealsAllow: async () => {} } });
+    try {
+        fails(p, "conflict");
+        await press(p, askCard, ".appr-btn.appr-always");
+        answered(askCard(p.root));
+        assert.deepEqual(lines(p), ["Not possible right now: why not"]);
+    } finally { p.done(); }
+});
+
+test("of two asks of one step, only the refused one is offered again", async () => {
+    const OTHER = "a000000000000000000000002";
+    const p = await pane({ scopes: MAY, pending: { ...nestedAsk, asks: [nestedAsk.asks[0], { ...nestedAsk.asks[0], id: OTHER }] } });
+    try {
+        p.host.handlers["approval.answer"] = (c) => c.ask === OTHER ? { ok: false, error: { code: "forbidden", message: "why not" } } : { ok: true, data: { resolved: true } };
+        const cards = () => [...p.root.querySelectorAll(".astep-approve.ask:not(.leaving)")];
+        await untilUnheld(p.root);
+        assert.equal(cards().length, 2);
+        cards()[0].querySelector(".appr-btn.yes").click();
+        await ticks();
+        await untilUnheld(p.root);
+        cards()[0].querySelector(".appr-btn.yes").click();
+        await ticks();
+        assert.deepEqual(sent(p).map((c) => c.ask), [ASK_ID, OTHER]);
+        assert.equal(cards().length, 1);
+        assert.equal(decidedSteps.has(askKey(p.key, 1, ASK_ID)), true, "the taken answer stands");
+        assert.equal(decidedSteps.has(askKey(p.key, 1, OTHER)), false);
+    } finally { p.done(); }
 });

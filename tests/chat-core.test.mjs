@@ -137,6 +137,23 @@ test("store: a session is `loaded` once its history has arrived, and not before,
     store.dispose();
 });
 
+test("store: a retry forgets that the history had arrived, until the new subscription says so again", async () => {
+    const { fake, store } = world();
+    const key = "laptop:aaaa0001";
+    store.open(key);
+    await flush();
+    assert.equal(store.backfilled.value, key);
+    const events = fake.events.bind(fake), held = [];
+    fake.events = (id, listener, opts) => events(id, (m) => { if (m.type === "backfilled") held.push(() => listener(m)); else listener(m); }, opts);
+    store.retry(key);
+    await flush();
+    assert.equal(store.backfilled.value, null);
+    assert.equal(held.length, 1, "the new one is on its way");
+    held[0]();
+    assert.equal(store.backfilled.value, key);
+    store.dispose();
+});
+
 test("store: a restart that kept history resets the reduced session and rebuilds it from the backfill", async () => {
     const { fake, store } = world();
     store.open("laptop:aaaa0001");
@@ -202,6 +219,33 @@ test("store: a short ring says where paging starts, and each page replays into t
     store.dispose();
 });
 
+for (const [name, load] of [
+    ["one page", (store, K) => store.loadEarlier(K)],
+    ["pages fetched aside and applied together", async (store, K) => { await store.loadEarlier(K, { defer: true }); await store.loadEarlier(K, { defer: true }); store.applyEarlier(K); }],
+]) {
+    test(`store: ${name}, not reaching the session's start, keeps the start sent ahead of the tail`, async () => {
+        const K = "laptop:bbbb0001";
+        const { store, total } = pagedWorld(150, 5);
+        store.open(K);
+        await flush();
+        const before = sessionMap.get(K).steps.length;
+        await load(store, K);
+        const { from, more } = store.earlier.value.get(K);
+        assert.equal(more, true, "the start is older than what was loaded");
+        const s = sessionMap.get(K);
+        assert.equal(s?.task, "t", "the session is still there");
+        // Position 0 is the start, 1 and 2 the first steps, 3 the message: every later position p is step p - 1.
+        assert.deepEqual(s.steps.map((x) => x.seq), Array.from({ length: total - from }, (_, i) => from - 1 + i));
+        assert.ok(s.steps.length > before);
+
+        // On to the start: it is there once, in its place.
+        while (store.earlier.value.get(K).more) await store.loadEarlier(K);
+        assert.deepEqual(sessionMap.get(K).steps.map((x) => x.seq), Array.from({ length: 150 }, (_, i) => i + 1));
+        assert.equal(sessionMap.get(K).says.length, 1);
+        store.dispose();
+    });
+}
+
 test("host services: earlierMore is true while an older page remains, false at the first event and for a session never paged", async () => {
     const K = "laptop:bbbb0001";
     const { store } = pagedWorld(50, 5);
@@ -264,16 +308,131 @@ test("store: a page from another epoch is discarded, and a whole history is neve
     whole.store.dispose();
 });
 
-test("store: a ring without the session's start pages back on its own until the transcript has one", async () => {
-    // Every step waits in the reducer for its start, so a ring that lost it would show nothing at all. An older runtime
-    // sends such a ring; the store fetches pages until the start arrives.
+for (const [name, ring, drawn] of [["the newest events and not the start", 5, 5], ["nothing at all", 0, 0]]) {
+    test(`store: a subscription that brings ${name} asks for the start alone, and is drawn at once`, async () => {
+        const K = "laptop:bbbb0001";
+        const { fake, store, total } = pagedWorld(400, ring);
+        fake.ringDropsStart = true;
+        const asked = [];
+        fake.handlers["session.backfill"] = (c) => { asked.push({ before: c.before, limit: c.limit }); return undefined; };
+        store.open(K);
+        await flush(12);
+        assert.deepEqual(asked, [{ before: 1, limit: 1 }], "one request, for one event");
+        const s = sessionMap.get(K);
+        assert.equal(s?.task, "t");
+        assert.equal((s.steps ?? []).length, drawn);
+        assert.equal(store.empty.value.has(K), false);
+        // Left and opened again: the session is held, and nothing more is asked for.
+        store.close();
+        store.open(K);
+        await flush(12);
+        assert.equal(asked.length, 1, "once for the history, not once for each subscription");
+        assert.deepEqual(store.earlier.value.get(K), { from: total - ring, more: true, truncated: false, loading: false }, "the rest is still to page");
+
+        while (store.earlier.value.get(K).more) await store.loadEarlier(K);
+        assert.deepEqual(sessionMap.get(K).steps.map((x) => x.seq), Array.from({ length: 400 }, (_, i) => i + 1));
+        assert.equal(sessionMap.get(K).says.length, 1);
+        store.dispose();
+    });
+}
+
+test("store: a runtime that cannot give the start is paged back on its own until the transcript has one", async () => {
+    // Every step waits in the reducer for its start, so a ring that lost it would show nothing at all. A runtime that
+    // answers no single first event is paged, a bounded number of times, until the start arrives.
     const K = "laptop:bbbb0001";
     const { fake, store } = pagedWorld(60, 5);
     fake.ringDropsStart = true;
+    fake.handlers["session.backfill"] = (c) => c.limit === 1 ? { ok: false, error: { code: "unsupported", message: "no" } } : undefined;
     store.open(K);
     await flush(12);
     assert.equal(store.earlier.value.get(K).from, 0);
     assert.deepEqual(sessionMap.get(K).steps.map((x) => x.seq), Array.from({ length: 60 }, (_, i) => i + 1));
+    store.dispose();
+});
+
+test("store: a runtime that never answers is asked for the start once, however often the reader asks for older events", async () => {
+    const K = "laptop:bbbb0001";
+    const { fake, store } = pagedWorld(400, 5);
+    fake.ringDropsStart = true;
+    let asked = 0;
+    const send = fake.send.bind(fake);
+    fake.send = (c, opts) => c.type === "session.backfill" && c.limit === 1 ? (asked++, new Promise(() => {})) : send(c, opts);
+    store.open(K);
+    await flush(12);
+    for (let i = 0; i < 3; i++) { void store.loadEarlier(K); await flush(12); }
+    assert.equal(asked, 1, "never two at a time");
+    store.dispose();
+});
+
+test("store: a runtime that was asleep when the session opened gives the start with the page the reader asks for again", async () => {
+    const K = "laptop:bbbb0001";
+    const { fake, store } = pagedWorld(400, 5);
+    fake.ringDropsStart = true;
+    let asleep = true;
+    fake.handlers["session.backfill"] = () => asleep ? { ok: false, error: { code: "unavailable", message: "asleep" } } : undefined;
+    store.open(K);
+    await flush(12);
+    assert.equal(sessionMap.has(K), false);
+    assert.equal(store.earlier.value.get(K).error, "asleep");
+    asleep = false;
+    await store.loadEarlier(K);
+    assert.equal(sessionMap.get(K)?.task, "t");
+    assert.equal(sessionMap.get(K).steps.length, 45, "the tail and one page");
+    assert.equal(store.empty.value.has(K), false);
+    store.dispose();
+});
+
+test("store: a start from another history or another session, or one that is not the first event, is not put before what is held", async () => {
+    const K = "laptop:bbbb0001";
+    for (const answer of [{ epoch: "another" }, { from: 7 }, { session: { runtime: "laptop", hash: "cccc0001" } }, { events: [agentStart("cccc0001")] }]) {
+        const { fake, store } = pagedWorld(400, 5);
+        fake.ringDropsStart = true;
+        fake.handlers["session.backfill"] = (c) => c.limit === 1
+            ? { ok: true, data: { session: c.session, epoch: store.feeds.get(K).currentEpoch, events: [agentStart("bbbb0001")], from: 0, more: false, truncated: false, ...answer } }
+            : { ok: false, error: { code: "unavailable", message: "asleep" } };
+        store.open(K);
+        await flush(12);
+        assert.equal(sessionMap.has(K), false);
+        assert.equal(store.empty.value.has(K), true, "nothing can be shown, and the page says so");
+        store.dispose();
+    }
+});
+
+/** A session opened without its start whose first request for one is still out when the history is replaced; `later`
+ *  answers every request after that one, and `release` answers the first. */
+async function replacedWhileAsking(later) {
+    const K = "laptop:bbbb0001";
+    const { fake, store } = pagedWorld(400, 5);
+    fake.ringDropsStart = true;
+    let release, asked = 0;
+    const start = (c, epoch) => ({ ok: true, data: { session: c.session, epoch, events: [agentStart("bbbb0001")], from: 0, more: false, truncated: false } });
+    fake.handlers["session.backfill"] = (c) => {
+        const epoch = store.feeds.get(K).currentEpoch;
+        if (asked++) return later(c, () => start(c, epoch));
+        return new Promise((r) => { release = () => r(start(c, epoch)); });
+    };
+    store.open(K);
+    await flush(12);
+    assert.equal(asked, 1);
+    fake.restart(K, true);
+    await flush(12);
+    return { K, store, release };
+}
+
+test("store: the start of a history that was replaced while it was asked for is not put before the new one's events", async () => {
+    const { K, store, release } = await replacedWhileAsking(() => ({ ok: false, error: { code: "unavailable", message: "asleep" } }));
+    release();
+    await flush(12);
+    assert.equal(sessionMap.has(K), false);
+    store.dispose();
+});
+
+test("store: a history that replaced another asks for its own start, though the old request is still out", async () => {
+    const { K, store, release } = await replacedWhileAsking((c, start) => c.limit === 1 ? start() : { ok: false, error: { code: "unavailable", message: "asleep" } });
+    assert.equal(sessionMap.get(K)?.steps.length, 5, "drawn without the old answer, and without a page");
+    release();
+    await flush(12);
+    assert.equal(sessionMap.get(K).steps.length, 5, "which changes nothing when it comes");
     store.dispose();
 });
 
@@ -1646,7 +1805,32 @@ test("routes (summary): the key is ONE segment; an old address whose key holds a
     const { parseRoute, formatRoute } = await import("../src/chat/route.ts");
     assert.deepEqual(parseRoute("#/s/lab%2Fbox%3A1d2e3f40"), { session: "lab/box:1d2e3f40" }, "written encoded, as formatRoute writes it");
     assert.equal(formatRoute({ session: "lab/box:1d2e3f40" }), "#/s/lab%2Fbox%3A1d2e3f40");
-    assert.deepEqual(parseRoute("#/s/laptop%3A3f9a0c21/step/4"), { session: "laptop:3f9a0c21" }, "an unknown part after the key opens the session");
+    assert.deepEqual(parseRoute("#/s/laptop%3A3f9a0c21/nope/4"), { session: "laptop:3f9a0c21" }, "an unknown part after the key opens the session");
+});
+
+test("routes (step): a session's step round-trips by its stored seq; any other form of it is the session", async () => {
+    const { parseRoute, formatRoute } = await import("../src/chat/route.js");
+    const session = "laptop:3f9a0c21", base = "#/s/laptop%3A3f9a0c21";
+    for (const step of [0, 4, 999999]) {
+        assert.equal(formatRoute({ session, step }), `${base}/step/${step}`);
+        assert.deepEqual(parseRoute(`${base}/step/${step}`), { session, step });
+    }
+    for (const n of ["1000000", "1234567", "abc", "4a", "-1", "+4", "04", "4.5", "1e3", "0x4", "%34", "", "4/", "4/x", "/4"])
+        assert.deepEqual(parseRoute(`${base}/step/${n}`), { session }, `step/${n}`);
+    assert.deepEqual(parseRoute(`${base}/step`), { session });
+    assert.deepEqual(parseRoute(`${base}/summary/step/4`), { session, summary: "summary" }, "after `summary` it is an unknown tab");
+    assert.deepEqual(parseRoute(`${base}/summary/tasks/step/4`), { session, summary: "tasks" });
+    for (const step of [1000000, -1, 1.5, NaN]) assert.equal(formatRoute({ session, step }), base, `${step} is not written`);
+    assert.equal(formatRoute({ session, summary: "tasks", step: 4 }), `${base}/summary/tasks`, "never with the summary page");
+    assert.equal(formatRoute({ step: 4 }), "", "nor without a session");
+});
+
+test("routes (step): no link a model writes names a step", async () => {
+    const { parseViewAddress, parseAddress } = await import("../src/link-address.js");
+    for (const a of ["s/laptop:3f9a0c21/step/4", "s/laptop%3A3f9a0c21/step/4", "s/laptop:3f9a0c21/step/0", "s/laptop:3f9a0c21/step/999999"]) {
+        assert.equal(parseViewAddress(a), null, a);
+        assert.equal(parseAddress(a), null, a);
+    }
 });
 
 test("routes (tasks): #/tasks and one status preset round-trip; an unknown status is the page unfiltered", async () => {

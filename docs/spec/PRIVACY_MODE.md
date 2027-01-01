@@ -183,6 +183,8 @@ It covers a TAB, not a site, in "this tab": another tab on the same site is not 
 fetch of that site's URL is decided by the fetch gate as today. Only "all tabs" closes the person's session.
 
 It stops NEW reads. What a run already read stays readable: a `@tool:` pointer, the transcript, an export.
+A name an earlier `exec` left is stricter than a pointer: while the switch covers the run (its tab, or a page it is recorded
+at) no script reads one, and it is as it was once the run is no longer covered.
 
 It does not stop a script already running in a user-scripts world on the tab when the switch covers it. Until that
 script ends (it has no time bound of its own; a navigation or closing the tab ends it), it can still click, type,
@@ -302,10 +304,13 @@ real index"; the latch: `rows-latch.test.mjs`, `privacy-rows-latch-sw.test.mjs`,
   extension's own surfaces, as "What it does not do" says.
 - The debugger is detached from covered tabs. An approval card held on a covered tab stays up, but approving it sends
   nothing to the page.
-- An isolated exec already running on the tab: its RESULT IS DROPPED, and the model reads the fixed text. From the
-  moment the switch covers the tab, the world is served nothing more (no pointer read, no `ml.sh`, no `ml.fs`) and its
+- An isolated exec already running on the tab: its RESULT IS DROPPED, and the model reads the fixed text. An isolated
+  exec whose run is covered at any moment while it runs gives no result, also when the cover has ended first. A
+  cover that begins and ends after the last change the worker was told of before the result was decided is not seen. From
+  the moment the switch covers the tab, the world is served nothing more (no pointer read, no `ml.sh`, no `ml.fs`) and its
   streamed output is dropped. The script is not stopped: a user-scripts world cannot be stopped from outside (the CDP
   world ends when gate 2 lets go of the debugger), but nothing it reads reaches the run.
+  A cover that begins while a Stop's own commands are already under way does not recall them.
 - A detached call or a pending wake is not cancelled. Its next page call is refused like any other.
 
 ## The fixed text

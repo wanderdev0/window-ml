@@ -51,7 +51,10 @@ const keptRuns = new Set<string>();   // state: plumbing — cleared when the tu
 // Runs one of whose cells ran with the JavaScript bridges lifted (bridge-names.ts): the namespace, which outlives an
 // evicted worker, can hold what that cell took, so the mark is kept in storage.session beside this worker's copy.
 const BRIDGED_KEY = "ml_py_bridged";
-const bridgedRuns = new Set<string>();   // state: python.bridged — this worker's copy of BRIDGED_KEY
+/** A run's mark: the cells holding it that were not sent yet, whether it stays (a cell was sent, or an earlier one set it),
+ *  and whether this mark is the one that wrote it to storage. */
+interface BridgedRun { unsent: number; kept: boolean; stored?: boolean }
+const bridgedRuns = new Map<string, BridgedRun>();   // state: python.bridged — this worker's copy of BRIDGED_KEY
 defineState({
     id: "python.bridged", scope: "run", realm: "worker", audience: "human", lostOn: ["browser-restart"],
     describe: "Whether a cell of the run ran with the browser's JavaScript reachable, so later cells' approval cards say what it may have kept.",
@@ -76,21 +79,62 @@ function editBridged(edit: (ids: string[]) => string[] | null): Promise<void> {
     return bridgedWrites;
 }
 
+/** One unsent cell's hold on its run's mark ({@link markPythonBridged}). */
+export interface BridgeMark {
+    /** The cell is being sent to the sandbox: the mark stays, whatever ends the call. Called in the step that sends it. */
+    sent: () => void;
+    /** This hold's cell has ended or will not be sent. The last hold to end with no cell sent takes the mark back. */
+    release: () => Promise<void>;
+    /** Another hold on the same mark, for a cell that can outlive its call (one queued as a task). */
+    hold: () => BridgeMark;
+}
+
 /** Mark a run whose cell is about to run with the JavaScript bridges lifted. Awaited, so a worker evicted right after
- *  still finds the mark. @param runId the run */
-export async function markPythonBridged(runId: string): Promise<void> {
-    if (!runId || bridgedRuns.has(runId)) return;
-    bridgedRuns.add(runId);
-    await editBridged((ids) => ids.includes(runId) ? null : [...ids, runId]);
+ *  still finds the mark. A cell never sent to the sandbox leaves the run unmarked; a mark an earlier cell set stays.
+ *  @param runId the run @returns the cell's hold on the mark */
+export async function markPythonBridged(runId: string): Promise<BridgeMark> {
+    let mark = bridgedRuns.get(runId);
+    if (!mark) bridgedRuns.set(runId, mark = { unsent: 0, kept: false });
+    const held = mark, hold = holdBridged(runId, held);
+    // Kept: stored already. Else this edit follows the one that stores it, and a mark found stored is an earlier cell's.
+    if (!held.kept) await editBridged((ids) => {
+        if (!ids.includes(runId)) { held.stored = true; return [...ids, runId]; }
+        if (!held.stored) held.kept = true;
+        return null;
+    });
+    return hold;
+}
+
+/** One more hold on a run's mark. @param runId the run @param mark its mark now @returns the hold */
+function holdBridged(runId: string, mark: BridgedRun): BridgeMark {
+    let open = true;
+    mark.unsent++;
+    // Only the mark this hold is on: the run's namespace may have been dropped, and marked again, since.
+    const drop = (): boolean => !mark.kept && mark.unsent === 0 && bridgedRuns.get(runId) === mark && bridgedRuns.delete(runId);
+    return {
+        sent: () => { mark.kept = true; },
+        hold: () => holdBridged(runId, mark),
+        release: async () => {
+            if (!open) return;
+            open = false;
+            if (--mark.unsent || mark.kept) return;
+            // Decided after every earlier edit, so a mark an earlier cell stored has been seen.
+            await editBridged((ids) => drop() && ids.includes(runId) ? ids.filter((x) => x !== runId) : null);
+            drop();   // storage unavailable: this worker's copy goes all the same
+        },
+    };
 }
 
 /** Whether a cell of the run ran with the bridges lifted, read from storage when this worker has not seen it (it was
  *  evicted since). @param runId the run @returns true once marked, until the run's namespace is dropped */
 export async function pythonRunBridged(runId: string): Promise<boolean> {
+    const mark = bridgedRuns.get(runId);
+    // Its last cell ended unsent: whether the mark goes is known once the edit that decides it has run.
+    if (mark && !mark.kept && !mark.unsent) await bridgedWrites;
     if (bridgedRuns.has(runId)) return true;
     try {
         const held = (await sessionArea().get([BRIDGED_KEY]))[BRIDGED_KEY];
-        if (Array.isArray(held) && held.includes(runId)) { bridgedRuns.add(runId); return true; }
+        if (Array.isArray(held) && held.includes(runId)) { if (!bridgedRuns.has(runId)) bridgedRuns.set(runId, { unsent: 0, kept: true }); return true; }
     } catch { /* storage unavailable */ }
     return false;
 }
@@ -184,6 +228,8 @@ export interface PythonCaller {
     cell?: string;
     /** Whether the call's turn is stopped, read right before the cell is sent: a cancel that comes earlier finds no cell. */
     stopped?: () => boolean;
+    /** Called in the step that sends the cell to the offscreen document, after `stopped` let it. */
+    onSend?: () => void;
     /** The cap on how long the leased cell may run detached, in ms (the person's `detachedTaskMaxMin`): sent with its PY_RUN,
      *  which the offscreen document clamps to its ceiling. Set only by worker code, with `cell`. */
     detachedMaxMs?: number;
@@ -193,10 +239,13 @@ export interface PythonCaller {
     inside?: boolean;
     /** The caller's record of page tool answers cut before the cell received them (page-tool-text.ts), kept on its wire client. */
     cuts?: import("./page-tool-text").AnswerCuts;
+    /** The compiles of the step the cell runs in, kept on its wire client: what gives it `ml.view.compile` (sw-ml-view.ts).
+     *  Set only by worker code. */
+    views?: import("../readonly-exec/policy").SurveyViewHost;
     /** Told, once the cell has answered, what the worker saw of it: the `ml` members it called over the wire and whether
-     *  it set the outside mark. For the cell's recorded facts (docs/spec/CELL_FACTS.md); set only by worker code, and
+     *  it set the outside mark, and which names the cell set, unread. For the cell's recorded facts (docs/spec/CELL_FACTS.md); set only by worker code, and
      *  never read by a decision. */
-    onCellFacts?: (facts: { wire: { member: string; calls: number }[]; markSet: boolean }) => void;
+    onCellFacts?: (facts: { wire: { member: string; calls: number }[]; markSet: boolean; names?: unknown }) => void;
 }
 
 /** The most tables a page-started cell's page may read before it. */
@@ -371,7 +420,7 @@ export async function runPython(payload: any, requestId: string | undefined, cal
     const cell = caller.cell && caller.wireRun ? caller.cell : null;
     const limitMs = cellLimitMs(!!cell, caller.detachedMaxMs, noTimeout);
     const deadline = limitMs === undefined ? undefined : { at: Date.now() + limitMs, limitMs };
-    const wire = complete ? null : openWireClient({ from: { kind: "offscreen" }, run: caller.wireRun ?? null, realm: outside ? "full" : "readonly", tabUrl: caller.tabUrl, ...(caller.wireStep ? { step: caller.wireStep } : {}), ...(caller.wireTurn ? { turn: caller.wireTurn } : {}), ...(caller.wireGrant ? { grant: caller.wireGrant } : {}), ...(caller.cuts ? { cuts: caller.cuts } : {}), ...(hoisted ? { tables: hoisted } : {}), ...(deadline ? { deadline } : {}), ...(cell ? { waits: true } : {}) });
+    const wire = complete ? null : openWireClient({ from: { kind: "offscreen" }, run: caller.wireRun ?? null, realm: outside ? "full" : "readonly", tabUrl: caller.tabUrl, ...(caller.wireStep ? { step: caller.wireStep } : {}), ...(caller.wireTurn ? { turn: caller.wireTurn } : {}), ...(caller.wireGrant ? { grant: caller.wireGrant } : {}), ...(caller.cuts ? { cuts: caller.cuts } : {}), ...(caller.views ? { views: caller.views } : {}), ...(hoisted ? { tables: hoisted } : {}), ...(deadline ? { deadline } : {}), ...(cell ? { waits: true } : {}) });
     if (wire) caller.onWire?.(wire.handle);
     // A KEEP holds a worker-hosted run's sandbox through long idle gaps until the turn ends (py-reap.ts); it is told in
     // the run log once per turn, so the person sees the model asked for it.
@@ -399,6 +448,7 @@ export async function runPython(payload: any, requestId: string | undefined, cal
         if (caller.wireRun && runControllers.has(caller.wireRun)) Object.assign(run, { turnLive: true });
         else { delete (run as { keep?: boolean }).keep; delete (run as { turnLive?: boolean }).turnLive; }
         if (caller.stopped?.()) throw new Error(TURN_STOPPED);
+        caller.onSend?.();
         return chrome.runtime.sendMessage(run);
     });
     try {
@@ -422,10 +472,13 @@ export async function runPython(payload: any, requestId: string | undefined, cal
         // The offscreen document marked this cell's worker before posting it (py-mark.ts): no later cell there runs inside.
         if ((res as { markSet?: unknown } | undefined)?.markSet === true && caller.wireRun) recordRunLog(caller.wireRun, { subsystem: "python", kind: "outside-mark", reason: "outside-cell", detail: { principal } });
         if (key && caller.disclose && caller.tabId != null) claimValue(key, pageValueSession(caller.tabId));
+        // Taken off the result for every caller, so no formatter, page or model is handed it: `onCellFacts` alone is.
+        const names = (res as { names?: unknown } | undefined)?.names;
+        if (names !== undefined) delete (res as { names?: unknown }).names;
         // The cell opened with a loss line: that loss is told, whichever side held it.
         const resetAt = (res as { nsResetAt?: unknown } | undefined)?.nsResetAt;
         if (typeof resetAt === "number" && caller.wireRun && principal === `run:${caller.wireRun}`) lossSource?.told(caller.wireRun, resetAt);
-        caller.onCellFacts?.({ wire: wire?.calls() ?? [], markSet: (res as { markSet?: unknown } | undefined)?.markSet === true });
+        caller.onCellFacts?.({ wire: wire?.calls() ?? [], markSet: (res as { markSet?: unknown } | undefined)?.markSet === true, ...(names !== undefined ? { names } : {}) });
         // A page-started cell's tables as the cell read them, faked (ruling 133), for the page's `inputTables`: what the
         // page hoisted is its own read, which the cell never saw.
         const tablesRead = hoisted && wire ? await hoistedAsRead(payload.hoisted, hoisted, fakeKeyOf({ run: null }, wire.handle)) : undefined;

@@ -3,6 +3,9 @@
 Each notebook has a generator beside it (`make-<name>.py`, the file to edit) and its pinned inputs under
 `data/<name>/`.
 
+- [regression-baseline.ipynb](regression-baseline.ipynb): the regression suite on four local models, 2026-12-31, 10 runs
+  a cell: pass rates with exact intervals, the smallest drop a later run could show, steps, tokens, and the three runs
+  that never reached the model and were replaced. Generator: `make-regression-baseline.py`.
 - [links-prompt.ipynb](links-prompt.ipynb): LINKS.md open question 1, whether one sentence in the system prompt makes
   models write `window-ml:` links to a setting: link rate, whether the address resolves, the right place and the exact
   row per model and arm, the control, and the sentence's tokens per call. Generator: `make-links-prompt.py`.
@@ -45,3 +48,7 @@ Each notebook has a generator beside it (`make-<name>.py`, the file to edit) and
 - [marker-legibility.ipynb](marker-legibility.ipynb): ruling 134's painted `[REDACTED:<NAME>]`, read rate by font size
   (6-12 CSS px), DPR 1 and 2, through `look`, on qwen3.8 and gemma4:31b; misreads, the plain-box control, the 1920 x 1080
   confirmation and the decision rule. Result: 12 CSS px. Generator: `make-marker-legibility.py`.
+- [function-surface-cost.ipynb](function-surface-cost.ipynb): what the function-surface sweep (the `functionSurface` switch off
+  and on, six cloud models) would cost, from past runs re-priced at a dated snapshot, and how often recorded runs called
+  `chat_metadata` (5 of 4,988 offered it). No model was run for it. Generator: `make-function-surface-cost.py`; its prices
+  come from `function-surface-cost.mjs`.

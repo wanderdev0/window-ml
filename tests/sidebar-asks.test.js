@@ -6,7 +6,7 @@ const { test, after } = require("node:test");
 const assert = require("node:assert");
 const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
-const { agentStart, agentStep, untilUnheld } = require("./sidebar-helpers");
+const { agentStart, agentStep, untilUnheld, actInCard, fire } = require("./sidebar-helpers");
 
 after(closeSidebarWorlds);
 
@@ -257,7 +257,8 @@ test("HUD card: a waiting ask takes the card, Enter allows it by its id, and Esc
     sameNodeLoose(w.shadow.querySelector(".card-foot-appr"), null, "the step gate's footer is not drawn for an ask");
     const posted = [];
     w.window.postMessage = (d) => posted.push(d);
-    w.window.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await actInCard(w.window);
+    fire(w.window.document.body, new w.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     const msg = posted.find((m) => m.__mlSidebarApp === "approval");
     assert.deepEqual([msg.decision, msg.ask, msg.seq], [true, ID, 1]);
 });

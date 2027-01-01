@@ -266,6 +266,17 @@ export function findSpans(text: string, subs: readonly RegistrySub[]): (SpanHit 
     return findHits(text, subs).map((h) => ({ start: h.start, end: h.end, name: h.name, find: text.slice(h.start, h.end) }));
 }
 
+/**
+ * Every place a registered form occurs in a text, overlapping ones included and none inside a marker already written: for
+ * a caller that places a cut and must know each occurrence it would divide ({@link findSpans} names one of several that overlap).
+ * @param text the text
+ * @param subs from `registrySubs`
+ * @returns the occurrences, by where they start
+ */
+export function occurrences(text: string, subs: readonly RegistrySub[]): { start: number; end: number }[] {
+    return hitsApart(text, [], subs, false).registered.sort((a, b) => a.start - b.start);
+}
+
 /** One cut a scrub made, as the views draw it (SECRET_HANDLES.md, "Where the scrub cut"): the offset of its
  *  `[REDACTED:<name>]` in the text the scrub RETURNED, in UTF-16 code units, and the name. Never the value, and never the
  *  length of what was cut, which differs with the form matched. */
@@ -446,6 +457,15 @@ export function scrubAll(text: string, secrets: readonly SecretSub[], subs: read
     return spread ? { ...r, spread } : r;
 }
 
+/**
+ * What {@link scrubAll} will replace in a text: each merged span with the length of its markers, for a caller that cuts
+ * the raw text and must know how long each part of it will be once masked.
+ * @returns `[start, end, masked]`, left to right
+ */
+export function maskSpans(text: string, secrets: readonly SecretSub[], subs: readonly RegistrySub[], loose = false): [start: number, end: number, masked: number][] {
+    return mergeHits(shapeHits(text, secrets, subs, true, loose)).map((g) => [g.start, g.end, g.writes.reduce((n, w) => n + w.put.length, 0)]);
+}
+
 /** What {@link scrubAll} returns: the text, the merged spans each registered name wrote, the token markers, the cuts,
  *  and `spread`, the cuts the whitespace-tolerant match found (absent when none). */
 export interface Scrubbed { text: string; counts: Record<string, number>; tokens: number; cuts: RedactionCut[]; spread?: number }
@@ -608,16 +628,17 @@ export function heldTail(text: string, subs: readonly RegistrySub[]): number {
  * @param raw the head's text, decoded, as the program printed it
  * @param secrets the config fields' forms (`secretsOf`)
  * @param subs from `registrySubs`
+ * @param tokens whether to match the GitHub token's shape
  * @returns the cut, in UTF-16 code units of `raw`
  */
-export function heldCut(raw: string, secrets: readonly SecretSub[], subs: readonly RegistrySub[]): number {
+export function heldCut(raw: string, secrets: readonly SecretSub[], subs: readonly RegistrySub[], tokens = true): number {
     // A config field's form is held as a registered one is (its case-insensitive forms compared lower-cased).
     const lower = foldCase(raw);
     const config = (m: number): boolean => secrets.some((c) => c.find.length > m && (c.ci ? foldCase(c.find).startsWith(lower.slice(lower.length - m)) : c.find.startsWith(raw.slice(raw.length - m))));
     let configHeld = 0;
     for (let m = Math.min(secrets.reduce((n, c) => Math.max(n, c.find.length), 0) - 1, raw.length); m > 0; m--) if (config(m)) { configHeld = m; break; }
-    let cut = raw.length - Math.max(heldTail(raw, subs), tokenTail(raw), configHeld);
-    const hits = shapeHits(raw, secrets, subs, true);
+    let cut = raw.length - Math.max(heldTail(raw, subs), tokens ? tokenTail(raw) : 0, configHeld);
+    const hits = shapeHits(raw, secrets, subs, tokens);
     // A token that reaches the end may go on past it (its body is greedy up to 255): held whole, it is matched once, in
     // the read, as the whole output matches it.
     for (const h of hits) if (h.rank === 0 && h.end === raw.length) cut = Math.min(cut, h.start);

@@ -174,3 +174,51 @@ test("a cell that fails still closes its scope and carries the edits it made bef
     assert.deepEqual(r.edits, EDITS);
     assert.equal(calls.close.length, 1);
 });
+
+// --- what of a worker's answer stops at the document ---
+
+const NAMED = { set: ["a"], gone: [] };
+/** One cell of `run` whose worker reports `names`. */
+async function namedCell(run, { sender = SW, names = NAMED, principal = `run:${run}`, wire = { client: `mlw-${run}`, run } } = {}) {
+    const code = `a = [${++n}]`;
+    const answer = send({ type: "PY_RUN", code, hardened: true, tables: null, principal, ...(wire ? { wire } : {}) }, sender);
+    await settle();
+    const w = workers.findLast((x) => x.posts.some((p) => p.code === code));
+    const id = w.posts.findLast((p) => p.code === code).id;
+    w.reply({ id, started: true }); await settle();
+    w.reply({ id, ok: true, stdout: "out", value: 7, names });
+    const r = await answer;
+    assert.equal(r.value, 7, "positive control: the answer arrived");
+    return r;
+}
+
+test("the names a cell set reach the service worker with the place the document gave the cell", async () => {
+    const a = await namedCell("names1"), b = await namedCell("names1"), other = await namedCell("names2");
+    assert.deepEqual([a.names.set, a.names.gone, a.names.order], [["a"], [], 0]);
+    assert.match(a.names.ns, /^[0-9a-f-]{36}$/);
+    assert.deepEqual([b.names.ns, b.names.order], [a.names.ns, 1], "the same namespace, the next cell");
+    assert.notEqual(other.names.ns, a.names.ns, "another run's namespace");
+});
+
+test("a place the sandbox wrote is overwritten, and its other fields are left for the check", async () => {
+    const r = await namedCell("names3", { names: { ...NAMED, ns: "00000000-0000-0000-0000-000000000000", order: 99, extra: 1 } });
+    assert.notEqual(r.names.ns, "00000000-0000-0000-0000-000000000000");
+    assert.equal(r.names.order, 0);
+    assert.equal(r.names.extra, 1);
+});
+
+test("the names a cell set are handed to no tab, and to no cell of no run", async () => {
+    assert.equal("names" in await namedCell("names4", { sender: TAB }), false, "a content script's cell");
+    assert.equal("names" in await namedCell("names5", { principal: "own", wire: null }), false, "a bench cell");
+});
+
+test("a run whose namespace was dropped starts another one, on the same worker", async () => {
+    const a = await namedCell("names6");
+    const w = workers.findLast((x) => x.posts.some((p) => p.run === "names6"));
+    void send({ type: "PY_DELETE_RUN", run: "names6" }, SW);
+    await settle();
+    for (const p of w.posts.filter((x) => x.deleteRun)) w.reply({ id: p.id, ok: true, stdout: "" });
+    const b = await namedCell("names6");
+    assert.notEqual(b.names.ns, a.names.ns);
+    assert.equal(b.names.order, 0);
+});

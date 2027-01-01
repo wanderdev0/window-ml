@@ -12,11 +12,13 @@
 
 import type { GeoView, Geometry, Shot, StitchBegin, TargetQuery, VisionHost } from "../tools/vision-host";
 import type { VisionMemory } from "../contract/contract-render";
+import type { CallSpend, SubcallUsage } from "../contract/contract-debug";
 import { shootVia } from "../ml/ml-vision";
 import { workerRaster, type Raster } from "../raster";
 import { checkGeometry, DPR_MAX, GEOMETRY_MOVED, GEOMETRY_REFUSED, GEOMETRY_SLOW, GEOMETRY_UNREACHABLE, STITCH_TILES, STITCH_TILES_SHORT, type GeoAsked, type GeoOp } from "./geometry-check";
 import { delegateSend } from "./delegate-send";
 import { PageUnreachable } from "./page-reachable";
+import { PrivacyRefused } from "./sw-privacy";
 import { recordRunLog } from "./sw-run-log";
 import { notePoint } from "./run-points";
 import { TURN_STOPPED, type StopCheck } from "./sw-call-dispatch";
@@ -61,8 +63,9 @@ export interface WorkerVisionHost extends VisionHost {
     end(): void;
 }
 
-/** The call's own `stopped`, the check of the turn it belongs to; and what a test may set: the per-question bound, the raster (a vm has no OffscreenCanvas), and the capture's bounds. */
-export interface WorkerVisionHostOpts { stopped?: StopCheck; opMs?: number; raster?: Raster; rectsMs?: number; cdpTimeoutMs?: number }
+/** The call's own `stopped`, the check of the turn it belongs to; its count (`spend`), and where a spend goes that no report
+ *  carries (`late`: the call failed after its model call); and what a test may set: the per-question bound, the raster (a vm has no OffscreenCanvas), and the capture's bounds. */
+export interface WorkerVisionHostOpts { stopped?: StopCheck; spend?: CallSpend; late?: (spent: SubcallUsage) => void; opMs?: number; raster?: Raster; rectsMs?: number; cdpTimeoutMs?: number }
 
 /**
  * The worker's VisionHost for one vision call of a run on `tabId`, pinned to `documentId`: every layout question and
@@ -129,6 +132,8 @@ export function workerVisionHost(runId: string, tabId: number, documentId: strin
             // The tab itself cannot be reached (its renderer died, it closed, it stopped answering): not a layout fault, and
             // a retry once the page settles would meet the same tab.
             if (e instanceof PageUnreachable) { unreachable ??= e; return fail(e.message); }
+            // Privacy mode refused the question: its own sentence, never one that says to retry.
+            if (e instanceof PrivacyRefused) return fail(e.message);
             if (stopped?.()) return fail(TURN_STOPPED);
             // A send pinned to a document the tab no longer holds is refused by the browser, and is a document change.
             return fail((await sameDocument()) ? GEOMETRY_UNREACHABLE : GEOMETRY_MOVED);
@@ -145,8 +150,8 @@ export function workerVisionHost(runId: string, tabId: number, documentId: strin
     const shoot = async (): Promise<Required<Shot>> => {
         if (refused) throw new Error(refused);
         let shot: Required<Shot>;
-        try { shot = await workerShot(tabId, { documentId, ...(stopped ? { stopped } : {}), ...(opts.rectsMs !== undefined ? { rectsMs: opts.rectsMs } : {}), ...(opts.cdpTimeoutMs !== undefined ? { cdpTimeoutMs: opts.cdpTimeoutMs } : {}) }); }
-        catch (e) { if (!(await sameDocument())) fail(GEOMETRY_MOVED); throw e; }
+        try { shot = await workerShot(tabId, { runId, documentId, ...(stopped ? { stopped } : {}), ...(opts.rectsMs !== undefined ? { rectsMs: opts.rectsMs } : {}), ...(opts.cdpTimeoutMs !== undefined ? { cdpTimeoutMs: opts.cdpTimeoutMs } : {}) }); }
+        catch (e) { if (e instanceof PrivacyRefused) fail(e.message); if (!(await sameDocument())) fail(GEOMETRY_MOVED); throw e; }
         dims = { w: shot.w, h: shot.h };
         return shot;
     };
@@ -259,7 +264,7 @@ export function workerVisionHost(runId: string, tabId: number, documentId: strin
         shoot: (target, o) => shootVia(host, target, o),
         chat: (prompt, o) => {
             if (refused) return Promise.reject(new Error(refused));
-            return workerVisionChat(runId, prompt, o);
+            return workerVisionChat(runId, prompt, o, opts.spend);
         },
         raster: opts.raster ?? defaultRaster ?? workerRaster,
         memory,

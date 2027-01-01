@@ -112,6 +112,17 @@ member that raises the ask (`sh.*`, `fetch`, `table`'s Sheet) puts it on the ask
 it on the cell's code while the ask waits: an arrow in the gutter, the rows tinted, the expression boxed. Nothing decides on
 it, no model reads it, and neither export carries it. The chat page draws it through the same shared step view; the phone ignores it for now. JavaScript cells send none.
 
+**What the call's variables held (`site.values`, display only).** Beside the span a Python cell may send name and text
+pairs, at most 400 UTF-16 units each, read at the call by exact type: `None`, booleans, numbers, strings, and lists, tuples
+and dicts to three items and one level. Any other value is its type's name, so nothing of the cell's runs to be read, and
+functions, modules and classes are left out. The worker reads the pairs with `sentSiteOf`, masks each in full, cuts it to 80
+characters with the cut live output uses, and keeps at most six as the ask's `values`, only for names the call's arguments
+use in its own copy of the code. A name that stands alone as a whole argument is never given a value, whether or not the card
+shows that argument as a fact. There are none without a kept `site`, for a run privacy mode covers, or when the secrets
+cannot be read. They are the cell's own claim: they are on the ask from its first event, no fact, gate or policy holds one,
+and the model reads none. Both exports label them "values the code reported at the call, not shown to the model". A page
+gets none: `ml.__events()` carries no ask's values, and an event a page adds loses them.
+
 ## One budget a cell
 
 Every call a client's code makes draws on ONE step budget, the dialect's `STEP_BUDGET` (built 2026-10-23), held by the
@@ -151,6 +162,7 @@ approved; the read-only realm's members have no Python caller yet.
 | `settings` | built | served to a client bound to a run the worker built; reachable as the row above | packages, step 1 |
 | `sh.run`, `sh.read`, `sh.put` | built | served to an approved client that a running step of its run opened; never inside the dialect | none |
 | `tasks.wait`, `tasks.cancel`, `tasks.tail` | built, isolated world and (`tail` only) the worker's read-only survey ([`ONE_EXECUTOR.md`](ONE_EXECUTOR.md)); not in the JS sandbox | built, synchronous, for a cell of a run the worker built; in the dialect `tail` is served, and `wait` and `cancel` ask | none |
+| `view.compile` | built ([`PROVENANCE_TEMPLATES.md`](PROVENANCE_TEMPLATES.md), "Where it is reachable") | served, in both realms, for a cell of a run the worker built, and named in no list of members until the facade has it; rows: `tests/ml-view-wire.test.mjs` | packages, after the worker side |
 | `names` | no member (JS has `ml.state`) | NOT built; ruling 99; not the store (`ml.vars`, [`ONE_EXECUTOR.md`](ONE_EXECUTOR.md), section 4), which is a separate member | packages, step 2 |
 | `table` | built (#2043) | built, synchronous (2026-11-24; [`ML_TABLE.md`](ML_TABLE.md), "Page callers"); red-team rows: `tests/redteam-python-table.test.mjs`, `tests/redteam-ml-table.test.mjs` | packages, step 3 |
 | `fetch` | built | built for an approved cell of a run the worker built, synchronous (PF-1; [`ML_TABLE.md`](ML_TABLE.md), "The member"); a dialect cell reaches the run's fetch cache only once PF-2 admits it; a page-started cell has none | packages, step 3 |

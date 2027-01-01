@@ -6,12 +6,15 @@ import { API_KEY_SLUG, mapErrorStrings, mergeSecrets, secretFieldsOf, secretsOf,
 import type { MlConfig } from "../contract/contract-config";
 import type { SourceMask } from "../contract/contract-agent";
 import type { NeutralMessage, ToolCall } from "../contract/contract-chat";
-import { bareMarkers, findSpans, heldCut, heldTail, missingFront, REGISTRY_FORM_MAX, redactedLine, scrubAll, scrubBoth, scrubClip, scrubRegistry, TurnUnreadable, type RedactionCut, type RegistrySub } from "../secret-registry";
+import { bareMarkers, findSpans, heldCut, maskSpans, missingFront, occurrences, REGISTRY_FORM_MAX, redactedLine, scrubAll, scrubBoth, scrubClip, scrubRegistry, TurnUnreadable, type RedactionCut, type RegistrySub } from "../secret-registry";
 import { onRegistryChanged, registryIsReady, registryNeedsRepair, registryReady, registryStateNow, registrySubsNow, type RegistryState } from "./sw-secret-registry";
 import { maskName, type SecretForm } from "../secret-mask";
 import { rowForEgress, textForEgress } from "../session/session-row-scrub";
 import type { SessionSummary } from "../session/session-host";
 import type { RawCut } from "../dom/dom";
+import { maskedPieces } from "../python/py-traceback";
+import type { PrintedOutput } from "../agent/agent-loop";
+import { gapNote, tailStart } from "../agent/output-clip";
 
 /** The settings `secretsOf` reads. With the legacy site list, exactly the `secret` class of
  *  setting-class.ts (tests/setting-class.test.mjs holds the two together). */
@@ -143,11 +146,20 @@ async function errorsScrubbed<T>(response: T, last: (s: string) => string): Prom
         const secrets = await configSecrets();
         await registryReady();
         const subs = bareSubs();
-        return mapErrorStrings(response, (s) => last(scrubAll(s, secrets, subs).text));
+        return mapErrorStrings(remaskedPieces(response, secrets, subs), (s) => last(scrubAll(s, secrets, subs).text));
     } catch {
         if (!response || typeof response !== "object" || !("error" in response)) return response;
         return { error: response.error === REQUEST_HELD ? REQUEST_HELD : "The request failed." } as T;
     }
+}
+
+/** A Python cell's answer with its traceback's `errorPieces` moved to the lengths the scrub of `error` below leaves
+ *  (py-traceback.ts), so the page's cut of it still keeps whole frames. */
+function remaskedPieces<T>(response: T, secrets: readonly SecretSub[], subs: readonly RegistrySub[]): T {
+    const data = (response as { data?: { error?: unknown; errorPieces?: unknown } } | null)?.data;
+    if (!data || typeof data.error !== "string" || !data.errorPieces) return response;
+    const errorPieces = maskedPieces(data.error, data.errorPieces, maskSpans(data.error, secrets, subs));
+    return { ...response, data: { ...data, errorPieces: errorPieces ?? undefined } };
 }
 
 /** The keys of a render whose strings are image data, which the scrub leaves alone. */
@@ -359,7 +371,9 @@ export async function cutSnapshot(loose = false): Promise<RawCut | null> {
     let secrets: SecretSub[];
     try { secrets = await configSecrets(); await registryReady(); } catch { return null; }
     const subs = registrySubsNow();
-    return (raw, n, side) => { const m = scrubClip(raw, n, side, secrets, subs, true, loose); return side === "head" ? m.to : m.from; };
+    const cut: RawCut = (raw, n, side) => { const m = scrubClip(raw, n, side, secrets, subs, true, loose); return side === "head" ? m.to : m.from; };
+    cut.spans = (raw) => maskSpans(raw, secrets, subs, loose);
+    return cut;
 }
 
 /**
@@ -369,7 +383,39 @@ export async function cutSnapshot(loose = false): Promise<RawCut | null> {
  *  scrubbed by {@link forModel}, which fails closed on its own
  */
 export async function headCut(raw: string): Promise<number> {
-    try { const secrets = await configSecrets(); await registryReady(); return heldCut(raw, secrets, registrySubsNow()); } catch { return raw.length; }
+    return (await headCutRead(raw)) ?? raw.length;
+}
+
+/** {@link headCut} for a text that is kept: null when the secrets cannot be read, so its keeper knows no cut was placed. */
+export async function headCutRead(raw: string): Promise<number | null> {
+    try { const secrets = await configSecrets(); await registryReady(); return heldCut(raw, secrets, registrySubsNow()); } catch { return null; }
+}
+
+/**
+ * The messages of a utility call one of our own surfaces wrote, before the mask: such a prompt quotes texts cut to fit,
+ * each cut marked by a `…` that ends its line, and a cut never divides a registered secret's value. What begins one right
+ * before such a mark is left out, read on the text as it came. A mark inside a value is the value's.
+ * @param messages the call's messages
+ * @returns the messages to mask; anything but a user turn's text as it is, and all of it when the secrets cannot be read,
+ *  since the mask that follows then fails closed
+ */
+export async function cutsHeld(messages: NeutralMessage[]): Promise<NeutralMessage[]> {
+    if (!Array.isArray(messages) || !messages.some((m) => typeof m?.content === "string" && m.content.includes("…"))) return messages;
+    let secrets: SecretSub[];
+    try { secrets = await configSecrets(); await registryReady(); } catch { return messages; }
+    const subs = registrySubsNow();
+    return messages.map((m) => {
+        if (m?.role !== "user" || typeof m.content !== "string") return m;
+        const text = m.content, hits = occurrences(text, subs);
+        let out = "", from = 0;
+        for (const { index } of text.matchAll(/…(?=\n|$)/g)) {
+            if (hits.some((h) => h.start <= index && index < h.end)) continue;
+            const piece = text.slice(from, index);
+            out += `${piece.slice(0, heldCut(piece, secrets, subs))}…`;
+            from = index + 1;
+        }
+        return { ...m, content: out + text.slice(from) };
+    });
 }
 
 /**
@@ -653,17 +699,61 @@ const REGISTRY_NOT_READ = "[held back: the registered secrets are not read yet]"
 
 /**
  * A live output's text so far (`streamOutput`), for a crossing that cannot wait: the registered values replaced, and
- * any tail that begins one held back, so a value split across two deltas never shows its front.
- * @param text the output so far
+ * any tail that begins one held back, so a value split across two deltas never shows its front. A call's live output is
+ * masked as a whole, then cut ({@link clipPrinted}).
+ * @param text the output so far, as the fan's view drew it
+ * @param printed the parts that view was drawn from; absent when the text was never cut
  * @returns what the sidebar may show now
  */
-export function forLive(text: string): string {
+export function forLive(text: string, printed?: PrintedOutput): string {
     // Nothing is shown before the registry is read; the next delta carries the whole output so far.
     if (!registryIsReady()) { void registryReady().catch(() => {}); return ""; }
     const subs = registrySubsNow();
     if (!subs.length) return text;
-    const t = scrubRegistry(text, subs).text;
-    return t.slice(0, t.length - heldTail(t, subs));
+    if (printed && printed.total > printed.head.length + printed.room) return clipPrinted(printed, [], subs, false);
+    return scrubRegistry(text.slice(0, heldCut(text, [], subs, false)), subs).text;
+}
+
+/**
+ * What a call Stop landed on had printed, as its step, the exports and the stored session keep it: masked as a finished
+ * result is ({@link forStored}: the config's secrets, the registered values, the GitHub token's shape), over the whole text.
+ * @param p the printed output as the fan held it (agent-loop.ts)
+ * @returns the text, in the live view's shape (the head, a line for what is missing, the latest lines); undefined when the
+ *  secrets cannot be read, so nothing is kept
+ */
+export async function forKeptOutput(p: PrintedOutput): Promise<string | undefined> {
+    let secrets: SecretSub[];
+    try { secrets = await configSecrets(); await registryReady(); } catch { return undefined; }
+    const subs = registrySubsNow();
+    if (p.total > p.head.length + p.room) return clipPrinted(p, secrets, subs, true);
+    const raw = p.head + p.tail;
+    return scrubAll(raw.slice(0, heldCut(raw, secrets, subs)), secrets, subs).text;
+}
+
+/**
+ * A long printed output, masked and then cut to the live view's shape: the head, a line for what is missing, the latest
+ * lines. A cut never divides a registered secret's value: one that a cut falls in is dropped whole, and so is an end that
+ * begins one.
+ * @param p the printed output, longer than its view
+ * @param secrets the config fields' forms, or none
+ * @param subs the registered forms, from the same read
+ * @param tokens whether to match the GitHub token's shape
+ * @returns the text
+ */
+function clipPrinted(p: PrintedOutput, secrets: readonly SecretSub[], subs: readonly RegistrySub[], tokens: boolean): string {
+    const ended = (raw: string): string => raw.slice(0, heldCut(raw, secrets, subs, tokens));
+    // With nothing missing between them, the two parts are one text, and both cuts are read on it.
+    const whole = p.missing ? p.tail : p.head + p.tail, raw = ended(whole), gone = whole.length - raw.length;
+    const room = Math.max(0, p.room - gone);
+    const t = scrubClip(raw, p.missing ? Math.min(room, Math.max(0, raw.length - missingFront(subs, secrets))) : room, "tail", secrets, subs, tokens);
+    const j = tailStart(t.text, raw[t.from - 1] === "\n");
+    const front = p.missing ? scrubEnd(ended(p.head), secrets, subs, tokens) : scrubClip(raw, p.head.length, "head", secrets, subs, tokens);
+    return `${front.text}${gapNote(Math.max(0, p.total - front.to - (raw.length - t.from) + j - gone))}${t.text.slice(j)}`;
+}
+
+/** A head cut where it stands, masked whole, with where it ends in the raw text. */
+function scrubEnd(raw: string, secrets: readonly SecretSub[], subs: readonly RegistrySub[], tokens: boolean): { text: string; to: number } {
+    return { text: scrubAll(raw, secrets, subs, tokens).text, to: raw.length };
 }
 
 /** The registry's substitutions with the bare marker: a page-started request names no secret to the model it drives. */
@@ -913,6 +1003,21 @@ export function historyCheck(under: RegistryState | null, on: { masked?: (count:
         return count > 0;
     };
     return Object.assign(check, { onHeld: (f: () => void) => onRegistryChanged(() => { if (holds(registryStateNow())) f(); }) });
+}
+
+/**
+ * A live run's messages as `ml.current` hands them to a script: each registered value masked in every string, whatever was
+ * registered since the last request masked the history ({@link historyCheck}), and in a person's turn too, so nothing a
+ * script cuts or prints from them divides one. Copies; the history the run sends is left as it is. Synchronous, and fails
+ * closed: with a registry that cannot be read there are no messages' texts to hand.
+ * @param messages the snapshot's messages
+ * @returns the messages a script reads, the same array when nothing is registered
+ */
+export function forCurrent(messages: NeutralMessage[]): NeutralMessage[] {
+    const ready = registryIsReady(), subs = ready ? registrySubsNow() : [];
+    if (ready && !subs.length) return messages;
+    const scrub = ready ? (t: string): string => scrubRegistry(t, subs).text : (t: string): string => t && REGISTRY_NOT_READ;
+    return messages.map((m) => maskMessage(m, scrub));
 }
 
 /**

@@ -5,7 +5,7 @@ const { test, after } = require("node:test");
 const assert = require("node:assert");
 const { sameNode, sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadBackground, loadSidebarWorld } = require("./helpers");
-const { agentStart, agentStep, agentResult, openSettings } = require("./sidebar-helpers");
+const { agentStart, agentStep, agentResult, openRun, openSettings } = require("./sidebar-helpers");
 
 // Close every jsdom window after the file — the VRAM panel's setInterval keeps a
 // window's timers alive, which would otherwise hang the runner after all pass.
@@ -22,7 +22,7 @@ const openHousekeeping = async (w) => {
     assert.ok(more, "the header has a More panels menu");
     more.click();
     await w.flush();
-    const items = [...w.shadow.querySelectorAll('.menu [role="menuitem"]')];
+    const items = [...w.shadow.querySelectorAll('.sb-head-menu [role="menuitem"]')];
     assert.match(items[0]?.textContent || "", /^Housekeeping log/, "the housekeeping log is the menu's first panel");
     items[0].click();
     await w.flush();
@@ -872,6 +872,271 @@ test("housekeeping log: ‹ returns to the view it replaced, and the header's pa
     sameNodeLoose(w.shadow.querySelector(".hk-view"), null);
 });
 
+// --- the header's one ⋮: the session's options and the rarely opened panels -----------------------------
+
+/** A sidebar world whose sessions port lists one finished agent run with a background task, on this browser. */
+async function loadListedSession() {
+    const w = await loadSidebarWorld({ housekeeping: [HK(Date.now(), "sw", "start")] });
+    const row = { id: { runtime: "local", hash: "ab12cd34" }, kind: "agent", status: "done", createdTs: Date.now(), lastTs: Date.now(), pendingApprovals: 0, saved: true, title: "A session", background: { running: 1, waiting: 0 } };
+    w.window.chrome.runtime.connect = () => {
+        const hear = [];
+        const say = (m) => queueMicrotask(() => hear.forEach((f) => f(m)));
+        return {
+            onMessage: { addListener: (f) => hear.push(f) }, onDisconnect: { addListener() {} }, disconnect() {},
+            postMessage: (m) => {
+                if (m.type !== "sessions") return;
+                say({ type: "runtime", runtime: { id: "local", name: "This browser", kind: "browser", online: true, contractVersion: 1, capabilities: { chat: true, agent: true, persistence: true }, grants: [{ scope: "view" }, { scope: "drive" }] } });
+                say({ type: "index", update: { type: "snapshot", runtime: "local", sessions: [row] } });
+            },
+        };
+    };
+    await w.dispatch(agentStart("ab12cd34", "task"));
+    await w.dispatch(agentResult("ab12cd34", "done", 1));
+    await w.flush();
+    return w;
+}
+/** The header's `⋮` buttons: every menu button in the row but Export's. */
+const dots = (w) => [...w.shadow.querySelectorAll('.head button[aria-haspopup="menu"]')].filter((b) => b.getAttribute("aria-label") !== "Export log");
+/** The one `⋮`, which is also the header's last button. */
+const oneDots = (w, label) => {
+    const found = dots(w);
+    assert.equal(found.length, 1, "exactly one ⋮ in the header");
+    sameNode(found[0], [...w.shadow.querySelectorAll(".head button")].filter((b) => !b.closest('[role="menu"]')).at(-1), "the ⋮ is the header's last button");
+    assert.equal(found[0].getAttribute("aria-label"), label);
+    return found[0];
+};
+const rows = (w) => [...w.shadow.querySelectorAll('.sb-head-menu [role="menuitem"]')].map((i) => i.querySelector(".chat-menu-label").firstChild.textContent);
+
+test("header ⋮: one button, the last in the row, on the list and on a session, and named for what it holds", async () => {
+    const w = await loadListedSession();
+    oneDots(w, "More panels").click();
+    await w.flush();
+    assert.deepEqual(rows(w), ["Housekeeping log"], "the list has the panels alone");
+    await openRun(w);
+    await w.flush();
+    oneDots(w, "Session options and panels");
+});
+
+test("header ⋮ on a session: the session's rows, a divider, then the panels; Escape and a press outside close it", async () => {
+    const w = await loadListedSession();
+    await openRun(w);
+    await w.flush();
+    oneDots(w, "Session options and panels").click();
+    await w.flush();
+    assert.deepEqual(rows(w), ["Summary", "Pin to the top", "Rename…", "Look at the page", "Copy session id", "Delete…", "Housekeeping log"]);
+    const rule = w.shadow.querySelector('.sb-head-menu [role="separator"]');
+    const items = [...w.shadow.querySelectorAll('.sb-head-menu [role="menuitem"]')];
+    sameNode(rule.previousElementSibling, items.at(-2), "the divider follows the session's last row");
+    sameNode(rule.nextElementSibling, items.at(-1), "and the panels follow the divider");
+    const shut = () => !w.shadow.querySelector(".sb-head-menu:not(.leaving)");
+    w.shadow.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await w.flush();
+    assert.ok(shut(), "Escape closes it");
+    oneDots(w, "Session options and panels").click();
+    await w.flush();
+    w.shadow.body.dispatchEvent(new w.window.PointerEvent("pointerdown", { bubbles: true }));
+    await w.flush();
+    assert.ok(shut(), "a press outside closes it");
+});
+
+test("header ⋮: an Escape before the menu's first frame has passed closes it", async () => {
+    const w = await loadListedSession();
+    await openRun(w);
+    await w.flush();
+    oneDots(w, "Session options and panels").click();
+    // Preact draws the change in a microtask; its passive effects wait for a frame, which has not come yet.
+    await Promise.resolve(); await Promise.resolve();
+    assert.ok(w.shadow.querySelector(".sb-head-menu:not(.leaving)"), "the menu is drawn");
+    w.shadow.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await w.flush();
+    assert.ok(!w.shadow.querySelector(".sb-head-menu:not(.leaving)"), "that Escape closed it");
+});
+
+test("header ⋮: Housekeeping log opens from a session too, and ‹ returns to that session", async () => {
+    const w = await loadListedSession();
+    await openRun(w);
+    await w.flush();
+    oneDots(w, "Session options and panels").click();
+    await w.flush();
+    [...w.shadow.querySelectorAll('.sb-head-menu [role="menuitem"]')].at(-1).click();
+    await w.flush();
+    assert.ok(w.shadow.querySelector(".hk-view"), "the log is up");
+    assert.equal(dots(w).length, 0, "no ⋮ while a replacing view is up");
+    w.shadow.querySelector(".head .nav").click();
+    await w.flush();
+    sameNodeLoose(w.shadow.querySelector(".hk-view"), null);
+    oneDots(w, "Session options and panels");
+});
+
+test("header ⋮: the session's dialogs are mounted while the menu is closed (the Tasks pill opens one)", async () => {
+    const w = await loadListedSession();
+    await openRun(w);
+    await w.flush();
+    sameNodeLoose(w.shadow.querySelector(".sb-head-menu"), null);
+    w.shadow.querySelector(".tasks-pill").click();
+    await w.flush();
+    assert.ok(w.shadow.querySelector('[role="dialog"]'), "the summary dialog, with no menu ever opened");
+});
+
+// --- what the header ⋮'s commands change in the sidebar: the list, and the note that says a refusal -----------
+
+/**
+ * A sidebar world over a sessions port whose index, command answers and open state a row controls. Sessions are
+ * reduced oldest first, so the list's own order (newest first) is the reverse of `ids`.
+ */
+async function loadPortWorld(ids, { index = {}, unknown = [], answer = () => ({ ok: true, data: {} }), stored = null, hold = false } = {}) {
+    const w = await loadSidebarWorld();
+    if (stored) Object.defineProperty(w.window, "localStorage", { configurable: true, value: { getItem: (k) => (k === "wml-chat:view.pinned" ? JSON.stringify(stored) : null), setItem() {} } });
+    const port = { opened: 0, closed: 0, sent: [] };
+    const row = (hash) => ({ id: { runtime: "local", hash }, kind: "agent", status: "done", createdTs: 1, lastTs: 1, pendingApprovals: 0, saved: true, page: { tabId: 7 }, ...index[hash] });
+    let held = [];
+    w.window.chrome.runtime.connect = () => {
+        let index = false;   // other views open a port of their own for one question; only the session store asks for the index
+        const hear = [];
+        const say = (m) => queueMicrotask(() => hear.forEach((f) => f(m)));
+        port.say = say;
+        return {
+            onMessage: { addListener: (f) => hear.push(f) }, onDisconnect: { addListener() {} }, disconnect() { if (index) port.closed++; },
+            postMessage: (m) => {
+                if (m.type === "cmd") {
+                    port.sent.push(m.command);
+                    say({ type: "result", id: m.id, result: answer(m.command, say) });
+                }
+                if (m.type !== "sessions") return;
+                index = true;
+                port.opened++;
+                const send = () => {
+                    say({ type: "runtime", runtime: { id: "local", name: "This browser", kind: "browser", online: true, contractVersion: 1, capabilities: { chat: true, agent: true, persistence: true, screenshots: true }, grants: [{ scope: "view" }, { scope: "drive" }, { scope: "screen" }] } });
+                    say({ type: "index", update: { type: "snapshot", runtime: "local", sessions: ids.filter((h) => !unknown.includes(h)).map(row) } });
+                };
+                if (hold) held.push(send); else send();
+            },
+        };
+    };
+    let ts = Date.now();
+    for (const h of ids) {
+        await w.dispatch({ ...agentStart(h, `task ${h}`), ts: ts++ });
+        await w.dispatch({ ...agentResult(h, "done", 1), ts: ts++ });
+    }
+    w.port = port;
+    w.release = async () => { hold = false; for (const send of held.splice(0)) send(); await w.flush(); };
+    w.open = async (on) => { await w.raw({ __mlSidebarOpen: on }); await w.flush(); };
+    return w;
+}
+/** The list's rows, top to bottom: each one's title, and whether it carries the pin mark. */
+const listed = (w) => [...w.shadow.querySelectorAll(".view .row")].map((r) => `${r.querySelector(".row-title").textContent}${r.querySelector('.chat-row-pin[aria-label="Pinned"]') ? " (pinned)" : ""}`);
+/** Open the listed session with this title, then its ⋮, and press the row with this label. */
+async function pickFor(w, title, label) {
+    [...w.shadow.querySelectorAll(".view .row")].find((r) => r.querySelector(".row-title").textContent === title).click();
+    await w.flush();
+    oneDots(w, "Session options and panels").click();
+    await w.flush();
+    [...w.shadow.querySelectorAll('.sb-head-menu:not(.leaving) [role="menuitem"]')].find((i) => i.querySelector(".chat-menu-label").firstChild.textContent === label).click();
+    await w.flush();
+}
+/** Press the confirmation's Delete. */
+async function confirmDelete(w) {
+    [...w.shadow.querySelectorAll('[role="alertdialog"] button')].find((b) => b.textContent === "Delete").click();
+    await w.flush();
+    await w.flush();
+}
+/** The plain note's sentences, the chat page's own (`.chat-notice`). */
+const notes = (w) => [...w.shadow.querySelectorAll(".chat-notice.error > span")].map((e) => e.textContent);
+
+test("header ⋮ Delete, accepted: the session leaves the list and its view goes to the list; an unindexed row stays", async () => {
+    const w = await loadPortWorld(["aa000001", "aa000002", "aa000003"], {
+        unknown: ["aa000001"],
+        answer: (c, say) => {
+            if (c.type === "session.delete") say({ type: "index", update: { type: "remove", id: c.session } });
+            return { ok: true, data: {} };
+        },
+    });
+    await w.open(true);
+    await pickFor(w, "task aa000002", "Delete…");
+    await confirmDelete(w);
+    assert.deepEqual(w.port.sent.map((c) => c.type), ["session.delete"]);
+    sameNodeLoose(w.shadow.querySelector(".composer"), null, "the view left the deleted session");
+    assert.deepEqual(listed(w), ["task aa000003", "task aa000001"]);
+});
+
+test("header ⋮ Delete, refused: the view and the list are unchanged, and a note says why", async () => {
+    const w = await loadPortWorld(["bb000001", "bb000002"], { answer: () => ({ ok: false, error: { code: "conflict", message: "stop the session before deleting it" } }) });
+    await w.open(true);
+    await pickFor(w, "task bb000001", "Delete…");
+    await confirmDelete(w);
+    assert.ok(w.shadow.querySelector(".composer"), "still on the session");
+    assert.match(notes(w).join(), /stop the session before deleting it/);
+    w.shadow.querySelector(".head .nav").click();
+    await w.flush();
+    assert.deepEqual(listed(w), ["task bb000002", "task bb000001"]);
+});
+
+test("header ⋮ Look at the page, refused: the plain note shows the runtime's sentence, and its × takes it away", async () => {
+    const w = await loadPortWorld(["cc000001"], { answer: (c) => (c.type === "tab.screenshot" ? { ok: false, error: { code: "conflict", message: "the run's tab is not in front in its window" } } : { ok: true, data: {} }) });
+    await w.open(true);
+    await pickFor(w, "task cc000001", "Look at the page");
+    assert.match(notes(w).join(), /the run's tab is not in front in its window/);
+    w.shadow.querySelector(".chat-notice-x").click();
+    await w.flush();
+    assert.deepEqual(notes(w), []);
+});
+
+test("sidebar list: a person's title from the index replaces the task; a generated one in the index does not", async () => {
+    const long = "A name a person typed for this run";
+    const w = await loadPortWorld(["dd000001", "dd000002"], { index: { dd000001: { title: long, renamed: true }, dd000002: { title: "a generated title" } } });
+    await w.open(true);
+    assert.deepEqual(listed(w), ["task dd000002", long]);
+});
+
+test("sidebar list: pinned sessions first with the pin mark, in the chat page's pin order; the rest keep theirs", async () => {
+    const ids = ["ee000001", "ee000002", "ee000003", "ee000004", "ee000005"];
+    const w = await loadPortWorld(ids, {
+        unknown: ["ee000005"],
+        index: { ee000001: { pinned: true }, ee000003: { pinned: true } },
+        stored: ["local:ee000001", "local:ee000003"],
+    });
+    await w.open(true);
+    assert.deepEqual(listed(w), ["task ee000001 (pinned)", "task ee000003 (pinned)", "task ee000005", "task ee000004", "task ee000002"]);
+});
+
+test("sidebar list: the sessions port is held only while the sidebar is open, and rows are drawn before the index answers", async () => {
+    const w = await loadPortWorld(["ff000001", "ff000002"], { index: { ff000001: { pinned: true } }, hold: true });
+    assert.equal(w.port.opened, 0, "a closed sidebar opens none");
+    await w.open(true);
+    assert.equal(w.port.opened, 1);
+    assert.deepEqual(listed(w), ["task ff000002", "task ff000001"], "drawn from the sidebar's own sessions");
+    await w.release();
+    assert.deepEqual(listed(w), ["task ff000001 (pinned)", "task ff000002"]);
+    [...w.shadow.querySelectorAll(".view .row")][0].click();
+    await w.flush();
+    w.shadow.querySelector(".head .nav").click();
+    await w.flush();
+    assert.deepEqual([w.port.opened, w.port.closed], [1, 0], "the list takes the detail view's port over");
+    await w.open(false);
+    assert.deepEqual([w.port.opened, w.port.closed], [1, 1], "closed with the sidebar");
+    assert.deepEqual(listed(w), ["task ff000001 (pinned)", "task ff000002"], "and nothing reorders as it slides shut");
+});
+
+test("sidebar list: a session opened and left before the next frame gives its hold on the port back", async () => {
+    const w = await loadPortWorld(["ff000003", "ff000004"]);
+    await w.open(true);
+    // No frame comes, nor the timer Preact runs an effect by when none does, until the row lets them.
+    const late = [], { setTimeout: set, requestAnimationFrame: frame } = w.window;
+    w.window.requestAnimationFrame = (f) => late.push(f);
+    w.window.setTimeout = (f, ms, ...a) => (ms === 35 ? late.push(f) : set.call(w.window, f, ms, ...a));
+    [...w.shadow.querySelectorAll(".view .row")][0].click();
+    await w.flush();
+    assert.ok(w.shadow.querySelector(".head .nav"), "the session is open");
+    assert.ok(late.length, "control: an effect waits for the frame");
+    w.shadow.querySelector(".head .nav").click();
+    await w.flush();
+    assert.equal(listed(w).length, 2, "and left again");
+    Object.assign(w.window, { setTimeout: set, requestAnimationFrame: frame });
+    for (const f of late.splice(0)) f();
+    await w.open(false);
+    assert.deepEqual([w.port.opened, w.port.closed], [1, 1]);
+});
+
 // --- searching every setting, across the tabs --------------------------------------------------------------
 
 test("settings search: finds a flag on another tab by what it does, and clearing it gives the tabs back", async () => {
@@ -1128,6 +1393,16 @@ test("policy page: a broken policy shows its reason and that it decides nothing"
     assert.match(rows[1].querySelector(".pol-broken").textContent, /Broken: unknown member c\.kind\. It decides nothing until fixed\./);
 });
 
+test("policy page: a policy whose time has passed says when it ended, one still running or broken does not", async () => {
+    const { w } = await settingsWithPolicies(policyView({ ends: { a: "2020-01-31T18:00:00Z", b: "2020-01-31T18:00:00Z", c: "2999-01-31T18:00:00Z" } }));
+    const rows = [...section(w, "Policies").querySelectorAll(".pol-row[data-policy-id]")];
+    assert.match(rows[0].querySelector(".pol-ended").textContent, /^No longer holds \(ended (31 Jan|1 Feb) 2020, \d\d:\d\d\)\.$/);
+    assert.deepEqual(rows.map((r) => r.querySelector(".pol-effect").classList.contains("pol-past")), [true, false, false], "its effect is said in grey, the word unchanged");
+    sameNodeLoose(rows[1].querySelector(".pol-ended"), null, "broken: its own card says it");
+    sameNodeLoose(rows[2].querySelector(".pol-ended"), null, "still to come");
+    assert.ok(rows[0].querySelector("button.perm-x"), "it can be removed");
+});
+
 test("policy page: Remove sends op remove with the id", async () => {
     const { w, calls } = await settingsWithPolicies(policyView());
     section(w, "Policies").querySelector('.pol-row[data-policy-id="a"] button.perm-x').click();
@@ -1186,6 +1461,50 @@ test("policy page: Add sends op add with the effect, label and source typed", as
     await w.flush(); await w.flush();
     assert.deepEqual(calls.at(-1), { type: "POLICIES", payload: { op: "add", consumer: "fetch", effect: "deny", label: "no tracker", source: '(c) => c.kind === "fetch" && c.host === "example.com"' } });
     sameNodeLoose(dialog(w), null, "an add the worker took closes the dialog");
+});
+
+/** A Policies page whose `edit` is answered by `reply`, the rest by the stored view; its edit dialog open on policy a, with a new label typed. */
+async function editingPolicy(reply) {
+    const w = await loadSidebarWorld();
+    const real = w.window.chrome.runtime.sendMessage;
+    w.window.chrome.runtime.sendMessage = (msg, cb) => {
+        if (!msg || msg.type !== "POLICIES") return real(msg, cb);
+        cb(msg.payload?.op === "edit" ? reply : { data: policyView() });
+    };
+    await openSettings(w, "Permissions");
+    await w.flush(); await w.flush();
+    const row = () => section(w, "Policies").querySelector('.pol-row[data-policy-id="a"]');
+    press(row(), "Edit");
+    await w.flush();
+    const label = field(w, "Label"); label.value = "typed"; fire(w, label, "input");
+    await w.flush();
+    return { w, row };
+}
+
+test("policy page: an edit that gets no answer keeps the dialog open and says the extension could not be reached", async () => {
+    const { w } = await editingPolicy(undefined);
+    press(dialog(w), "Save");
+    await w.flush(); await w.flush();
+    assert.match(dialog(w)?.textContent ?? "", /The extension could not be reached\./);
+    assert.equal(field(w, "Label").value, "typed", "what was typed is still there");
+});
+
+test("policy page: an edit the worker took updates the row from its answer and closes the dialog", async () => {
+    const view = policyView();
+    view.global[0].label = "as the worker stored it";
+    const { w, row } = await editingPolicy({ data: view });
+    press(dialog(w), "Save");
+    await w.flush(); await w.flush();
+    assert.match(row().textContent, /as the worker stored it/);
+    sameNodeLoose(dialog(w), null);
+});
+
+// The dialog holds no focus trap, so a keyboard reaches the row's Edit button behind it.
+test("policy page: Edit pressed again behind an open dialog starts the form afresh from the stored policy", async () => {
+    const { w, row } = await editingPolicy(undefined);
+    press(row(), "Edit");
+    await w.flush();
+    assert.equal(field(w, "Label").value, "label a");
 });
 
 // --- the approval card of a broken policy (ruling 108): which policy, why in plain words, and an edit that opens it ---
@@ -1261,13 +1580,13 @@ test("Settings: a site asking for access is a row above the site lists; its reas
     sameNodeLoose(row.querySelector(".req-says b"), null, "the site's words never become markup");
     assert.equal(row.querySelector(".req-check input").checked, false);
     assert.match(row.querySelector(".req-age").textContent, /^Asked 1 minute ago · expires in 7 days$/);
-    assert.deepEqual(waitButtons(w), ["Allow this session", "Always allow", "Deny"]);
+    assert.deepEqual(waitButtons(w), ["Allow until browser restarts", "Always allow", "Deny"]);
     const plain = await settingsWithRequests([req({ origin: "https://b.example", kind: "access" })]);
     assert.equal(waitingSection(plain.w).querySelector(".set-hint").textContent, "https://b.example asks to use window.ml.");
     sameNodeLoose(waitingSection(plain.w).querySelector(".req-check"), null);
 });
 
-test("Settings: Allow this session, Always allow (with the agents box) and Deny each send that decision for the request's origin, and the section goes", async () => {
+test("Settings: Allow until browser restarts, Always allow (with the agents box) and Deny each send that decision for the request's origin, and the section goes", async () => {
     const r = req({ origin: "https://asker.example", kind: "access", agents: true });
     const click = async (text, tick = false) => {
         const { w, decisions } = await settingsWithRequests([r]);
@@ -1276,7 +1595,7 @@ test("Settings: Allow this session, Always allow (with the agents box) and Deny 
         sameNodeLoose(waitingSection(w), undefined, `${text}: answered, the section empties`);
         return decisions;
     };
-    assert.deepEqual(await click("Allow this session"), [{ origin: "https://asker.example", decision: { kind: "access", answer: "session", agents: false } }]);
+    assert.deepEqual(await click("Allow until browser restarts"), [{ origin: "https://asker.example", decision: { kind: "access", answer: "session", agents: false } }]);
     assert.deepEqual(await click("Always allow", true), [{ origin: "https://asker.example", decision: { kind: "access", answer: "always", agents: true } }]);
     assert.deepEqual(await click("Deny"), [{ origin: "https://asker.example", decision: { kind: "access", answer: "deny" } }]);
 });
@@ -1351,4 +1670,148 @@ test("Settings: origins marked visible are listed with an unmark, and unmarking 
     await w.flush(); await w.flush();
     assert.deepEqual(bg.localStore.ml_site_visible, []);
     sameNodeLoose(section(w, "Sites that may use window.ml").querySelector(".perm-chip[data-visible]"), null);
+});
+
+// --- a policy's name, and "Edit policy": one route into Settings, showing that one policy ---
+
+/** Two policies sharing one label, and a session's card naming the second as broken. */
+const twins = () => policyView({ global: [policy("a", { label: "same", effect: "deny" }), policy("b", { label: "same", effect: "deny", source: "(c) => c.hostt === 1" })], runs: [], broken: { b: "not allowed in a policy: the call has no field 'hostt'" } });
+const whyOf = (id) => ({ ...BROKEN_WHY, line: BROKEN_WHY.line.replace("label a", "same"), policy: "same", policyId: id });
+
+/** A session whose approval card says the policy `id` is broken, open in the panel. */
+async function brokenCard(view, id) {
+    const { w } = await settingsWithPolicies(view);
+    await w.dispatch(agentStart("brk2", "read the site"));
+    await w.dispatch(agentStep("brk2", 1, { seq: 0, pending: true, awaitingApproval: true, tool: "fetch_url", arguments: { url: "https://other.example/" }, askWhy: whyOf(id) }));
+    const open = async () => {
+        w.shadow.querySelector("[aria-label=\"Back\"], .back, .hdr-back")?.click();
+        await w.flush();
+        [...w.shadow.querySelectorAll(".row")].find((r) => /read the site/.test(r.textContent))?.click();
+        await w.flush();
+    };
+    await open();
+    const line = () => w.shadow.querySelector(".appr-askwhy");
+    const click = async (el) => { el.click(); await w.flush(); await w.flush(); await w.flush(); };
+    return { w, open, line, click };
+}
+const shownIds = (w) => [...section(w, "Policies").querySelectorAll(".pol-row[data-policy-id]")].map((r) => r.dataset.policyId);
+const allButton = (w) => [...section(w, "Policies").querySelectorAll("button")].find((b) => b.textContent === "Show all policies");
+
+test("a policy's name opens Settings on that one policy, by its id and not its label, with no editor and a way back to all", async () => {
+    const { w, line, click } = await brokenCard(twins(), "b");
+    const name = line().querySelector("button.policy-name");
+    assert.ok(name, "the name is a button");
+    assert.equal(name.textContent, "same");
+    await click(name);
+    assert.deepEqual(shownIds(w), ["b"]);
+    sameNodeLoose(dialog(w), null, "reading opens no editor");
+    await click(allButton(w));
+    assert.deepEqual(shownIds(w), ["a", "b"]);
+    sameNodeLoose(allButton(w), undefined);
+});
+
+test("Edit policy takes the same route and opens the editor on the one policy shown", async () => {
+    const { w, line, click } = await brokenCard(twins(), "b");
+    await click([...line().querySelectorAll("button")].find((b) => b.textContent === "Edit policy"));
+    assert.deepEqual(shownIds(w), ["b"]);
+    assert.equal(field(w, "Rule").value, "(c) => c.hostt === 1");
+    assert.ok(allButton(w), "the way back is there");
+});
+
+test("a named policy that was deleted says so in place, from the name and from Edit policy, with the way back", async () => {
+    for (const press of ["button.policy-name", "button.appr-askwhy-edit"]) {
+        const { w, line, click } = await brokenCard(twins(), "gone");
+        await click(line().querySelector(press));
+        assert.deepEqual(shownIds(w), [], press);
+        assert.match(section(w, "Policies").textContent, /This policy no longer exists\./, press);
+        sameNodeLoose(dialog(w), null, press);
+        await click(allButton(w));
+        assert.deepEqual(shownIds(w), ["a", "b"], press);
+    }
+});
+
+test("leaving Settings drops the one-policy filter", async () => {
+    const { w, open, line, click } = await brokenCard(twins(), "b");
+    await click(line().querySelector("button.policy-name"));
+    await open();
+    await openSettings(w, "Permissions");
+    await w.flush(); await w.flush();
+    assert.deepEqual(shownIds(w), ["a", "b"]);
+});
+
+// --- a policy's name in the panel: the session's Access tab where the session index lists the session, else Settings ---
+
+/** A broken-policy card open in a panel whose sessions port answers: `listed` is the hash its index reports, on `runtime`. */
+async function listedCard(listed, runtime = "local") {
+    const view = twins();
+    const w = await loadSidebarWorld();
+    const deliver = [];
+    const chrome = w.window.chrome.runtime;
+    chrome.connect = () => ({ postMessage() {}, onMessage: { addListener: (f) => deliver.push(f) }, onDisconnect: { addListener() {} }, disconnect() {} });
+    const real = chrome.sendMessage;
+    chrome.sendMessage = (msg, cb) => {
+        if (msg?.type !== "POLICIES") return real(msg, cb);
+        const rows = view.global.map((p) => ({ consumer: p.consumer, layer: "global", wins: true, overrides: [], overriddenBy: [], entry: p }));
+        cb({ data: JSON.parse(JSON.stringify(msg.payload.op === "session" ? { rows } : view)) });
+    };
+    await w.dispatch(agentStart("brk3", "read the site"));
+    await w.dispatch(agentStep("brk3", 1, { seq: 0, pending: true, awaitingApproval: true, tool: "fetch_url", arguments: { url: "https://other.example/" }, askWhy: whyOf("b") }));
+    [...w.shadow.querySelectorAll(".row")].find((r) => /read the site/.test(r.textContent))?.click();
+    await w.flush();
+    // The port's own runtime is this browser; a session on any other is not this browser's.
+    const rt = { id: "local", name: "This browser", kind: "browser", online: true, contractVersion: 1, capabilities: {}, grants: [] };
+    for (const send of deliver) {
+        send({ type: "runtime", runtime: rt });
+        send({ type: "index", update: { type: "upsert", session: { id: { runtime, hash: listed }, kind: "agent", status: "waiting", createdTs: 1, lastTs: 2, pendingApprovals: 1, saved: true } } });
+    }
+    await w.flush(); await w.flush();
+    const press = async (selector) => { w.shadow.querySelector(selector).click(); await w.flush(); await w.flush(); await w.flush(); };
+    return { w, press };
+}
+const accessRows = (w) => [...w.shadow.querySelectorAll(".sum-access [data-policy-id]")].map((r) => r.dataset.policyId);
+
+test("in a listed session, a policy's name opens that session's Access tab on that policy, with the way back to all", async () => {
+    const { w, press } = await listedCard("brk3");
+    await press("button.policy-name");
+    assert.equal(w.shadow.querySelector('[role="tab"][aria-selected="true"]')?.textContent, "Access");
+    assert.deepEqual(accessRows(w), ["b"]);
+    sameNodeLoose(w.shadow.querySelector(".pol-one"), null, "Settings was not opened");
+    await press(".sum-access-all");
+    assert.ok(accessRows(w).includes("a"));
+});
+
+test("a session the index does not list here opens the name in Settings", async () => {
+    for (const [hash, runtime] of [["other", "local"], ["brk3", "laptop"]]) {
+        const { w, press } = await listedCard(hash, runtime);
+        await press("button.policy-name");
+        assert.deepEqual(shownIds(w), ["b"], runtime);
+        sameNodeLoose(w.shadow.querySelector(".sum-access"), null, runtime);
+    }
+});
+
+test("\"Edit policy\" goes to Settings with the editor open, in a listed session too", async () => {
+    const { w, press } = await listedCard("brk3");
+    await press("button.appr-askwhy-edit");
+    assert.deepEqual(shownIds(w), ["b"]);
+    assert.equal(field(w, "Rule").value, "(c) => c.hostt === 1");
+    sameNodeLoose(w.shadow.querySelector(".sum-access"), null);
+});
+
+// --- a policy stored under a run, and the card surface ---
+
+test("a run's policy opened by its name is shown alone, with the run's hash beside it", async () => {
+    const { w, line, click } = await brokenCard(policyView(), "c");
+    await click(line().querySelector("button.policy-name"));
+    assert.deepEqual(shownIds(w), ["c"]);
+    assert.equal(section(w, "Policies").querySelector(".pol-one .perm-host")?.textContent, "abc1234");
+});
+
+test("on the card surface a why line naming a policy draws no button", async () => {
+    const w = await loadSidebarWorld();
+    await w.raw({ __mlSidebarSurface: "card" });
+    await w.dispatch(agentStart("brk4", "read the site"));
+    await w.dispatch(agentStep("brk4", 1, { seq: 0, pending: true, awaitingApproval: true, tool: "fetch_url", arguments: { url: "https://other.example/" }, askWhy: whyOf("b") }));
+    await w.flush();
+    assert.match(w.shadow.querySelector(".appr-askwhy")?.textContent ?? "", /the policy "same"/, "the line is drawn");
+    sameNodeLoose(w.shadow.querySelector("button.policy-name"), null);
 });

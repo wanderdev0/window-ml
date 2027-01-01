@@ -120,8 +120,8 @@ test("a Cmd or Ctrl-click on a changed file in the sidebar opens the chat page w
         }, { timeout: 60000 }).toBe(2);
 
         const frame = await openRunInSidebar(page, { task: "write two files" });
-        // The final answer settling is the transcript at rest: a click while it still streams can land on a row that
-        // re-renders under it, and the worker's delivery to a newly opened chat page has taken over 5 s on loaded
+        // The final answer settling is the transcript at rest, so nothing moves while Playwright aims (a click while it
+        // streams has its own row below). The worker's delivery to a newly opened chat page has taken over 5 s on loaded
         // runners (FIRST_DELIVERY_MS).
         await expect(frame.locator(".msg.asst:not(.streaming)")).toContainText("done", { timeout: FIRST_DELIVERY_MS });
         const row = frame.locator(".stedits");
@@ -147,6 +147,149 @@ test("a Cmd or Ctrl-click on a changed file in the sidebar opens the chat page w
     } finally { await ext.context.close(); await fake.stop(); await site.stop(); }
 });
 
+/**
+ * A run whose python step changed two files and whose final answer is streaming: 12 lines are out, and `more(beat…)`
+ * lets the rest go when the test says. The sidebar is open on it with the edits row opened, at rest and following.
+ */
+async function openStreamingEdits(rest) {
+    const fake = await startFakeLlm({ model: "fake-model" });
+    const site = await startPageServer({});
+    const ext = await launchExtension();
+    let more;
+    const held = new Promise((r) => { more = r; });
+    const close = async () => { more(); await ext.context.close(); await fake.stop(); await site.stop(); };
+    try {
+        await configureExtension(ext.sw, { chatUrl: fake.url, apiKey: "", apiFormat: "openai", model: "fake-model", debugMode: "overlay" });
+        const page = await ext.context.newPage();
+        await page.goto(site.url);
+        await waitForMl(page);
+        const tabId = await ext.sw.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url?.startsWith(u))?.id, site.url);
+        fake.setScript([
+            { tool: "python_exec", args: { code: "for n in ('one', 'two'):\n    with open(f'/files/agent/{n}.txt', 'w') as f:\n        f.write(n + ' here\\n')" } },
+            // Enough lines to overflow the panel, so the transcript is following the bottom when the rest lands.
+            { emit: [...streamedLines(0, 12), { kind: "pause", until: held }, ...rest, { kind: "pause", ms: 60000 }] },
+        ]);
+        await ext.sw.evaluate((id) => globalThis.__mlStartUserRunForTest(id, { task: "write two files", hud: "quiet", surface: "overlay", stream: true }, { approvalRouting: "both" }), tabId);
+        await expect.poll(async () => {
+            for (const g of await ext.sw.evaluate(() => globalThis.__mlApprovals.list())) await ext.sw.evaluate((k) => globalThis.__mlApprovals.resolve(k, true), g.key);
+            return fake.calls().length;
+        }, { timeout: 60000 }).toBe(2);
+
+        const frame = await openRunInSidebar(page, { task: "write two files" });
+        const answer = frame.locator(".msg.asst.streaming");
+        await expect(answer).toContainText("line 11", { timeout: FIRST_DELIVERY_MS });
+        const row = frame.locator(".stedits");
+        if (!await row.count()) await frame.locator(".astep.tool").first().click();
+        await row.getByText(/2 files/).click();
+        const name = frame.locator(".stedits-path", { hasText: "agent/one.txt" });
+        /** Resolves once the name has not moved for half a second: the follow's smooth scroll is over. */
+        const atRest = () => name.evaluate((el) => new Promise((done) => {
+            let top = el.getBoundingClientRect().top, since = performance.now();
+            const tick = () => {
+                const now = el.getBoundingClientRect().top;
+                if (now !== top) { top = now; since = performance.now(); }
+                if (performance.now() - since > 500) done(); else requestAnimationFrame(tick);
+            };
+            tick();
+        }));
+        /** How far the transcript is above its bottom, in px. */
+        const below = () => frame.locator(".view").evaluate((v) => v.scrollHeight - v.scrollTop - v.clientHeight);
+        await atRest();
+        expect(await frame.locator(".view").evaluate((v) => v.scrollHeight > v.clientHeight), "the transcript has something to follow").toBe(true);
+        expect(await below(), "and it is at the bottom").toBeLessThan(4);
+        return { ext, page, frame, answer, name, atRest, below, more, close };
+    } catch (e) { await close(); throw e; }
+}
+
+/** Answer lines `from` onwards, one beat each with a gap before it: the run sends the answer to the sidebar at most every 90 ms. */
+const streamedLines = (from, n) => Array.from({ length: n }, (_, i) => [{ kind: "pause", ms: 120 }, { kind: "answer", text: `line ${from + i}\n\n` }]).flat();
+
+test("a Cmd or Ctrl-click on a changed file opens the chat page once while the answer streams under the pointer", async () => {
+    test.skip(!fs.existsSync(new URL("../../dist/pyodide/pyodide.mjs", import.meta.url)), "needs the Pyodide core in dist/pyodide (npm run fetch-pyodide, then build)");
+    test.setTimeout(120000);
+    const run = await openStreamingEdits(streamedLines(12, 6));
+    const { ext, page, frame, answer, name, atRest, below, more } = run;
+    try {
+        await frame.evaluate(() => {
+            window.__opens = [];
+            const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+            chrome.runtime.sendMessage = (msg, ...rest) => { if (msg?.type === "OPEN_CHAT_PAGE") window.__opens.push(msg.payload); return send(msg, ...rest); };
+        });
+        await name.evaluate((el) => { document.addEventListener("mousedown", (e) => { window.__pressedName = e.target === el; }, { capture: true, once: true }); });
+
+        const box = await name.boundingBox();
+        await page.keyboard.down("ControlOrMeta");
+        await page.mouse.move(box.x + 20, box.y + box.height / 2);
+        await page.mouse.down();
+        expect(await frame.evaluate(() => window.__pressedName), "the button went down on the name").toBe(true);
+        more();
+        await expect(answer).toContainText("line 17");
+        await atRest();
+        await page.mouse.up();
+        await page.keyboard.up("ControlOrMeta");
+
+        const chats = () => ext.context.pages().filter((p) => p.url().startsWith(`chrome-extension://${ext.extensionId}/chat.html`));
+        await expect.poll(() => frame.evaluate(() => window.__opens.length), { message: "one open was asked of the worker" }).toBe(1);
+        await expect.poll(() => chats().length, { timeout: FIRST_DELIVERY_MS }).toBe(1);
+        await expect.poll(below, { message: "the released view follows again" }).toBeLessThan(4);
+    } finally { await run.close(); }
+});
+
+test("a press stops the follow's smooth scroll where it is, and the view follows again on release", async () => {
+    test.skip(!fs.existsSync(new URL("../../dist/pyodide/pyodide.mjs", import.meta.url)), "needs the Pyodide core in dist/pyodide (npm run fetch-pyodide, then build)");
+    test.setTimeout(120000);
+    // One large piece, so the follow's scroll down to it is long enough to press into.
+    const run = await openStreamingEdits([{ kind: "answer", text: Array.from({ length: 200 }, (_, i) => `line ${12 + i}\n\n`).join("") }]);
+    const { page, frame, below, more } = run;
+    try {
+        const view = frame.locator(".view");
+        const box = await view.boundingBox();
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        const moving = view.evaluate((v) => new Promise((done) => {
+            const from = v.scrollTop;
+            const tick = () => { if (v.scrollTop > from + 20) done(); else requestAnimationFrame(tick); };
+            tick();
+        }));
+        await view.evaluate((v) => { v.addEventListener("pointerdown", () => { window.__pressedAt = v.scrollTop; }, { capture: true, once: true }); });
+        more();
+        await moving;
+        await page.mouse.down();
+        const stood = await frame.evaluate(() => window.__pressedAt);
+        expect(await below(), "the scroll was still on its way at the press").toBeGreaterThan(100);
+        await page.waitForTimeout(600);
+        expect(await view.evaluate((v) => v.scrollTop), "the view stands where the press found it").toBe(stood);
+        await page.mouse.up();
+        await expect.poll(below, { message: "the press alone did not switch the follow off" }).toBeLessThan(4);
+    } finally { await run.close(); }
+});
+
+test("while the button is down, a scroll upwards leaves the bottom and a scroll downwards does not", async () => {
+    test.skip(!fs.existsSync(new URL("../../dist/pyodide/pyodide.mjs", import.meta.url)), "needs the Pyodide core in dist/pyodide (npm run fetch-pyodide, then build)");
+    test.setTimeout(120000);
+    const run = await openStreamingEdits(streamedLines(12, 6));
+    const { page, frame, answer, atRest, below, more } = run;
+    try {
+        const view = frame.locator(".view");
+        const box = await view.boundingBox();
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.down();
+        more();
+        await expect(answer).toContainText("line 17");
+        await atRest();
+        // As a selection dragged downwards does: the view scrolls a little and is still short of the new bottom.
+        await view.evaluate((v) => new Promise((done) => { v.scrollTop += 2; requestAnimationFrame(() => requestAnimationFrame(done)); }));
+        await page.mouse.up();
+        await expect.poll(below, { message: "still following" }).toBeLessThan(4);
+
+        await atRest();
+        await page.mouse.down();
+        await view.evaluate((v) => new Promise((done) => { v.scrollTop -= 200; requestAnimationFrame(() => requestAnimationFrame(done)); }));
+        await page.mouse.up();
+        await page.waitForTimeout(600);
+        expect(await below(), "the reader scrolled up, so the release leaves them there").toBeGreaterThan(150);
+    } finally { await run.close(); }
+});
+
 test("the files panel renames and deletes a run's files in the extension's own store", async () => {
     test.skip(!fs.existsSync(new URL("../../dist/pyodide/pyodide.mjs", import.meta.url)), "needs the Pyodide core in dist/pyodide (npm run fetch-pyodide, then build)");
     test.setTimeout(120000);
@@ -170,7 +313,7 @@ test("the files panel renames and deletes a run's files in the extension's own s
         }, { timeout: 60000 }).toBe(2);
 
         const frame = await openRunInSidebar(page, { task: "write two files" });
-        // As in the row above: a click while the answer still streams can land on a line that re-renders under it.
+        // As in the row above: the transcript at rest before the click.
         await expect(frame.locator(".msg.asst:not(.streaming)")).toContainText("done", { timeout: FIRST_DELIVERY_MS });
         const edits = frame.locator(".stedits");
         if (!await edits.count()) await frame.locator(".astep.tool").first().click();
@@ -640,13 +783,11 @@ test("the execution log is what the machinery did under the open run, which its 
         // this narrow that width is what turns a one-record line into two. It is still in the records.
         await expect(panel.locator(".r-outcell")).not.toContainText("tab=");
 
-        // Escape closes the menu, but the key can land in the frame between the menu appearing and the effect
-        // that listens for it registering — invisible to a hand, reachable by a driver — so press until it takes
-        // rather than once and hope, or with a sleep long enough to hide the question.
-        const dismiss = () => expect.poll(async () => {
+        // The menu listens from the moment it is drawn, so one press closes it.
+        const dismiss = async () => {
             await chat.keyboard.press("Escape");
-            return panel.locator(".runlog-menu .menu").count();
-        }, { timeout: 5000 }).toBe(0);
+            await expect(panel.locator(".runlog-menu .menu")).toHaveCount(0);
+        };
 
         // THE PANEL IS THE LOG. Its controls are in the DOCK'S bar, not in a row above the records — a toolbar
         // and a paragraph were competing for the one width this region does not have.
@@ -1911,6 +2052,15 @@ test("the extension's settings on the chat page: a switch row is a 44px tap targ
     try {
         // A utility model, so the two rows gated on one are enabled and can be tapped.
         await configureExtension(ext.sw, { utilityModel: "fake-model" });
+        // How much a minimum height adds to what the control's own words take. Measured with a mouse, where nothing may:
+        // the words wrap by the machine's fonts, so a fixed ceiling on the height says nothing.
+        const stretched = (loc) => loc.evaluate((e) => {
+            const h = e.getBoundingClientRect().height;
+            e.style.minHeight = "0";
+            const own = e.getBoundingClientRect().height;
+            e.style.minHeight = "";
+            return h - own;
+        });
         const open = async (touch) => {
             const page = await ext.context.newPage();
             await page.setViewportSize({ width: 390, height: 844 });
@@ -2004,5 +2154,136 @@ test("the extension's settings on the chat page: a switch row is a 44px tap targ
             await expect(sw).toBeChecked({ checked: !was });
             was = !was;
         }
+    } finally { await ext.close(); }
+});
+
+// --- the extension's settings on a phone: nothing sideways, 44px targets, the switch rows of the server tools ---
+
+test("the extension's settings at a phone's width: nothing scrolls sideways, the named targets are 44px on touch, and a mouse keeps them", async () => {
+    const fake = await startFakeLlm({ model: "fake-model" });
+    const ext = await launchExtension();
+    try {
+        const root = "/Users/someone/projects/a-rather-long-workspace-folder-name/with-a-nested/repository-checkout";
+        await configureExtension(ext.sw, { chatUrl: fake.url, apiKey: "", apiFormat: "openai", model: "fake-model", utilityModel: "fake-model", shellRoots: [root] });
+        fake.setServerTools([{ id: "web_research", name: "Web research", specs: [{ name: "search_the_web", description: "Search the web for a query and return the top results with their titles and links.", parameters: { type: "object", properties: {} } }] }]);
+        await ext.sw.evaluate((at) => chrome.storage.local.set({ ml_site_requests: { v: 1, entries: [
+            { origin: "https://asker.example", domain: "asker.example", kind: "access", agents: true, at, state: "pending", asks: 1 }] } }), Date.now() - 60000);
+        // A saved session, so Storage lists a largest one: a chat started from the chat page is kept.
+        const { page: chatting } = await openChatPage(ext);
+        fake.setScript([{ content: "one ".repeat(200) }, { content: "a title" }]);
+        await chatting.getByRole("radiogroup", { name: "Kind" }).getByRole("radio", { name: "Chat" }).click();
+        await chatting.locator(".chat-start-box textarea").fill("A rather long question about the quarterly figures, to give the session a long title");
+        await chatting.locator(".chat-start-box textarea").press("Enter");
+        await expect(chatting.locator(".chat-main")).toContainText("one one");
+        await chatting.close();
+        const height = (loc) => loc.evaluate((e) => e.getBoundingClientRect().height);
+        // How much a minimum height adds to what the control's own words take. Measured with a mouse, where nothing may:
+        // the words wrap by the machine's fonts, so a fixed ceiling on the height says nothing.
+        const stretched = (loc) => loc.evaluate((e) => {
+            const h = e.getBoundingClientRect().height;
+            e.style.minHeight = "0";
+            const own = e.getBoundingClientRect().height;
+            e.style.minHeight = "";
+            return h - own;
+        });
+        const open = async (touch) => {
+            const page = await ext.context.newPage();
+            await page.setViewportSize({ width: 390, height: 844 });
+            const cdp = await ext.context.newCDPSession(page);
+            await page.goto(`chrome-extension://${ext.extensionId}/chat.html#/settings/extension`);
+            await page.locator(".settings .set-search").waitFor();
+            if (touch) {
+                await cdp.send("Emulation.setEmitTouchEventsForMouse", { enabled: true, configuration: "mobile" });
+                await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+            }
+            expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(touch);
+            await page.evaluate(() => document.querySelectorAll("details.set-section").forEach((d) => { d.open = true; }));
+            // A click from the page: with touch emulated, a mouse's click is never answered.
+            await page.locator('.set-section[data-section="servertools"] .disc-head').first().evaluate((e) => e.click());
+            await page.locator(".srv-fn").first().waitFor();
+            await page.locator(".man-add select").waitFor();
+            await page.locator(".req-row").waitFor();
+            return page;
+        };
+        const targets = (page) => ({
+            "server tools refresh": page.locator('.set-section[data-section="servertools"] .raw-btn'),
+            "font size smaller": page.locator(".stepper button").first(),
+            "backup form radio row": page.locator("#set-backup .bk-choices > .set-check").first(),
+            "Let it start agents too": page.locator(".req-check"),
+            "a test button": page.locator(".man-add .test-btn"),
+            "Always allow": page.locator(".req-row .test-btn", { hasText: "Always allow" }),
+        });
+        for (const touch of [false, true]) {
+            const page = await open(touch);
+            for (const [name, loc] of Object.entries(targets(page))) {
+                await loc.waitFor();
+                if (touch) expect.soft(await height(loc), `${name} on touch`).toBeGreaterThanOrEqual(44);
+                else expect.soft(await stretched(loc), `${name} with a mouse`).toBeLessThan(0.5);
+            }
+
+            // Nothing sideways in the manifests section: the dropdown ends inside its form, and no box is wider than shown.
+            const man = await page.locator(".man-add").evaluate((form) => {
+                const view = form.closest(".view");
+                return { select: form.querySelector("select").getBoundingClientRect().right, form: form.getBoundingClientRect().right, over: view.scrollWidth - view.clientWidth };
+            });
+            expect.soft(man.select, JSON.stringify(man)).toBeLessThanOrEqual(man.form + 0.5);
+            expect.soft(man.over, JSON.stringify(man)).toBeLessThanOrEqual(0);
+
+            // A server tool's function is a switch row, its description under its name.
+            const fn = await page.locator(".srv-fn").first().evaluate((row) => {
+                const r = (s) => row.querySelector(s).getBoundingClientRect();
+                return { role: row.querySelector("input").className, name: r("code").bottom, desc: r(".hint").top, descLeft: r(".hint").left, nameLeft: r("code").left, sw: r("input").left, text: r(".hint").right };
+            });
+            expect.soft(fn.role).toContain("switch");
+            expect.soft(fn.desc, JSON.stringify(fn)).toBeGreaterThanOrEqual(fn.name - 0.5);
+            expect.soft(fn.descLeft).toBeCloseTo(fn.nameLeft, 0);
+            expect.soft(fn.sw, "the switch is beside the words").toBeGreaterThanOrEqual(fn.text);
+
+            // Every answer to a waiting request is on one line.
+            const answers = await page.locator(".req-row .test-btn").evaluateAll((els) => els.map((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getClientRects().length; }));
+            expect.soft(answers, "lines of each answer").toEqual(answers.map(() => 1));
+
+            // Allow and Deny are drawn as buttons: a border, as a secrets row's have.
+            const borders = await page.locator(".req-row .test-btn").evaluateAll((els) => els.map((e) => parseFloat(getComputedStyle(e).borderTopWidth)));
+            expect.soft(borders.length).toBeGreaterThan(1);
+            for (const b of borders) expect.soft(b).toBeGreaterThan(0);
+
+            // The model status card is one column.
+            const lefts = await page.locator(".set-test .test-grid > .test-row").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().left)));
+            expect.soft(lefts.length).toBeGreaterThan(1);
+            expect.soft(new Set(lefts).size, `one column: ${lefts}`).toBe(1);
+            // Its models start at one x, past the longest role name.
+            const models = await page.locator(".set-test .test-row .name").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().left)));
+            expect.soft(new Set(models).size, `the models line up: ${models}`).toBe(1);
+
+            // A largest session's title reaches past the middle of its list, into the column a bar would have had.
+            const largest = await page.locator(".stor-largest").evaluate((g) => ({ grid: g.getBoundingClientRect().width, title: g.querySelector(".stor-toolrow > span").getBoundingClientRect().width }));
+            expect.soft(largest.title, JSON.stringify(largest)).toBeGreaterThan(largest.grid * 0.6);
+            await page.close();
+        }
+    } finally { await ext.close(); await fake.stop(); }
+});
+
+test("the Settings tab row shows that there are more tabs, at the edge they are past", async () => {
+    const ext = await launchExtension();
+    try {
+        const page = await ext.context.newPage();
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.goto(`chrome-extension://${ext.extensionId}/chat.html#/settings/page`);
+        const tabs = page.locator(".chat-set-tabs");
+        await tabs.waitFor();
+        const mask = () => tabs.evaluate((e) => getComputedStyle(e).maskImage);
+        const past = () => tabs.evaluate((e) => ({ over: e.scrollWidth - e.clientWidth, last: e.lastElementChild.getBoundingClientRect().right - e.getBoundingClientRect().right }));
+        // The extension's tabs join the row once the runtime has described itself.
+        await expect.poll(async () => (await past()).over, { message: "the last tab is past the edge" }).toBeGreaterThan(0);
+        await expect(tabs).toHaveClass(/\bmore-right\b/);
+        await expect(tabs).not.toHaveClass(/\bmore-left\b/);
+        expect(await mask()).toContain("gradient");
+        await tabs.evaluate((e) => { e.scrollLeft = e.scrollWidth; });
+        await expect(tabs).toHaveClass(/\bmore-left\b/);
+        await expect(tabs).not.toHaveClass(/\bmore-right\b/);
+        await page.setViewportSize({ width: 1280, height: 844 });
+        await expect(tabs).not.toHaveClass(/\bmore-(left|right)\b/);
+        await expect.poll(mask).toBe("none");
     } finally { await ext.close(); }
 });

@@ -839,3 +839,33 @@ test("selecting rows: on a touch screen a long press selects, with no press of t
     await expect(page.locator(".task-stop-all")).toHaveText("Stop 1 selected");
     await context.close();
 });
+
+// --- a row to the step that started its task: scrolling, Back, reload ---
+
+test("step address: a row's summary scrolls to its step, Back returns to Tasks, a second click jumps again, a reload does not", async () => {
+    // Short enough that the demo session's first step is off screen at the end of the transcript.
+    const { page, errors } = await open("#/tasks", { width: 1280, height: 320 });
+    const session = `#/s/${encodeURIComponent(WAITING)}`;
+    const step = page.locator('[data-astep-seq="1"]');
+    for (const _ of [1, 2]) {
+        await rowOf(page, "t4").locator("button.task-go").click();
+        await expect(step).toHaveClass(/astep-pulse/);
+        await expect(step.locator(".astep-head")).toBeInViewport();
+        await expect.poll(() => new URL(page.url()).hash).toBe(session);
+        await expect(step).not.toHaveClass(/astep-pulse/);
+        // Where the jump came to rest, not a moment on its way: the step is taller than this window, and its title is what must show.
+        await expect.poll(() => step.locator(".astep-head").evaluate((el) => { const r = el.getBoundingClientRect(), box = el.closest(".chat-transcript").getBoundingClientRect(); return r.top >= box.top - 1 && r.bottom <= box.bottom + 1; })).toBe(true);
+        await page.goBack();
+        await expect(page.locator(".chat-tasks")).toBeVisible();
+    }
+    await page.goForward();
+    await expect(page.locator(".chat-transcript")).toBeVisible();
+    await page.reload();
+    await expect(step).toBeAttached();
+    // The transcript opens at its end, where a jump would have left it at the first step.
+    await expect.poll(() => page.locator(".chat-transcript").evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(40);
+    await expect(step.locator(".astep-head")).not.toBeInViewport();
+    await expect(step).not.toHaveClass(/astep-pulse/);
+    expect(errors).toEqual([]);
+    await page.close();
+});

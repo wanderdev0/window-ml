@@ -100,6 +100,7 @@ any new mechanism reports.
 | `tool` | `scrubbed` (`registered-secret`) | a tool result held a registered secret's value and was scrubbed before the model read it; `detail.names` the names, `key` the text with the registered values taken out. `detail.spread`: the cuts the whitespace-tolerant match found (a result read from the page), absent when none |
 | `policy` | `allow`/`ask`/`deny` with `detail.tool` `click`, `type`, `navigate` or `fetch_url` | a policy judged the call. `detail` is `{ policy, label, scope, tool, url }`, and `element` for an act judged on its element |
 | `policy` | `arrival-denied`, `arrival-asks` (`unread` when no policy decided it) | the tab arrived on a page the run did not name, and the run is held there. `detail` is `{ label, tool: "arrival", url }`, `label` absent with `unread` |
+| `policy` | `answered-card` | a policy added or changed while a card was showing answered it. `detail` is `{ policy, label, scope, decision, tool }` |
 | `policy` | `added` | the person accepted a proposed rule. `detail` is `{ policy, label, effect, tool, proposal }`; for `propose_files_rule` `{ policy, rule, effect, tool, scope }`, `rule` the pattern |
 | `policy` | `deny` with `detail.tool` `ml.sh` or `ml.sh.put` | a policy refused a shell call, before anyone was asked or after the person allowed it and before it started. `detail` is `{ policy, label, scope, tool }`: never the argv or a path, which the step's own line shows (`shRefused`, shell.md). The label is in `detail` because a `reason` must be a slug |
 | `consent` | `task-ask` (the ask's state: `allowed`/`denied`/`timeout`/`limit`/`ended`) | a detached task's ask settled (`sw-asks.ts`, docs/spec/ASYNC_CALLS.md "The run log"): one record per settle, none when raised. `detail.kind` the call, `detail.seq` the step; `ended` (settled at the next worker start) carries `detail.end`, the ask's `taskEnd`, instead of `seq`; the model's view (`currentLogRecords`, `MODEL_WITHHELD`) leaves `end` out. A person's Deny is `denied`; past a task's 64, one `limit` when the closing ask is made; later refused calls only raise its `refusedCount` |
@@ -217,12 +218,13 @@ own run's records, with no approval of their own. What holds the two hazards thi
 2. **Acting on transient infrastructure noise.** It is PULL-only: the model reads it by writing `ml.current.log` in
    a survey, it is never injected into the context, and the worker filters it to this run.
 
-A run-log record's text (`reason`, and every string in `detail`) is masked when it is recorded (`recordRunLog`), and again
-when a run reads its log (`runLogForModel`, which every model-facing view is built from; the compiler refuses the raw log
-there). An emitter that quotes, rewrites or cuts a text of its own masks it first; the one length cut is the record's, 200
-characters. A string at the cap may lose an ending when it is read. A policy's label goes through `saidLabel`
-(sw-policies.ts). A refusal thrown into a script names the policy with a registered value as a bare `[REDACTED]`; an error
-with any other code keeps the marker's name (`forCodeError`, sw-scrub.ts).
+A run-log record's text (`reason`, and every string in `detail`) is masked when it is recorded (`recordRunLog`), and
+again when a run reads its log (`runLogForModel`, which every model-facing view is built from; the compiler refuses the
+raw log there). An emitter that quotes, rewrites or cuts a text of its own masks it first; the one length cut is the
+record's, 200 characters. A cut never divides a registered secret's value: the ending of a string at the cap is read on
+the stored string, before the mask. A policy's label goes through `saidLabel` (sw-policies.ts). A refusal thrown into a
+script names the policy with a registered value as a bare `[REDACTED]`; an error with any other code keeps the marker's
+name (`forCodeError`, sw-scrub.ts).
 
 The state inspector shows `run.log` as the model reads it (`ml.current.log`); the Execution log panel is the person's
 full view, `key` included. `DUMP_RUN_LOG` stays extension pages only: the ring holds every run's records.

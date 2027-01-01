@@ -139,6 +139,21 @@ test("cancel answers three fields and nothing the task printed, in every status"
     assert.deepEqual(await T.cancelTask(c.me, live.id), { id: live.id, status: "cancelled", cancelled: false });
 });
 
+test("a new task never takes the id of one its run still holds: both are answered with their own result", async (t) => {
+    const r = run(), first = task(r), c = cell(r);
+    const real = crypto.randomUUID.bind(crypto), again = `${first.id.slice(1)}00-0000-4000-8000-000000000000`;
+    let drawn = 0;
+    t.mock.method(crypto, "randomUUID", () => (drawn++ ? real() : again));
+    const second = task(r);
+    assert.notEqual(second.id, first.id);
+    assert.ok(drawn > 1, "control: the taken id was drawn first");
+    const both = Promise.all([T.awaitTask(c.me, first.id), T.awaitTask(c.me, second.id)]);
+    await settle();
+    await first.end({ text: "one" });
+    await second.end({ text: "two" });
+    assert.deepEqual((await both).map((x) => [x.id, x.text]), [[first.id, "one"], [second.id, "two"]]);
+});
+
 // --- the refused waits ---
 
 test("a cell can neither await nor cancel itself", async () => {

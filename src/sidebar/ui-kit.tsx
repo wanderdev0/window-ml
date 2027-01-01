@@ -5,14 +5,14 @@
 // small click-to-copy chips (Hash / CopyBtn / Stamp / TagBadge / SheetChip / …).
 import { useGoneOnScrollOrBlur, underPointer } from "./pointer-gone";
 import type { ComponentChildren } from "preact";
-import { useState, useEffect, useRef } from "preact/hooks";
+import { useState, useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import { signal } from "@preact/signals";
 import type { AnswerMedia, PkgRow } from "../contract/contract-render";
 import type { Status, AgentStep } from "./store";
 import { messageRefused } from "./sent-messages";
 import { codeLineNumbers, notTaken, rev, sessionMap, type Session } from "./store";
 import { SurfaceText } from "./visible-text";
-import { resolveTokenStep } from "../pointers/answer-tokens";
+import { citedCalls } from "../pointers/answer-tokens";
 import { scrollToStepSeq } from "./transcript/step-scroll";
 import type { CodeLinks } from "./code-links";
 import { shortStamp, fullStamp, pretty, truncate, mdInline } from "./format";
@@ -20,7 +20,7 @@ import { hhmmss, fmtDur } from "./timestamps";
 import { services } from "./services";
 import { useTipPlacement } from "./use-tip";
 import { watchTrigger } from "./tooltip-layer";
-import { IconCopy, IconCheck, IconSheet, IconChevron } from "./icons";
+import { IconCopy, IconCheck, IconPin, IconSheet, IconChevron } from "./icons";
 import { useCopy } from "./copy-hash";
 import { afterOwnAnimations } from "./after-animations";
 import { CodeProps, CodeBlock } from "./code-block";
@@ -77,12 +77,15 @@ export const Dot = ({ status, warn, hollow, tip, ts, ms, bare, onOpen, onLook }:
         : <span class="tt">{body}</span>;
 };
 
+/** The mark a pinned session's row carries where no Pinned group says it. */
+export const PinMark = () => <span class="chat-row-pin" aria-label="Pinned"><IconPin /></span>;
+
 /** What makes an address or `@tool:` pointer in code clickable in the panel: an address opens a tab through
- *  `services().openLink`, a pointer scrolls to the step of run `hash` that it names (none, with no `hash`), and the tip is
+ *  `services().openLink`, a pointer scrolls to the step of run `hash` that it names (none, with no `hash`; a tool's name means its last call by step `atStep`, `citedCalls`), and the tip is
  *  the panel's cursor tip. */
-export const panelCodeLinks = (hash?: string): CodeLinks => ({
+export const panelCodeLinks = (hash?: string, atStep?: number): CodeLinks => ({
     step: (id) => {
-        const step = hash ? resolveTokenStep(id, sessionMap.get(hash)?.steps ?? []) : null;
+        const step = hash ? citedCalls(sessionMap.get(hash)?.steps ?? [], atStep).resolve(id) : null;
         return step && step.seq != null ? { seq: step.seq, tip: `Go to step ${step.localStep ?? step.step} · ${step.tool || "tool"} — the call that produced this.` } : null;
     },
     open: (url) => services().openLink(url),
@@ -91,9 +94,9 @@ export const panelCodeLinks = (hash?: string): CodeLinks => ({
 });
 
 /** A code block as the panel draws one, with the panel's line-number setting and its cursor tooltip on a marked line, and
- *  an address or `@tool:` pointer in it clickable (`hash` is the run a pointer is resolved in). `noLinks` leaves them text, for
+ *  an address or `@tool:` pointer in it clickable (`hash` is the run a pointer is resolved in, `atStep` the last step a tool's name may mean). `noLinks` leaves them text, for
  *  outside text a person is reading rather than following. */
-export const Code = ({ hash, noLinks, ...props }: CodeProps & { hash?: string; noLinks?: boolean }) => <CodeBlock {...props} lineNumbers={codeLineNumbers.value} markTip={cursorTipPlain} links={noLinks ? undefined : panelCodeLinks(hash)} />;
+export const Code = ({ hash, atStep, noLinks, ...props }: CodeProps & { hash?: string; atStep?: number; noLinks?: boolean }) => <CodeBlock {...props} lineNumbers={codeLineNumbers.value} markTip={cursorTipPlain} links={noLinks ? undefined : panelCodeLinks(hash, atStep)} />;
 
 /** THE POINTER CHIP — the one shell every `@tool:` reference is drawn in: the copy chip under a step, the
  *  "revises" pill on a retry's diff, and whatever names a pointer next. It was a CSS copy for a while and
@@ -190,7 +193,8 @@ export const openCtxMenu = (e: MouseEvent, items: CtxItem[], opts?: { mark?: Ele
  */
 export function ContextMenu() {
     const m = ctxMenu.value;
-    useEffect(() => {
+    // A layout effect: it listens in the step that draws the menu.
+    useLayoutEffect(() => {
         if (!m) return;
         const close = () => (ctxMenu.value = null);
         const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
@@ -450,6 +454,23 @@ export const stepKey = (hash: string, seq: number) => `${hash}:${seq}`;
 /** The key a NESTED ask inside step `seq` is remembered under in {@link decidedSteps}. */
 export const askKey = (hash: string, seq: number, id: string) => `${stepKey(hash, seq)}#${id}`;
 
+/**
+ * Forget this surface's answers to what `s` still shows waiting: its history was sent again without them, so the runtime did
+ * not take them (it restarted first), and the controls come back.
+ * @param s the session as the new history gives it
+ */
+export function forgetUntakenAnswers(s: Session): void {
+    for (const st of s.steps ?? []) {
+        if (st.seq == null || !st.pending) continue;
+        if (st.awaitingApproval) decidedSteps.delete(stepKey(s.hash, st.seq));
+        for (const a of st.asks ?? []) if (a.state === "pending") decidedSteps.delete(askKey(s.hash, st.seq, a.id));
+    }
+    for (const a of s.taskAsks ?? []) {
+        const seq = taskSeqOf(a);
+        if (a.state === "pending" && seq !== undefined) decidedSteps.delete(askKey(s.hash, seq, a.id));
+    }
+}
+
 /** What a session showed before a message's send flipped it to working. */
 const before = new WeakMap<Session, Pick<Session, "status" | "ended" | "lastTs">>();   // state: ui
 
@@ -461,18 +482,21 @@ export function showWorking(s: Session): void {
 
 /**
  * Take in the shell's `__mlNotTaken`: keep its text for the card or session it belongs to, and make that answerable again.
- * @param n what was not taken: a step's answer (`hash` and `seq`), a start ask's (`requestId`), or a session action (`hash`, and `sent` for a message)
+ * @param n what was not taken: a step's answer (`hash` and `seq`; `ask` names the nested ask, null the step's own gate,
+ * absent where the refusal does not say), a start ask's (`requestId`), or a session action (`hash`, and `sent` for a message)
  */
-export function answerNotTaken(n: { hash?: string; seq?: number; requestId?: string; text: string; sent?: number }): void {
+export function answerNotTaken(n: { hash?: string; seq?: number; ask?: string | null; requestId?: string; text: string; sent?: number }): void {
     messageRefused(n.sent, n.text);
     const { hash, seq, requestId, text } = n;
     const s = hash ? sessionMap.get(hash) : undefined;
     if (requestId) notTaken.set(requestId, { text });
     else if (hash && seq !== undefined) {
-        // The refusal names the step alone: a nested ask of it that is answered here and still pending is the one.
-        const asks = [...(s?.steps?.find((st) => st.seq === seq)?.asks ?? []), ...(s?.taskAsks ?? []).filter((a) => taskSeqOf(a) === seq)];
         let ask = false;
-        for (const a of asks) if (a.state === "pending" && a.id && decidedSteps.delete(askKey(hash, seq, a.id))) ask = true;
+        if (n.ask === undefined) {
+            // The refusal names the step alone: a nested ask of it that is answered here and still pending is the one.
+            const asks = [...(s?.steps?.find((st) => st.seq === seq)?.asks ?? []), ...(s?.taskAsks ?? []).filter((a) => taskSeqOf(a) === seq)];
+            for (const a of asks) if (a.state === "pending" && a.id && decidedSteps.delete(askKey(hash, seq, a.id))) ask = true;
+        } else if (n.ask !== null) { decidedSteps.delete(askKey(hash, seq, n.ask)); ask = true; }
         if (!ask) decidedSteps.delete(stepKey(hash, seq));
         notTaken.set(stepKey(hash, seq), { text, ask });
     } else if (hash) {

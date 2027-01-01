@@ -303,10 +303,14 @@ cannot be deduplicated by one, and a reducer that appends (a user message) would
 one; a short ring is then not reported `truncated`, since what the HUB kept is not what the RUNTIME still holds, and
 `session.backfill` answers that. No `from`: the client offers no paging.
 
-**A short ring keeps the session's START.** A reducer hangs every step on the session's first event and parks the
-rest until it arrives, so a ring without it shows nothing. The runtime re-publishes the start so the ring holds it
-(it arrives ahead of the tail, at a position below `from`, and a client drops by `pos` what a page repeats). A client
-facing a runtime that does not pages back on its own, a bounded number of times, until the start arrives.
+**A session is drawn from its START.** A reducer hangs every step on the session's first event and parks the rest until
+it arrives, so a stream that brings none shows nothing. A client whose subscription brought no start asks for that one
+event (`session.backfill { before: 1, limit: 1 }`) and puts it before what it holds, so the tail is drawn at once. A
+runtime does not put the start into the ring again; a client still drops by `pos` what a page repeats and keeps a start
+that no page has reached. Where the runtime's history does not reach the start, the client pages back on its own, a
+bounded number of times; when the history ends without one, the page says "This session's start was not recorded, so there
+is nothing to show." With the runtime unreachable and no start in the ring, the page says "Earlier events could not be
+loaded" with the reason and "Try again", which asks for the start as well.
 
 `more` says another page exists below this one. `truncated` says one does not and never will, which is a different
 sentence, and a client given an empty page without being told would wait for a page that is never coming. A kept
@@ -415,6 +419,10 @@ command because `session.send` would reach a page that no longer holds the sessi
   and both exports carry it. Its text is masked as every session row leaving the worker is; a workspace is named without
   its path. A note sent to other clients names no site. A line about one tab only is said on that tab and reaches no
   other client.
+- **`agent-spend` is a run's sub-call total, counted after its turn had ended or by a call that had detached.** It carries the whole total, never the
+  part that was added, so the same event twice changes nothing and an older one is ignored. Only the runtime writes it.
+  Like a note it creates no session and moves neither the row's status nor its last activity; a client draws no row for
+  it. A client that does not know the kind ignores it and shows the total its steps carry.
 - **What is kept and what is dropped** is `CHAT_PAGE.md` §Resuming — messages, config and captured outputs kept, so
   a `@tool:` pointer still resolves; live element references, the page's `state`, cached fetches, page-defined
   tools and approval grants dropped, and each named in `dropped`.
