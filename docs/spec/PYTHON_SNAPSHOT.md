@@ -139,7 +139,7 @@ together, so one delete removes all of it and one MAC covers all of it.
 | After an eviction for space | `Python state: removed on 3 Jan to free space` |
 | Summary line, not saved, this browser | `Python state: not saved (<reason>)`, the reason one of: `a task was still running`, `too large`, `not enough memory`, `turned off in Settings`, `this browser did not give its version or system`, `a package may not have loaded completely` |
 | Summary line, not saved, a hub client | `Python state: not saved (<reason>)`, with the same reasons |
-| Summary line, refused | `Python state: could not be restored (<reason>)`: `the file was changed`, `this version differs`, `the layout differs`, `its packages could not be loaded the same way`, `the restore did not finish`, `turned off in Settings` |
+| Summary line, refused | `Python state: could not be restored (<reason>)`: `the file was changed`, `this version differs`, `the layout differs`, `its packages could not be loaded the same way`, `part of the saved state is missing`, `the restore did not finish`, `turned off in Settings` |
 
 The person may see the fine reason; the model never does (Conditions 4). No reason names a secret (there is no scan,
 Conditions 11), so a hub client's line reads as this browser's. A skip leaves no
@@ -270,8 +270,26 @@ Each is a test or a row a builder writes.
    **A session resumed from the archive** opens its first Python cell with the names-lost line. A namespace dropped before
    the archiving has a record that travels with the archived history, so that loss is told. A namespace still held when
    the session is archived is a silent drop (`SILENT_DROPS`, `src/offscreen.ts`) and leaves no record: the archive move
-   writes one into the history it stores, reason `archived`, and the line reads `namespace reset at <ISO>: the session was
-   archived`.
+   writes one into the history it stores, reason `archived`, in place of any older one, and the line reads `namespace reset
+   at <ISO>: the session was archived`. `<ISO>` is the moment of the archiving, the `archivedTs` the same move stores.
+
+   Resumed with no tab, the run reads the loss in the no-tab note instead (`resumedNoTabNote`, `src/sw/no-tab.ts`), and its
+   first cell does not say it again. The note is today's with the new words in its Python clause. Whole, for a run that has
+   `exec` and `navigate`, with read-only scripts run without asking:
+
+   > \[this session was resumed with no tab: the tab it ran on (https://example.com/) is not open. The tools that need a page
+   > answer that they need one; the others work. `exec` runs with no `document`: a read-only script that reads the run's own
+   > context and its pointers runs without asking; anything else that needs no page runs once the person approves, in a
+   > sandbox whose `ml` has `ml.fetch` and its pointers. Its Python namespace was not kept (reset at
+   > 2027-01-01T09:30:00.000Z: the session was archived): names defined in earlier cells are gone. `navigate` to an absolute
+   > http(s) URL opens a tab there once the person approves, and the run goes on there.\]
+
+   **A session archived by a build that wrote no record.** The resume can tell: the history holds a `python_exec` call
+   (`calledPython`, `src/python/ns-reset.ts`), no namespace is held and no record is stored, which the resume divider
+   already reads as `gone`. The first Python cell after a resume onto a tab then opens with `namespace reset: names defined
+   in earlier cells are gone`, with no time and no reason, and no later cell does. With no tab, the note's clause is the one it has
+   today, `Its Python namespace was not kept: names defined in earlier cells are gone.`, and the cell adds nothing. Limit: a
+   call the person refused counts as a call, so a session whose every Python call was refused reads the line too.
 
    **Each fine reason and where it is written.** The list is closed.
 
@@ -289,10 +307,14 @@ Each is a test or a row a builder writes.
    | `layout` | `refused` | `snapshot-refused` | `the layout differs` |
    | `loads`, at the take: a load of unknown outcome | `not-saved` | `snapshot-skip` | `a package may not have loaded completely` |
    | `loads`, at the restore | `refused` | `snapshot-refused` | `its packages could not be loaded the same way` |
+   | `age-mark`: no age mark is stored for the session | `refused` | `snapshot-refused` | `part of the saved state is missing` |
    | `restore-unfinished` | `refused` | `snapshot-refused` | `the restore did not finish` |
    | `unreadable`: a record the sweep cannot read | `removed` | `snapshot-sweep` | none |
    | `evicted` | `removed` | `snapshot-evict`, reason `budget` | `removed on <date> to free space` |
    | `deleted`, `archived` | `removed` | none: asked for | none |
+
+   `archived` in the table is the image's fine reason. The drop record of reason `archived`, above, is the namespace's: two
+   records, of two things.
 
    A full worker holds no run, so a take is never considered for it and nothing is recorded.
 
@@ -305,13 +327,16 @@ Each is a test or a row a builder writes.
    memory, because a browser restart loses every count in memory and would otherwise turn an old image into a clean one.
    `clean` is written only after the new image is whole, and names that image by its MAC tag. It is changed to
    `cells-after` before the first cell after the image is posted: the post waits for the write, and if the write fails the
-   image is deleted and the cell still runs. A mark that is missing, unreadable, any other value, or that names another
-   image reads as `cells-after`, so doubt always gives the older wording.
+   image is deleted and the cell still runs. A mark that is unreadable, any other value, or that names another
+   image reads as `cells-after`, so doubt gives the older wording. An image with no mark at all is refused, with
+   `age-mark`, before a byte of memory is written: the first image's mark was never written, or the image came without the
+   database it belongs to.
 
-   The age mark is outside the MAC, since it changes after the image is written; it chooses the wording and nothing else.
+   The age mark is outside the MAC, since it changes after the image is written; its value chooses the wording and nothing else, and its
+   absence refuses the image.
    It is stored in an IndexedDB database of the extension's own origin, not in the session's file tree, which runs share:
-   no run, cell or page can write there. Whoever can write that store can make an older image read as clean, and nothing
-   else.
+   no run, cell or page can write there. Whoever can write that store can make an older image read as clean or have one
+   refused, and nothing else.
 
    The number of cells posted since the image is kept in the offscreen document's memory only, and is left out when that
    document closed in between. It counts this run's cells only, and includes a cell whose worker died before it started.
@@ -478,8 +503,10 @@ Each is a test or a row a builder writes.
     (size, time taken, usable or not), never the bytes. The MAC key: `defineState`, audience `never`, beside its storage.
     The seed, the outside mark and the bridge mark are fields of the record, not stores of their own (`docs/dev/state.md`:
     no fourth copy). The age mark is the one exception, because it changes after the image is written: `defineState` id
-    `python.snapshotAge`, scope `session`, realm `offscreen`, audience `human`, lost on nothing, beside its database. The
-    backup inventory classifies the MAC key and the age mark's database as `never`.
+    `python.snapshotAge`, scope `session`, realm `offscreen`, audience `human`, beside its database. Its `lostOn` is
+    empty: the registry's losses (`StateLoss`, `src/state-registry.ts`) have no value for a backup, and it survives each
+    one they name. The backup inventory classifies the MAC key and the age mark's database as `never`, so a restored
+    backup carries no mark.
 18. **Red team before it ships.** The restore is a new way state enters the sandbox. A red-team session writes, failing
     first: a run cannot read, write, stat or list the image by any path (every row above); a tampered image (one flipped
     byte of `restricted.c`'s allow tables, a wrong layout, a truncation, an image copied from another session) is
@@ -515,7 +542,7 @@ eviction or sweep the system made on its own is logged; `docs/dev/housekeeping.m
 `snapshot-sweep`, reason `build-changed`, `browser` or `unreadable` (a record that cannot be read), `key` the session hash,
 `bytes` freed. Nothing is deleted without a record.
 The other automatic deletions log the same way: kind `snapshot-evict` (reason `budget`), `snapshot-refused` (reason
-`mac`, `build`, `browser`, `layout`, `loads`, `setting-off` or `restore-unfinished`), `snapshot-skip` (reason the fine reason the image was skipped for). A person's delete and a
+`mac`, `build`, `browser`, `layout`, `loads`, `age-mark`, `setting-off` or `restore-unfinished`), `snapshot-skip` (reason the fine reason the image was skipped for). A person's delete and a
 session's delete or archive are asked for, so they are not logged, as `session.delete` is not.
 
 The sweep compares the browser row only when it can read it, and never deletes on an absent value; the restore's own check,
@@ -550,10 +577,16 @@ Beside the rows named in Conditions 1 and 18 and in the slices table. Each is a 
   the old `x`, no `y`, and the line gives the image's time. The same when that worker's reap skips its image for a
   pending task. A second image cut off while being written: the first restores. A worker that dies during the restore: the
   image is deleted and the worker after it starts fresh.
-- **The age mark.** Missing, unreadable and an unknown value, a row each: the older wording, never the clean one. Its
+- **The age mark.** Missing: refused before a byte is written, the image deleted, reason `age-mark`, and the model reads
+  the names-lost line. Unreadable and an unknown value, a row each: the older wording, never the clean one. Its
   write fails: no image is left and the cell runs. A browser restart between an image and its restore, with cells after
   the image: the unknown-count line. A mark that names another image: the older wording. A second image cut off while
   being written: the first restores with the older wording.
+- **Resumed from the archive.** A namespace held when the session is archived: the first cell after a resume onto a tab
+  opens with the archived line, its time the archiving's, and the second cell does not; with no tab, the note carries it and
+  the cell does not. The upgrade: a fixture of an archived session as the old build stored it, its history holding a
+  Python call and no record, opens its first cell on a tab with the line that has no reason, once; the same fixture with no
+  Python call opens with nothing.
 - **The sweep.** After a browser change it deletes the image and writes a record with reason `browser`; the record with
   no browser row is swept the same way.
 - **The person's line.** An image not taken because the browser gave no version, system or architecture reads `this
