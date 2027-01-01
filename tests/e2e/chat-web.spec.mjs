@@ -7076,6 +7076,10 @@ test("a detached cell's question after its turn ended: the step says it still wa
     await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "done", pendingApprovals: 0, background: { running: 1, waiting: 0 } }), WAITING);
     await expect(line).toHaveText("Still waiting for approval. Answer it in the browser that runs this session.");
     await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { background: { running: 0, waiting: 1 } }), WAITING);
+    // Gone, so it no longer waits: its line is in the fold of the opened step that started the cell.
+    const step = page.locator('.astep[data-astep-seq="7"]');
+    await step.locator(".astep-head").first().click();
+    await step.locator(".astep-asked .disc-head").click();
     await expect(line).toHaveText("This question can no longer be answered.");
     expect(errors, "no page errors").toEqual([]);
     await page.close();
