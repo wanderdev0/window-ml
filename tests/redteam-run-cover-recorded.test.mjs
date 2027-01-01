@@ -59,6 +59,7 @@ const SELF = {
     start: "RED TEAM: a run's start event, announced again after an eviction, names neither the page URL nor its title when the switch holds its page",
     stale: "RED TEAM: a run moved or detached from a tab that has gone on to another page carries a note naming no page the switch holds",
     cover: "RED TEAM: a run reads as covered before its restore ends, when its rows throw, and through a stale tab id",
+    survey: "RED TEAM: a worker survey of a run covered by its recorded page reads no page in its ml, though its tab is not covered",
 };
 const SHOT_PAGE_ROW = "RED TEAM: a fetch_url session render of a covered run is refused with the fixed sentence and its tab is asked nothing";
 const SHOT_PAGE_FILE = "tests/redteam-run-cover-shot-page.test.mjs";
@@ -77,10 +78,7 @@ const CALLERS = [
     // tabUrlNow (:893), fetchOnPageOrigin (:1319) and fetchIsCurrentPage (:3291): the same call text three times.
     { file: "src/sw/sw-run-host.ts", callee: "pageUrlShown", call: "pageUrlShown(runId, tabId, p.pageUrl)", count: 3, self: "live" },
     { file: "src/sw/sw-run-host.ts", callee: "runCoveredNow", call: "runCoveredNow(runId, tabId, [p.pageUrl])", self: "start" },
-    {
-        file: "src/sw/sw-run-host.ts", callee: "shownUrl", call: 'shownUrl(runId, tabId, tabPageUrl.get(tabId) ?? "")',
-        pin: "feeds workerReadonlyMl(tabUrl).config().pageApprovalAllowed only; the survey renders no URL of the page",
-    },
+    { file: "src/sw/sw-run-host.ts", callee: "shownUrl", call: 'shownUrl(runId, tabId, tabPageUrl.get(tabId) ?? "")', self: "survey" },
     { file: "src/sw/sw-run-start.ts", callee: "pageUrlShown", call: "pageUrlShown(runId, tabNow(), url)", self: "live" },
     {
         file: "src/sw/sw-run-start.ts", callee: "shownUrl", call: 'shownUrl(hash, tabId, tabPageUrl.get(tabId) || "")',
@@ -243,6 +241,70 @@ test(SELF.live, T, async () => {
     assert.ok(readText(OPEN.chats[1]).includes("site.example"), "the control's second model call names the run's page");
     assert.ok(OPEN.toTab.some((p) => p.name === "click"), "the control's click reached the tab");
     assert.ok(OPEN.cards.every((c) => c.arguments?.url !== SITE_URL), "the control's fetch_url of the page it is on asks the person nothing");
+});
+
+// --- R1: a worker survey's ml.config() reads no page for a run covered by its recorded page, its tab not covered ---
+
+const SURVEY_JS = "const c = await ml.config(); return c.pageApprovalAllowed;";
+
+/**
+ * A worker-built run on tab 7 at SITE_URL (its recorded page). On the first model call the switch is turned on to hold
+ * `heldUrl` under tab 99 and tab 7 commits OTHER_URL: tab 7 is not covered, and the switch's page is not the tab's.
+ * That turn then asks twice for a read-only worker survey of `ml.config().pageApprovalAllowed`, a moment apart so a page
+ * URL's answer has been filled. `other.example` is on the self-approval list, so a survey handed the tab's URL answers
+ * true.
+ * @returns the tool results the model read in that turn
+ */
+async function surveyApproval(heldUrl) {
+    const chats = [];
+    let n = 0, stale = false;
+    const bg = loadBackground({
+        siteGate: true,
+        session: { privacyModeSession: true },
+        config: { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai", debugMode: "off", autoApproveReadonly: true },
+        local: { ml_site_schema: 2, ml_site_always: [], ml_site_agents: {}, ml_site_selfapprove: ["https://other.example"] },
+        openTabs: [{ id: 7, windowId: 3, active: true, url: SITE_URL, title: "Site" }, { id: 8, windowId: 3, active: false, url: OTHER_URL, title: "Other" }],
+        onTabsGet: async (id, answer) => { if (id === 7 && stale) { answer.url = OTHER_URL; answer.title = "Other"; } },
+        onFetch: async (call) => {
+            if (call.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "m" }] });
+            if (!call.url.includes("/chat/completions")) return jsonResponse({ ok: true });
+            chats.push(call.body);
+            if (chats.length === 1) {
+                await bg.context.chrome.storage.local.set({ privacyModeSalt: SALT, privacyMode: { all: false, tabs: [99], urls: { 99: hashOf(heldUrl) }, pending: [] } });
+                bg.commit(7, { documentId: "doc-7b", url: OTHER_URL });
+                stale = true;
+            }
+            if (chats.length === 2) for (let i = 0; i < 40; i++) await tick();
+            if (chats.length <= 2) return jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: `c${++n}`, type: "function", function: { name: "exec", arguments: JSON.stringify({ js: SURVEY_JS }) } }] } }] });
+            return jsonResponse({ choices: [{ message: { content: "done" } }] });
+        },
+        onTabMessage: async (t, msg) => {
+            if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
+            if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
+            if (msg.payload.finish || msg.payload.renderOnly || msg.payload.precheck || msg.payload.readonlyTry) return {};
+            return { result: `ran on ${t}` };
+        },
+    });
+    bg.commit(7, { documentId: "doc-7", url: SITE_URL });
+    bg.commit(8, { documentId: "doc-8", url: OTHER_URL });
+    const port = bg.connect("ml-sessions", { url: "chrome-extension://test/sidebar/chat.html" });
+    port.send({ type: "sessions" });
+    const { hash } = await bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 6 });
+    assert.ok(await until(() => chats.length >= 3 && !bg.context.__mlRunStateForTest().controllers.includes(hash), 12000), `the two surveys ran and the turn ended: ${chats.length} model calls`);
+    return { results: toolTexts(chats.at(-1)), bg };
+}
+
+test(SELF.survey, T, async () => {
+    // guards: gate 6 (sw-run-host.ts worker survey: shownUrl runId, tabId, tabPageUrl feeds workerReadonlyMl.config().pageApprovalAllowed)
+    const HELD = await surveyApproval(SITE_URL);
+    assert.equal(HELD.results.length, 2, JSON.stringify(HELD.results));
+    for (const [i, read] of HELD.results.entries()) {
+        assert.match(read, /\bfalse\b/, `survey ${i + 1}: the survey did not answer the config read: ${JSON.stringify(read).slice(0, 200)}`);
+        assert.ok(!/\btrue\b/.test(read), `survey ${i + 1}: a run covered by its recorded page had its survey read pageApprovalAllowed=true, so the tab's URL decided it: ${JSON.stringify(read).slice(0, 200)}`);
+    }
+    const CONTROL = await surveyApproval(UNRELATED_URL);
+    assert.equal(CONTROL.results.length, 2, JSON.stringify(CONTROL.results));
+    assert.match(CONTROL.results[1], /\btrue\b/, `control: a run not held reads pageApprovalAllowed=true: ${JSON.stringify(CONTROL.results[1]).slice(0, 200)}`);
 });
 
 // --- R4: the moved note and the detach note of a run whose recorded page is held name no page ---
