@@ -49,7 +49,7 @@ import wmlnb
 HERE = wmlnb.ROOT / "notebooks" / "python-snapshot"
 DATA = HERE / "data"
 SCRATCH = os.environ.get("SNAP_SCRATCH", "")
-ITEMS = ["feasibility", "delta", "timing", "breaks", "binding", "determinism", "fs-state"]
+ITEMS = ["feasibility", "delta", "timing", "breaks", "binding", "determinism", "fs-state", "first-import"]
 pd.set_option("display.width", 220); pd.set_option("display.max_columns", 40); pd.set_option("display.max_colwidth", 90)
 
 def raw(item):
@@ -671,6 +671,35 @@ print(pd.DataFrame([{
     "import pytz.reference": lz[k]["importSubmodule"],
     "site-packages/pytz in MEMFS": lz[k]["sitePackagesPytz"],
 } for k in ["norepl", "replay"]]).T.to_string(header=False))
+""")
+
+md("""
+## 9. Libraries loaded after the start
+
+Node, the shipped fork core (`measure-snapshot.mjs first-import`, `first-import-child.mjs`). An installed wheel's compiled
+libraries load at their first import. Two wheels the core ships play the installed ones over a start that loaded numpy
+only; each row compares the worker that would be saved with a fresh one repeating its loads. Then the shipped packages,
+moved to `/shared/packages` as the worker moves them: does importing them load any library the start had not?
+""")
+
+code("""
+FI = R["first-import"]
+def case(rs):
+    s = [r["same"] for r in rs]
+    return {"repetitions": len(rs), "all the same answer": len({json.dumps({k: sorted(v) if isinstance(v, list) and v and isinstance(v[0], str) else v for k, v in x.items()}) for x in s}) == 1,
+            "libraries (saved, fresh)": tuple(s[0]["count"]), "missing": len(s[0]["missing"]), "moved": len(s[0]["moved"]), "table length equal": s[0]["table"]}
+by = {}
+for r in FI["rows"]:
+    if r.get("same"): by.setdefault(r["case"], []).append(r)
+print(f"measured {FI['date']}")
+print(pd.DataFrame([{"case": k, **case(v)} for k, v in by.items()]).to_string(index=False))
+""")
+
+code("""
+sh = [r["shipped"] for r in FI["rows"] if r.get("shipped")]
+print(pd.DataFrame([{"compiled files": x["soOnDisk"], "asked for": x["asked"], "refused": len(x["failed"]), "libraries before": x["libsBefore"], "after": x["libsAfter"], "new": len(x["newLibs"])} for x in sh]).to_string(index=False))
+print()
+print("refused:", ", ".join(sh[0]["failed"]))
 """)
 
 nb = nbf.v4.new_notebook()
