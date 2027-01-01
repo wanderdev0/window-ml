@@ -236,7 +236,7 @@ export const clearHighlight = () => services().highlight(null);
 // The APPROVAL-card highlight: a pulsing GREEN spotlight (kind "approve"), distinct from the blue hover
 // box, so the pending target is unmistakable. The shell replies with the target's on-page position
 // (e.g. "bottom-left") → highlightPos, which the card shows so you know where to look.
-export const highlightApprove = (ref: { selector?: string; token?: string }) => services().highlight({ ...ref, kind: "approve" });
+export const highlightApprove = (ref: { selector?: string; index?: number; token?: string }) => services().highlight({ ...ref, kind: "approve" });
 /** Where the currently highlighted element sits on screen ("bottom-left"), so an approval card can say
  *  WHERE the thing it is about is without you hunting for the outline. */
 export const highlightPos = signal<string>("");
@@ -293,7 +293,7 @@ export async function decideGate(st: AgentStep, hash: string, seq: number, ok: b
         if (pat && access && (await services().mayDecide?.(by) ?? true)) await access.request(pat);   // dismissed or unsupported → the fetch returns the actionable error
     }
     // A python_install card's approval carries the rows the person was shown; the worker approves only those rows.
-    sendApproval(hash, seq, ok, persist, feedback, undefined, ok ? pkgCardRows(st.renderIn) : undefined, undefined, by);
+    sendApproval(hash, seq, ok, persist, feedback, undefined, ok ? pkgCardRows(st.tool, st.renderIn) : undefined, undefined, by);
 }
 
 /** A tooltip that FOLLOWS THE CURSOR, for a trigger that is wide. The static `.tt`/`.tt-pop` layer anchors to

@@ -7,11 +7,11 @@ import type { RenderDescriptor } from "../../contract/contract-render";
 import { CardDeck, Code } from "../ui-kit";
 import { VisibleText } from "../visible-text";
 import { RuleCardRender } from "./rule-card-view";
-import { cardWarns, deckRules, noteRuleShown, ruleShown } from "./rule-seen";
+import { cardWarns, deckOf, noteRuleShown, ruleShown } from "./rule-seen";
 
 /**
  * The rules of a proposal as a deck: a list naming each rule (number, effect, what it does, whether its card carries a
- * warning and was seen), and under it one card with previous and next. Draws nothing where {@link deckRules} gives no
+ * warning and was seen), and under it one card with previous and next. Draws nothing where {@link deckOf} gives no
  * deck.
  * @param d the call as the worker drew it
  * @param gate the step the deck is drawn for, under which what was shown is kept
@@ -24,7 +24,7 @@ import { cardWarns, deckRules, noteRuleShown, ruleShown } from "./rule-seen";
 export function RuleDeck({ d, gate, hash, atStep, args }: { d: Extract<RenderDescriptor, { type: "code" }>; gate: string; hash?: string; atStep?: number; args?: unknown }) {
     const [at, setAt] = useState(0);   // state: ui — the shown card
     const root = useRef<HTMLDivElement>(null);   // state: plumbing — for moving focus off a button that a move disabled
-    const rules = deckRules(d) ?? [];
+    const rules = deckOf(d) ?? [];
     const index = Math.min(at, Math.max(rules.length - 1, 0));
     useEffect(() => { if (rules.length) noteRuleShown(gate, d, index); }, [gate, d.text, index]);
     // A move to either end disables the button that was pressed; the deck takes the focus, so the arrow keys keep working.

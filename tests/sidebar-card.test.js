@@ -61,8 +61,8 @@ test("card surface: a pending approval shows the action directly + Approve posts
     const doc = w.window.document;
     assert.match(doc.querySelector(".card-head-txt").textContent, /Approval needed/);
     const sentence = doc.querySelector(".action-sentence").textContent;
-    assert.match(sentence, /click the button/, "plain-English intent");
-    assert.match(sentence, /Delete account/, "human target, not the selector");
+    assert.match(sentence, /^Agent wants to click #danger\./, "plain-English intent, by the call's own selector");
+    assert.equal(doc.querySelector(".action-page").textContent, "The page calls it: button “Delete account”.", "the page's name for it, as the page's word");
     // The card highlighted the real element on the page as a pulsing-green approval spotlight.
     assert.ok(posted.some(m => m.__mlHighlight && m.__mlHighlight.selector === "#danger" && m.__mlHighlight.kind === "approve"), "pulsing highlight on the target");
 

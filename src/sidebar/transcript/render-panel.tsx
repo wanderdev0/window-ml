@@ -27,7 +27,7 @@ import { poolColor } from "../palette";
 import { timeForOffset, alignedMarks, elideHour, hhmmss, hhmmssms, fmtDelta, fmtDur, hourNow, armHourTick, dayBreaks, fmtAge } from "../timestamps";
 import { limitAt, type StepLimit } from "../step-limit";
 import { markdown, truncate, pretty, highlight } from "../format";
-import { codeNotes, notesState, notesHidden, fetchLineNotes, toggleLineNotes, LocalAddressLine } from "./summaries";
+import { codeNotes, notesState, notesHidden, fetchLineNotes, toggleLineNotes, LocalAddressLine, PageLine } from "./summaries";
 import { localHostOf } from "../../local-address";
 import { Prose } from "./prose";
 import { stepBefore } from "../../pointers/answer-tokens";
@@ -47,7 +47,7 @@ import { DiffLines, SplitLines } from "../code-diff";
 import { SurfaceText, useSurfaceText, VisibleText } from "../visible-text";
 import { RuleCardRender } from "../card/rule-card-view";
 import { RuleDeck } from "../card/rule-deck";
-import { deckRules } from "../card/rule-seen";
+import { deckOf } from "../card/rule-seen";
 import type { MarkForm } from "../../agent/security";
 import { Dialog } from "../dialog";
 import { copyText } from "../clipboard";
@@ -706,7 +706,7 @@ function CodeTools({ ctx, lang, src }: { ctx: CodeCtx; lang: string; src: string
  *  card or a several-rule proposal (they keep their own), and not a revising call, whose diff header holds it. */
 export function hostsCodeTools(d: RenderDescriptor): boolean {
     if (d.type === "python-in") return !d.revision;
-    return d.type === "code" && !d.revision && !d.card && !(d.rules && d.rules.length > 1) && !deckRules(d);
+    return d.type === "code" && !d.revision && !d.card && !(d.rules && d.rules.length > 1) && !deckOf(d);
 }
 
 /** A step's code toolbar, drawn by the step where the block has a row above it, so no button lies over code. The source is
@@ -1877,7 +1877,7 @@ export function CodeRender({ d, failLine, ctx, failed, gate, args, toolsHosted }
     // rule has a card; otherwise one section per rule, all at once. `text` stays the whole proposal (the raw view and the
     // export read it); either way these are the same rules, each under its own effect and its own measured note.
     const deckGate = ctx && ctx.seq != null ? stepKey(ctx.hash, ctx.seq) : gate;
-    if (deckGate && deckRules(d)) return (
+    if (deckGate && deckOf(d)) return (
         <div class="code-block rule-sections" data-cite="in">
             <RuleDeck key={d.text} d={d} gate={deckGate} hash={ctx?.hash} atStep={ctxStep(ctx)} args={args} />
         </div>
@@ -2186,7 +2186,10 @@ export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, li
             // targets a page element (selector — hover → outline, right-click → copy a reference); otherwise a
             // clean verb + URL line for a navigate/fetch (NOT raw JSON, and NOT the card's "Agent wants to …"
             // sentence — that's ApprovalBody's job; the log stays a plain debugging view).
-            if (d.selector) return <RenderElements items={[{ path: d.selector, ...(d.target ? { text: d.target } : {}) }]} />;
+            if (d.selector) {
+                const el = <RenderElements items={[{ path: d.selector, ...(d.target ? { text: d.target } : {}), ...(d.index ? { index: d.index } : {}) }]} />;
+                return d.page ? <>{el}<PageLine page={d.page} /></> : el;
+            }
             if (d.target) {
                 const target = d.target;
                 // A fetch's URL, which after the call is the one the answer came from, a redirect's included.
@@ -2204,6 +2207,7 @@ export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, li
                             {d.note ? <span class="r-action-note"> · <SurfaceText text={d.note} line /></span> : null}
                         </div>
                         {local ? <LocalAddressLine host={local} /> : null}
+                        <PageLine page={d.page} />
                         {/* The Markdown ladder — which URL these bytes actually came from, and whether the
                             Markdown is the site's own or ours. Absent unless negotiation ran. */}
                         {d.attempts?.length ? <FetchLadder attempts={d.attempts} resolvedBy={d.resolvedBy} /> : null}
@@ -2221,6 +2225,17 @@ export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, li
                     </div>
                 );
             }
+            // A waiting call with nothing to name (a type into the focused element): the verb, and the page's words apart.
+            if (d.page || d.input != null) return (
+                <div class="r-action">
+                    <div>
+                        <span class="r-action-verb"><SurfaceText text={d.verb} line /></span>
+                        {d.input != null ? <> <b class="r-action-input">“<SurfaceText text={truncate(d.input, 120)} line />”</b></> : null}
+                        {d.kind ? <> <SurfaceText text={d.kind} line /></> : null}
+                    </div>
+                    <PageLine page={d.page} />
+                </div>
+            );
             return <Code text={pretty(d)} lang="json" />;
         case "locate": return <LocateRender d={d} />;
         case "python-in": return <PythonInRender d={d} live={live} failLine={failLine} ctx={ctx} failed={failed} pause={pause} toolsHosted={toolsHosted} />;

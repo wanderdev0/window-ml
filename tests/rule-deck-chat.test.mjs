@@ -41,14 +41,14 @@ function quietHost() {
 }
 
 /** The phone's session pane over a run whose one step waits on the proposal. */
-async function phone(renderIn = PROPOSAL, args = { rules: [] }) {
+async function phone(renderIn = PROPOSAL, args = { rules: [] }, tool = "propose_policy") {
     const { SessionPane } = await import("../src/chat/chat-app.tsx");
     sessionMap.clear();
     const host = quietHost(), store = new ChatStore(host, {}), key = `laptop:${HASH}`, id = { runtime: "laptop", hash: HASH };
     installServices(hostServices(store, { kind: "web", prefs: { get: () => undefined, set() {} }, openImage() {}, saveFile() {}, copyText: async () => true }));
     store.start();
     store.open(key);
-    const events = [agentStart(HASH, "propose"), agentStep(HASH, 1, { seq: 1, pending: true, awaitingApproval: true, tool: "propose_policy", arguments: args ?? undefined, renderIn })];
+    const events = [agentStart(HASH, "propose"), agentStep(HASH, 1, { seq: 1, pending: true, awaitingApproval: true, tool, arguments: args ?? undefined, renderIn })];
     let cursor = 0;
     for (const event of events) host.subs[0].listener({ type: "event", v: SESSION_CONTRACT_VERSION, session: id, epoch: "e1", cursor: ++cursor, event });
     host.subs[0].listener({ type: "backfilled", session: id, epoch: "e1", cursor, truncated: false, from: 0 });
@@ -122,4 +122,18 @@ test("a proposal drawn with no step draws every rule at once and no deck; with o
     const drawn = (props) => { const root = document.createElement("div"); render(h(CodeRender, { d: PROPOSAL, ...props }), root); const out = [!!root.querySelector(".rule-deck"), [...root.querySelectorAll(".rulec-title")].map((n) => n.textContent)]; render(null, root); return out; };
     assert.deepEqual(drawn({}), [false, ["Title 1", "Title 2", "Title 3"]]);
     assert.deepEqual(drawn({ gate: "none:1" }), [true, ["Title 1"]], "the control: with a step it is a deck");
+});
+
+// --- the phone: a waiting click stored before `page` states its arguments, in the calm view ---
+
+test("the phone's calm row: an old stored click states its selector, and the stored words are the page's", async () => {
+    const { focusMode } = await import("../src/sidebar/store.ts");
+    focusMode.value = true;
+    const p = await phone({ type: "action", verb: "Click", kind: "button", target: "Delete account", selector: "#danger" }, { selector: "#danger" }, "click");
+    try {
+        const sentence = p.root.querySelector(".action-sentence").cloneNode(true);
+        sentence.querySelector(".action-page")?.remove();
+        assert.equal(sentence.textContent, "Agent wants to click #danger.");
+        assert.equal(p.root.querySelector(".action-page").textContent, "The page calls it: button “Delete account”.");
+    } finally { p.cleanup(); focusMode.value = false; }
 });

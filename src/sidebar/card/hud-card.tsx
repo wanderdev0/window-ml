@@ -452,7 +452,7 @@ export function CardApp() {
         // presses Enter in its own form. Its gates take a click, or Enter with focus already in the card.
         if (run.person) toHost({ __mlSidebarCardFocus: "approval", of: approvalKey(h, seq, pendingAsk?.id) });
         const decideKey = (ok: boolean, persist = false) => {
-            if (ok && !pendingAsk && unseenRules(stepKey(h, seq), pendingStep.renderIn)) return;
+            if (ok && !pendingAsk && unseenRules(stepKey(h, seq), pendingStep.tool, pendingStep.renderIn)) return;
             if (pendingAsk) { decidedSteps.add(askKey(h, seq, pendingAsk.id)); sendApproval(h, seq, ok, false, undefined, pendingAsk.id); rev.value++; return; }
             decidedSteps.add(stepKey(h, seq)); clearHighlight(); void decideGate(pendingStep, h, seq, ok, persist); rev.value++;
         };
@@ -470,7 +470,7 @@ export function CardApp() {
                 if (owner === "control") { if (e.repeat || (closed && onAnswer(e))) e.preventDefault(); return; }
                 e.preventDefault();
                 // Accepting takes a new press: a key held down from one card does not answer the next.
-                if (!e.repeat && !closed && !isRefusedPkgCard(pendingStep.renderIn)) decideKey(true);
+                if (!e.repeat && !closed && !isRefusedPkgCard(pendingStep.tool, pendingStep.renderIn)) decideKey(true);
             }
             // Space presses a focused button when it comes up, so it is stopped on the way down.
             else if (e.key === " ") { if (closed && onAnswer(e)) e.preventDefault(); }
@@ -519,7 +519,7 @@ export function CardApp() {
     const summaryHead = anyPend ? "Approval needed" : doneN === runs.length ? "All tasks complete" : doneN > 0 ? "Some tasks complete" : "Tasks running…";
     const decide = (ok: boolean, persist = false, feedback?: string) => {
         if (!pendingStep || pendingStep.seq == null) return;
-        if (ok && !pendingAsk && unseenRules(stepKey(run.hash, pendingStep.seq), pendingStep.renderIn)) return;
+        if (ok && !pendingAsk && unseenRules(stepKey(run.hash, pendingStep.seq), pendingStep.tool, pendingStep.renderIn)) return;
         setSayingFor("");
         if (pendingAsk) { decidedSteps.add(askKey(run.hash, pendingStep.seq, pendingAsk.id)); sendApproval(run.hash, pendingStep.seq, ok, false, undefined, pendingAsk.id); rev.value++; return; }
         decidedSteps.add(stepKey(run.hash, pendingStep.seq));
@@ -676,7 +676,7 @@ export function CardApp() {
                 ? (() => {
                     const showGrants = hasPersistGrants(pendingStep.grants);
                     // A hiding rule's card: Approve is "This session"; "Always" only where the card offers it, never on a key.
-                    const filesRule = filesRuleAnswers(pendingStep.renderIn);
+                    const filesRule = filesRuleAnswers(pendingStep.tool, pendingStep.renderIn);
                     const words = approvalWords(pendingStep.tool, pendingStep.renderIn);
                     const escKey = <KeyHint on={cardFocused.value}>esc</KeyHint>;   // a key hint only where the key works
                     const wait = pendingStep.seq == null ? undefined : acceptWait(stepKey(run.hash, pendingStep.seq), pendingStep.tool, pendingStep.renderIn);
@@ -685,7 +685,7 @@ export function CardApp() {
                         {wait ? <span class="appr-wait">{wait}</span> : null}
                         {pendingStep.askWhy ? <AskWhyLine why={pendingStep.askWhy} session={run.hash} /> : null}
                         {showGrants ? <GrantCard grants={pendingStep.grants!} /> : null}
-                        {isRefusedPkgCard(pendingStep.renderIn)
+                        {isRefusedPkgCard(pendingStep.tool, pendingStep.renderIn)
                             ? <CardAnswers key={gateKey}>{(button) => <><button {...button("no pkg-dismiss", () => decide(false))} aria-label="Dismiss">Dismiss {escKey}</button></>}</CardAnswers>
                             : saying
                             ? <DenyNote onCancel={() => setSayingFor("")} onInput={(t) => { draft.current = t; }} onSend={(t) => decide(false, false, t || undefined)} />
