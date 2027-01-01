@@ -63,7 +63,7 @@ export function drawnFormats(): string {
  */
 export function imageRefusedNote(why: "type" | "size"): string {
     const reason = why === "size" ? "it is too large" : `it is not a ${drawnFormats()}`;
-    return `The model was given an image with this result. It is not kept here: ${reason}.`;
+    return `This result came with an image that is not shown: ${reason}.`;
 }
 
 /** The drawing calls a helper may make, which a page canvas's 2D context and an OffscreenCanvas's both provide. */

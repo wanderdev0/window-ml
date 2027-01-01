@@ -335,6 +335,11 @@ export interface StepAsk {
      *  claim: `facts` is what is approved. Never in anything the model reads. Drawn after the call's last line while the
      *  ask waits; the Markdown export labels them "values the code reported at the call, not shown to the model". */
     values?: { name: string; text: string }[];
+    /** Where the cell is stopped now, while the ask waits: the `await` it waits at, or the call itself when it waits in
+     *  place. The newest position the cell's sandbox reported, held by the worker to the code it recorded
+     *  (`stoppedSiteIn`); null when the cell is running or it could not be told, absent from a sandbox that does not say.
+     *  DISPLAY ONLY, like `site`; gone once the ask is answered, and in neither export nor anything a page or the model reads. */
+    at?: AskSite | null;
 }
 
 /** ONE step of an agent run: a thought, or a tool call together with its result. One event, not three -- the
@@ -636,8 +641,8 @@ export interface DebugAgentTaskSay extends DebugBase {
     /** The picture the model was given with `text`, as it was given: a raster `data:image` URL (`rasterDataUrl`,
      *  raster.ts). Absent when the model was given none, or one that is not a raster data URL. Set by the worker only. */
     image?: string;
-    /** The model was given a picture with `text` that `image` does not carry, and why the check refused it
-     *  (`rasterRefusal`, raster.ts): not a picture format it draws, or too large. Never beside `image`. Set by the worker only. */
+    /** A picture came with the result and is left out, and why the check refused it (`rasterRefusal`, raster.ts): not a
+     *  picture format a transcript draws, or too large. Never beside `image`. Set by the worker only. */
     imageRefused?: "type" | "size";
 }
 

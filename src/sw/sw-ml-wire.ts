@@ -10,7 +10,10 @@
 // ML_READONLY_METHODS: what reads the page is absent there, so it is absent here, and a member added to the list later
 // arrives here without a second list to update.
 
-import type { MlWireAnswer, MlWireRequest } from "../contract";
+import type { AskSite, MlWireAnswer, MlWireRequest } from "../contract";
+import { askSiteOf } from "../ask-site";
+import { sentSiteOf } from "../ask-values";
+import { noteStoppedAt } from "./sw-asks";
 import { ML_READONLY_METHODS, mlFacade } from "../readonly-exec/policy";
 import { workerReadonlyMl, derefWhole, FORMS_UNREADABLE, type RunDeref } from "./worker-readonly-ml";
 import { sessionFakeForms } from "./sw-fake-key";
@@ -245,6 +248,25 @@ function deliverLater(handle: string, answer: MlWireAnswer): void {
     deliverIfOpen(handle, answer, (m) => { void chrome.runtime.sendMessage(m).catch(() => { /* the document went: nothing waits */ }); });
 }
 
+/** Record where a client's code is stopped, and move the arrow of every ask of that code still waiting. */
+function moveStop(client: WireClient, at: AskSite | null): void {
+    client.stopped = at;
+    if (client.run && client.step) noteStoppedAt(client.run, client.step.seq, client.task, at);
+}
+
+/**
+ * ML_STOPPED: where a cell is stopped while a call of it waits. Display only, and it answers nothing: a client that is not
+ * open, a sender that is not its own, or another run changes nothing and says nothing. The run, the step and the task are
+ * the worker's own record of the client.
+ * @param message `client`, `run` and `at` (a span, or null)
+ * @param sender the browser-set sender
+ */
+export function onMlStopped(message: { client?: unknown; run?: unknown; at?: unknown }, sender: chrome.runtime.MessageSender): void {
+    const client = typeof message?.client === "string" ? wireClient(message.client) : undefined;
+    if (!client || !senderIs(client.from, sender) || (message.run ?? null) !== client.run) return;
+    moveStop(client, askSiteOf(message.at) ?? null);
+}
+
 /**
  * ML_CALL: answer one wire request, from a client the worker opened and a sender that matches it.
  * @param message the request
@@ -269,6 +291,9 @@ export function onMlCall(message: Partial<MlWireRequest>, sender: chrome.runtime
         sendResponse({ seq, error: { code: "Denied", message: taskEndedRefusal("this call") } });
         return true;
     }
+    // The newest position goes with the client, before any ask this call raises reads it.
+    const stop = sentSiteOf(message.site)?.at;
+    if (stop !== undefined) moveStop(client, stop);
     // WHAT CODE IS SERVED IS FAKED (ruling 133): the members that answer what the worker holds, and every answer as it
     // leaves, with the fakes of the client's run's session, or of the client itself when it has no run (a cell a page
     // started), whose key no session hash can equal. Forms that cannot be read fail every answer.
