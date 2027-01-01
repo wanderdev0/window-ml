@@ -607,7 +607,8 @@ because a tab had closed.
 
 **The start page takes images as the session composer does**: its `＋`, a paste into the box and the thumbnail strip
 are the composer's own `useImageAttach` and `ThumbStrip`, and the images ride on `agent.start` and `chat.start`
-(`images`, data URLs). An image alone is enough to start, as the backend accepts. They are kept under the `start`
+(`images`, data URLs). A picture outside PNG, JPEG, GIF and WebP is sent as PNG, and the composer says when the browser
+cannot draw it. An image alone is enough to start, as the backend accepts. They are kept under the `start`
 draft key (`drafts.ts`, written through to IndexedDB), so they survive leaving the page, a refused start and a
 reload. The `＋` is at the left of the box's bottom row, at every width.
 

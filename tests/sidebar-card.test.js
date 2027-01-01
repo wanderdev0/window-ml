@@ -395,6 +395,42 @@ test("card surface: a finished run has an inline reply that continues the SAME s
         "the reply posts sessionSend {hash,text} — the same channel the panel composer uses");
 });
 
+test("card surface: the reply box says a picture was left out, and does not send it", async () => {
+    const w = await loadSidebarWorld({ sync: { debugMode: "off" } });
+    const posted = [];
+    w.window.postMessage = (d) => posted.push(d);
+    // jsdom decodes no image: every one fails, as one the browser cannot draw does.
+    w.window.Image = class { set src(_url) { setTimeout(() => this.onerror(), 0); } };
+    await w.raw({ __mlSidebarSurface: "card" });
+    await w.dispatch(agentStart("cardpic1", "do a thing", "m"));
+    await w.dispatch(agentResult("cardpic1", "Done.", 1));
+    await w.flush();
+    const $ = (sel) => w.window.document.querySelector(sel);
+    const attach = async () => {
+        Object.defineProperty($(".card-reply input[type=file]"), "files", { configurable: true, value: [new w.window.File(["<svg/>"], "no.svg", { type: "image/svg+xml" })] });
+        $(".card-reply input[type=file]").dispatchEvent(new w.window.Event("change", { bubbles: true }));
+        for (let i = 0; i < 100 && !$(".card-reply .file-pill.refused"); i++) await new Promise((r) => setTimeout(r, 10));
+    };
+    $(".card-reply-open").click(); await w.flush();
+    await attach();
+    assert.equal($(".card-reply .file-pill.refused .el-pill-txt").textContent, "no.svg was left out: this browser cannot draw it.");
+    // Leaving the empty text box must not fold the sentence away.
+    $(".card-reply-in").dispatchEvent(new w.window.FocusEvent("focus"));
+    $(".card-reply-in").dispatchEvent(new w.window.FocusEvent("blur"));
+    await w.flush();
+    assert.ok($(".card-reply .file-pill.refused"), "the box stays open with the sentence in it");
+    $(".card-reply .file-pill .el-pill-x").click(); await w.flush();
+    sameNodeLoose($(".card-reply .file-pill"), null);
+    await attach();
+    $(".card-reply-in").value = "next";
+    $(".card-reply-in").dispatchEvent(new w.window.Event("input", { bubbles: true }));
+    await w.flush();
+    $(".card-reply-send").click(); await w.flush();
+    const sent = posted.find((m) => m.__mlSidebarApp === "sessionSend");
+    assert.equal(sent.text, "next");
+    assert.equal(sent.images.length, 0);
+});
+
 test("card surface: a between-step thought expands the orb into a live prose CAPTION (Progress)", async () => {
     const w = await loadSidebarWorld({ sync: { debugMode: "off" } });   // default agentHud = progress
     const posted = [];

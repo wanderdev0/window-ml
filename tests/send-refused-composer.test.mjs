@@ -77,6 +77,84 @@ test("a send refused because the run changed tabs puts the text, the image and t
     render(null, root);
 });
 
+// --- a picture an older build stored, put back into a box that is open ---
+
+test("UPGRADE: a stored SVG put back by a refused send is shown and kept as a PNG", async () => {
+    const DRAWN = "data:image/png;base64,iVBORw0KGgoDRAWN";
+    const svg = `data:image/svg+xml;base64,${Buffer.from("<svg/>").toString("base64")}`;
+    const proto = win.HTMLCanvasElement.prototype, { getContext, toDataURL } = proto, Real = globalThis.Image;
+    proto.getContext = () => ({ drawImage() {} });
+    proto.toDataURL = () => DRAWN;
+    globalThis.Image = class { naturalWidth = 4; naturalHeight = 3; set src(_url) { setTimeout(() => this.onload(), 0); } };
+    const root = document.getElementById("root");
+    try {
+        services.installServices({ ...ext, stillLive: () => false });
+        const key = "local:aaaa0009";
+        render(h(Composer, { s: { hash: key, kind: "agent", status: "done", model: "m", tag: "session", createdTs: 0, lastTs: 0, config: {}, turns: [] } }), root);
+        await settle();
+        drafts.putBackDraft(key, "", [PIXEL, svg], []);
+        await settle();
+        await settle();
+        assert.deepEqual([...root.querySelectorAll(".cthumb img")].map((i) => i.getAttribute("src")), [PIXEL, DRAWN]);
+        assert.deepEqual(drafts.loadDraftImages(key), [PIXEL, DRAWN]);
+    } finally {
+        render(null, root);
+        Object.assign(proto, { getContext, toDataURL });
+        globalThis.Image = Real;
+    }
+});
+
+test("UPGRADE: a box draws a stored picture on its first draw and on a session switch, and one restored over adds nothing", async () => {
+    const DRAWN = "data:image/png;base64,iVBORw0KGgoDRAWN";
+    const svg = (body) => `data:image/svg+xml;base64,${Buffer.from(`<svg>${body}</svg>`).toString("base64")}`;
+    const [first, left, next] = [svg("first"), svg("broken"), svg("next")];
+    const proto = win.HTMLCanvasElement.prototype, { getContext, toDataURL } = proto, Real = globalThis.Image;
+    proto.getContext = () => ({ drawImage() {} });
+    proto.toDataURL = () => DRAWN;
+    // Each drawing ends when the row says so.
+    const drawing = new Map();
+    globalThis.Image = class {
+        naturalWidth = 4;
+        naturalHeight = 3;
+        set src(url) { drawing.set(url, () => (url === left ? this.onerror() : this.onload())); }
+    };
+    const root = document.getElementById("root");
+    const shown = () => [...root.querySelectorAll(".cthumb img")].map((i) => i.getAttribute("src"));
+    const show = async (key) => {
+        render(h(Composer, { s: { hash: key, kind: "agent", status: "done", model: "m", tag: "session", createdTs: 0, lastTs: 0, config: {}, turns: [] } }), root);
+        await settle();
+        await settle();
+    };
+    const finish = async (url) => { drawing.get(url)(); await settle(); await settle(); };
+    try {
+        services.installServices({ ...ext, stillLive: () => false });
+        const [a, b, c] = ["local:aaaa0011", "local:aaaa0012", "local:aaaa0013"];
+        drafts.saveDraftImages(a, [PIXEL, first]);
+        drafts.saveDraftImages(b, [PIXEL, left]);
+        drafts.saveDraftImages(c, [next]);
+        await show(a);
+        assert.deepEqual(shown(), [PIXEL]);
+        assert.deepEqual(drafts.loadDraftImages(a), [PIXEL, first], "kept as stored while it is drawn");
+        await finish(first);
+        assert.deepEqual(shown(), [PIXEL, DRAWN]);
+        assert.deepEqual(drafts.loadDraftImages(a), [PIXEL, DRAWN]);
+        await show(b);
+        assert.deepEqual(shown(), [PIXEL]);
+        await show(c);
+        assert.deepEqual(shown(), []);
+        await finish(left);
+        assert.equal(root.querySelectorAll(".file-pill").length, 0, "the picture of the session left behind says nothing here");
+        await finish(next);
+        assert.deepEqual(shown(), [DRAWN]);
+        assert.deepEqual(drafts.loadDraftImages(c), [DRAWN]);
+        assert.deepEqual(drafts.loadDraftImages(b), [PIXEL, left]);
+    } finally {
+        render(null, root);
+        Object.assign(proto, { getContext, toDataURL });
+        globalThis.Image = Real;
+    }
+});
+
 // --- a Stop that takes back a message on its way ---
 
 for (const [sentence, hash] of [["Your message was not sent: you stopped all runs.", "aaaa0002"], ["Your message was not sent: you stopped this session.", "aaaa0003"]]) {
