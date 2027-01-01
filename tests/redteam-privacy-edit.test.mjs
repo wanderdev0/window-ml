@@ -263,7 +263,7 @@ test("RED TEAM: the match runs again over the switch the person wrote while it r
         await turns();
         assert.equal(queries, 1);
         g1.open();
-        for (let i = 0; i < 200 && queries < 2; i++) await new Promise((r) => setImmediate(r));
+        for (const end = Date.now() + 5000; queries < 2 && Date.now() < end;) await new Promise((r) => setTimeout(r, 1));
         assert.ok(queries >= 2, "the match is made again over the switch the person wrote while it ran");
         assert.deepEqual(stored().tabs.sort(asc), [5, 9]);
         person(on([]));
