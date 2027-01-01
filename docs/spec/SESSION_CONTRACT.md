@@ -415,6 +415,10 @@ command because `session.send` would reach a page that no longer holds the sessi
   and both exports carry it. Its text is masked as every session row leaving the worker is; a workspace is named without
   its path. A note sent to other clients names no site. A line about one tab only is said on that tab and reaches no
   other client.
+- **`agent-spend` is a run's sub-call total, counted after its turn had ended or by a call that had detached.** It carries the whole total, never the
+  part that was added, so the same event twice changes nothing and an older one is ignored. Only the runtime writes it.
+  Like a note it creates no session and moves neither the row's status nor its last activity; a client draws no row for
+  it. A client that does not know the kind ignores it and shows the total its steps carry.
 - **What is kept and what is dropped** is `CHAT_PAGE.md` §Resuming — messages, config and captured outputs kept, so
   a `@tool:` pointer still resolves; live element references, the page's `state`, cached fetches, page-defined
   tools and approval grants dropped, and each named in `dropped`.

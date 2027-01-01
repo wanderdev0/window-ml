@@ -258,7 +258,7 @@ const GENRES = {
     // Detached tasks (docs/spec/ASYNC_CALLS.md, docs/dev/async-calls.md): a detached call's result as the run reads and
     // shows it, a finished task starting the run's next turn, and a session's task counts on its index row.
     task: {
-        about: "detached tasks: the result the run reads, a finished task starting a turn, the counts on a session's row, an isolated exec's lease, a detached cell's asks",
+        about: "detached tasks: the result the run reads, a finished task starting a turn, the counts on a session's row, an isolated exec's lease, a detached cell's asks, and where and with what values a cell paused",
         files: [
             "ask-by.test.mjs",
             "exec-expect-note.test.mjs",
@@ -270,6 +270,10 @@ const GENRES = {
             "ml-tasks-readonly.test.mjs",
             "ml-tasks-wire.test.mjs",
             "ml-view-wire.test.mjs",
+            "pause-site-cell.test.mjs",
+            "pause-site-export.test.mjs",
+            "pause-site.test.mjs",
+            "pause-values.test.mjs", "pause-values-kept.test.mjs",
             "set-approval-between-turns.test.mjs",
             "sign-in-docs.test.mjs",
             "task-ask-card-lines.test.mjs",
@@ -786,6 +790,7 @@ const GENRES = {
         "python-sleep.test.mjs",
         "python-spend-queue.test.mjs",
         "python-table-charge.test.mjs",
+        "python-traceback-cut.test.mjs",
         "python-worker-bridges.test.mjs",
         "python.test.mjs",
         "records-python.test.mjs",
@@ -836,7 +841,7 @@ const GENRES = {
         "tool-protocol.test.mjs",
     ] },
     stopped: { about: "a call whose turn was stopped: it does not start, writes nothing after its stop, and gives up what it was given", files: [
-        "stopped-call-fetch.test.mjs", "stopped-call-local-tools.test.mjs", "stopped-call-mark.test.mjs", "stopped-call-turn.test.mjs", "stopped-call-order.test.mjs", "stopped-call-runs.test.mjs", "stopped-call-sheet.test.mjs", "stopped-call-slots.test.mjs", "stopped-call-writes.test.mjs", "stopped-turn-routes.test.mjs",
+        "late-subcall-spend.test.mjs", "subcall-overlap.test.mjs", "stopped-call-fetch.test.mjs", "stopped-call-local-tools.test.mjs", "stopped-call-mark.test.mjs", "stopped-call-turn.test.mjs", "stopped-call-order.test.mjs", "stopped-call-runs.test.mjs", "stopped-call-sheet.test.mjs", "stopped-call-slots.test.mjs", "stopped-call-writes.test.mjs", "stopped-turn-routes.test.mjs",
         "redteam-stopped-call-state.test.mjs",
     ] },
     "page-tools": { about: "the tools a page offers a run: the prompt line, the listing and one tool's help, a cut answer's line, a stopped turn, how a session shows them", files: [

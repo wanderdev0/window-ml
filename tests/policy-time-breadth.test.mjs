@@ -1,7 +1,7 @@
 // policy-time-breadth.test.mjs — what a proposed rule that compares `c.now` is said to cover: every later time counted (docs/spec/POLICIES.md, "A rule that reads the time").
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checkProposal, checkProposals, measureBreadth, breadthNote, measureActBreadth, actBreadthNote, measureSettingBreadth, measureSettingRows, settingBreadthNote } from "../src/sw/policy-proposal.ts";
+import { SETTING_MEASURE_STEPS, checkProposal, checkProposals, measureBreadth, breadthNote, measureActBreadth, actBreadthNote, measureSettingBreadth, measureSettingRows, settingBreadthNote } from "../src/sw/policy-proposal.ts";
 import { shCardNote, shRuleCard } from "../src/sw/sh-card.ts";
 import { judgeProbes, recordedDisagree } from "../src/sw/sh-probes.ts";
 import { deriveBreadth } from "../src/shell/sh-breadth.ts";
@@ -152,17 +152,20 @@ test("the setting rule known to cost more than the budget at the limit is counte
     const whole = measureSettingBreadth(p, deps, [], budget, NOW);
     const steps = 1e9 - budget.left;
     assert.deepEqual(r.measures[0].keys.map((k) => k.key), whole.keys.map((k) => k.key), "every setting is counted, not those the budget reached");
-    // 1,342,660 to 1,360,596 when this was written: some settings' `from` and `to` are drawn at random, so the band is 5% wide each way.
-    assert.ok(steps > 1_284_000 && steps < 1_420_000, `the measure's cost changed: ${steps} steps`);
+    // 1,193,092 to 1,360,596 when this was written: some settings' `from` and `to` are drawn at random. Below the budget, the rule would be measured at every time.
+    assert.ok(steps > SETTING_MEASURE_STEPS && steps < 1_420_000, `the measure's cost changed: ${steps} steps`);
 });
 
-test("at the budget's edge: a step under what a rule's later times cost, it is counted now only; a step over, at every time", () => {
-    // The time is read on every value, so the later time doubles the cost: a budget a little under it holds one time and not two.
+test("at the budget's edge: with exactly what a rule's later times cost, it is counted now only; with one step more, at every time", (t) => {
+    // The time is read on every value, so the later time doubles the cost. A budget with nothing left is a budget used up.
     const deps = { config: DEFAULT_CONFIG, models: null };
     const p = prop(`(c) => c.now >= "${T}" && c.key === "theme"`, { consumer: "setting" });
-    const cost = () => { const b = { left: 1e9 }; measureSettingBreadth(p, deps, [], b, NOW); return 1e9 - b.left; };
-    const costs = Array.from({ length: 5 }, cost), low = Math.min(...costs) * 0.95, high = Math.max(...costs) * 1.05;
-    const under = measureSettingRows([p], deps, [], Math.floor(low), NOW), over = measureSettingRows([p], deps, [], Math.ceil(high), NOW);
+    // The values a setting is tried with are drawn at random and change the cost: fixed here, so the edge is one exact step.
+    t.mock.method(crypto, "getRandomValues", (a) => a.map((_, i) => { a[i] = 7919 * (i + 1); return a[i]; }));
+    const b = { left: 1e9 };
+    measureSettingBreadth(p, deps, [], b, NOW);
+    const cost = 1e9 - b.left;
+    const under = measureSettingRows([p], deps, [], cost, NOW), over = measureSettingRows([p], deps, [], cost + 1, NOW);
     assert.deepEqual([over.measures[0].unmeasured, over.measures[0].later], [undefined, [T]]);
     // Its time alone fits in less, so it is shown with the fixed line: no error, and no count of a part.
     assert.equal(under.error, undefined);
@@ -225,6 +228,31 @@ test("a breadth that leaves out what an sh rule admits only later is refused by 
     const narrow = deriveBreadth(liftPolicy(`(c) => ${GIT}`, "sh").tree, SHIPPED_MANIFESTS);
     assert.ok(judgeProbes(tree, source, "allow", narrow, SHIPPED_MANIFESTS, NOW), "the probes");
     assert.equal(recordedDisagree(tree, narrow, [{ argv: ["ls"], program: { path: "/bin/ls" }, paths: [], effects: [], mode: "host", sandboxed: true, placement: "host-sandbox" }], NOW), true, "a call");
+});
+
+test("an sh rule that negates a compare with the time, by `!` or by a conditional on it, is derived over both sides and passes its probes before and after the instant", () => {
+    const wide = SH(`(c) => ${GIT} || ${LOG}`);
+    const facts = (verb) => ({ argv: ["git", verb] });
+    for (const when of [`(c) => ${GIT} || (${LOG} && !(c.now < "${T}"))`, `(c) => c.now < "${T}" ? ${GIT} : (${GIT} || ${LOG})`]) {
+        const p = SH(when), { atoms: _a, ...b } = p.sh.breadth, { atoms: _w, ...w } = wide.sh.breadth;
+        assert.deepEqual(b, w, when);
+        for (const now of [NOW, T1]) {
+            assert.equal(judgeProbes(p.sh.tree, p.source, "allow", p.sh.breadth, SHIPPED_MANIFESTS, now), undefined, `${when} at ${now}`);
+            const at = treeAt(p.sh.tree, now);
+            for (const verb of ["status", "log"])
+                assert.equal(evalTree(at, facts(verb), ROOT), evalPolicy(p.source, facts(verb), "allow", { now }).decision === "allow", `${when}: ${verb} at ${now}`);
+        }
+        assert.equal(evalTree(treeAt(p.sh.tree, NOW), facts("log"), ROOT), false, `${when}: log is not yet admitted`);
+        assert.equal(evalTree(treeAt(p.sh.tree, T1), facts("log"), ROOT), true, `${when}: log is admitted after`);
+    }
+    // A breadth of `git status` alone leaves out what each of these admits only from T on: judged at the card's time alone, nothing shows it.
+    const narrow = deriveBreadth(liftPolicy(`(c) => ${GIT}`, "sh").tree, SHIPPED_MANIFESTS);
+    const ls = { argv: ["ls"], program: { path: "/bin/ls" }, paths: [], effects: [], mode: "host", sandboxed: true, placement: "host-sandbox" };
+    for (const when of [`(c) => ${GIT} || (c.argv[0] === "ls" && !(c.now < "${T}"))`, `(c) => c.now < "${T}" ? ${GIT} : (${GIT} || c.argv[0] === "ls")`]) {
+        const { sh: { tree }, source } = SH(when);
+        assert.ok(judgeProbes(tree, source, "allow", narrow, SHIPPED_MANIFESTS, NOW), `the probes: ${when}`);
+        assert.equal(recordedDisagree(tree, narrow, [ls], NOW), true, `a call: ${when}`);
+    }
 });
 
 test("the sh card counts a call the rule matches only later, says the line, and says it for each effect", () => {

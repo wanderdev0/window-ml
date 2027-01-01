@@ -8,6 +8,7 @@
 // answers for DECK_INPUT_HOLD_MS, and a press answers only the card it began on. Answers key on `task.seq`. No product
 // caller raises a task ask until the wiring PR.
 
+import { pauseValuesOf } from "../pause-values";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { focusMode, rev, sessionMap, notTaken } from "../store";
 import { ASK_ID } from "../../approval-key";
@@ -293,7 +294,8 @@ function CellExcerpt({ a, hash }: { a: HeldTaskAsk; hash: string }) {
     const ex = taskAskExcerpt(code, a.site, whole);
     if (!ex) return null;
     // The WHOLE cell is highlighted and each kept row cut to its window (`slice`), so the excerpt is coloured as the cell is.
-    const mark = { line: ex.mark.line, col: ex.mark.col, endLine: ex.mark.endLine, endCol: ex.mark.endCol };
+    // The card's facts stand above this excerpt.
+    const mark = { line: ex.mark.line, col: ex.mark.col, endLine: ex.mark.endLine, endCol: ex.mark.endCol, values: pauseValuesOf(a.values), factsAt: "above" as const };
     return (
         <div class="task-ask-excerpt">
             <Code text={code!} visible="prose" lang="python" slice={whole ? undefined : { first: ex.first, cuts: ex.cuts }} pause={mark} />

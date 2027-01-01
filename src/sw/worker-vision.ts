@@ -11,6 +11,7 @@ import { imageSize } from "../session/session-commands";
 import { cdpScreenshot } from "./sw-cdp";
 import { CAPTURE_RETRIES, CAPTURE_RETRY_MS, captureOwnTab, NOT_SHOWING } from "./sw-capture";
 import { getConfig } from "./sw-llm";
+import type { CallSpend } from "../contract/contract-debug";
 import { runChat } from "./worker-tools";
 import { maskShot, TAMPERED } from "./shot-mask";
 import { workerRaster } from "../raster";
@@ -170,15 +171,16 @@ async function maskedShot(tabId: number, opts: NonNullable<Parameters<typeof wor
 
 /**
  * A vision sub-call of a run, asked by the worker: the request `oneShotRequest` builds (the one the page's `ml.chat`
- * sends for the same inputs), in the run's session, sent and counted into the run's sub-call spend.
- * @param runId the run whose spend it counts into
+ * sends for the same inputs), in the run's session, sent and counted for the tool call it belongs to.
+ * @param runId the run
  * @param prompt the question
  * @param o the images, the model (null for the configured one), the reply's token cap and the context size
+ * @param spend that call's own count
  * @returns the model's reply
  * @throws when this worker holds no worker-tool state for the run, or the call fails
  */
-export function workerVisionChat(runId: string, prompt: string, o: { images: string[]; model: string | null; maxTokens: number | null; numCtx: number | null }): Promise<string> {
-    return runChat(runId, oneShotRequest(prompt, { images: o.images, model: o.model, maxTokens: o.maxTokens, numCtx: o.numCtx, session: hintSession(runId) }));
+export function workerVisionChat(runId: string, prompt: string, o: { images: string[]; model: string | null; maxTokens: number | null; numCtx: number | null }, spend?: CallSpend): Promise<string> {
+    return runChat(runId, oneShotRequest(prompt, { images: o.images, model: o.model, maxTokens: o.maxTokens, numCtx: o.numCtx, session: hintSession(runId) }), spend);
 }
 
 /** Each run's vision memory in the worker, for the one document it is about: the spots look and locate already showed

@@ -3926,6 +3926,19 @@ html[data-focus] .action-verb { font-weight: 500; }
 .site-box-first.site-box-last { box-shadow: inset 0 0 0 1px var(--warn); border-radius: 3px; }
 /* A paused call's own box, lit while the pointer or focus is on its card. */
 .site-box.is-hot { background: color-mix(in srgb, var(--warn) 55%, transparent); }
+/* What a paused call's variables held (`PauseValues`), after the call's last line: the cell's own claim, so muted and no
+   part of the code. It wraps under the line rather than widening it. */
+.pause-values { display: inline-block; max-width: 100%; box-sizing: border-box; padding-left: 2ch; vertical-align: top; white-space: normal; overflow-wrap: anywhere; font-style: italic; color: color-mix(in srgb, var(--code-fg, var(--fg)) 62%, transparent); cursor: default; user-select: none; -webkit-user-select: none; }
+/* One `name = value`: its spaces as the value has them, apart from the next. */
+.pause-value { white-space: pre-wrap; margin-right: 1.4ch; }
+.pause-values .ctl-mark { white-space: nowrap; }
+/* A row holding values is taller than its line: the arrow stays beside the line, not the middle of the row. */
+.cline:has(.pause-values) .cline-pause-arrow { top: .725em; }
+/* Where lines scroll rather than wrap, the values are a row of their own that adds nothing to the block's width, stays
+   beside the gutter as the code scrolls, and wraps within what the block shows. */
+:root[data-codewrap="off"] .pause-values { display: block; contain: inline-size; position: sticky; left: calc(var(--lno-w, 2.2em) + 8px); max-width: calc(100cqw - var(--lno-w, 2.2em) - 16px); }
+/* What that width is measured against. */
+:root[data-codewrap="off"] pre.code.numbered:has(.pause-values) { container-type: inline-size; }
 /* The string that stands for an unquoted JSX template the model wrote. It is the control that opens the template's
    source: nothing at rest, a faint tint while the pointer or focus is anywhere in its code block, and the outline on the
    pointer, the keyboard or an open preview, on every piece and wrapped line of the one argument. Only paint changes, so

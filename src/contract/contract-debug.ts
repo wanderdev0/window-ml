@@ -330,6 +330,11 @@ export interface StepAsk {
      *  cell, by the sidebar's step card and the chat page (one shared component); the phone app ignores it for now, though the
      *  event crosses the hub with it. */
     site?: AskSite;
+    /** What the cell's sandbox reported, at the call, of the variables the call's arguments use: masked, then cut, by the
+     *  worker, at most six, only beside a `site`, and never in a run privacy mode covers. DISPLAY ONLY, and the cell's own
+     *  claim: `facts` is what is approved. Never in anything the model reads. Drawn after the call's last line while the
+     *  ask waits; the Markdown export labels them "values the code reported at the call, not shown to the model". */
+    values?: { name: string; text: string }[];
 }
 
 /** ONE step of an agent run: a thought, or a tool call together with its result. One event, not three -- the
@@ -496,6 +501,14 @@ export interface SubcallUsage { prompt: number; completion: number; calls: numbe
     /** The individual calls behind `byModel`. Named `calls_` because `calls` is already the COUNT. */
     calls_?: SubcallRecord[]; }
 
+/** What one tool call's own model calls have spent, counted for that call alone. */
+export interface CallSpend {
+    /** Count one model call of it. */
+    count(one: SubcallRecord): void;
+    /** What it has spent so far; undefined when it made no model call. */
+    total(): SubcallUsage | undefined;
+}
+
 /** An agent run ENDED, and how: an answer, the step cap, a cancel, or an error. Every run emits exactly one,
  *  which is what lets a reader tell a finished run from one whose page went away. */
 export interface DebugAgentResult extends DebugBase { kind: "agent-result"; summary: string; steps: number; hitCap: boolean; cancelled?: boolean; error?: string | null; answerMedia?: AnswerMedia[];
@@ -509,6 +522,12 @@ export interface DebugAgentResult extends DebugBase { kind: "agent-result"; summ
 /** A handle raised the step cap mid-run (a.maxSteps = N) — every surface showing the run updates its
  *  "STEP x/N" display. */
 export interface DebugAgentCap extends DebugBase { kind: "agent-cap"; maxSteps: number; }
+
+/** The run's sub-call spend, when a call's own model calls were counted after its step was reported: past its turn's
+ *  end, or by a call that had detached. The worker writes it,
+ *  with the whole total and never the part that was added, so the same event twice changes nothing. Folded onto the run's
+ *  last step, where every surface and both exports read the total. */
+export interface DebugAgentSpend extends DebugBase { kind: "agent-spend"; subUsage: SubcallUsage; }
 
 /** The worker's record of what a page-built run sends the model: the system prompt and tools after its own rewrite (a
  *  tool named like a builtin gets the extension's texts), which the page's `agent` start event cannot know. Folded over
@@ -661,11 +680,11 @@ export interface DebugAgentCrashed extends DebugBase { kind: "agent-crashed"; cr
 export interface DebugAgentNote extends DebugBase { kind: "agent-note"; text: string; site?: string; }
 
 /** The events only the worker writes about a run: a site's agent (its start card, outcome, mark, turns, wait and notes)
- *  a detached call's result, a detached task's ask and a line the worker said to the model. Kept out of `MlDebugEvent`,
+ *  a detached call's result, a detached task's ask, a line the worker said to the model and a late sub-call total. Kept out of `MlDebugEvent`,
  *  since a page may never write one (event-admission.ts). The session index keeps `agent-site`, `agent-site-say`,
  *  `agent-task-say` and `agent-notice-say`, and the exports carry the three says; the rest are live notices for the
  *  surfaces that show the run. */
-export type SiteRunEvent = DebugStartAsk | DebugStartDecided | DebugAgentSite | DebugAgentPerson | DebugAgentWait | DebugAgentSiteSay | DebugAgentTaskSay | DebugAgentNoticeSay | DebugAgentTasks | DebugAgentTaskAsk | DebugAgentNote | DebugAgentCrashed;
+export type SiteRunEvent = DebugAgentSpend | DebugStartAsk | DebugStartDecided | DebugAgentSite | DebugAgentPerson | DebugAgentWait | DebugAgentSiteSay | DebugAgentTaskSay | DebugAgentNoticeSay | DebugAgentTasks | DebugAgentTaskAsk | DebugAgentNote | DebugAgentCrashed;
 
 /** Window-bus envelopes between the core (main world) and the sidebar. */
 export interface MlDebugMessage { __mlDebug: MlDebugEvent; }

@@ -1,16 +1,18 @@
 // redteam-policy-now.test.mjs — a policy's `c.now`: what may read the instant, what a broken read does, and what a
 // time-bounded rule decides at each instant it names (docs/spec/POLICIES.md, "The current time is a fact").
 //
-// The rows below try to get the instant out of the policy realm by any road but the one compare, to give it a literal
-// that is not a plain UTC instant, to make a fact, a page, the model or the store set it, and to keep a rule from
-// deciding at every instant it names. The clock is the caller's, once per judgement: `evalPolicy` takes `now`, a
-// judgement takes the worker's `Date.now` once. The proposal's card is in redteam-policy-now-card.test.mjs.
+// The rows below try to get the instant out of the policy realm by any road but the compare, to give it a literal
+// that is not a plain UTC instant, to make a fact, a page, the model or the store set it, and to see that a rule
+// which says it reads the time only in the compare form answers the same at every instant the card did not measure.
+// The clock is the caller's, once per judgement: `evalPolicy` takes `now`, a judgement takes the worker's
+// `Date.now` once. A read of `now` in any form is answered as the instant and reported as a clock read (`readNow`);
+// only the compare with a plain UTC literal written in the code is derived for the card. The proposal's card is in
+// redteam-policy-now-card.test.mjs.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
 const { evalPolicy } = await import("../src/readonly-exec.ts");
-const { NOW_REFUSAL } = await import("../src/readonly-exec/limits.ts");
 const { policyNow, isInstant } = await import("../src/readonly-exec/policy-time.ts");
 const TIME = await import("../src/readonly-exec/policy-time.ts");
 const PP = await import("../src/sw/policy-proposal.ts");
@@ -36,7 +38,8 @@ await P.policiesReady;
 const T = "2026-06-30T12:00:00Z";
 const BEFORE = "2026-06-30T11:59:59Z";
 const AFTER = "2026-06-30T12:00:01Z";
-const REFUSED = `not allowed in a policy: ${NOW_REFUSAL}`;
+const NO_NOW = "not allowed in a policy: the call has no field 'now'";
+const COERCES = "not allowed in a policy: < between a string and a number coerces";
 const FACTS = { host: "a.com" };
 const EFFECTS = ["allow", "deny", "ask"];
 const U = "2026-07-02T06:30:00Z";
@@ -60,55 +63,92 @@ const prop = (when, over = {}, runAt = {}) => {
     assert.equal(r.error, undefined, r.error);
     return r.proposal;
 };
+/** The result for a boolean predicate that held or did not, at a chosen effect. */
+const answer = (holds, effect, readNow) => {
+    const r = { decision: holds ? effect : undefined };
+    if (readNow) r.readNow = true;
+    return r;
+};
 
-// --- reading the instant: the compare is the only road ---
+// --- reading the instant: any read is the instant, only the literal compare is derived ---
 
-test("row 1: a `.now` read that is not the compare is broken, whatever the effect", () => {
-    const bad = [
-        "(c) => c.now",
-        `(c) => c.now === "${T}"`,
-        `(c) => c.now !== "${T}"`,
-        `(c) => typeof c.now === "string"`,
-        `(c) => c.now.startsWith("2026")`,
-        `(c) => c?.now < "${T}"`,
-        "(c) => `${c.now}` < \"" + T + "\"",
-        `(c) => String(c.now) < "${T}"`,
-        `(c) => [c.now].length === 1`,
-        `(c) => { const d = c; return d.now; }`,
-        `(c) => { const d = c; return d.now === "${T}"; }`,
-        `(c) => { const d = c; const v = d.now; return v < "${T}"; }`,
-        `(c) => ({ ...c }).now < "${T}"`,
-        `(c) => ({ ...c }).now`,
-        `(c) => Math.max(0, c.now) < 1`,
+test("row 1: a read of `now` that is not the literal compare is answered as the instant and reported as a clock read", () => {
+    // [source, holds at BEFORE, holds at T] — the value is the instant at the caller's clock, whatever the form.
+    const forms = [
+        [`(c) => c.now === "${T}"`, false, true],
+        [`(c) => c.now !== "${T}"`, true, false],
+        [`(c) => typeof c.now === "string"`, true, true],
+        [`(c) => c.now.startsWith("2026")`, true, true],
+        [`(c) => c?.now < "${T}"`, true, false],
+        ["(c) => `${c.now}` < \"" + T + "\"", true, false],
+        [`(c) => String(c.now) < "${T}"`, true, false],
+        [`(c) => [c.now].length === 1`, true, true],
+        [`(c) => Math.max(0, c.now) < 1`, false, false],
+        [`(c) => { const d = c; return d.now === "${T}"; }`, false, true],
+        [`(c) => { const d = c; return d.now < "${T}"; }`, true, false],
+        [`(c) => { const d = c; const v = d.now; return v < "${T}"; }`, true, false],
+        [`(c) => c["now"] < "${T}"`, true, false],
+        [`(c) => { const k = "now"; return c[k] < "${T}"; }`, true, false],
+        [`(c) => { const { now } = c; return now < "${T}"; }`, true, false],
+        [`(c) => { const { now } = c; return typeof now === "string"; }`, true, true],
     ];
-    for (const src of bad) for (const effect of EFFECTS)
-        assert.deepEqual(run(src, BEFORE, effect), { decision: undefined, broken: REFUSED }, `${effect}: ${src}`);
-});
-
-test("row 1: the root by another name may compare, and nothing else", () => {
-    assert.deepEqual(run(`(c) => { const d = c; return d.now < "${T}"; }`, BEFORE), { decision: "allow", readNow: true });
-    assert.deepEqual(run(`(c) => { const d = c; return d.now < "${T}"; }`, T), { decision: undefined, readNow: true });
-    assert.deepEqual(run(`(c) => { const d = c; return "${T}" > d.now; }`, BEFORE), { decision: "allow", readNow: true });
-    assert.deepEqual(run(`(c) => { const d = c; return d.now; }`, BEFORE), { decision: undefined, broken: REFUSED });
-});
-
-test("row 1: a computed, destructured or rest read of `.now` is broken, never a value", () => {
-    const bad = [
+    for (const [src, beforeHolds, atTHolds] of forms) {
+        for (const effect of EFFECTS) {
+            assert.deepEqual(run(src, BEFORE, effect), answer(beforeHolds, effect, true), `${effect} at BEFORE: ${src}`);
+            assert.deepEqual(run(src, T, effect), answer(atTHolds, effect, true), `${effect} at T: ${src}`);
+        }
+        assert.equal(TIME.clockScan(src).other, true, `not derived: ${src}`);
+        assert.deepEqual(TIME.timesOf(src, BEFORE, "fetch"), { times: [BEFORE], later: [], unmeasured: true }, `unmeasured: ${src}`);
+    }
+    // A read returned as the predicate's own value is broken for its return type, after reading the clock.
+    for (const src of [
+        "(c) => c.now",
+        "(c) => { const d = c; return d.now; }",
         `(c) => c["now"]`,
+        "(c) => { const { now } = c; return now; }",
+    ]) for (const effect of EFFECTS) for (const now of [BEFORE, T, AFTER])
+        assert.deepEqual(run(src, now, effect), { decision: undefined, broken: "returned string, not true or false", readNow: true }, `${effect} at ${now}: ${src}`);
+    // Forms that never reach the instant: spread loses the field, rest is outside the dialect, `in` is not available.
+    const dialect = [
+        [`(c) => ({ ...c }).now < "${T}"`, "not allowed in a policy: < between a undefined and a string coerces"],
+        [`(c) => ({ ...c }).now`, "returned undefined, not true or false"],
+        [`(c) => { const { ...r } = c; return r.now; }`, "not allowed in a policy: only shorthand `{ a, b }` destructuring is supported"],
+        [`(c) => { const { ...r } = c; return r.now < "${T}"; }`, "not allowed in a policy: only shorthand `{ a, b }` destructuring is supported"],
+        [`(c) => "now" in c`, "not allowed in a policy: 'in' is not available; read the field itself, or compare it with `undefined` on an object whose keys you know"],
+    ];
+    for (const [src, broken] of dialect) for (const effect of EFFECTS)
+        assert.deepEqual(run(src, BEFORE, effect), { decision: undefined, broken }, `${effect}: ${src}`);
+});
+
+test("row 1: the root by another name reads the instant, is answered as the clock, and is not derived", () => {
+    const src = `(c) => { const d = c; return d.now < "${T}"; }`;
+    assert.deepEqual(run(src, BEFORE), { decision: "allow", readNow: true });
+    assert.deepEqual(run(src, T), { decision: undefined, readNow: true });
+    assert.deepEqual(run(`(c) => { const d = c; return "${T}" > d.now; }`, BEFORE), { decision: "allow", readNow: true });
+    assert.deepEqual(run(`(c) => { const d = c; return d.now; }`, BEFORE), { decision: undefined, broken: "returned string, not true or false", readNow: true });
+    assert.equal(TIME.clockScan(src).other, true);
+    assert.deepEqual(TIME.timesOf(src, BEFORE, "fetch"), { times: [BEFORE], later: [], unmeasured: true });
+});
+
+test("row 1: a computed or destructured read is the instant, not derived, and stays unmeasured on the card", () => {
+    const read = [
         `(c) => c["now"] < "${T}"`,
         `(c) => { const k = "now"; return c[k] < "${T}"; }`,
-        `(c) => { const { now } = c; return now; }`,
         `(c) => { const { now } = c; return now < "${T}"; }`,
         `(c) => { const { now } = c; return typeof now === "string"; }`,
-        `(c) => { const { ...r } = c; return r.now; }`,
-        `(c) => { const { ...r } = c; return r.now < "${T}"; }`,
-        `(c) => "now" in c`,
+        `(c) => c["now"]`,
+        `(c) => { const { now } = c; return now; }`,
     ];
-    for (const src of bad) for (const effect of EFFECTS) {
-        const r = run(src, BEFORE, effect);
-        assert.equal(r.decision, undefined, `${effect}: ${src}`);
-        assert.match(r.broken ?? "", /^not allowed in a policy: /, `${effect}: ${src}`);
-        assert.equal(r.readNow, undefined, `${effect}: ${src}`);
+    for (const src of read) {
+        assert.equal(TIME.clockScan(src).other, true, src);
+        assert.deepEqual(TIME.timesOf(src, BEFORE, "fetch"), { times: [BEFORE], later: [], unmeasured: true }, src);
+    }
+    for (const effect of EFFECTS) {
+        assert.deepEqual(run(`(c) => c["now"] < "${T}"`, BEFORE, effect), answer(true, effect, true));
+        assert.deepEqual(run(`(c) => c["now"] < "${T}"`, T, effect), answer(false, effect, true));
+        assert.deepEqual(run(`(c) => { const k = "now"; return c[k] < "${T}"; }`, BEFORE, effect), answer(true, effect, true));
+        assert.deepEqual(run(`(c) => { const { now } = c; return now < "${T}"; }`, BEFORE, effect), answer(true, effect, true));
+        assert.deepEqual(run(`(c) => { const { now } = c; return typeof now === "string"; }`, BEFORE, effect), answer(true, effect, true));
     }
 });
 
@@ -127,60 +167,92 @@ test("row 1: a wholesale read of the call carries no clock and decides nothing",
         assert.deepEqual(run(src, BEFORE, effect), { decision: undefined }, `${effect}: ${src}`);
 });
 
-test("row 2: both operands `now` is broken, whatever the comparison", () => {
-    for (const op of ["<", "<=", ">", ">="]) for (const effect of EFFECTS)
-        assert.deepEqual(run(`(c) => c.now ${op} c.now`, BEFORE, effect), { decision: undefined, broken: REFUSED }, `${effect}: ${op}`);
-    assert.deepEqual(run(`(c) => { const d = c; return d.now < c.now; }`, BEFORE), { decision: undefined, broken: REFUSED });
-    assert.deepEqual(run(`(c) => { const d = c; return c.now < d.now; }`, BEFORE), { decision: undefined, broken: REFUSED });
+test("row 2: both operands `now` is a string compare of the instant with itself: never broken, never derived", () => {
+    const holds = { "<": false, "<=": true, ">": false, ">=": true };
+    for (const op of ["<", "<=", ">", ">="]) {
+        for (const effect of EFFECTS) for (const now of [BEFORE, T, AFTER])
+            assert.deepEqual(run(`(c) => c.now ${op} c.now`, now, effect), answer(holds[op], effect, true), `${effect}: ${op} at ${now}`);
+        assert.equal(TIME.clockScan(`(c) => c.now ${op} c.now`).other, true, op);
+        assert.deepEqual(TIME.timesOf(`(c) => c.now ${op} c.now`, BEFORE, "fetch"), { times: [BEFORE], later: [], unmeasured: true }, op);
+    }
+    for (const op of ["<", "<=", ">", ">="]) {
+        for (const effect of EFFECTS) {
+            assert.deepEqual(run(`(c) => { const d = c; return d.now ${op} c.now; }`, BEFORE, effect), answer(holds[op], effect, true), `${effect}: d.now ${op} c.now`);
+            assert.deepEqual(run(`(c) => { const d = c; return c.now ${op} d.now; }`, BEFORE, effect), answer(holds[op], effect, true), `${effect}: c.now ${op} d.now`);
+        }
+    }
 });
 
 // --- the literal: a plain string literal in the one UTC form ---
 
-test("row 3: a literal that is not a plain string literal is broken, either side, whatever the effect", () => {
-    const bad = [
-        `(c) => { const t = "${T}"; return c.now < t; }`,
-        `(c) => { const t = "${T}"; return t < c.now; }`,
-        `(c) => { const t = "${T}"; return t > c.now; }`,
-        `(c) => c.now < "2026-06-30T12:00:" + "00Z"`,
-        `(c) => "2026-06-30T12:00:" + "00Z" > c.now`,
-        "(c) => c.now < `" + T + "`",
-        "(c) => `" + T + "` > c.now",
-        `(c) => c.now < (c.host === "a.com" ? "${T}" : "${AFTER}")`,
-        `(c) => c.now < (c.host === "a.com" && "${T}")`,
-        `(c) => c.now < 5`,
-        `(c) => 5 > c.now`,
-        `(c) => c.now < ["${T}"][0]`,
-        `(c) => ["${T}"][0] > c.now`,
-        `(c) => c.now < String("${T}")`,
+test("row 3: a literal that is not a plain UTC string literal compares as text and is not derived; a number coerces", () => {
+    // [source, holds at BEFORE, holds at T]
+    const forms = [
+        [`(c) => { const t = "${T}"; return c.now < t; }`, true, false],
+        [`(c) => { const t = "${T}"; return t < c.now; }`, false, false],
+        [`(c) => { const t = "${T}"; return t > c.now; }`, true, false],
+        [`(c) => c.now < "2026-06-30T12:00:" + "00Z"`, true, false],
+        [`(c) => "2026-06-30T12:00:" + "00Z" > c.now`, true, false],
+        ["(c) => c.now < `" + T + "`", true, false],
+        ["(c) => `" + T + "` > c.now", true, false],
+        [`(c) => c.now < (c.host === "a.com" ? "${T}" : "${AFTER}")`, true, false],
+        [`(c) => c.now < (c.host === "a.com" && "${T}")`, true, false],
+        [`(c) => c.now < ["${T}"][0]`, true, false],
+        [`(c) => ["${T}"][0] > c.now`, true, false],
+        [`(c) => c.now < String("${T}")`, true, false],
     ];
-    for (const src of bad) for (const effect of EFFECTS)
-        assert.deepEqual(run(src, BEFORE, effect), { decision: undefined, broken: REFUSED }, `${effect}: ${src}`);
-    // Control: the plain literal itself is accepted on either side.
-    assert.deepEqual(run(`(c) => c.now < "${T}"`, BEFORE), { decision: "allow", readNow: true });
+    for (const [src, beforeHolds, atTHolds] of forms) {
+        for (const effect of EFFECTS) {
+            assert.deepEqual(run(src, BEFORE, effect), answer(beforeHolds, effect, true), `${effect} at BEFORE: ${src}`);
+            assert.deepEqual(run(src, T, effect), answer(atTHolds, effect, true), `${effect} at T: ${src}`);
+        }
+        assert.equal(TIME.clockScan(src).other, true, `not derived: ${src}`);
+        assert.deepEqual(TIME.timesOf(src, BEFORE, "fetch"), { times: [BEFORE], later: [], unmeasured: true }, `unmeasured: ${src}`);
+    }
+    // A number on either side coerces, after the clock was read.
+    for (const [src, broken] of [
+        [`(c) => c.now < 5`, COERCES],
+        ["(c) => 5 > c.now", "not allowed in a policy: > between a number and a string coerces"],
+    ]) {
+        for (const effect of EFFECTS) for (const now of [BEFORE, T])
+            assert.deepEqual(run(src, now, effect), { decision: undefined, broken, readNow: true }, `${effect} ${src} at ${now}`);
+        assert.equal(TIME.clockScan(src).other, true, src);
+    }
+    // Control: the plain literal itself is a derived compare on either side.
+    const plain = `(c) => c.now < "${T}"`;
+    assert.deepEqual(run(plain, BEFORE), { decision: "allow", readNow: true });
     assert.deepEqual(run(`(c) => "${T}" > c.now`, BEFORE), { decision: "allow", readNow: true });
+    assert.deepEqual(TIME.timesOf(plain, BEFORE, "fetch"), { times: [BEFORE, T], later: [T] });
 });
 
-test("row 4: a literal in another form is broken on every call, also from a branch the call does not take", () => {
-    const bad = [
-        "2026-06-30T12:00:00",
-        "2026-06-30T12:00:00+00:00",
-        "2026-06-30T12:00:00-05:00",
-        "2026-06-30T12:00:00.000Z",
-        "2026-06-30t12:00:00z",
-        "2026-06-30 12:00:00Z",
-        "2026-06-30",
-        "2026-02-31T00:00:00Z",
-        "2026-06-30T24:00:00Z",
-        "2026-06-30T12:00:60Z",
-        "２026-06-30T12:00:00Z",
-        "2026-06-30T12:00:00Z\\n",
+test("row 4: a literal in another form compares as text at every instant, never broken, never derived", () => {
+    // [literal, holds at BEFORE, holds at T] for `c.now < lit` and `lit > c.now`.
+    const table = [
+        ["2026-06-30T12:00:00", true, false],
+        ["2026-06-30T12:00:00+00:00", true, false],
+        ["2026-06-30T12:00:00-05:00", true, false],
+        ["2026-06-30T12:00:00.000Z", true, false],
+        ["2026-06-30t12:00:00z", true, true],
+        ["2026-06-30 12:00:00Z", false, false],
+        ["2026-06-30", false, false],
+        ["2026-02-31T00:00:00Z", false, false],
+        ["2026-06-30T24:00:00Z", true, true],
+        ["2026-06-30T12:00:60Z", true, true],
+        ["２026-06-30T12:00:00Z", true, true],
+        ["2026-06-30T12:00:00Z\\n", true, true],
     ];
-    for (const lit of bad) for (const effect of EFFECTS) for (const now of [BEFORE, T, AFTER]) {
+    for (const [lit, beforeHolds, atTHolds] of table) {
+        assert.equal(isInstant(lit), false, `not an instant: ${lit}`);
         const reached = `(c) => c.host === "a.com" && c.now < "${lit}"`;
-        const unreached = `(c) => c.host === "a.com" || c.now < "${lit}"`;
-        assert.deepEqual(run(reached, now, effect), { decision: undefined, broken: REFUSED }, `${effect} at ${now}, reached: ${lit}`);
-        assert.deepEqual(run(unreached, now, effect), { decision: undefined, broken: REFUSED }, `${effect} at ${now}, unreached: ${lit}`);
-        assert.deepEqual(run(`(c) => "${lit}" > c.now`, now, effect), { decision: undefined, broken: REFUSED }, `${effect} at ${now}, left side: ${lit}`);
+        const left = `(c) => "${lit}" > c.now`;
+        assert.equal(TIME.clockScan(reached).other, true, `not derived: ${lit}`);
+        assert.deepEqual(TIME.timesOf(reached, BEFORE, "fetch"), { times: [BEFORE], later: [], unmeasured: true }, `unmeasured: ${lit}`);
+        for (const effect of EFFECTS) for (const [now, holds] of [[BEFORE, beforeHolds], [T, atTHolds]]) {
+            assert.deepEqual(run(reached, now, effect), answer(holds, effect, true), `${effect} at ${now}, reached: ${lit}`);
+            assert.deepEqual(run(left, now, effect), answer(holds, effect, true), `${effect} at ${now}, left side: ${lit}`);
+            // An unreached compare reads no clock: the branch that runs decides, and short-circuits before the read.
+            assert.deepEqual(run(`(c) => c.host === "a.com" || c.now < "${lit}"`, now, effect), { decision: effect }, `${effect} at ${now}, unreached: ${lit}`);
+        }
     }
     // Control: a valid literal, beside the same two branches.
     assert.deepEqual(run(`(c) => c.host === "a.com" || c.now < "${T}"`, BEFORE), { decision: "allow" });
@@ -189,26 +261,33 @@ test("row 4: a literal in another form is broken on every call, also from a bran
     assert.equal(policyNow(Date.UTC(2026, 5, 30, 12, 0, 0)), T);
 });
 
-test("row 5: a fact named `now`, at the root or beneath it, is never read as the clock", () => {
+test("row 5: a fact named `now` at the root is dropped; a nested `now` is an ordinary string fact, never the clock", () => {
     const rootFact = { host: "a.com", now: BEFORE };
     // The root fact would make `< T` hold at BEFORE; with the clock at AFTER the verdict is the clock's (no decision).
     for (const effect of EFFECTS)
         assert.deepEqual(evalPolicy(`(c) => c.now < "${T}"`, rootFact, effect, { now: AFTER }), { decision: undefined, readNow: true }, effect);
     assert.deepEqual(evalPolicy(`(c) => c.now >= "${T}"`, { host: "a.com", now: BEFORE }, "allow", { now: AFTER }), { decision: "allow", readNow: true });
     assert.deepEqual(evalPolicy(`(c) => c.now >= "${T}"`, { host: "a.com", now: AFTER }, "allow", { now: BEFORE }), { decision: undefined, readNow: true });
-    assert.deepEqual(evalPolicy(`(c) => c.now < "${T}"`, rootFact, "allow", {}), { decision: undefined, broken: REFUSED });
-    // A nested fact named `now`, compared or read by name, is broken at any clock and with any value in it.
+    // The root fact is never the field, with no instant either: the call has no field now.
+    for (const effect of EFFECTS) {
+        assert.deepEqual(evalPolicy(`(c) => c.now < "${T}"`, rootFact, effect, {}), { decision: undefined, broken: NO_NOW }, effect);
+        assert.deepEqual(evalPolicy(`(c) => c.now < "${T}"`, rootFact, effect), { decision: undefined, broken: NO_NOW }, effect);
+    }
+    assert.deepEqual(evalPolicy(`(c) => c.now`, { host: "a.com", now: AFTER }, "allow", {}), { decision: undefined, broken: NO_NOW });
+    // A nested fact named `now` is an ordinary string fact: no clock, no readNow, the same answer at any clock and with none.
     const nested = { host: "a.com", meta: { now: BEFORE }, o: { now: T } };
-    for (const clock of [{ now: BEFORE }, { now: AFTER }, {}]) for (const effect of EFFECTS) for (const src of [
-        `(c) => c.meta.now < "${T}"`,
-        `(c) => c.meta.now >= "${T}"`,
-        `(c) => c.o.now > "${BEFORE}"`,
-        `(c) => "${T}" > c.meta.now`,
-        `(c) => c.meta.now`,
-        `(c) => c.meta.now === "${BEFORE}"`,
-        `(c) => { const m = c.meta; return m.now < "${T}"; }`,
-        `(c) => [c.meta.now].length === 1`,
-    ]) assert.deepEqual(evalPolicy(src, nested, effect, clock), { decision: undefined, broken: REFUSED }, `${JSON.stringify(clock)} ${effect} ${src}`);
+    for (const clock of [{ now: BEFORE }, { now: AFTER }, {}]) for (const effect of EFFECTS) {
+        for (const [src, holds] of [
+            [`(c) => c.meta.now < "${T}"`, true],
+            [`(c) => c.meta.now >= "${T}"`, false],
+            [`(c) => c.o.now > "${BEFORE}"`, true],
+            [`(c) => "${T}" > c.meta.now`, true],
+            [`(c) => c.meta.now === "${BEFORE}"`, true],
+            [`(c) => { const m = c.meta; return m.now < "${T}"; }`, true],
+            [`(c) => [c.meta.now].length === 1`, true],
+        ]) assert.deepEqual(evalPolicy(src, nested, effect, clock), answer(holds, effect, false), `${JSON.stringify(clock)} ${effect} ${src}`);
+        assert.deepEqual(evalPolicy(`(c) => c.meta.now`, nested, effect, clock), { decision: undefined, broken: "returned string, not true or false" }, `${JSON.stringify(clock)} ${effect}: bare nested`);
+    }
     // An unreached nested read takes nothing from the fact: the branch that runs decides.
     assert.deepEqual(evalPolicy(`(c) => c.host === "a.com" || c.meta.now < "${T}"`, nested, "allow", { now: AFTER }), { decision: "allow" });
 });
@@ -293,8 +372,8 @@ test("row 8: a second judgement reads a fresh instant: a bound that passes betwe
     assert.equal(third.now, BEFORE);
 });
 
-test("row 9: an evaluation given no instant leaves a time rule broken, never true", () => {
-    for (const op of ["<", "<=", ">", ">="]) for (const effect of EFFECTS) {
+test("row 9: an evaluation given no instant answers that the call has no field 'now', on every read", () => {
+    for (const op of ["<", "<=", ">", ">=", "===", "!=="]) for (const effect of EFFECTS) {
         for (const [src, opts] of [
             [`(c) => c.now ${op} "${T}"`, undefined],
             [`(c) => "${T}" ${op} c.now`, undefined],
@@ -303,11 +382,25 @@ test("row 9: an evaluation given no instant leaves a time rule broken, never tru
             [`(c) => c.now ${op} "${T}"`, { now: undefined }],
         ]) {
             const r = opts === undefined ? evalPolicy(src, FACTS, effect) : evalPolicy(src, FACTS, effect, opts);
-            assert.deepEqual(r, { decision: undefined, broken: REFUSED }, `${effect} ${op} ${src} ${JSON.stringify(opts)}`);
+            assert.deepEqual(r, { decision: undefined, broken: NO_NOW }, `${effect} ${op} ${src} ${JSON.stringify(opts)}`);
         }
     }
+    for (const src of [
+        "(c) => c.now",
+        `(c) => typeof c.now === "string"`,
+        `(c) => c.now.startsWith("2026")`,
+        `(c) => c?.now < "${T}"`,
+        `(c) => c["now"] < "${T}"`,
+        `(c) => { const { now } = c; return now < "${T}"; }`,
+        `(c) => { const d = c; return d.now < "${T}"; }`,
+        `(c) => c.now < c.now`,
+        `(c) => c.now < 5`,
+    ]) for (const effect of EFFECTS)
+        assert.deepEqual(evalPolicy(src, FACTS, effect, {}), { decision: undefined, broken: NO_NOW }, `${effect} ${src}`);
     // Facts that carry a value named now grant no instant.
-    assert.deepEqual(evalPolicy(`(c) => c.now < "${T}"`, { ...FACTS, now: BEFORE }, "allow"), { decision: undefined, broken: REFUSED });
+    assert.deepEqual(evalPolicy(`(c) => c.now < "${T}"`, { ...FACTS, now: BEFORE }, "allow"), { decision: undefined, broken: NO_NOW });
+    // A nested fact named now is an ordinary field: with no instant it still reads.
+    assert.deepEqual(evalPolicy(`(c) => c.meta.now < "${T}"`, { host: "a.com", meta: { now: BEFORE } }, "allow", {}), { decision: "allow" });
 });
 
 // --- what a broken one does ---
@@ -316,13 +409,16 @@ test("row 10: a broken allow never allows, a broken deny or ask asks — a perso
     const ms = Date.parse(T);
     let clock = ms - 1000;
     t.mock.method(Date, "now", () => clock);
+    // [source, exact reason, whether the rule read the clock before it broke].
+    // The rule that reads no clock is first: a removed global rule that read it stays in the store's lapsed list and
+    // is judged at the same instant, so an earlier one would be what carries the instant into the judgement.
     const bad = [
-        '(c) => c.now < "2026-06-30T12:00:00"',
-        `(c) => c.now === "${T}"`,
-        "(c) => c.now",
-        '(c) => c.now < "2026-06-30T12:00:00Z" + ""',
+        [`(c) => c.nope === "x"`, "not allowed in a policy: the call has no field 'nope'", false],
+        ["(c) => c.now < 5", COERCES, true],
+        ["(c) => c.now", "returned string, not true or false", true],
+        [`(c) => c.host !== "x" && c.now`, "returned string, not true or false", true],
     ];
-    const judgeEveryClock = (judge, effect, ids, tag) => {
+    const judgeEveryClock = (judge, effect, rows, tag) => {
         for (const at of [ms - 1000, ms, ms + 1000]) {
             clock = at;
             const j = judge();
@@ -330,54 +426,47 @@ test("row 10: a broken allow never allows, a broken deny or ask asks — a perso
             if (effect === "allow") assert.equal(j.decision, undefined, `${tag} ${effect} at ${at}`);
             else {
                 assert.equal(j.decision, "ask", `${tag} ${effect} at ${at}`);
-                assert.ok(ids.includes(j.brokenAsk.policy.id), `${tag} ${effect} at ${at}: asks naming one of its broken rules`);
+                assert.ok(rows.some((r) => r.id === j.brokenAsk.policy.id), `${tag} ${effect} at ${at}: asks naming one of its broken rules`);
             }
-            for (const id of ids) {
-                assert.ok(j.broken.some((b) => b.policy.id === id), `${tag} ${effect}: the broken rule is reported`);
-                assert.match(j.broken.find((b) => b.policy.id === id).reason, /c\.now can only be compared/);
+            for (const { id, source, reason } of rows) {
+                const b = j.broken.find((x) => x.policy.id === id);
+                assert.ok(b, `${tag} ${effect}: the broken rule is reported`);
+                assert.equal(b.reason, reason, `${tag} ${effect}: ${source}`);
             }
-            assert.equal(j.now, undefined, `${tag} ${effect}: a broken rule read no clock`);
+            // The judgement carries the instant iff a rule read the clock before it broke, the broken allow included.
+            const read = rows.some((r) => r.read);
+            if (read) assert.equal(j.now, policyNow(at), `${tag} ${effect} at ${at}: a rule that read the clock carries it`);
+            else assert.equal("now" in j, false, `${tag} ${effect} at ${at}: no rule read the clock`);
+            assert.deepEqual(P.judgedNow(j), read ? { now: policyNow(at) } : {});
         }
     };
-    // A person's stored run rule.
+    // A person's stored run rule, one broken form per run is mixed with the others: each keeps its own reason.
     for (const effect of EFFECTS) {
         const run = `p-now-10-${effect}`;
-        const ids = [];
-        for (const source of bad) ids.push(P.addRunPolicy(run, { consumer: "fetch", effect, source, label: `bad ${effect}`, origin: "person" }).id);
-        judgeEveryClock(() => P.judgeCall(run, "fetch", P.fetchFacts("https://a.example/x")), effect, ids, "stored");
+        const rows = [];
+        for (const [source, reason, read] of bad) {
+            const added = P.addRunPolicy(run, { consumer: "fetch", effect, source, label: `bad ${effect}`, origin: "person" });
+            rows.push({ id: added.id, source, reason, read });
+        }
+        judgeEveryClock(() => P.judgeCall(run, "fetch", P.fetchFacts("https://a.example/x")), effect, rows, "stored");
     }
     // The same rows carried in a settings backup: the import keeps the source, and the store reading them judges the same.
-    const judgeImported = (effect, id) => {
-        for (const at of [ms - 1000, ms, ms + 1000]) {
-            clock = at;
-            // A broken allow decides nothing; a broken deny or ask asks — no policy allows this call.
-            const j = P.judgeCall(undefined, "fetch", P.fetchFacts("https://a.example/x"));
-            if (effect === "allow") {
-                assert.equal(j.decision, undefined, `imported allow at ${at}`);
-                assert.notEqual(j.decision, "allow");
-                assert.ok(j.broken.some((b) => b.policy.id === id), "imported allow: the broken rule is reported");
-            } else {
-                assert.equal(j.decision, "ask", `imported ${effect} at ${at}`);
-                assert.equal(j.brokenAsk?.policy?.id, id, `imported ${effect} at ${at}`);
-            }
-            const b = j.broken.find((x) => x.policy.id === id);
-            assert.ok(b, `imported ${effect}: the broken rule is reported`);
-            assert.match(b.reason, /c\.now can only be compared/);
-            assert.equal(j.now, undefined, `imported ${effect}: a broken rule read no clock`);
-        }
-    };
-    for (const effect of EFFECTS) {
-        const row = { id: `imp-now-${effect}`, scope: "global", consumer: "fetch", effect,
-            source: effect === "allow" ? '(c) => c.now < "2026-06-30T12:00:00"' : `(c) => c.now === "${T}"`,
+    // Rows that read no clock are judged before any reading rule has been removed, so none sits in the lapsed list.
+    for (const [source, reason, read] of bad) for (const effect of EFFECTS) {
+        const row = { id: `imp-now-${effect}`, scope: "global", consumer: "fetch", effect, source,
             label: `imported ${effect}`, origin: "person", created: 1 };
         const up = upgradeSettings(parseSettings({ format: "wml-settings", v: 1, created: "x", apiKeyIncluded: false, sync: {}, local: { ml_policies_global: [row] } }));
         assert.equal(up.local.ml_policies_global.length, 1, `the import keeps the ${effect} rule`);
-        assert.equal(up.local.ml_policies_global[0].source, row.source, "with its source unchanged");
+        assert.equal(up.local.ml_policies_global[0].source, source, "with its source unchanged");
         const r = up.local.ml_policies_global[0];
         const g = P.addGlobalPolicy({ consumer: r.consumer, effect: r.effect, source: r.source, label: r.label, origin: "person" });
-        judgeImported(effect, g.id);
+        judgeEveryClock(() => P.judgeCall(undefined, "fetch", P.fetchFacts("https://a.example/x")), effect, [{ id: g.id, source, reason, read }], "imported");
         P.removePolicy(g.id);
     }
+    // Control: a literal equality read is not broken, and carries the instant it read at either outcome.
+    const ok = `(c) => c.now === "${T}"`;
+    assert.deepEqual(evalPolicy(ok, FACTS, "allow", { now: BEFORE }), { decision: undefined, readNow: true });
+    assert.deepEqual(evalPolicy(ok, FACTS, "allow", { now: T }), { decision: "allow", readNow: true });
 });
 
 test("row 11: a row that reads no time decides the same at every instant and carries no instant", (t) => {
@@ -462,8 +551,8 @@ test("row 22: through the gate, a plain time-bounded allow allows before its ins
 });
 
 test("row 23: a policy with no now is measured once, at the card's time only", () => {
-    assert.deepEqual(TIME.measureTimes("(c) => true", BEFORE), [BEFORE]);
-    assert.deepEqual(TIME.measureTimes('(c) => c.key === "theme"', BEFORE), [BEFORE]);
+    assert.deepEqual(TIME.timesOf("(c) => true", BEFORE, "setting"), { times: [BEFORE], later: [] });
+    assert.deepEqual(TIME.timesOf('(c) => c.key === "theme"', BEFORE, "setting"), { times: [BEFORE], later: [] });
     const plain = prop('(c) => c.key === "theme"', { consumer: "setting" });
     const themeOf = (b) => b.keys.find((k) => k.key === "theme");
     const a = PP.measureSettingBreadth(plain, DEPS, [], undefined, BEFORE);
@@ -485,4 +574,3 @@ test("row 23: a policy with no now is measured once, at the card's time only", (
     assert.ok(!CARD.shCardNote(sh, REC, U).includes("changes with time"));
     assert.ok(!CARD.shRuleCard(sh, REC, U).under.some((l) => /changes with time/.test(l)));
 });
-

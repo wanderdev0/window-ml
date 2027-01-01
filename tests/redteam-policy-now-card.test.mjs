@@ -1,9 +1,11 @@
 // redteam-policy-now-card.test.mjs — the proposal's card for a rule that reads `c.now`: the union over the card's
-// time and every later instant it names, at most 8 of them (3 for a setting rule), written in local time; the
-// rebuilt tree and a measure that runs out of its step budget (docs/spec/POLICIES.md, "A rule that reads the time").
+// time and every later instant it names, up to its limit (8, 3 for a setting rule), past which the rule is measured at
+// the card's time alone and the card says its later coverage was not measured; written in local time; the rebuilt tree
+// and a setting measure whose later-time budget runs out (docs/spec/POLICIES.md, "A rule that reads the time").
 //
-// The rows below try to hide a later instant from the card's breadth, to get an instant counted twice, from a past
-// one or from a stored rule, to get a measure shown as narrow when it ran out, and to get the model's text into a
+// The rows below try to hide a later instant from the card's breadth, to make a rule said to read the time only in the
+// compare form answer differently at an instant the card did not measure, to get an instant counted twice, from a
+// past one or from a stored rule, to get a measure shown as narrow when it ran out, and to get the model's text into a
 // refusal. The gate and the judgement themselves are in redteam-policy-now.test.mjs.
 
 import { test } from "node:test";
@@ -13,13 +15,13 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { jsonResponse, loadBackground } = require("./helpers");
 const { evalPolicy } = await import("../src/readonly-exec.ts");
-const { NOW_REFUSAL } = await import("../src/readonly-exec/limits.ts");
 const { policyNow } = await import("../src/readonly-exec/policy-time.ts");
 const TIME = await import("../src/readonly-exec/policy-time.ts");
 const LIFT = await import("../src/readonly-exec/policy-lift.ts");
 const TREE = await import("../src/readonly-exec/policy-tree.ts");
 const PP = await import("../src/sw/policy-proposal.ts");
 const CARD = await import("../src/sw/sh-card.ts");
+const { SH_REFUSAL_LIFT } = await import("../src/sw/sh-proposal.ts");
 const { DEFAULT_CONFIG } = await import("../src/contract/contract-config.ts");
 
 // Storage under the test's control: what sw-policies reads at load and writes back. The worker's clock is Date.now,
@@ -39,14 +41,15 @@ await P.policiesReady;
 const T = "2026-06-30T12:00:00Z";
 const BEFORE = "2026-06-30T11:59:59Z";
 const AFTER = "2026-06-30T12:00:01Z";
-const REFUSED = `not allowed in a policy: ${NOW_REFUSAL}`;
+const NO_NOW = "not allowed in a policy: the call has no field 'now'";
+const UNMEASURED = TIME.UNMEASURED_LINE;
 const FACTS = { host: "a.com" };
 const U = "2026-07-02T06:30:00Z";
 const LATER_MAX = TIME.laterMax("fetch");
 const SETTING_MAX = TIME.laterMax("setting");
-const PROPOSED_BAD = `Error: the policy does not run: ${REFUSED}. It is not proposed.`;
-const TOO_MANY = (n, most = LATER_MAX) => `Error: this rule names ${n} later times; at most ${most} are allowed. It is not proposed.`;
+const PROPOSED_BROKEN = (reason) => `Error: the policy does not run: ${reason}. It is not proposed.`;
 const SETTING_REFUSAL = "Error: this rule takes too long to measure over every setting; a setting policy is a short predicate. It is not proposed.";
+const SETTING_NONE_REFUSAL = "Error: this allow covers no setting a policy can free: measured over every setting you may change, it matches none, or only guarded ones, which always ask whatever a policy says. It is not proposed.";
 const PROBES = ["https://probe1.example/x", "https://probe2.example/y"];
 const CALLS = [
     { url: "https://a.example/1", rendered: false, credentials: false, outcome: "ran" },
@@ -220,29 +223,46 @@ test("row 15: a stored deny or ask that ends later and covers every match change
 
 // --- the limit on later instants ---
 
-test("row 16: a rule naming more than 8 later instants is refused, counted once each; past ones and stored rules add none", () => {
+test("row 16: a rule naming more than 8 later instants is accepted and measured at the card's time alone; past ones and stored rules add none", () => {
     assert.equal(LATER_MAX, 8);
     const eight = laterFrom(8), nine = laterFrom(9);
     const check = (ts) => PP.checkProposal({ effect: "allow", when: sourceFor("fetch", ts), label: "L" }, { now: BEFORE });
-    assert.equal(check(nine).error, TOO_MANY(9));
+    const rn = check(nine);
+    assert.equal(rn.error, undefined, `nine later instants accepted: ${rn.error}`);
+    assert.ok("proposal" in rn);
     assert.ok("proposal" in check(eight));
     // An instant equal to the card's time is not later, nor is one already past, and a repeat counts once.
     for (const ts of [[...eight, BEFORE], [...eight, "2026-06-30T11:00:00Z"], [...eight, eight[0]], [BEFORE, BEFORE, BEFORE, ...eight]])
         assert.ok("proposal" in check(ts), JSON.stringify(ts));
     assert.ok("proposal" in PP.checkProposal({ effect: "allow", when: sourceFor("fetch", [BEFORE, BEFORE, BEFORE, BEFORE, BEFORE, BEFORE, BEFORE, BEFORE, BEFORE]), label: "L" }, { now: BEFORE }));
-    // A deck: each rule on its own.
+    // A deck: each rule on its own, a nine-later rule accepted beside the rest.
     const row = (ts, label) => ({ effect: "allow", when: sourceFor("fetch", ts), label });
     assert.equal(PP.checkProposals({ rules: [row(eight, "A"), row(eight, "B")] }, { now: BEFORE }).proposals.length, 2);
-    assert.equal(PP.checkProposals({ rules: [row(eight, "A"), row(nine, "B")] }, { now: BEFORE }).error, `Error: rule 2: ${TOO_MANY(9).replace(/^Error: /, "")}`);
-    // A stored rule naming nine later instants adds none to a proposal's count.
+    assert.equal(PP.checkProposals({ rules: [row(eight, "A"), row(nine, "B")] }, { now: BEFORE }).proposals.length, 2);
+    // Nine later instants: measured at the card's time alone, the match counted now and the card's unmeasured line.
+    const mn = PP.measureBreadth(rn.proposal, CALLS, PROBES, BEFORE);
+    assert.equal(mn.unmeasured, true);
+    assert.deepEqual(mn.later, []);
+    assert.deepEqual(mn.matched.map((c) => c.url), ["https://a.example/1"]);
+    const nn = PP.breadthNote(rn.proposal, mn);
+    assert.ok(nn.includes(UNMEASURED), nn);
+    assert.ok(!nn.includes("changes with time"), nn);
+    // Eight later instants: every one sampled, the line names them.
+    const me = PP.measureBreadth(check(eight).proposal, CALLS, PROBES, BEFORE);
+    assert.equal(me.unmeasured, undefined);
+    assert.deepEqual(me.later, eight);
+    assert.ok(PP.breadthNote(check(eight).proposal, me).includes(TIME.laterLine(eight)));
+    // A stored rule naming nine later instants adds none to the measure of a proposal.
     const g = P.addGlobalPolicy({ consumer: "fetch", effect: "deny", source: `(c) => c.host === "stored16.example" && ${AND_CLOCK(nine)}`, label: "stored nine", origin: "person" });
     try {
-        assert.ok("proposal" in check(eight));
-        assert.equal(check(nine).error, TOO_MANY(9));
+        const after = PP.measureBreadth(check(eight).proposal, CALLS, PROBES, BEFORE);
+        assert.deepEqual(after.later, eight);
+        assert.deepEqual(after.matched.map((c) => c.url), me.matched.map((c) => c.url));
+        assert.equal(after.unmeasured, undefined);
     } finally { P.removePolicy(g.id); }
 });
 
-test("row 17: each measure refuses one later instant over its limit and accepts its limit, and each samples them", () => {
+test("row 17: each measure takes its limit and one over; at the limit it samples them, over it falls back to the card's time alone", () => {
     const eight = laterFrom(8);
     const past = "2026-06-30T11:00:00Z";
     assert.deepEqual(["fetch", "act", "sh", "setting"].map((c) => TIME.laterMax(c)), [8, 8, 8, 3]);
@@ -250,23 +270,36 @@ test("row 17: each measure refuses one later instant over its limit and accepts 
         const most = TIME.laterMax(consumer);
         const opts = { now: BEFORE, shell: true };
         const check = (ts) => PP.checkProposal({ consumer, effect: "allow", when: sourceFor(consumer, ts), label: "L" }, opts);
-        assert.equal(check(laterFrom(most + 1)).error, TOO_MANY(most + 1, most), `${consumer}: one over its limit`);
         assert.ok("proposal" in check(laterFrom(most)), `${consumer}: its limit`);
+        assert.ok("proposal" in check(laterFrom(most + 1)), `${consumer}: one over is accepted`);
         assert.ok("proposal" in check([...laterFrom(most), past]), `${consumer}: its limit and a past one`);
+        assert.deepEqual(TIME.timesOf(sourceFor(consumer, laterFrom(most)), BEFORE, consumer),
+            { times: [BEFORE, ...laterFrom(most)], later: laterFrom(most) }, `${consumer}: at its limit every named instant is measured`);
+        assert.deepEqual(TIME.timesOf(sourceFor(consumer, laterFrom(most + 1)), BEFORE, consumer),
+            { times: [BEFORE], later: [], unmeasured: true }, `${consumer}: one over falls back to the card's time`);
     }
     // A compare at the card's own second counts when it turns after that second: > and <= do, < and >= do not.
     for (const [cmp, counts] of [["<", false], [">=", false], [">", true], ["<=", true]]) {
         const src = `(c) => c.host === "a.example" && c.now ${cmp} "${BEFORE}" && ${AND_CLOCK(eight)}`;
-        const r = PP.checkProposal({ effect: "allow", when: src, label: "L" }, { now: BEFORE });
-        if (counts) assert.equal(r.error, TOO_MANY(9, 8), `at the card's second ${cmp} makes a later time`);
-        else assert.ok("proposal" in r, `at the card's second ${cmp} does not`);
+        assert.equal(TIME.laterInstants(src, BEFORE).length, counts ? 9 : 8, `at the card's second ${cmp}`);
+        assert.equal(PP.checkProposal({ effect: "allow", when: src, label: "L" }, { now: BEFORE }).error, undefined, `at the card's second ${cmp}: accepted`);
+        const t = TIME.timesOf(src, BEFORE, "fetch");
+        if (counts) assert.deepEqual(t, { times: [BEFORE], later: [], unmeasured: true }, `at the card's second ${cmp}: one over the limit`);
+        else assert.equal(t.unmeasured, undefined, `at the card's second ${cmp}: within the limit`);
     }
-    assert.equal(PP.checkProposal({ consumer: "setting", effect: "allow", when: `(c) => c.key === "theme" && c.now > "${BEFORE}" && ${AND_CLOCK(laterFrom(3))}`, label: "L" }, { now: BEFORE }).error,
-        TOO_MANY(4, 3), "a setting rule's own-second later time is counted against 3");
+    const st4 = `(c) => c.key === "theme" && c.now > "${BEFORE}" && ${AND_CLOCK(laterFrom(3))}`;
+    assert.equal(TIME.laterInstants(st4, BEFORE).length, 4, "a setting rule's own-second later time");
+    assert.deepEqual(TIME.timesOf(st4, BEFORE, "setting"), { times: [BEFORE], later: [], unmeasured: true }, "a setting rule's own-second later time is counted against 3");
+    assert.equal(PP.checkProposal({ consumer: "setting", effect: "allow", when: st4, label: "L" }, { now: BEFORE }).error, undefined, "a setting rule one over its limit is accepted");
+    // At its limit each measure samples every later instant and writes the line.
     const f = prop(sourceFor("fetch", eight));
-    assert.deepEqual(PP.measureBreadth(f, CALLS, PROBES, BEFORE).later, eight);
+    const mf = PP.measureBreadth(f, CALLS, PROBES, BEFORE);
+    assert.deepEqual(mf.later, eight);
+    assert.ok(PP.breadthNote(f, mf).includes(TIME.laterLine(eight)));
     const a = prop(sourceFor("act", eight), { consumer: "act" });
-    assert.deepEqual(PP.measureActBreadth(a, ACTS, PROBES, BEFORE).later, eight);
+    const ma = PP.measureActBreadth(a, ACTS, PROBES, BEFORE);
+    assert.deepEqual(ma.later, eight);
+    assert.ok(PP.actBreadthNote(a, ma).includes(TIME.laterLine(eight)));
     const s = prop(sourceFor("sh", eight), { consumer: "sh" }, { shell: true });
     assert.ok(CARD.shCardNote(s, REC, BEFORE).includes(TIME.laterLine(eight)));
     const three = laterFrom(3);
@@ -275,32 +308,92 @@ test("row 17: each measure refuses one later instant over its limit and accepts 
     assert.deepEqual(sb.later, three);
     assert.ok(PP.settingBreadthNote(st, sb).includes(TIME.laterLine(three)));
     assert.equal(SETTING_MAX, 3);
+    // One over the limit: each measure counts at the card's time and says so instead of counting later.
+    const over8 = laterFrom(9), over3 = laterFrom(4);
+    const pf = prop(sourceFor("fetch", over8));
+    const mfo = PP.measureBreadth(pf, CALLS, PROBES, BEFORE);
+    assert.deepEqual([mfo.later, mfo.unmeasured], [[], true]);
+    const nfo = PP.breadthNote(pf, mfo);
+    assert.ok(nfo.includes(UNMEASURED), nfo);
+    assert.ok(!nfo.includes("changes with time"), nfo);
+    const pa = prop(sourceFor("act", over8), { consumer: "act" });
+    const mao = PP.measureActBreadth(pa, ACTS, PROBES, BEFORE);
+    assert.deepEqual([mao.later, mao.unmeasured], [[], true]);
+    assert.ok(PP.actBreadthNote(pa, mao).includes(UNMEASURED));
+    const ps = prop(sourceFor("sh", over8), { consumer: "sh" }, { shell: true });
+    const nsh = CARD.shCardNote(ps, REC, BEFORE);
+    assert.ok(nsh.includes(UNMEASURED), nsh);
+    assert.ok(!CARD.shRuleCard(ps, REC, BEFORE).under.some((l) => /changes with time/.test(l)));
+    const pst = prop(sourceFor("setting", over3), { consumer: "setting" });
+    const msto = PP.measureSettingBreadth(pst, DEPS, [], { left: 1e12 }, BEFORE);
+    assert.deepEqual([msto.later, msto.unmeasured], [[], true]);
+    assert.ok(PP.settingBreadthNote(pst, msto).includes(UNMEASURED));
 });
 
-test("row 18: a proposal with a bad literal is refused in the fixed sentence, which repeats none of the model's text", () => {
+test("row 18: a literal that is no UTC instant is accepted as a text compare and shown unmeasured; an sh non-compare read is refused in a fixed sentence", () => {
     const MARKER = "sec-marker-7Qx9";
-    for (const consumer of ["fetch", "act", "setting", "sh"]) {
-        const when = `(c) => c.now < "${MARKER}"`;
-        const r = PP.checkProposal({ consumer, effect: "allow", when, label: "L" }, { now: BEFORE, shell: true });
-        assert.equal(r.error, PROPOSED_BAD, consumer);
-        assert.ok(!r.error.includes(MARKER), `${consumer}: no model text`);
+    // fetch, act and setting: the compare is an ordinary string compare; the card counts at its time only and says so,
+    // in fixed text that carries none of the model's text.
+    for (const consumer of ["fetch", "act", "setting"]) {
+        const when = consumer === "setting" ? `(c) => c.key === "theme" && c.now < "${MARKER}"` : `(c) => c.host === "a.example" && c.now < "${MARKER}"`;
+        const r = PP.checkProposal({ consumer, effect: "allow", when, label: "L" }, { now: BEFORE });
+        assert.equal(r.error, undefined, `${consumer}: accepted: ${r.error}`);
+        const p = r.proposal;
+        if (consumer === "fetch") {
+            const m = PP.measureBreadth(p, CALLS, PROBES, BEFORE);
+            const note = PP.breadthNote(p, m);
+            assert.equal(m.unmeasured, true);
+            assert.ok(note.includes(UNMEASURED), `${consumer}: unmeasured line: ${note}`);
+            assert.ok(!note.includes(MARKER), `${consumer}: no model text`);
+        } else if (consumer === "act") {
+            const m = PP.measureActBreadth(p, ACTS, PROBES, BEFORE);
+            const note = PP.actBreadthNote(p, m);
+            assert.equal(m.unmeasured, true);
+            assert.ok(note.includes(UNMEASURED), `${consumer}: unmeasured line: ${note}`);
+            assert.ok(!note.includes(MARKER), `${consumer}: no model text`);
+        } else {
+            const b = PP.measureSettingBreadth(p, DEPS, [], { left: 1e12 }, BEFORE);
+            const note = PP.settingBreadthNote(p, b);
+            assert.equal(b.unmeasured, true);
+            assert.ok(note.includes(UNMEASURED), `${consumer}: unmeasured line: ${note}`);
+            assert.ok(!note.includes(MARKER), `${consumer}: no model text`);
+        }
     }
     const bad = [
         `(c) => c.host === "a.example" && c.now < "2026-06-30T12:00:00Z_${MARKER}"`,
         `(c) => c.host === "a.example" && c.now < "2026-06-30T12:00:00+00:00"`,
-        `(c) => c.label === "${MARKER}" && c.now === "${T}"`,
-        `(c) => { const t = "${T}"; return c.label === "${MARKER}" && c.now < t; }`,
+        `(c) => c.host === "${MARKER}.example" && c.now === "${T}"`,
+        `(c) => { const t = "${T}"; return c.host === "${MARKER}.example" && c.now < t; }`,
         `(c) => c.now < \`\${"${T}"}_${MARKER}\``,
         `(c) => c.now < "${T}" + "${MARKER}"`,
     ];
     for (const when of bad) {
         const r = PP.checkProposal({ effect: "allow", when, label: "L" }, { now: BEFORE });
-        assert.equal(r.error, PROPOSED_BAD, when);
-        assert.ok(!r.error.includes(MARKER), `no model text: ${when}`);
+        assert.equal(r.error, undefined, `${when}: accepted: ${r.error}`);
+        const m = PP.measureBreadth(r.proposal, CALLS, PROBES, BEFORE);
+        assert.equal(m.unmeasured, true, `${when}: unmeasured`);
+        assert.deepEqual(m.later, [], `${when}: no later time counted`);
+        const note = PP.breadthNote(r.proposal, m);
+        assert.ok(note.includes(UNMEASURED), `${when}: unmeasured line`);
+        assert.ok(!note.includes(MARKER), `no model text: ${when}`);
+    }
+    // sh: a read of now other than the compare with a UTC literal does not lift; the refusal is fixed text.
+    const WHY_OTHER = "reads now in a form other than a compare (<, <=, >, >=) with a UTC time written in the code";
+    for (const [when, why] of [
+        [`(c) => c.now < "${MARKER}"`, WHY_OTHER],
+        [`(c) => c.argv[0] === "git" && c.now === "${T}"`, WHY_OTHER],
+        [`(c) => c.argv[0] === "git" && c.now.startsWith("2026")`, WHY_OTHER],
+        [`(c) => c.argv[0] === "git" && c.now < "2026-06-30T12:00:00"`, WHY_OTHER],
+        [`(c) => c.argv.some((x) => c.now < "${T}")`, "compares now inside .some or .every"],
+        [`(c) => c.argv[0] === "git" && c.argv.every((x) => c.now < "${T}")`, "compares now inside .some or .every"],
+    ]) {
+        const r = PP.checkProposal({ consumer: "sh", effect: "allow", when, label: "L" }, { now: BEFORE, shell: true });
+        assert.equal(r.error, SH_REFUSAL_LIFT(why), when);
+        assert.ok(!r.error.includes(MARKER), `${when}: no model text`);
     }
 });
 
-test("row 19: the step budget is one budget across the times, and a measure that runs out is refused, never narrow", () => {
+test("row 19: the step budget is one budget across the later times, and a measure that runs out is never shown narrow", () => {
     const themeOf = (b) => b.keys.find((k) => k.key === "theme");
     const plain = prop('(c) => c.key === "theme"', { consumer: "setting" });
     const spent = { left: 1e12 };
@@ -373,7 +466,7 @@ test("row 20: until and from atoms rebuild to a rule with the same decisions, ! 
                     assert.equal(run(rendered, at).decision, run(src, at).decision, `${src} vs rebuilt at ${at}`);
                 }
                 assert.equal(TREE.evalTree(lifted.tree, FACTS, LIFT.CONSUMER_FIELDS.fetch), null, `${src}: no instant, no judgement`);
-                assert.equal(evalPolicy(src, FACTS, "allow").broken, REFUSED);
+                assert.equal(evalPolicy(src, FACTS, "allow").broken, NO_NOW);
             }
         }
         // sh: the same atoms beside a program pin, judged over the sh view.
@@ -445,10 +538,17 @@ test("row 24: no stored rule adds an instant to the count or a line to the card"
     ];
     try {
         assert.ok(added.every((g) => typeof g.id === "string"));
-        // Count: the stored rules name nine later instants; a proposal naming 8 is accepted, and 9 is counted as 9.
+        // Count: the stored rules name nine later instants; a proposal naming 8 is measured at them all, and 9 at its own time only.
         const eight = laterFrom(8);
         assert.ok("proposal" in PP.checkProposal({ effect: "allow", when: sourceFor("fetch", eight), label: "L" }, { now: BEFORE }));
-        assert.equal(PP.checkProposal({ effect: "allow", when: sourceFor("fetch", laterFrom(9)), label: "L" }, { now: BEFORE }).error, TOO_MANY(9));
+        const nineCheck = PP.checkProposal({ effect: "allow", when: sourceFor("fetch", laterFrom(9)), label: "L" }, { now: BEFORE });
+        assert.ok("proposal" in nineCheck);
+        const m9 = PP.measureBreadth(nineCheck.proposal, CALLS, PROBES, BEFORE);
+        const n9 = PP.breadthNote(nineCheck.proposal, m9);
+        assert.equal(m9.unmeasured, true);
+        assert.ok(n9.includes(UNMEASURED));
+        for (const stored of [storedNine[0], storedNine.at(-1), U])
+            assert.ok(!n9.includes(TIME.localInstant(stored, { date: true })), `no stored instant ${stored} in the line`);
         // A rule with no time compare has later [], and its card has no time line, for each measure.
         const pf = prop('(c) => c.host === "a.example"');
         const bf = PP.measureBreadth(pf, CALLS, PROBES, BEFORE);
@@ -474,13 +574,15 @@ test("row 24: no stored rule adds an instant to the count or a line to the card"
     } finally { for (const g of added) P.removePolicy(g.id); }
 });
 
-test("row 25: an instant past at the card is neither counted nor sampled, and a clock set back makes the rule hold for that span only", (t) => {
+test("row 25: an instant past at the card is neither counted nor sampled; before T the later-time budget is over and the card says unmeasured", (t) => {
     const CARD_NOW = "2027-01-01T00:00:00Z";
     const future = laterFrom(8, "2027-06-30T12:00:00Z", 60_000);
     const source = `(c) => c.host === "row25.example" && c.now <= "${T}" && ${AND_CLOCK(future)}`;
-    // At the card, T is past: the rule names 8 later times and is accepted; before T it names 9 and is refused.
+    // At the card, T is past: the rule names 8 later times and each is measured. Before T it names 9 and is measured at its own time only.
     assert.ok("proposal" in PP.checkProposal({ effect: "allow", when: source, label: "L" }, { now: CARD_NOW }));
-    assert.equal(PP.checkProposal({ effect: "allow", when: source, label: "L" }, { now: BEFORE }).error, TOO_MANY(9));
+    assert.ok("proposal" in PP.checkProposal({ effect: "allow", when: source, label: "L" }, { now: BEFORE }));
+    assert.deepEqual(TIME.timesOf(source, CARD_NOW, "fetch").later, future);
+    assert.deepEqual(TIME.timesOf(source, BEFORE, "fetch"), { times: [BEFORE], later: [], unmeasured: true });
     const p = prop(source, {}, { now: CARD_NOW });
     const calls = [{ url: "https://row25.example/1", rendered: false, credentials: false, outcome: "ran" }];
     // At T itself the rule holds, yet the past instant is neither named nor sampled: the call is not matched.
@@ -490,10 +592,14 @@ test("row 25: an instant past at the card is neither counted nor sampled, and a 
     assert.deepEqual(atCard.later, future);
     assert.ok(PP.breadthNote(p, atCard).includes(TIME.laterLine(future)));
     assert.ok(!PP.breadthNote(p, atCard).includes(TIME.localInstant(T, { date: true })), "the past instant is not named");
-    // Before T, the same proposal admits the call and names T as later.
+    // Before T, the same proposal admits the call; the later times are over its limit, so it is counted now only and says so.
     const before = PP.measureBreadth(p, calls, PROBES, BEFORE);
     assert.deepEqual(before.matched.map((c) => c.url), ["https://row25.example/1"]);
-    assert.deepEqual(before.later, [T, ...future]);
+    assert.deepEqual(before.later, []);
+    assert.equal(before.unmeasured, true);
+    const noteBefore = PP.breadthNote(p, before);
+    assert.ok(noteBefore.includes(UNMEASURED), noteBefore);
+    assert.ok(!noteBefore.includes("changes with time"), noteBefore);
     // A clock set back after the card lets the rule hold again, for that span only.
     const ms = Date.parse(T);
     let clock = ms - 1000;
@@ -507,6 +613,173 @@ test("row 25: an instant past at the card is neither counted nor sampled, and a 
         assert.equal(j.decision, want, `at ${policyNow(at)}`);
         assert.equal(j.now, policyNow(at));
     }
+});
+
+// --- the derivation, the setting budgets and the sh card ---
+
+test("row 26: a setting rule whose later-times measure runs out of its own budget is measured at the card's time on the shared budget, never refused", () => {
+    const theme = (b) => b.keys.find((k) => k.key === "theme");
+    const or = `(c) => c.now >= "${T}" || c.key === "theme"`;
+    const pOr = prop(or, { consumer: "setting" });
+    const one = { left: 1e12 };
+    const bOne = PP.measureSettingBreadth(pOr, DEPS, [], one, BEFORE, { times: [BEFORE], later: [] });
+    const oneStep = 1e12 - one.left;
+    const all = { left: 1e12 };
+    const bAll = PP.measureSettingBreadth(pOr, DEPS, [], all, BEFORE);
+    assert.deepEqual(bAll.later, [T]);
+    assert.ok(1e12 - all.left > oneStep, "the later instant is measured too, so measuring both costs more than the card's time alone");
+    // Enough for the one measure at the card's time and a little more: the later-times budget runs out, the shared one does not.
+    const r = PP.measureSettingRows([pOr], DEPS, [], Math.floor(oneStep * 1.2), BEFORE);
+    assert.ok("measures" in r, JSON.stringify(r));
+    const b = r.measures[0];
+    assert.equal(b.exhausted, false);
+    assert.equal(b.unmeasured, true);
+    assert.deepEqual(b.later, []);
+    assert.equal(theme(b).tried, theme(bOne).tried);
+    assert.equal(theme(b).matched, theme(bOne).matched);
+    const note = PP.settingBreadthNote(pOr, b);
+    assert.ok(note.includes(UNMEASURED), note);
+    assert.ok(!note.includes("changes with time"), note);
+    // A rule matching only at the later instant: the fallback at the card's time sees no match, and an unmeasured allow
+    // is not refused for covering nothing.
+    const onlyLater = `(c) => c.now >= "${T}" && c.key === "theme"`;
+    const pOnly = prop(onlyLater, { consumer: "setting" });
+    const oneOnly = { left: 1e12 };
+    const bOnly = PP.measureSettingBreadth(pOnly, DEPS, [], oneOnly, BEFORE, { times: [BEFORE], later: [] });
+    const rOnly = PP.measureSettingRows([pOnly], DEPS, [], Math.floor((1e12 - oneOnly.left) * 1.2), BEFORE);
+    assert.ok("measures" in rOnly, JSON.stringify(rOnly));
+    const bo = rOnly.measures[0];
+    assert.equal(bo.unmeasured, true);
+    assert.equal(theme(bo).matched, 0);
+    assert.equal(theme(bOnly).matched, 0);
+    assert.ok(PP.settingBreadthNote(pOnly, bo).includes(UNMEASURED));
+    // With the run's own budget both rules are measured over the later time too and say what changes when.
+    for (const [src, p] of [[or, pOr], [onlyLater, pOnly]]) {
+        const rr = PP.measureSettingRows([p], DEPS, [], undefined, BEFORE);
+        assert.ok("measures" in rr, `${src}: ${JSON.stringify(rr)}`);
+        const bb = rr.measures[0];
+        assert.equal(bb.exhausted, false);
+        assert.equal(bb.unmeasured, undefined);
+        assert.deepEqual(bb.later, [T]);
+        const nt = PP.settingBreadthNote(p, bb);
+        assert.ok(nt.includes(TIME.laterLine([T])), nt);
+        assert.ok(!nt.includes(UNMEASURED), nt);
+    }
+    // A budget too small for even one measure at the card's time is the fixed refusal, never a narrow card.
+    assert.deepEqual(PP.measureSettingRows([pOr], DEPS, [], 200, BEFORE), { error: SETTING_REFUSAL });
+});
+
+test("row 27: a rule the clock scan calls derived answers the same at every instant until a measured time, and every other form is unmeasured", () => {
+    const derived = [
+        `(c) => c.now < "${T}"`,
+        `(c) => "${T}" > c.now`,
+        `(c) => !(c.now < "${T}")`,
+        `(c) => c.now <= "${T}"`,
+        `(c) => c.now > "${T}"`,
+        `(c) => c.now >= "${T}"`,
+        `(c) => (c.host === "a.com" && c.now < "${T}") || c.now >= "${AFTER}"`,
+        `(c) => c.now < "${T}" ? c.host === "a.com" : c.now <= "${AFTER}"`,
+        `(c) => { if (c.now < "${T}") return true; return c.now >= "${AFTER}"; }`,
+        `(c) => [1].some(() => c.now < "${T}")`,
+        `(c) => [c].some((c) => c.now < "${T}")`,
+        `(c) => [1, 2].some(() => c.now < "${T}")`,
+        `(c) => ({ a: c.now < "${T}" }).a`,
+        `(c) => c.now < "${T}" && c.now >= "${T}"`,
+        `(c) => { { const c = { now: "2020-01-01T00:00:00Z" }; return c.now < "${T}"; } }`,
+        `(c) => c.now < "2026-06-30T12:00:00\\u005a"`,
+        `(c) => c.now < "2026-06-30T12:00:00\\x5a"`,
+        `(c) => c.now < "2026-06-30T12:00:00\\u{5a}"`,
+    ];
+    const base = Date.parse(T);
+    // BEFORE, T, and every second for six seconds after: both sides of each instant the rules turn at.
+    const grid = Array.from({ length: 9 }, (_, i) => policyNow(base + (i - 1) * 1000));
+    const decide = (src, at) => evalPolicy(src, FACTS, "allow", { now: at }).decision;
+    for (const src of derived) {
+        assert.equal(TIME.clockScan(src).other, false, `${src}: read only by the compare form`);
+        const t = TIME.timesOf(src, BEFORE, "fetch");
+        assert.notEqual(t.unmeasured, true, `${src}: measured`);
+        assert.equal(t.times[0], BEFORE, `${src}: the card's time is always measured`);
+        assert.deepEqual(t.times, [...new Set(t.times)].sort(), `${src}: sorted and unique`);
+        for (const g of grid) {
+            const prev = t.times.filter((x) => x <= g).at(-1);
+            assert.ok(prev !== undefined, `${src}: a measured time at or before ${g}`);
+            // Between measured times the answer cannot change; the answer at g is the answer at the last measured time at or before it.
+            assert.equal(decide(src, g), decide(src, prev), `${src}: at ${g} equals at ${prev}`);
+        }
+        for (let i = 1; i < grid.length; i++) {
+            if (decide(src, grid[i]) !== decide(src, grid[i - 1])) assert.ok(t.times.includes(grid[i]), `${src}: changed at ${grid[i]} without measuring it`);
+        }
+    }
+    const nonderived = [
+        `(c) => { const d = c; return d.now < "${T}"; }`,
+        `(c) => c?.now < "${T}"`,
+        `(c) => c["now"] < "${T}"`,
+        `(c) => { const k = "now"; return c[k] < "${T}"; }`,
+        `(c) => { const { now } = c; return now < "${T}"; }`,
+        `(c) => ((x) => x.now < "${T}")(c)`,
+        `(c) => { const t = "${T}"; return c.now < t; }`,
+        `(c) => c.now < "2026-06-30T12:00:00"`,
+        `(c) => c.now < "2026-06-30T12:00:00\\\\u005a"`,
+        `(c) => c.now < "2026-06-30T12:00:0\\u{30}"`,
+        `(c) => c.now < "2026-06-30T12:00:0\\x30"`,
+        `(c) => c.now < c.now`,
+        `(c) => c.now < 5`,
+        `(c) => c.meta.now < "${T}"`,
+    ];
+    for (const src of nonderived) {
+        assert.equal(TIME.clockScan(src).other, true, `${src}: flagged as reading now another way`);
+        assert.deepEqual(TIME.timesOf(src, BEFORE, "fetch"), { times: [BEFORE], later: [], unmeasured: true }, src);
+    }
+});
+
+test("row 28: an allow is refused for covering no setting only when the rule is measured and matches none at any measured time", () => {
+    const mk = (when) => prop(when, { consumer: "setting" });
+    const rowsOf = (when) => PP.measureSettingRows([mk(when)], DEPS, [], undefined, BEFORE);
+    const theme = (b) => b.keys.find((k) => k.key === "theme");
+    // Derived, matches no ordinary setting at any time measured: refused.
+    assert.deepEqual(rowsOf(`(c) => c.key === "theme" && c.from === c.to`), { error: SETTING_NONE_REFUSAL });
+    // Derived, matches at the card's time: measured and proposed.
+    const nowHit = rowsOf(`(c) => c.key === "theme"`);
+    assert.ok("measures" in nowHit, JSON.stringify(nowHit));
+    assert.ok(theme(nowHit.measures[0]).matched > 0);
+    // Derived, matches only at the later time: still proposed and its card names that time.
+    const laterOnly = `(c) => c.key === "theme" && c.now >= "${T}"`;
+    const rLater = rowsOf(laterOnly);
+    assert.ok("measures" in rLater, JSON.stringify(rLater));
+    assert.deepEqual(rLater.measures[0].later, [T]);
+    assert.ok(theme(rLater.measures[0]).matched > 0);
+    assert.ok(PP.settingBreadthNote(mk(laterOnly), rLater.measures[0]).includes(TIME.laterLine([T])));
+    // Unmeasured and matches nothing: proposed, shown unmeasured, never refused for covering nothing.
+    const unNone = `(c) => c.key === "theme" && c.now === "never" && c.from === c.to`;
+    const rNone = rowsOf(unNone);
+    assert.ok("measures" in rNone, JSON.stringify(rNone));
+    assert.equal(theme(rNone.measures[0]).matched, 0);
+    assert.equal(rNone.measures[0].unmeasured, true);
+    const noteNone = PP.settingBreadthNote(mk(unNone), rNone.measures[0]);
+    assert.ok(noteNone.startsWith("It covers no setting the agent may change."), noteNone);
+    assert.ok(noteNone.includes(UNMEASURED), noteNone);
+    // Unmeasured and matches something: proposed and shown unmeasured.
+    const unHit = `(c) => c.key === "theme" && typeof c.now === "string"`;
+    const rHit = rowsOf(unHit);
+    assert.ok("measures" in rHit, JSON.stringify(rHit));
+    assert.ok(theme(rHit.measures[0]).matched > 0);
+    assert.equal(rHit.measures[0].unmeasured, true);
+    assert.ok(PP.settingBreadthNote(mk(unHit), rHit.measures[0]).includes(UNMEASURED));
+});
+
+test("row 29: an sh rule past the later-instant limit shows the unmeasured line on its card, and at the limit names the instants", () => {
+    const at8 = sourceFor("sh", laterFrom(8)), at9 = sourceFor("sh", laterFrom(9));
+    const p8 = prop(at8, { consumer: "sh" }, { shell: true });
+    const p9 = prop(at9, { consumer: "sh" }, { shell: true });
+    const note8 = CARD.shCardNote(p8, REC, BEFORE);
+    assert.ok(note8.includes(TIME.laterLine(laterFrom(8))), note8);
+    assert.ok(!note8.includes(UNMEASURED), note8);
+    assert.ok(CARD.shRuleCard(p8, REC, BEFORE).under.some((l) => l.includes(TIME.laterLine(laterFrom(8)))));
+    const note9 = CARD.shCardNote(p9, REC, BEFORE);
+    assert.ok(note9.split("\n").includes(UNMEASURED), note9);
+    assert.ok(!note9.includes("changes with time"), note9);
+    assert.ok(!note9.includes("This card counts what it covers now and at any of those times"), note9);
+    assert.ok(CARD.shRuleCard(p9, REC, BEFORE).under.some((l) => l.includes(UNMEASURED)));
 });
 
 // --- the real worker: stored rules, the limit and a bad literal through propose_policy ---
@@ -568,18 +841,27 @@ test("row 15: in the worker a stored deny that ends later leaves the propose_pol
     assert.ok(a.note.includes("changes with time"));
 });
 
-test("row 16: in the worker a rule naming 9 later instants is refused as a proposal with nothing sampled", async () => {
-    const { cards, results, runPolicies } = await proposeWorker([{ name: "propose_policy", args: { effect: "allow", when: sourceFor("fetch", laterFrom(9, "2027-07-01T00:00:00Z", 60_000)), label: "Too many" } }]);
-    assert.deepEqual(cards, []);
-    assert.equal(results[0], TOO_MANY(9));
-    assert.equal((await runPolicies()).length, 0);
+test("row 16: in the worker a rule naming 9 later instants is shown on its card with the unmeasured line, and runs once approved", async () => {
+    const source = sourceFor("fetch", laterFrom(9, "2027-07-01T00:00:00Z", 60_000));
+    const { cards, runPolicies } = await proposeWorker([{ name: "propose_policy", args: { effect: "allow", when: source, label: "Nine later" } }]);
+    assert.deepEqual(cards.map((c) => c.tool), ["propose_policy"]);
+    const note = cards[0].renderIn.note;
+    assert.ok(note.includes(UNMEASURED), note);
+    assert.ok(!note.includes("changes with time"), note);
+    const stored = await runPolicies();
+    assert.equal(stored.length, 1);
+    assert.equal(stored[0].source, source);
 });
 
-test("row 18: in the worker the model reads the fixed sentence and the card is never shown", async () => {
+test("row 18: in the worker a bad literal is shown with the unmeasured line; a rule that does not run reads the fixed sentence and no card is shown", async () => {
     const MARKER = "sec-marker-7Qx9";
-    const { cards, results, runPolicies } = await proposeWorker([{ name: "propose_policy", args: { effect: "allow", when: `(c) => c.host === "other.example" && c.now < "${MARKER}"`, label: "Read other.example" } }]);
-    assert.deepEqual(cards, []);
-    assert.equal(results[0], PROPOSED_BAD);
-    assert.ok(!results[0].includes(MARKER));
-    assert.equal((await runPolicies()).length, 0);
+    const bad = await proposeWorker([{ name: "propose_policy", args: { effect: "allow", when: `(c) => c.host === "other.example" && c.now < "${MARKER}"`, label: "Read other.example" } }]);
+    assert.deepEqual(bad.cards.map((c) => c.tool), ["propose_policy"]);
+    const note = bad.cards[0].renderIn.note;
+    assert.ok(note.includes(UNMEASURED), note);
+    assert.ok(!note.includes(MARKER), "no model text in the fixed note");
+    const broken = await proposeWorker([{ name: "propose_policy", args: { effect: "allow", when: "(c) => c.now < 5", label: "Read other.example" } }]);
+    assert.deepEqual(broken.cards, []);
+    assert.equal(broken.results[0], PROPOSED_BROKEN("not allowed in a policy: < between a string and a number coerces"));
+    assert.equal((await broken.runPolicies()).length, 0);
 });
