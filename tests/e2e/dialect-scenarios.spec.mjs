@@ -100,7 +100,7 @@ const SCENARIOS = [
     // --- exec, no tab: session files through ml.fs ---
     js("js-fs-readdir", false, "return await ml.fs.readdir('/files/agent');", "ran"),
     js("js-fs-readfile", false, "const t = await ml.fs.readFile('/files/agent/sales.csv', 'utf8');\nreturn t.split('\\n').length;", "ran"),
-    js("js-fs-try-loop", false, "const roots = ['/files', '/files/agent', '/shared/packages'];\nconst out = {};\nfor (const r of roots) {\n  try { out[r] = await ml.fs.readdir(r); } catch (e) { out[r] = 'ERR ' + e.message; }\n}\nreturn out;", "ran"),
+    js("js-fs-try-loop", false, "const roots = ['/files', '/files/agent', '/shared/packages'];\nconst out = {};\nfor (const r of roots) {\n  try { out[r] = await ml.fs.readdir(r); } catch (e) { out[r] = 'ERR ' + e.message; }\n}\nreturn out;", "ran", { value: /sales\.csv/ }),
     js("js-no-tab-document", false, "return document.title;", "refused", { control: true }),
 
     // --- exec, on a tab: page surveys ---
@@ -322,6 +322,7 @@ for (const f of FLOWS) {
         const all = await run(f.calls, { python: f.python });
         if (process.env.DIALECT_OUT) appendFileSync(process.env.DIALECT_OUT, JSON.stringify({ id: f.id, flow: all.map((m) => ({ ...m, told: m.told.slice(0, 600) })) }) + "\n");
         for (const m of all) if (m.outcome !== "refused") expect(m.told, "each script works").not.toMatch(FAILED);
+        if (f.calls[0].tool === "exec") expect(all[0].told).toMatch(/sales\.csv/);
         expect(all.map((m) => m.outcome)).toEqual(f.outcomes);
         expect(all[0].gates, "cards the person saw in the whole run").toBe(f.outcomes.filter((o) => o === "asked").length);
     });
