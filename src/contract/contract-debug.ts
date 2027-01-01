@@ -691,12 +691,17 @@ export interface DebugAgentStepNames extends DebugBase { kind: "agent-step-names
 /** One quiet line in a run's step list, written by the worker: a start a page this run opened asked for (Q17). */
 export interface DebugAgentNote extends DebugBase { kind: "agent-note"; text: string; site?: string; }
 
+/** The views a DETACHED call compiled, for the step it was made in (`seq`), sent once when its task ends: that step was
+ *  answered at the detach, so its own event could not carry them. Added to the step, never a step of its own. Worker-only: a
+ *  page that could write one could have its own text drawn with the copied-value mark. */
+export interface DebugAgentStepViews extends DebugBase { kind: "agent-step-views"; seq: number; views: import("./contract-view").ViewRecord[]; }
+
 /** The events only the worker writes about a run: a site's agent (its start card, outcome, mark, turns, wait and notes)
  *  a detached call's result, a detached task's ask, a line the worker said to the model and a late sub-call total. Kept out of `MlDebugEvent`,
  *  since a page may never write one (event-admission.ts). The session index keeps `agent-site`, `agent-site-say`,
- *  `agent-task-say` and `agent-notice-say`, and the exports carry the three says; the rest are live notices for the
+ *  `agent-task-say`, `agent-notice-say` and `agent-step-views`, and the exports carry the three says and the views; the rest are live notices for the
  *  surfaces that show the run. */
-export type SiteRunEvent = DebugAgentSpend | DebugStartAsk | DebugStartDecided | DebugAgentSite | DebugAgentPerson | DebugAgentWait | DebugAgentSiteSay | DebugAgentTaskSay | DebugAgentNoticeSay | DebugAgentTasks | DebugAgentTaskAsk | DebugAgentStepNames | DebugAgentNote | DebugAgentCrashed;
+export type SiteRunEvent = DebugAgentSpend | DebugStartAsk | DebugStartDecided | DebugAgentSite | DebugAgentPerson | DebugAgentWait | DebugAgentSiteSay | DebugAgentTaskSay | DebugAgentNoticeSay | DebugAgentTasks | DebugAgentTaskAsk | DebugAgentStepNames | DebugAgentNote | DebugAgentCrashed | DebugAgentStepViews;
 
 /** Window-bus envelopes between the core (main world) and the sidebar. */
 export interface MlDebugMessage { __mlDebug: MlDebugEvent; }

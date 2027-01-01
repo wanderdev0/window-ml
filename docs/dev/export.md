@@ -79,6 +79,9 @@ and the print document.
 | characters of HTML | 1,500,000 | 2,000,000 |
 | elements inside one another | 400 | |
 
+On screen, a formula wider than the text scrolls sideways: one on its own lines as a whole, and one inside a sentence by
+each piece KaTeX does not break across lines (`.tex-piece`), so its line breaks stay. The print document gives the boxes no style.
+
 A formula may define commands with `\newcommand`, `\renewcommand`, `\providecommand`, `\DeclareMathOperator` (also starred)
 or a plain `\def`; one defined outside every group holds for the later formulas of the same reply. MathJax, in Jupyter and
 VS Code, takes `\newcommand` and `\DeclareMathOperator`; we take the same forms under a count of the tokens they write.
@@ -270,6 +273,11 @@ tools the run's page offered it (`ml.offerTools`) and the origin of the document
 them (registered secrets replaced). The offer's id never leaves the worker. Absent when the page offered none and on every
 session stored before it. The Markdown/PDF export writes a collapsed `Offered tools: <count> from <origin>` block with the
 tools as JSON. It only accepts more, so `x-schemaVersion` stays 1. `tests/page-tools-session.test.mjs`.
+
+**Schema widening, 2026-12-27 (no version bump).** `ExportStep.views[].arrived` is new and optional: when the record reached
+its step (epoch ms), only on a view a detached call compiled, whose records come with its task's end. Volatile
+(`VOLATILE_FIELDS`). Absent on every other view and on every step stored before it. The Markdown export places such a view's
+name by it, as the live transcript does. It only accepts more, so `x-schemaVersion` stays 1. `tests/step-views-late.test.mjs`.
 
 **Schema widening, 2026-12-26 (no version bump).** `ExportStep.stoppedMidCall` (`true`) is new and optional: the person's
 Stop landed while the call ran and its result was not waited for. `result` is what the model was told, and

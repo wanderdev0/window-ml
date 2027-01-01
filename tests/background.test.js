@@ -3872,6 +3872,13 @@ test("OLLAMA_INFO returns the machine's capacity, and null when the route isn't 
     assert.equal(miss.data, null, "unknown, never zero");
     assert.equal(miss.error, undefined, "…and not an error the page has to handle");
 
+    // So are a 200 with an empty body and a server error.
+    for (const answer of [() => new Response("", { status: 200 }), () => new Response("", { status: 500 })]) {
+        const none = await loadBackground({ config: baseConfig(), onFetch: answer }).send({ type: "OLLAMA_INFO", payload: {} }, { tab: { id: 1 } });
+        assert.equal(none.data, null);
+        assert.equal(none.error, undefined);
+    }
+
     // A JSON body of the wrong shape is equally not capacity.
     const wrong = loadBackground({ config: baseConfig(), onFetch: () => jsonResponse({ hello: 1 }) });
     assert.equal((await wrong.send({ type: "OLLAMA_INFO", payload: {} }, { tab: { id: 1 } })).data, null);

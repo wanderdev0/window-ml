@@ -257,8 +257,8 @@ function EarlierEdge({ store, sessionKey, scroller, rtName, truncated }: {
 }) {
     const at = store.earlier.value.get(sessionKey);
     const sentinel = useRef<HTMLDivElement>(null);
-    // Where the reader was when a page was asked for: its distance from the BOTTOM of the content, which is what a
-    // page landing above leaves unchanged.
+    // Where the reader is while a page is on its way: the distance from the BOTTOM of the content, which is what a page
+    // landing above leaves unchanged. Kept up as they scroll on, or the page would put them back where they asked for it.
     const anchor = useRef<number | null>(null);
     // The window draws what is HELD before the store is asked for anything older: a page landing while the window is
     // still growing would have two holders of the reading position, each right about a different moment.
@@ -277,6 +277,13 @@ function EarlierEdge({ store, sessionKey, scroller, rtName, truncated }: {
         io.observe(el);
         return () => io.disconnect();
     }, [sessionKey, more, at?.loading, at?.from, drained]);
+    useEffect(() => {
+        const el = scroller.current;
+        if (!el || !at?.loading) return;
+        const moved = (): void => { if (anchor.current != null) anchor.current = el.scrollHeight - el.scrollTop; };
+        el.addEventListener("scroll", moved, { passive: true });
+        return () => el.removeEventListener("scroll", moved);
+    }, [at?.loading]);
     // A page landed: put the reader back where they were, measured from the bottom.
     useLayoutEffect(() => {
         const el = scroller.current;
@@ -343,8 +350,7 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
     const [paintedKey, setPaintedKey] = useState<string | null>(null);
     const firstPaint = ready && paintedKey !== sessionKey;
     useLayoutEffect(() => {
-        if (!ready) return;
-        setPaintedKey(sessionKey);
+        setPaintedKey(ready ? sessionKey : null);   // a chat still waiting for its history has been painted nowhere
     }, [ready, sessionKey]);
     // Pin to the end BEFORE paint, in the commit that first draws the transcript.
     useLayoutEffect(() => {
@@ -606,9 +612,11 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
                 <div ref={content}>
                     {bare ? <Lede title={title} where={where} rt={rt} summary={summary} id={id} store={store} sessionKey={sessionKey} native={native || modelBelow} /> : null}
                     <EarlierEdge store={store} sessionKey={sessionKey} scroller={scroller} rtName={rt?.name} truncated={truncated} />
-                    {s && ready ? <HistoryPaint.Provider value={firstPaint}><DetailView hash={sessionKey} /></HistoryPaint.Provider>
+                    {s && ready ? <HistoryPaint.Provider value={firstPaint}><DetailView key={sessionKey} hash={sessionKey} /></HistoryPaint.Provider>
                         : s ? <SessionWaiting wait={wait} name={rt?.name} onRetry={() => store.retry(sessionKey)} />
                         : !summary && !rt ? <div class="empty">Session not found.</div>
+                        // Older events exist, so what is missing is not lost: the edge above says it is loading them, or why it could not.
+                        : store.empty.value.has(sessionKey) && partial === "more" ? null
                         : store.empty.value.has(sessionKey) ? <div class="empty">This session's start was not recorded, so there is nothing to show.</div>
                             : <SessionWaiting wait={wait} name={rt?.name} onRetry={() => store.retry(sessionKey)} />}
                 </div>
@@ -635,8 +643,8 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
                     : <button class="chat-resume" onClick={() => setResuming(true)}>
                         <span class="chat-resume-what">The tab this run worked in has closed.</span><span class="chat-resume-go">Resume on a page</span>
                     </button>
-            ) : s && canDrive && !(noTab && canResume) ? <Composer s={s} multiline keys={{ learned: knowsKeys(keyUse.value), used: noteKeyUse }}
-                tools={composerTools(store, rt, summary, sessionKey, modelBelow)} />
+            ) : s && canDrive && !(noTab && canResume) ? <HistoryPaint.Provider value={!ready || firstPaint}><Composer s={s} multiline keys={{ learned: knowsKeys(keyUse.value), used: noteKeyUse }}
+                tools={composerTools(store, rt, summary, sessionKey, modelBelow)} /></HistoryPaint.Provider>
                 : s && rt && !(noTab && canDrive) ? <div class="chat-readonly">{!rt.online ? `${rt.name} is offline. You can read this session, and send to it once it is back.` : `This device may watch sessions on ${rt.name}, not drive them.`}</div>
                     : null}
             {/* The attach form is a dialog OVER the composer, beside it rather than in its place: in its place, opening

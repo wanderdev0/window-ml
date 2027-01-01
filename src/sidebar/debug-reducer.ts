@@ -140,6 +140,12 @@ export function expireStartAsk(requestId: string): void {
     }
 }
 
+/** A step's views after another event of the step: the event's own, and those that came later than the step (`arrived`). */
+function withLateViews(own: AgentStep["views"], had: AgentStep["views"]): { views?: AgentStep["views"] } {
+    const late = (had ?? []).filter((v) => v.arrived !== undefined && !own?.some((o) => o.view === v.view));
+    return late.length ? { views: [...(own ?? []), ...late] } : {};
+}
+
 /**
  * The worker's notices about a SITE's agent (contract-debug.ts `SiteRunEvent`). The shell and the panel pass these
  * only when they came from the worker (event-admission.ts `WORKER_ONLY_KINDS`). A start card makes a session of its own
@@ -225,6 +231,17 @@ function onSiteRunEvent(ev: SiteRunEvent, key: string, runtime?: string): void {
         // (task-asks.ts). Never on a step: the mark at the detach step is derived when drawn.
         const held = new Map((s.taskAsks ?? []).map((a) => [a.id, a]));
         if (foldTaskAsk(held, ev.ask)) s.taskAsks = [...held.values()];
+    } else if (ev.kind === "agent-step-views") {
+        // What a detached call compiled, added to the step it was made in. Only ADDED: a view the step has stays as it is, and
+        // a seq that is no tool step of this session is dropped, not held (its step was answered before its task could end).
+        const steps = batching ? batchSteps(s) : s.steps || [];
+        const i = batching ? batchStepAt(s, ev.seq) : steps.findIndex((x) => x.seq === ev.seq);
+        if (i < 0 || !steps[i].tool || !Array.isArray(ev.views)) return;
+        const has = new Set((steps[i].views ?? []).map((v) => v.view));
+        const added = ev.views.filter((v) => v && typeof v.view === "string" && !has.has(v.view));
+        if (!added.length) return;
+        const row = { ...steps[i], views: [...(steps[i].views ?? []), ...added] };
+        if (batching) steps[i] = row; else s.steps = steps.map((x, k) => (k === i ? row : x));
     } else if (ev.kind === "agent-tasks") {
         // A live notice of the run's task counts: replaces what was held, and null clears it. Not part of the history.
         const b = ev.background;
@@ -332,6 +349,9 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
                 // A step's nested asks only grow: an event that does not carry them (one from before the first ask, or
                 // from a surface that does not know them) keeps what the row has.
                 asks: step.asks ?? steps[i].asks,
+                // A step event says what the step's own views are, so one that carries none leaves none. Those a detached call
+                // sent later (`agent-step-views`) are on no step event, so they stay.
+                ...withLateViews(step.views, steps[i].views),
                 // Why the call asked is said once, on the pending START; the DONE keeps it.
                 askWhy: step.askWhy ?? steps[i].askWhy,
                 usesNames: step.usesNames ?? steps[i].usesNames,

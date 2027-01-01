@@ -50,7 +50,7 @@ import { ShCalls } from "./sh-calls";
 import { WhyText } from "../policy-name";
 import { CALL_TITLE } from "../../tools/tool-params";
 import { justArrived, liveHandoff } from "./just-arrived";
-import { useHistoryPaint } from "./history-paint";
+import { useDrawnWithHistory, useHistoryPaint } from "./history-paint";
 import { deepestUserLine } from "../../python/py-format";
 import { STOPPED_SURVEY } from "../../agent/cut-call";
 import { StartAskCard, SiteWaitPrompt } from "../card/card-start";
@@ -512,6 +512,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     const holdsForAsk = askWaiting && !!codeOf(st);   // in every view: the code is the context the card's command came from
     const forcedOpen = (awaiting && !(intent && !codeOf(st) && focusMode.value)) || holdsForAsk;
     const open = expanded || forcedOpen;
+    const bodyDrawn = useDrawnWithHistory(open);   // open when the chat was: no grow (chat.css, `.drawn`)
     // CLOSING A STEP, on a surface that animates it shut. The body is unmounted the moment it closes, so there is
     // nothing left to animate — the way to give it a way out is to keep it mounted for exactly as long as the
     // surface says its own animation lasts, and the surface says so in CSS (`--astep-close-ms`) rather than here.
@@ -606,6 +607,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     // `gate`, not `awaiting`: everything the card SAYS has to stay put while it animates away, or its last beat
     // on screen is a different card — the intent sentence replaced by the generic question, the grant note gone.
     const gate = awaiting || fading;
+    const gateDrawn = useDrawnWithHistory(!!gate);
     // Whether the RUNTIME would still act on it — the other reducer over the same events. A run that died without a
     // terminal event leaves this client's step `awaitingApproval` for ever, so the card is drawn with live buttons
     // over a gate nothing holds.
@@ -703,7 +705,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
             {dotOpens ? dot : null}
             {headTools ? <div class="astep-tools">{headTools}</div> : null}
             {open
-                ? <div class={`astep-body${closing ? " closing" : ""}${railed ? " railed" : ""}`} ref={bodyRef}>
+                ? <div class={`astep-body${closing ? " closing" : ""}${railed ? " railed" : ""}${bodyDrawn ? " drawn" : ""}`} ref={bodyRef}>
                     {/* The reading view's fold rail, as an open group has: the line that says where this call ends
                         closes it. A gate held open wears it still: nothing closes it yet. */}
                     {railed ? <FoldRail onFold={forcedOpen ? () => {} : toggle} tip="Collapse this call" cls={forcedOpen ? "fold-rail-still" : undefined} /> : null}
@@ -772,7 +774,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
             {/* Approval bar at the BOTTOM — after In/Out — so you review the call (its rendered In)
                 before the approve/deny controls, and it reads as the last thing to act on. */}
             {gate
-                ? <div class={`astep-approve${fading ? " closing" : ""}`} ref={approveRef}>
+                ? <div class={`astep-approve${fading ? " closing" : ""}${gateDrawn ? " drawn" : ""}`} ref={approveRef}>
                     {sheetGrants.length
                         ? <ApprovalSurface.Provider value={true}><div class="appr-note"><IconWarn /><span>Approving grants this run access to {sheetGrants.map((id, i) => <SheetChip key={i} id={id} />)} for the rest of this session — later calls to {sheetGrants.length === 1 ? "it" : "them"} won't re-prompt.</span></div></ApprovalSurface.Provider>
                         : null}
@@ -805,7 +807,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                 the step, open or not, like the step's own gate: a card for each waiting; the answered ones are the footer below them. */}
             <AskList st={st} hash={hash ?? undefined} live={live} />
             {/* A DETACHED CELL'S ASKS once they no longer wait: their lines on the step that started the cell (task-ask-card.tsx). */}
-            {hash ? <TaskAskStepLines asks={(sessionMap.get(hash)?.taskAsks ?? []).filter((a) => a.task.step === st.step)} live={services().stillLive(hash)} /> : null}
+            {hash ? <TaskAskStepLines asks={(sessionMap.get(hash)?.taskAsks ?? []).filter((a) => a.task.step === st.step)} live={services().stillLive(hash)} tasksRun={services().tasksRun?.(hash)} /> : null}
         </div>
     );
 }
@@ -1171,9 +1173,10 @@ export function RunStatsBar({ s }: { s: Session }) {
     const tps = fmtTokPerSec(rs);
     const showTok = showStatsTokens.value && (rs.calls > 0 || live > 0);
     const showTps = showStatsTps.value && tps != null;
+    const drawn = useDrawnWithHistory(showTok || showTps);
     if (!showTok && !showTps) return <span data-rev={r} hidden />;
     return (
-        <div class="run-stats tt" role="status" aria-label="run token stats" data-rev={r}>
+        <div class={`run-stats tt${drawn ? " drawn" : ""}`} role="status" aria-label="run token stats" data-rev={r}>
             {/* Two figures, each with its own direction. One ↕ for the pair meant the arrow said "tokens"
                 and the WORDS carried the direction — which is backwards for something read in passing. */}
             {showTok ? <>
