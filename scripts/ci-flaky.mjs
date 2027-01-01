@@ -41,9 +41,10 @@ export function cleanLog(text) {
     });
 }
 
-/** A Playwright list-reporter title with its location and trailing `(16.3s)` / `(retry #1)` notes removed. */
+/** A Playwright list-reporter title with its location, its trailing `(16.3s)` / `(retry #1)` notes and the `─` padding of the
+ *  summary's lists removed. */
 function playwrightKey(rest) {
-    let t = rest.trim();
+    let t = rest.replace(/[\s─]+$/, "").trim();
     let retry = null;
     for (;;) {
         const m = /\s+\((?:retry #(\d+)|\d+(?:\.\d+)?(?:ms|s|m))\)$/.exec(t);

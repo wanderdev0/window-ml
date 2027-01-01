@@ -74,6 +74,16 @@ test("a ✘ that a complete summary lists nowhere failed as declared (`test.fail
     }
 });
 
+test("an entry the summary pads with ─ is the marks' own test: one record, `failed` or `flaky`", () => {
+    const pad = (t) => `${T}${`    ${t} `.padEnd(100, "─")}`;
+    const { tests } = parsePlaywrightLog([
+        `${T}  ✘  1 a.spec.mjs:1:1 › short (1s)`, `${T}  ✘  2 a.spec.mjs:1:1 › short (1s) (retry #1)`,
+        `${T}  ✘  3 a.spec.mjs:5:1 › shaky (1s)`, `${T}  ✓  4 a.spec.mjs:5:1 › shaky (1s) (retry #1)`,
+        `${T}  1 failed`, pad("a.spec.mjs:1:1 › short"), `${T}  1 flaky`, pad("a.spec.mjs:5:1 › shaky"), `${T}  7 passed (1m)`,
+    ].join("\n"));
+    assert.deepEqual(tests.map((t) => [t.key, t.status]), [["a.spec.mjs › short", "failed"], ["a.spec.mjs › shaky", "flaky"]]);
+});
+
 test("a ✘ keeps its `failed` when the summary is cut off, was interrupted, or was printed before it", () => {
     const mark = `${T}  ✘  1 a.spec.mjs:1:1 › t (1s)`;
     for (const log of [mark, `${mark}\n${T}  2 skipped`, `${mark}\n${T}  1 interrupted\n${T}    a.spec.mjs:1:1 › t\n${T}  7 passed (1m)`, `${T}  7 passed (1m)\n${mark}`])
