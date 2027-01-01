@@ -21,8 +21,8 @@ const at = new Int32Array(new SharedArrayBuffer(4)).fill(-1);
 new Worker(`const { at, ms } = require("node:worker_threads").workerData;
 setTimeout(() => {
     const phase = Atomics.load(at, 0);
-    require("node:fs").writeSync(2, "no answer in phase " + (phase < 0 ? "boot" : phase) + "\\n");
-    process.kill(process.pid, "SIGKILL");
+    try { require("node:fs").writeSync(2, "no answer in phase " + (phase < 0 ? "boot" : phase) + "\\n"); }
+    finally { process.kill(process.pid, "SIGKILL"); }
 }, ms);`, { eval: true, workerData: { at, ms: 90000 } }).unref();
 /** Name the step the child is at, for the opens it records and for the exit timer. */
 function setPhase(i) { phase = String(i); Atomics.store(at, 0, i); }
