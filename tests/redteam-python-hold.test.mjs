@@ -5,7 +5,8 @@
 // the source: an inside cell can import neither `asyncio` nor `js`, so it can schedule no task and hand no callable.
 //
 // The real worker under a fake `self` (name "readonly", a message listener, a recorded postMessage) and the real
-// Pyodide in Node (dist/pyodide/; the rows skip without it and the `after` zero-row guard fails the file), as
+// Pyodide in Node (dist/pyodide/; the rows skip without it, and the `after` zero-row guard fails the file when it is
+// present or in CI), as
 // python-worker-bridges.test.mjs drives it: the cells are
 // posted as the offscreen document posts them, and a member's answer is posted back as ML_ANSWER. A suspension is only
 // real here: the worker's own `run_sync` blocks the cell on its wire, and the test withholds the answer until the
@@ -34,7 +35,7 @@ let shim = null;
 const posted = [];
 let handler = null;
 let nextId = 1;
-/** Rows that have started; the `after` guard fails the file unless every row in the file ran. */
+/** Rows that have started; the `after` guard fails the file unless every row ran (with Pyodide present or in CI). */
 let rowsStarted = 0;
 
 before(async () => {
@@ -58,8 +59,9 @@ before(async () => {
 after(() => {
     disarmFileGuard();
     if (shim) fs.rmSync(shim, { recursive: true, force: true });
-    // A file that ends with zero rows proves nothing: a skipped row counts as a pass, so a missing boot fails the file.
-    assert.equal(rowsStarted, EXPECTED_ROWS, `this file ran ${rowsStarted} of ${EXPECTED_ROWS} rows: ${hasPyodide ? "a row did not start" : skip}`);
+    // A file that ends with zero rows proves nothing: a skipped row counts as a pass, so with Pyodide present or in CI
+    // a row that did not start fails the file; without either, the rows skip.
+    if (hasPyodide || process.env.CI) assert.equal(rowsStarted, EXPECTED_ROWS, `this file ran ${rowsStarted} of ${EXPECTED_ROWS} rows: ${hasPyodide ? "a row did not start" : skip}`);
 });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
