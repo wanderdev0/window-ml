@@ -228,3 +228,128 @@ test("repeated debugger shots of a tab that is not showing fill where our panels
     await assert.rejects(covers.wv.workerShot(3), /moved while it was taken/);
     assert.deepEqual(fills, []);
 });
+
+// --- a debugger shot asked for again while none of its asks has answered ---
+
+const cdp = await import("../src/sw/sw-cdp.ts");
+const { PRIVACY_REFUSAL } = await import("../src/sw/sw-privacy.ts");
+const { TURN_STOPPED } = await import("../src/sw/sw-call-dispatch.ts");
+
+/** A hidden tab 3 (tab 4 showing) whose Page.captureScreenshot asks are answered by `answers[n]` (the n-th ask, from 0): a promise, a value, a function called for it, or undefined for never; `gap` replaces the wait between asks. */
+function reasking(answers, { gap = 5, ...o } = {}) {
+    let asks = 0;
+    const w = world({ cdp: true, showing: 4, ...o, onDebuggerCommand: async (m) => {
+        if (m !== "Page.captureScreenshot") return undefined;
+        const a = answers[asks++] ?? new Promise(() => {});
+        return typeof a === "function" ? a() : a;
+    } });
+    const wait = w.bg.context.setTimeout;
+    w.bg.context.setTimeout = (f, ms, ...x) => wait(f, ms === cdp.SHOT_ASK_AGAIN_MS ? gap : ms, ...x);
+    return { ...w, asks: () => asks };
+}
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+/** An answer given by hand: `give()` sends the browser's picture tagged `tag`. */
+function byHand(tag) {
+    let give;
+    const p = new Promise((r) => { give = () => r({ data: png(1600, 1200, tag) }); });
+    return Object.assign(p, { give });
+}
+/** Turn privacy mode on for every tab while a shot is in flight. */
+const coverAll = (bg) => bg.context.chrome.storage.local.set({ privacyModeSalt: "a".repeat(64), privacyMode: { all: true, tabs: [], urls: {}, pending: [] } });
+
+test("a late answer to an earlier debugger shot that arrives while a later shot waits is never the later shot's picture", async () => {
+    const aLate = byHand("A, late"), bHand = byHand("B");
+    const w = reasking([aLate, { data: png(1600, 1200, "A") }, bHand]);
+    // Shot A: its first ask is never answered; a second ask gives A's picture, so A ends while its first ask is still out.
+    assert.equal((await w.wv.workerShot(3, { cdpTimeoutMs: 250 })).dataUrl, dataUrl(png(1600, 1200, "A")));
+    // Shot B starts and waits on its own first ask.
+    const b = w.wv.workerShot(3, { cdpTimeoutMs: 250 });
+    while (w.asks() < 3) await pause(1);
+    // A's first ask answers now, during B, with a picture of its own; then B's answer comes.
+    aLate.give();
+    await pause(1);
+    bHand.give();
+    assert.equal((await b).dataUrl, dataUrl(png(1600, 1200, "B")), "a late answer of an earlier shot became the later shot's picture");
+});
+
+// pin: holds before and after the repair.
+test("no debugger screenshot is asked for again once privacy mode covers the tab, and the shot is refused", async () => {
+    const w = reasking([byHand("first")], { gap: 40 });
+    const shot = w.wv.workerShot(3, { cdpTimeoutMs: 250 });
+    while (w.asks() < 1) await pause(1);
+    await coverAll(w.bg);
+    await assert.rejects(shot, (e) => e.message === PRIVACY_REFUSAL, "a shot of a covered tab was not refused with the privacy refusal");
+    await pause(120);
+    assert.equal(w.asks(), 1, "the debugger was asked for a picture after a cover began");
+});
+
+// pin: holds before and after the repair.
+test("an answer that arrives after privacy mode began covering the tab is refused, never returned as the shot", async () => {
+    const late = byHand("covered");
+    const w = reasking([late], { gap: 60 });
+    const shot = w.wv.workerShot(3, { cdpTimeoutMs: 250 });
+    while (w.asks() < 1) await pause(1);
+    await coverAll(w.bg);
+    late.give();
+    await assert.rejects(shot, (e) => e.message === PRIVACY_REFUSAL, "the covered tab's picture was returned as the shot");
+    await pause(120);
+    assert.equal(w.asks(), 1, "an ask followed the answer");
+});
+
+test("a page that delays every answer gets no more debugger asks than the shot allows, and none after the shot's bound", async () => {
+    const w = reasking([], { gap: 0 });
+    await assert.rejects(w.wv.workerShot(3, { cdpTimeoutMs: 250 }), /did not finish in time/);
+    assert.ok(w.asks() <= cdp.SHOT_ASKS_MAX, `the shot asked for more pictures than it allows (${w.asks()})`);
+    assert.equal(w.asks(), cdp.SHOT_ASKS_MAX, `the shot asked ${w.asks()} times`);
+    await pause(120);
+    assert.equal(w.asks(), cdp.SHOT_ASKS_MAX, "an ask followed the shot's bound");
+    // A page slower than the gap is asked again only while the shot is still waiting.
+    const slow = reasking([], { gap: 30 });
+    await assert.rejects(slow.wv.workerShot(3, { cdpTimeoutMs: 100 }), /did not finish in time/);
+    const asked = slow.asks();
+    assert.ok(asked < cdp.SHOT_ASKS_MAX, `the slow shot asked ${asked} times before its bound`);
+    await pause(150);
+    assert.equal(slow.asks(), asked, "an ask followed the shot's bound");
+});
+
+// pin: holds before and after the repair.
+test("a Stop between two debugger asks sends no further Page.captureScreenshot and ends the shot as a stopped call's", async () => {
+    let stop = false;
+    const w = reasking([], { gap: 5 });
+    const shot = w.wv.workerShot(3, { stopped: () => stop, cdpTimeoutMs: 250 });
+    while (w.asks() < 1) await pause(1);
+    stop = true;
+    await assert.rejects(shot, (e) => e.message === TURN_STOPPED, "the stopped shot did not end as a stopped call's");
+    await pause(40);
+    assert.equal(w.asks(), 1, "the debugger was asked for a picture after the turn was stopped");
+});
+
+test("the picture returned from a later debugger ask covers our own panels as they stand in the frame it shows, also when a panel moved or opened between the asks", async () => {
+    const fills = [];
+    const rect = (x, y, w, h, kind = "sidebar") => ({ x, y, w, h, kind });
+    const at = rect(600, 0, 200, 600), to = rect(0, 0, 200, 600), opened = rect(400, 100, 200, 200, "card");
+    /** Give the worker's realm a raster that records each fill, so what the mask painted is readable here. */
+    const record = (bg) => {
+        bg.context.fetch = async () => ({ blob: async () => null });
+        bg.context.createImageBitmap = async () => ({ width: 1600, height: 1200, close() {} });
+        bg.context.OffscreenCanvas = class {
+            constructor(w, h) { this.width = w; this.height = h; }
+            getContext() { return { fillStyle: "", drawImage() {}, fillRect: (x, y, w, h) => fills.push([x, y, w, h]) }; }
+            async convertToBlob() { return { arrayBuffer: async () => new ArrayBuffer(0) }; }
+        };
+    };
+    const SECOND = png(1600, 1200, "second");
+    const cases = [
+        ["a panel moved between the asks", { ...UNPAINTED, rects: [at] }, { ...NO_UI, moved: true, rects: [at, to] }],
+        ["a panel opened between the asks", NO_UI, { ...NO_UI, moved: true, rects: [opened] }],
+    ];
+    for (const [name, beginAns, endAns] of cases) {
+        fills.length = 0;
+        const w = reasking([new Promise(() => {}), { data: SECOND }], { onTabMessage: (_t, m) => (m?.type === "SHOT_RECTS" ? (m.watch === "begin" ? beginAns : endAns) : undefined) });
+        record(w.bg);
+        const shot = await w.wv.workerShot(3, { cdpTimeoutMs: 250 });
+        assert.equal(shot.dataUrl, "data:image/png;base64,", `${name}: the later ask's picture was not the masked one`);
+        assert.deepEqual(fills, deviceRects([beginAns, endAns], 1600, 1200).map((r) => [r.x, r.y, r.w, r.h]), `${name}: fills`);
+        assert.ok(fills.length > 0, `${name}: nothing of our own panels was masked`);
+    }
+});

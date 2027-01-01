@@ -477,6 +477,40 @@ ${inner}
     }
 }
 
+/** How long a debugger shot waits for an answer before it asks for the picture again. */
+export const SHOT_ASK_AGAIN_MS = 400;
+/** The most times one shot asks: one for each {@link SHOT_ASK_AGAIN_MS} of a shot's bound (`CDP_SHOT_MS`, worker-vision.ts). */
+export const SHOT_ASKS_MAX = 13;
+
+/**
+ * Ask the browser for the picture, and again every {@link SHOT_ASK_AGAIN_MS} while none of the shot's asks has answered, at
+ * most {@link SHOT_ASKS_MAX} times. The first answer is the shot's. One that comes after that, or after the shot has ended,
+ * settles nothing and is never read, so it cannot become a later shot's picture.
+ * @param tabId the tab, attached to
+ * @param stopped the check of the shot's turn, read before every ask after the first (whose caller has read it)
+ * @returns the browser's answer, or why no further ask was made
+ * @throws the browser's refusal of an ask
+ */
+function askForShot(tabId: number, stopped: StopCheck | null): Promise<{ data?: string } | { error: string }> {
+    return new Promise((resolve, reject) => {
+        let over = false, asks = 0, timer: ReturnType<typeof setTimeout> | undefined;
+        const end = <T>(settle: (v: T) => void) => (v: T): void => { if (over) return; over = true; clearTimeout(timer); settle(v); };
+        const answer = end(resolve), fail = end(reject);
+        const ask = (): void => {
+            asks++;
+            (chrome.debugger.sendCommand({ tabId }, "Page.captureScreenshot", { format: "png", captureBeyondViewport: false }) as Promise<{ data?: string }>).then(answer, fail);
+            if (asks < SHOT_ASKS_MAX) timer = setTimeout(() => void again().catch(fail), SHOT_ASK_AGAIN_MS);
+        };
+        const again = async (): Promise<void> => {
+            if (await tabCovered(tabId)) return answer({ error: privacyRefusal("cdp", { tabId }) });
+            if (over) return;
+            if (stopped?.()) return answer({ error: TURN_STOPPED });
+            ask();
+        };
+        ask();
+    });
+}
+
 /** Screenshot the tab's viewport via CDP `Page.captureScreenshot`. The point of this over
  *  `chrome.tabs.captureVisibleTab`: captureVisibleTab specifically needs the `activeTab` OR `<all_urls>`
  *  permission (Chromium's kActiveTabOrAllUrls) — a per-HOST grant does NOT satisfy it, and "On click" site
@@ -490,7 +524,8 @@ export async function cdpScreenshot(tabId: number, stopped: StopCheck | null): P
     if ("error" in at) return { error: at.error, ...(at.needsPermission ? { needsPermission: true } : {}) };
     try {
         if (stopped?.()) return { error: TURN_STOPPED };
-        const r = await chrome.debugger.sendCommand({ tabId }, "Page.captureScreenshot", { format: "png", captureBeyondViewport: false }) as { data?: string };
+        const r = await askForShot(tabId, stopped);
+        if ("error" in r) return r;
         if (!r?.data) return { error: "the CDP screenshot returned no data." };
         return { ok: true, dataUrl: `data:image/png;base64,${r.data}` };
     } catch (e) {

@@ -1992,7 +1992,6 @@
               },
               "required": [
                 "type",
-                "image",
                 "output"
               ],
               "additionalProperties": true
@@ -2791,7 +2790,6 @@
               },
               "required": [
                 "type",
-                "image",
                 "output"
               ],
               "additionalProperties": true
@@ -3053,6 +3051,14 @@
         "feedback": {
           "description": "What was fed back into the model's context off the back of this step (a crop after a `locate`, say), and why.",
           "$ref": "#/$defs/ToolFeedback"
+        },
+        "imageRefused": {
+          "description": "A picture that came with this step is left out, and why: not a format a transcript draws (\"type\"), or too large (\"size\").",
+          "type": "string",
+          "enum": [
+            "type",
+            "size"
+          ]
         },
         "usage": {
           "description": "Token counts for the model call that produced this step. In practice this sits on the THOUGHT record of a turn, not on the tool call it led to — the tokens were spent deciding, and the tool call is the consequence. Do not expect it per tool. `session.totals.tokensIn` sums these, so it counts the re-sent conversation once per turn. That is what a run COST; it is not the count of distinct tokens.",
