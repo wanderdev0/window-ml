@@ -11,6 +11,8 @@ import { Code, SheetChip, highlightApprove, highlightPos, clearHighlight, inline
 import { RenderPanel } from "../transcript/render-panel";
 import { ApprovalSurface, VisibleText } from "../visible-text";
 import { IntentSentence, intentFor, codeOf, ensureCodeSummary, ensureActionSummary, codeSummaries } from "../transcript/summaries";
+import { refusedOnShown, displaySource } from "../code-block";
+import { refusalMarkIn, refusedPlaceOf } from "../../refused-at";
 import { HostAccessNote, JsBridgeNote, OutputRaiseNote, externalSheetGrant } from "../transcript/agent-detail";
 
 /** THE CONSENT SURFACE for a gated call — what the agent wants to do, said as an intent sentence with
@@ -33,6 +35,11 @@ export function ApprovalBody({ st, hash, goal }: { st: AgentStep; hash: string; 
     const summary = key ? codeSummaries.get(key) : undefined;
     const pos = highlightPos.value;
     const sheets = externalSheetGrant(st.arguments);
+    // Where the dialect refused it: Python is drawn here as written, JavaScript beautified and perhaps with pointers expanded.
+    const refusedAt = refusedPlaceOf(st.askWhy);
+    const refused = !code || !refusedAt ? undefined
+        : code.lang === "python" ? refusalMarkIn(code.text, refusedAt)
+        : refusedOnShown(refusedAt, st.arguments?.js ?? st.arguments?.code, code.text, displaySource(code.text, code.lang, true));
     const isType = !!intent && intent.verb.toLowerCase() === "type";
     return (
         <ApprovalSurface.Provider value={true}>
@@ -42,7 +49,7 @@ export function ApprovalBody({ st, hash, goal }: { st: AgentStep; hash: string; 
                 ? <div class="action-card action-code">
                     <div class="action-verb">{st.tool === "python_exec" ? "Run Python" : "Run JavaScript"}</div>
                     {summary ? <div class="action-summary ml-reveal"><VisibleText text={summary} /></div> : null}
-                    <div class="action-codeblk"><Code text={code.text} lang={code.lang} format={code.lang === "javascript"} templates={st.renderIn?.type === "code" ? st.renderIn.templates : undefined} /></div>
+                    <div class="action-codeblk"><Code text={code.text} lang={code.lang} format={code.lang === "javascript"} templates={st.renderIn?.type === "code" ? st.renderIn.templates : undefined} refused={refused} /></div>
                     <JsBridgeNote tool={st.tool} args={st.arguments} why={st.askWhy} />
                     <OutputRaiseNote tool={st.tool} args={st.arguments} />
                   </div>
