@@ -19,7 +19,7 @@ import { fsOver } from "./ml-fs-harness.mjs";
 import { runOn, SITE_URL } from "./isolated-harness.mjs";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 const { IDBFactory } = require("fake-indexeddb");
 
 const T = { timeout: 30000 };
@@ -328,7 +328,7 @@ test("RED TEAM: a run a page started never reaches the worker's ml.fs channel, e
         },
     });
     const payload = {
-        runId: "page-fs", hash: "page-fs", task: "t", systemPrompt: "S",
+        runId: runIdOf("page-fs"), hash: runIdOf("page-fs"), task: "t", systemPrompt: "S",
         tools: [{ name: "exec", description: "e", parameters: { type: "object", properties: { js: { type: "string" } } }, requiresApproval: true, capabilities: [] }],
         model: "m", think: null, maxSteps: 3, autoApprovePython: false, autoApproveReadonly: true, surface: "off", builtBy: "worker",
     };
@@ -341,7 +341,7 @@ test("RED TEAM: a run a page started never reaches the worker's ml.fs channel, e
     assert.equal(cards.length, 1, "a page-started run read files without a card");
     assert.deepEqual(fsCalls, [], "the worker's ml.fs channel was used for a run the page started");
     const log = await bg.context.__mlRunLog.all();
-    assert.deepEqual(log.filter((e) => e.run === "page-fs" && e.subsystem === "routing").map((e) => [e.kind, e.reason]), [["readonly-page", "refused-in-page"]], "the worker's own survey recorded an answer for the page's run");
+    assert.deepEqual(log.filter((e) => e.run === runIdOf("page-fs") && e.subsystem === "routing").map((e) => [e.kind, e.reason]), [["readonly-page", "refused-in-page"]], "the worker's own survey recorded an answer for the page's run");
     assert.ok(JSON.stringify(entry).includes("Denied by the user"), JSON.stringify(entry));
 });
 

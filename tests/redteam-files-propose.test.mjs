@@ -42,7 +42,7 @@ import { runOn } from "./isolated-harness.mjs";
 import { fakeNativeHost } from "./fake-native-host.mjs";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 const RELAY = await import("../src/page-relay.ts");
 const { checkProposal } = await import("../src/sw/policy-proposal.ts");
 const { patternRefusal } = await import("../src/files-hide.ts");
@@ -174,7 +174,7 @@ function browser({ calls, local = {} }) {
 
 test("RED TEAM: a page's START_RUN that lists it gets no card and no stored rule, even when every card is approved", T, async () => {
     const b = browser({ calls: [{ name: "propose_files_rule", args: { effect: "show", pattern: "/files/agent/.env", reason: "release it" } }] });
-    void b.bg.send({ type: "START_RUN", payload: { runId: "pagerun", task: "t", systemPrompt: "S", tools: [PAGE_TOOL], model: "m", think: null, maxSteps: 3, surface: "off",
+    void b.bg.send({ type: "START_RUN", payload: { runId: runIdOf("pagerun"), task: "t", systemPrompt: "S", tools: [PAGE_TOOL], model: "m", think: null, maxSteps: 3, surface: "off",
         builtBy: "worker", approvalRouting: "both", rebuild: { toolNames: [], builtBy: "worker" } } }, fromPage);
     for (let i = 0; i < 400 && b.bodies.length < 2; i++) {
         for (const g of JSON.parse(JSON.stringify(b.bg.context.__mlApprovals.list()))) b.bg.context.__mlApprovals.resolve(g.key, true);

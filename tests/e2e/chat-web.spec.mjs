@@ -4456,6 +4456,26 @@ for (const pointer of ["mouse", "touch"]) {
         await t.done();
     });
 
+    if (pointer === "touch") test("touch: a tap whose click comes well after its release opens what was under the finger @mobile", async () => {
+        const t = await tapped("f01105a1");
+        const head = t.w.head(1), at = (await head.boundingBox()).y, p = await lineMiddle(head);
+        // The browser sends a tap's click on its own, later than the release, to what stands at the point by then.
+        const send = (type) => t.page.evaluate(([type, p]) => document.elementFromPoint(p.x, p.y).dispatchEvent(
+            new PointerEvent(type, { bubbles: true, pointerType: "touch", clientX: p.x, clientY: p.y, buttons: type === "pointerdown" ? 1 : 0 })), [type, p]);
+        await send("pointerdown");
+        await t.w.stream();
+        await t.w.grew(await t.w.height(), 20);
+        await t.w.hush();
+        await send("pointerup");
+        await t.page.waitForTimeout(150);
+        expect(Math.abs((await head.boundingBox()).y - at), "the transcript waits for the click").toBeLessThan(2);
+        await t.page.evaluate((p) => document.elementFromPoint(p.x, p.y).click(), p);
+        await expect(head).toHaveAttribute("aria-expanded", "true");
+        await t.page.waitForTimeout(700);
+        expect(Math.abs((await head.boundingBox()).y - at)).toBeLessThan(2);
+        await t.done();
+    });
+
     test(`${pointer}: a JSON tree branch opened while text streams stops the follow, and its row stays where it was${tag}`, async () => {
         const t = await tapped("f0110519", { result: JSON.stringify({ fares: Array.from({ length: 6 }, (_, i) => ({ leg: i, price: 100 + i })) }) });
         // Open the step (the reading view draws its value as a tree) with no tap of the reader's, then back to the bottom.

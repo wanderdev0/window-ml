@@ -22,7 +22,7 @@ import fs from "node:fs";
 import { IDBFactory } from "fake-indexeddb";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground, FakeMessageChannel, FakeMessageEvent } = require("./helpers");
+const { jsonResponse, loadBackground, FakeMessageChannel, FakeMessageEvent, runIdOf } = require("./helpers");
 const { JSDOM } = require("jsdom");
 
 const T = { timeout: 30000 };
@@ -109,7 +109,7 @@ async function pageWorld() {
     });
     bg.commit?.(HOME, { documentId: "doc-7", url: SITE_URL });
     bg.commit?.(ELSEWHERE, { documentId: "doc-8", url: OTHER_URL });
-    const runId = "pagerun-names-1";
+    const runId = runIdOf("pagerun-names-1");
     void bg.send({ type: "START_RUN", payload: { runId, task: "x", systemPrompt: "S", tools, model: MODEL, think: null, maxSteps: 3, surface: "off", autoApproveReadonly: false, rebuild } }, pageOn(HOME, SITE_URL));
     const state = () => bg.context.__mlRunStateForTest();
     const ended = () => bg.tabMessages.some(([, m]) => m?.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-result" && m.event.id === runId);

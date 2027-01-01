@@ -52,13 +52,17 @@ export function withoutAskValues<T>(ev: T): T {
     return { ...e, ...(Array.isArray(e.asks) ? { asks: e.asks.map(bare) } : {}), ...("ask" in e ? { ask: bare(e.ask) } : {}) } as T;
 }
 
-/** A PAGE's event with the fields only the worker may say removed: why a call asks (`askWhy`, a nested ask's `why`) is
- *  the extension's voice, so a page cannot write it onto its own run's card either. A copy; the event is untouched. */
+/** A PAGE's event with the fields only the worker may say removed: why a call asks (`askWhy`, an ask's `why`) is the
+ *  extension's voice, so a page cannot write it onto its own run's card either, and what its asks held goes with it
+ *  (`withoutAskValues`). Both the worker and the shell pass every event a page sends through here. A copy; the event is
+ *  untouched. */
 export function withoutPageWhy<T>(ev: T): T {
-    const e = withoutPageCuts(ev) as { askWhy?: unknown; usesNames?: unknown; asks?: unknown } | null;
-    if (!e || typeof e !== "object" || (!("askWhy" in e) && !("usesNames" in e) && !Array.isArray(e.asks))) return e as T;
-    const { askWhy: _w, usesNames: _n, ...rest } = withoutAskValues(e);
-    return { ...rest, ...(Array.isArray(rest.asks) ? { asks: rest.asks.map((a) => { if (!a || typeof a !== "object") return a; const { why: _y, ...r } = a as { why?: unknown }; return r; }) } : {}) } as T;
+    const e = withoutAskValues(withoutPageCuts(ev)) as { askWhy?: unknown; usesNames?: unknown; asks?: unknown; ask?: unknown } | null;
+    if (!e || typeof e !== "object") return e as T;
+    const has = (a: unknown): boolean => !!a && typeof a === "object" && "why" in a;
+    const bare = (a: unknown): unknown => { if (!has(a)) return a; const { why: _y, ...r } = a as { why?: unknown }; return r; };
+    const { askWhy: _w, usesNames: _n, ...rest } = e;
+    return { ...rest, ...(Array.isArray(rest.asks) ? { asks: rest.asks.map(bare) } : {}), ...(has(rest.ask) ? { ask: bare(rest.ask) } : {}) } as T;
 }
 
 /** A PAGE's event with what only the worker may write removed: the scrub's cuts (a step's `redactions` and

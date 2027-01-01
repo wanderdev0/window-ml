@@ -7,8 +7,9 @@ import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 const { IDBFactory, IDBObjectStore } = require("fake-indexeddb");
+const PAGE_RUN = runIdOf("page-run");
 
 const T = { timeout: 30000 };
 const plain = (x) => JSON.parse(JSON.stringify(x ?? null));
@@ -249,7 +250,7 @@ test("the dump of a run the page built holds its python_exec step and result, an
         },
     });
     const tool = { name: "python_exec", description: "python_exec", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] };
-    void bg.send({ type: "START_RUN", payload: { runId: "page-run", task: "do it", systemPrompt: "S", tools: [tool], model: "m", think: null, maxSteps: 5, surface: "off", toolTokens: true, autoApprovePython: true,
+    void bg.send({ type: "START_RUN", payload: { runId: PAGE_RUN, task: "do it", systemPrompt: "S", tools: [tool], model: "m", think: null, maxSteps: 5, surface: "off", toolTokens: true, autoApprovePython: true,
         rebuild: { toolNames: ["python_exec"], model: "m", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: false } } }, from);
     for (let i = 0; i < 600 && asked < 2; i++) { for (const g of bg.context.__mlApprovals.list()) bg.context.__mlApprovals.resolve(g.key, true); await sleep(5); }
     await sleep(30);
