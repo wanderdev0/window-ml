@@ -884,7 +884,7 @@ function PythonInRender({ d, live, failLine, ctx, failed, pause, toolsHosted }: 
     // carried onto the reflowed text by its tokens. Nothing when it does not fit the code.
     const paused = useMemo(() => {
         const sites = pause ? (Array.isArray(pause) ? pause : [pause]) : [];
-        return sites.flatMap((p) => { const at = siteInFormatted(d.code, fmt.text, p); return at ? [{ ...p, ...at }] : []; });
+        return sites.flatMap((p) => { const at = siteInFormatted(d.code, fmt.text, p); return at ? [{ ...p, ...at, ...(p.at ? { at: siteInFormatted(d.code, fmt.text, p.at) ?? null } : {}) }] : []; });
     }, [d.code, fmt.text, pause]);
     const block = useRef<HTMLDivElement>(null);
     const find = useCodeFind(block);
@@ -2105,7 +2105,7 @@ function LookRender({ d }: { d: Extract<RenderDescriptor, { type: "look" }> }) {
     return (
         <div class="r-look">
             <div class="r-image">
-                <ClickableImg src={d.image} alt={d.label || "look"} />
+                {d.image ? <ClickableImg src={d.image} alt={d.label || "look"} /> : null}
                 <div class="r-image-label">{d.label ? `${d.label} · ` : ""}viewed by <b>{d.model || "default"}</b></div>
             </div>
             {/* The exact prompt the reader was asked over the image — collapsed by default (secondary), but

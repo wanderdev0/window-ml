@@ -309,3 +309,21 @@ test("a new turn that uses the debugger inside the release's wait keeps it: the 
     assert.deepEqual(detaches, [], "the old turn's release left the new turn's debugger alone");
     release();
 });
+
+// --- a borrower that gives the debugger back while something else holds it ---
+
+test("a borrower leaves the debugger attached under a hold whose attach is not counted as a use, and it goes when idle", async () => {
+    const { attaches, detaches, borrowDebugger, cdpScreenshot, ensureDebuggerAttached, holdDebugger, touchDebugger } = await setup(116);
+    const giveBack = borrowDebugger(116);
+    await cdpScreenshot(116, true, null);
+    assert.deepEqual(attaches, [116], "the borrower's own attach");
+    const release = holdDebugger(116);   // a stopped call's script being ended (armExecTask)
+    assert.deepEqual(await ensureDebuggerAttached(116, { stopped: () => false, counts: false }), { ok: true });
+    giveBack();
+    await flush();
+    assert.deepEqual(detaches, [], "held");
+    release();
+    touchDebugger(116);
+    await tick(20_000);
+    assert.deepEqual(detaches, [116]);
+});

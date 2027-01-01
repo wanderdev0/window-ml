@@ -84,6 +84,10 @@ const BRANCHES = {
         msg: (id) => ({ id, mlCall: { seq: 1, call: "fetch", args: ["https://evil.example/"] } }),
         effect: ({ k }) => sent.some((m) => m.type === "ML_CALL" && (m.client === `mlw-victim${k}` || m.run === `victim${k}`)),
     },
+    "ml-stopped": {
+        msg: (id) => ({ id, mlStopped: { at: { line: 1, col: 0, endLine: 1, endCol: 4 } } }),
+        effect: ({ k }) => sent.some((m) => m.type === "ML_STOPPED" && (m.client === `mlw-victim${k}` || m.run === `victim${k}`)),
+    },
     result: {
         msg: (id) => ({ id, ok: true, stdout: "FORGED", value: "FORGED" }),
         effect: ({ victim }) => victim.settled(),
