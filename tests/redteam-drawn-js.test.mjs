@@ -1,0 +1,684 @@
+// redteam-drawn-js.test.mjs — the JavaScript drawn on the corner card, the step, the detached cell's step and the chat
+// page's session pane (calm and dev), and the finished ml.sh row: the script's own tokens or drawn as written, a line
+// break wherever its language ends a line, a mark on every character that is not drawn, the failure mark on the line
+// the engine names, and the ask's marks on the finished command.
+
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { JSDOM } from "jsdom";
+import "./stub-css.mjs";
+import { Parser } from "acorn";
+import { beautifyJs } from "../src/sidebar/format.ts";
+import { displaySource } from "../src/sidebar/code-block.tsx";
+import { asyncWrapper } from "../src/tools/exec-trace.ts";
+
+// --- the chat page's DOM, beside the sidebar worlds (as tests/redteam-step-image.test.mjs) ---
+
+const chatDom = new JSDOM("<body></body>", { pretendToBeVisual: true });
+Object.assign(globalThis, { window: chatDom.window, document: chatDom.window.document, getComputedStyle: chatDom.window.getComputedStyle, HTMLElement: chatDom.window.HTMLElement, Element: chatDom.window.Element, ShadowRoot: chatDom.window.ShadowRoot, Node: chatDom.window.Node, Event: chatDom.window.Event, requestAnimationFrame: chatDom.window.requestAnimationFrame, cancelAnimationFrame: chatDom.window.cancelAnimationFrame });
+
+const require_ = createRequire(import.meta.url);
+const { closeSidebarWorlds, loadDomWorld, loadSidebarWorld } = require_("./helpers");
+const { agentStart, agentStep, agentResult } = require_("./sidebar-helpers");
+const { h, render } = require_("preact");
+const { ChatStore } = await import("../src/chat/chat-store.ts");
+const { sessionMap } = await import("../src/sidebar/store.ts");
+const { installServices } = await import("../src/sidebar/services.ts");
+const { hostServices } = await import("../src/chat/host-services.ts");
+const { SESSION_CONTRACT_VERSION } = await import("../src/session/session-host.ts");
+const { SessionPane } = await import("../src/chat/chat-app.tsx");
+const { setCalm } = await import("../src/chat/view-mode.tsx");
+const { execIn } = await import("../src/sw/exec-source.ts");
+after(closeSidebarWorlds);
+
+// --- reading what is drawn ---
+
+const ch = (n) => String.fromCharCode(n);
+const hex = (n) => n.toString(16).toUpperCase().padStart(4, "0");
+const markOf = (c) => `⟨U+${(typeof c === "number" ? c : c.codePointAt(0)).toString(16).toUpperCase().padStart(4, "0")}⟩`;
+const CHARS = [...Array.from({ length: 9 }, (_, i) => i), ...Array.from({ length: 0x15 }, (_, i) => 0x0B + i), 0x7F, 0x85,
+    ...Array.from({ length: 5 }, (_, i) => 0x202A + i), ...Array.from({ length: 4 }, (_, i) => 0x2066 + i),
+    0x200E, 0x200F, 0x200B, 0x200C, 0x200D, 0xFEFF, 0x2028, 0x2029];
+const JS_LINE_ENDS = [0x0D, 0x2028, 0x2029];
+const MARK_SRC = "[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u2028\\u2029]|[\\p{Default_Ignorable_Code_Point}\\p{Cf}\\p{Co}]";
+const visibleOf = (text) => text.replace(new RegExp(MARK_SRC, "gu"), markOf);
+const unmark = (text) => text.replace(/⟨U\+([0-9A-F]{4,6})⟩/g, (_, h) => String.fromCodePoint(parseInt(h, 16)));
+
+/** The text under `root` and for each offset whether it stands in a mark; tooltips are not drawn text. */
+function flat(root) {
+    let text = "";
+    const marked = [];
+    const walk = (node) => {
+        if (node.nodeType === 3) {
+            const inMark = !!node.parentElement?.closest(".ctl-mark");
+            for (let i = 0; i < node.data.length; i++) marked.push(inMark);
+            text += node.data;
+        } else if (!node.classList?.contains("tt-pop") && !node.classList?.contains("cline-why")) node.childNodes.forEach(walk);
+    };
+    walk(root);
+    return { text, marked };
+}
+
+/** What a code block draws, line by line, and for each offset whether it stands in a mark. An empty numbered row is
+ *  drawn as one placeholder space. */
+function flatBlock(pre) {
+    const rows = [...pre.querySelectorAll(".lcode")];
+    if (!rows.length) return flat(pre.querySelector("code") ?? pre);
+    const parts = rows.map((r) => { const f = flat(r); return !r.querySelector(".ctl-mark") && f.text === " " ? { text: "", marked: [] } : f; });
+    return { text: parts.map((p) => p.text).join("\n"), marked: parts.flatMap((p, i) => (i ? [false, ...p.marked] : p.marked)) };
+}
+const drawnText = (pre) => flatBlock(pre).text;
+
+// --- the three places a person approves JavaScript code ---
+
+const ID = (n) => `a${String(n).padStart(24, "0")}`;
+const why = () => ({ line: "w", detail: "why" });
+const askOf = (kind, facts, over = {}) => ({ id: ID(1), kind, state: "pending", raisedAt: Date.now(), why: why(), facts, ...over });
+const approveButton = (w) => [...w.shadow.querySelectorAll("button")].find((b) => /^(approve|allow)\b/i.test(b.textContent.trim()));
+const jsCall = (code, extra = {}) => ({ tool: "exec", arguments: { js: code }, renderIn: { type: "code", text: code, lang: "javascript", format: true, ...extra } });
+const gate = (call) => agentStep("dc", 1, { seq: 1, pending: true, awaitingApproval: true, ...call });
+const task = { id: "t1", step: 1, localStep: 1, seq: 1, detachedAt: Date.now() - 60_000 };
+const shFacts = (argv = ["bash", "-c", "echo a"]) => ({
+    argv, program: { path: `/${argv[0] ?? "bin"}`, inRoot: false, version: null }, cwd: { path: "/w", inRoot: true },
+    env: { set: [], free: true }, secrets: [], paths: [], repo: null, repoConfigRunsCode: false, effects: "unknown", described: false,
+    why: ["y"], runner: false, mode: "host", sandboxed: true, placement: "host-sandbox",
+});
+const detached = (call) => [
+    agentStep("dc", 1, { seq: 1, result: "detached: running as task t1", approval: "sandbox", ...call }),
+    agentResult("dc", "started", 1),
+    { kind: "agent-task-ask", id: "dc", ts: Date.now(), save: true, session: { hash: "dc", turn: 0 }, ask: askOf("sh", shFacts(), { task, site: { line: 1, col: 0, endLine: 1, endCol: 2 }, expiresAt: Date.now() + 300_000, values: [] }) },
+];
+async function opened(events, { card = false, sync, local } = {}) {
+    const w = await loadSidebarWorld({ sync, local });
+    if (card) await w.raw({ __mlSidebarSurface: "card" });
+    await w.dispatch(agentStart("dc", "t"));
+    for (const e of events) await w.dispatch(e);
+    if (card) await w.flush(); else w.shadow.querySelector(".row").click();
+    await w.tick();
+    await w.tick();
+    return w;
+}
+const NUMBERED = { ml_debug_codelines: true };
+const JS_PLACES = [
+    { name: "corner card", opts: { card: true }, events: (call) => [gate(call)], pre: (w) => w.shadow.querySelector(".card-body .action-codeblk pre") },
+    { name: "step", events: (call) => [gate(call)], pre: (w) => approveButton(w).closest(".astep").querySelector("pre.code") },
+    // The deck draws no code of an exec cell, so the detached cell's code is read on its step.
+    { name: "detached cell's step", events: (call) => detached(call), pre: async (w) => {
+        const head = w.shadow.querySelector(".astep.tool > .astep-head");
+        if (head.getAttribute("aria-expanded") !== "true") { head.click(); await w.tick(); }
+        return w.shadow.querySelector(".astep.tool pre.code");
+    } },
+];
+/** What each of the three places draws for one call, with line numbers on. */
+async function drawnAt(call) {
+    const out = [];
+    for (const place of JS_PLACES) {
+        const w = await opened(place.events(call), { ...place.opts, sync: NUMBERED, local: NUMBERED });
+        assert.ok(approveButton(w), `an Approve button (${place.name})`);
+        const pre = await place.pre(w);
+        assert.ok(pre, `code is drawn (${place.name})`);
+        out.push({ name: place.name, visible: drawnText(pre), raw: unmark(drawnText(pre)), gutter: [...pre.querySelectorAll(".lno")].map((e) => e.textContent), pre });
+    }
+    return out;
+}
+
+// --- the chat page's session pane draws approval code in calm and dev ---
+
+let chatN = 0;
+const chatTicks = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setTimeout(r, 0)); };
+function chatHost() {
+    const subs = [];
+    return {
+        subs,
+        status: (fn) => { fn({ state: "online" }); return () => {}; },
+        runtimes: (fn) => { fn([{ id: "laptop", name: "Work laptop", kind: "browser", online: true, contractVersion: SESSION_CONTRACT_VERSION, grants: ["view", "drive", "approve"].map((scope) => ({ scope })), capabilities: { chat: true } }]); return () => {}; },
+        sessions: () => () => {},
+        events: (id, listener) => { const s = { id, listener, off: false }; subs.push(s); return () => { s.off = true; }; },
+        sent: [],
+        send(c) { this.sent.push(c); return Promise.resolve({ ok: false, error: { code: "unsupported", message: "not in this host" } }); },
+    };
+}
+/** The chat page's session pane over one pending call, calm or dev. */
+async function chatDrawn(call, calmOn) {
+    setCalm(calmOn);
+    sessionMap.clear();
+    const hash = `c0ffee${String(++chatN).padStart(2, "0")}`, key = `laptop:${hash}`, id = { runtime: "laptop", hash };
+    const host = chatHost(), store = new ChatStore(host, {});
+    installServices(hostServices(store, { kind: "web", prefs: { get: () => undefined, set() {} }, openImage() {}, saveFile() {}, copyText: async () => true }));
+    store.start(); store.open(key);
+    let cursor = 0;
+    for (const event of [agentStart(hash, "t"), agentStep(hash, 1, { seq: 1, pending: true, awaitingApproval: true, ...call })])
+        host.subs[0].listener({ type: "event", v: SESSION_CONTRACT_VERSION, session: id, epoch: "e1", cursor: ++cursor, event });
+    host.subs[0].listener({ type: "backfilled", session: id, epoch: "e1", cursor, truncated: false, from: 0 });
+    await chatTicks();
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    render(h(SessionPane, { store, sessionKey: key, narrow: false }), root);
+    await chatTicks();
+    return { pre: root.querySelector("pre.code"), cleanup: () => { render(null, root); root.remove(); store.dispose?.(); } };
+}
+
+/** The places that draw approval code, unnumbered: the sidebar's three, and the chat page in calm and dev. */
+const SURFACES = [
+    ...JS_PLACES.map((place) => ({
+        name: place.name,
+        open: async (call) => {
+            const w = await opened(place.events(call), place.opts);
+            assert.ok(approveButton(w), `an Approve button (${place.name})`);
+            return { pre: await place.pre(w), cleanup: () => {} };
+        },
+    })),
+    { name: "chat page calm", open: (call) => chatDrawn(call, true) },
+    { name: "chat page dev", open: (call) => chatDrawn(call, false) },
+];
+/** What every surface draws for one call, unnumbered. */
+async function drawnEverywhere(call) {
+    const out = [];
+    for (const surface of SURFACES) {
+        const { pre, cleanup } = await surface.open(call);
+        try {
+            assert.ok(pre, `code is drawn (${surface.name})`);
+            out.push({ name: surface.name, visible: drawnText(pre), raw: unmark(drawnText(pre)), pre });
+        } finally { cleanup(); }
+    }
+    return out;
+}
+
+// --- the script's own tokens, or the script drawn as written ---
+
+/** The script's tokens by acorn's tokenizer alone, apart from the module under test. */
+const READ = { ecmaVersion: "latest", allowHashBang: true, allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true, allowSuperOutsideMethod: true };
+const tokensOf = (code) => [...Parser.tokenizer(code, READ)].map((t) => [t.type.label, code.slice(t.start, t.end).replace(/\r\n/g, "\n")]);
+
+const SCRIPTS = [
+    ["an ordinary script", "if(a){b();c()}"],
+    ["a block comment between tokens", "a(/* x */); b()"],
+    ["a line comment", "a(); // note\nb()"],
+    ["a template literal", "f(`x ${a} y`); g(1)"],
+    ["a regex literal", "f(/r  s/g); g(1)"],
+    ["two strings in different quotes", "f('a  b'); g(\"c  d\")"],
+    ["an HTML-like open comment", "a <!--b\nc()"],
+    ["an HTML-like close comment", "a()\n--> c\nb()"],
+    ["a hashbang on the first line", "#!/usr/bin/env node\nfunction f(){return 1}"],
+    ["a script the parser does not read", "const a=<p>x</p>;f(a)"],
+    ["a type annotation", "let a:number=1;f(a)"],
+    ["an unfinished script", "if(a){b("],
+];
+
+for (const [where, code] of SCRIPTS) {
+    // guards: The JavaScript drawn for a script has the script's own tokens, or the script is drawn as written.
+    test(`every place draws ${where} with its own tokens or as written`, async () => {
+        const got = await drawnAt(jsCall(code));
+        const wrong = [];
+        for (const { name, raw, visible } of got) {
+            if (visibleOf(displaySource(code, "javascript", true)) !== visible) wrong.push(`${name}: drawn ${JSON.stringify(visible)}`);
+            if (beautifyJs(code) === code) {
+                if (raw !== code) wrong.push(`${name}: not as written ${JSON.stringify(raw)}`);
+            } else {
+                let own;
+                try { own = tokensOf(code); } catch { own = null; }
+                let theirs = null;
+                try { theirs = tokensOf(raw); } catch { /* not read */ }
+                if (!own || !theirs || JSON.stringify(theirs) !== JSON.stringify(own)) wrong.push(`${name}: tokens differ for ${JSON.stringify(raw)}`);
+            }
+        }
+        assert.deepEqual(wrong, []);
+        assert.equal(got.length, JS_PLACES.length, "places read");
+    });
+}
+
+// --- drawing's parse accepts what the run accepts ---
+
+// guards: The JavaScript drawn for a script has the script's own tokens, or the script is drawn as written.
+test("a quoted string the run's wrapper rejects but the tokenizer reads keeps its characters and draws no break in it", async () => {
+    assert.doesNotThrow(() => asyncWrapper(["ml"], "new.target; "), "the run's wrapper accepts new.target");
+    assert.throws(() => asyncWrapper(["ml"], "const = 1; "), "the run's wrapper refuses a syntax error");
+    assert.throws(() => asyncWrapper(["ml"], "let a: number = 1; "), "the run's wrapper refuses a type annotation");
+    const prefixes = ["new.target; ", "const = 1; ", "let a: number = 1; "];
+    const wrong = [];
+    let cells = 0;
+    for (const prefix of prefixes) for (const q of ["'", '"']) for (const c of ["\u2028", "\u2029"]) {
+        const code = `${prefix}s = ${q}x${c}y${q}; t = 1`;
+        const seen = await drawnEverywhere(jsCall(code));
+        assert.equal(seen.length, SURFACES.length, "surfaces read");
+        for (const { name, raw, visible } of seen) {
+            cells++;
+            if (raw !== code) wrong.push(`${name}: drawn ${JSON.stringify(raw)}`);
+            if (visible !== visibleOf(code)) wrong.push(`${name}: visible ${JSON.stringify(visible)}`);
+        }
+    }
+    assert.deepEqual(wrong, []);
+    assert.equal(cells, 12 * SURFACES.length, "cells read");
+});
+
+// guards: The JavaScript drawn for a script has the script's own tokens, or the script is drawn as written.
+test("generated scripts without a loose line end are drawn with their own tokens", () => {
+    let s = 20260101;
+    const rnd = (n) => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) % n; };
+    const PARTS = ["a", "b()", "'x  y'", "\"q\"", "`t ${a} u`", "/r  s/g", "1.50", "return", "if(a)", "{", "}", "(", ")", ";", ",", "+", "++", "-", "/", "=>", "=", "?", ":", "[", "]", ".", "// c", "/* d\n   e */", "\n", " ", "\t", "\r\n", "\ufeff", "\u200b", "<!--", "-->", "await ", "typeof "];
+    const seen = new Set();
+    let read = 0, reflowed = 0;
+    const wrong = [];
+    const classes = new Set();
+    for (let i = 0; i < 5000; i++) {
+        const code = Array.from({ length: 2 + rnd(9) }, () => PARTS[rnd(PARTS.length)]).join("");
+        if (seen.has(code)) continue;
+        seen.add(code);
+        const refl = beautifyJs(code), drawn = displaySource(code, "javascript", true);
+        let own = null;
+        try { own = tokensOf(code); } catch { /* not lexed */ }
+        if (!own) {
+            if (refl !== code || drawn !== code) { classes.add("source the tokenizer does not read was changed"); wrong.push(code); }
+            continue;
+        }
+        read++;
+        if (refl !== code) {
+            reflowed++;
+            let theirs = null;
+            try { theirs = tokensOf(refl); } catch { classes.add("reflow does not tokenize"); }
+            if (!theirs || JSON.stringify(theirs) !== JSON.stringify(own)) { classes.add("reflow changes tokens"); wrong.push(code); }
+        }
+        if (drawn !== refl) { classes.add("a script with no loose line end was changed"); wrong.push(code); }
+    }
+    assert.deepEqual([...classes], [], `first ${wrong[0] && JSON.stringify(wrong[0])}`);
+    assert.equal(wrong.length, 0);
+    assert.ok(seen.size > 1000 && read > 500 && reflowed > 100, `${seen.size} distinct, ${read} read, ${reflowed} reflowed`);
+});
+
+// --- a line break wherever its language ends a line, and a mark on what is not drawn ---
+
+const LONE = { CR: "\r", "U+2028": "\u2028", "U+2029": "\u2029" };
+/** Where a line end changes what follows: the script round the character, and whether the language ends a line there. */
+const WHERE = {
+    "after a line comment": (c) => [`a(); // note${c}b()`, true],
+    "between two statements": (c) => [`a = 1;${c}b = 2`, true],
+    "in a block comment": (c) => [`/* one${c}two */`, true],
+    "in a template literal": (c) => ["t = `one" + c + "two`", true],
+    "after return": (c) => [`if(a)return${c}b()`, true],
+    "in a regex literal": (c) => [`f(/x${c}y/);b()`, true],
+    "in a quoted string": (c) => [`f('x${c}y');b()`, c === "\r"],
+    "in a double-quoted string": (c) => [`f("x${c}y");b()`, c === "\r"],
+};
+const withBreaksAt = (text, at) => at.slice().sort((a, b) => b - a).reduce((t, i) => t.slice(0, i) + "\n" + t.slice(i), text);
+
+for (const [where, script] of Object.entries(WHERE)) {
+    // guards: Code a person approves is drawn with a line break wherever its language ends a line, and with a mark on every character that is not drawn.
+    test(`a JavaScript line end ${where} breaks the drawn line there and nowhere else`, async () => {
+        const wrong = [];
+        let cells = 0;
+        for (const [end, c] of Object.entries(LONE)) {
+            const [code, ends] = script(c), at = code.indexOf(c) + 1;
+            const expected = ends ? withBreaksAt(code, [at]) : code;
+            for (const { name, raw, visible, gutter } of await drawnAt(jsCall(code))) {
+                cells++;
+                if (raw !== expected) wrong.push(`${end} ${name}: drawn ${JSON.stringify(raw)}`);
+                if (visible !== visibleOf(expected)) wrong.push(`${end} ${name}: visible ${JSON.stringify(visible)}`);
+                const n = expected.split("\n").length;
+                const wantGutter = n === 1 ? [] : Array.from({ length: n }, (_, i) => String(i + 1));
+                if (gutter.join() !== wantGutter.join()) wrong.push(`${end} ${name}: gutter [${gutter}]`);
+            }
+        }
+        assert.deepEqual(wrong, []);
+        assert.equal(cells, Object.keys(LONE).length * JS_PLACES.length, "cells read");
+    });
+}
+
+// guards: Code a person approves is drawn with a line break wherever its language ends a line, and with a mark on every character that is not drawn.
+test("text the tokenizer does not read keeps a break at every line-end character", async () => {
+    const cases = ["# s='x\u2028y'; // n\u2029b()", "\\ s='x\u2028y'; // n\u2029b()"];
+    const wrong = [];
+    let cells = 0;
+    for (const code of cases) {
+        assert.throws(() => [...Parser.tokenizer(code, READ)], `not read: ${JSON.stringify(code)}`);
+        const at = [...code.matchAll(/[\u2028\u2029]/g)].map((m) => m.index + 1);
+        const expected = withBreaksAt(code, at);
+        const seen = await drawnEverywhere(jsCall(code));
+        assert.equal(seen.length, SURFACES.length, "surfaces read");
+        for (const { name, raw, visible } of seen) {
+            cells++;
+            if (raw !== expected) wrong.push(`${name}: drawn ${JSON.stringify(raw)}`);
+            if (visible !== visibleOf(expected)) wrong.push(`${name}: visible ${JSON.stringify(visible)}`);
+        }
+    }
+    assert.deepEqual(wrong, []);
+    assert.equal(cells, cases.length * SURFACES.length, "cells read");
+});
+
+// guards: Code a person approves is drawn with a line break wherever its language ends a line, and with a mark on every character that is not drawn.
+test("generated scripts with a loose line end draw a break exactly where the tokenizer says the language ends a line", () => {
+    assert.equal(displaySource("const t = `p\u2028q`; x = 1", "javascript", true), "const t = `p\u2028\nq`; x = 1", "a template literal's line end breaks the drawn line");
+    const PARTS_END = ["a", "b()", "'x  y'", "\"q\"", "`t ${a} u`", "/r  s/g", "1.50", "return", "if(a)", "{", "}", "(", ")", ";", ",", "+", "++", "-", "/", "=>", "=", "?", ":", "[", "]", ".", "// c", "/* d\n   e */", "\n", " ", "\t", "\r\n", "\ufeff", "\u200b", "<!--", "-->", "await ", "typeof ", "\u2028", "\u2029", "\r", "'x\u2028y'", "\"a\u2029b\"", "'x\ry'", "\"a\rb\"", "`p\u2028q`", "`p\u2029q`", "// n\u2028", "/* b\u2029 */"];
+    const LONE_RE = /\r(?!\n)|[\u2028\u2029]/g;
+    let s = 20260102;
+    const rnd = (n) => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) % n; };
+    const accepted = (code) => { try { asyncWrapper(["ml"], code); return true; } catch { return false; } };
+    const seen = new Set();
+    let withEnd = 0, tok = 0, untok = 0, acc = 0, accStr = 0, accTpl = 0, brokenStr = 0, bad = 0;
+    const classes = new Set();
+    for (let i = 0; i < 12000 && seen.size < 8000; i++) {
+        const code = Array.from({ length: 2 + rnd(9) }, () => PARTS_END[rnd(PARTS_END.length)]).join("");
+        if (seen.has(code)) continue;
+        seen.add(code);
+        const ends = [...code.matchAll(LONE_RE)].map((m) => m.index);
+        if (!ends.length) continue;
+        withEnd++;
+        let toks = null;
+        try { toks = [...Parser.tokenizer(code, READ)]; } catch { /* not read */ }
+        let breaks;
+        if (toks) {
+            tok++;
+            const strings = toks.filter((t) => t.type.label === "string").map((t) => [t.start, t.end]);
+            breaks = ends.filter((x) => code[x] === "\r" || !strings.some(([a, b]) => x >= a && x < b)).map((x) => x + 1);
+        } else {
+            untok++;
+            breaks = ends.map((x) => x + 1);
+        }
+        const drawn = displaySource(code, "javascript", true);
+        if (drawn !== withBreaksAt(code, breaks)) {
+            bad++;
+            classes.add(toks ? "tokenized differs" : "untokenized differs");
+        }
+        if (accepted(code)) {
+            acc++;
+            if (toks) {
+                const strings = toks.filter((t) => t.type.label === "string").map((t) => [t.start, t.end]);
+                const templates = toks.filter((t) => t.type.label === "template").map((t) => [t.start, t.end]);
+                if (strings.length) {
+                    accStr++;
+                    let broken = 0;
+                    for (const [a, b] of strings) {
+                        const sa = a + breaks.filter((x) => x <= a).length;
+                        const sb = b + breaks.filter((x) => x < b).length;
+                        if (drawn.slice(sa, sb).includes("\n")) broken++;
+                    }
+                    if (broken) { brokenStr++; classes.add("break inside a quoted string"); }
+                }
+                if (templates.some(([a, b]) => {
+                    const sa = a + breaks.filter((x) => x <= a).length;
+                    const sb = b + breaks.filter((x) => x < b).length;
+                    return drawn.slice(sa, sb).includes("\n");
+                })) accTpl++;
+            }
+        }
+    }
+    assert.deepEqual([...classes], []);
+    assert.equal(bad, 0);
+    assert.equal(brokenStr, 0, "a quoted string in a script the run accepts holds no drawn break");
+    assert.ok(seen.size >= 8000 && withEnd >= 5000 && tok >= 2500 && untok >= 2000 && acc >= 300 && accStr >= 80 && accTpl >= 50,
+        `${seen.size} distinct, ${withEnd} with a line end, ${tok} tokenized, ${untok} untokenized, ${acc} accepted, ${accStr} with a string, ${accTpl} with a template`);
+});
+
+// guards: Code a person approves is drawn with a line break wherever its language ends a line, and with a mark on every character that is not drawn.
+test("every marked character in drawn JavaScript has its mark on all three places", async () => {
+    const code = `/* ${CHARS.map((c) => `K${hex(c)}${ch(c)}Q`).join(" ")} */`;
+    const wrong = [];
+    let cells = 0;
+    for (const { name, visible, pre } of await drawnAt(jsCall(code))) {
+        const { text, marked } = flatBlock(pre);
+        for (const c of CHARS) {
+            cells++;
+            const prefix = `K${hex(c)}`;
+            const at = text.indexOf(prefix);
+            if (at < 0) { wrong.push(`${hex(c)} ${name}: ${prefix} not drawn`); continue; }
+            const want = markOf(c);
+            if (text.slice(at + prefix.length, at + prefix.length + want.length) !== want) wrong.push(`${hex(c)} ${name}: drawn ${JSON.stringify(text.slice(at, at + 24))}`);
+            else if (!marked.slice(at + prefix.length, at + prefix.length + want.length).every(Boolean)) wrong.push(`${hex(c)} ${name}: the mark is typed text`);
+        }
+        const raw = CHARS.filter((c) => visible.includes(ch(c)));
+        if (raw.length) wrong.push(`${name}: raw ${raw.map(hex).join(" ")}`);
+    }
+    assert.deepEqual(wrong, []);
+    assert.equal(cells, CHARS.length * JS_PLACES.length, "cells read");
+});
+
+// --- the expansion mark and the template box keep their characters across an inserted break ---
+
+// guards: Code a person approves is drawn with a line break wherever its language ends a line, and with a mark on every character that is not drawn.
+test("an expanded pointer script is drawn with the same text, expansion span and tip on every surface that draws approval code", async () => {
+    // pin: the tip's text on a numbered block is covered by its own test elsewhere.
+    const srcRoot = fileURLToPath(new URL("../src/", import.meta.url));
+    const callers = readdirSync(srcRoot, { recursive: true })
+        .filter((p) => p.endsWith(".tsx") && !p.endsWith(".gallery.tsx"))
+        .filter((p) => /<Code(Block)? [^\n]*refused=\{|^\s*notes=.*refused=\{/m.test(readFileSync(srcRoot + p, "utf8")))
+        .sort();
+    const drawnBy = {
+        "sidebar/card/card-approval.tsx": ["corner card"],
+        "sidebar/transcript/render-panel.tsx": ["step", "detached cell's step", "chat page calm", "chat page dev"],
+    };
+    assert.deepEqual(callers, Object.keys(drawnBy).sort(), "the callers that draw approval code");
+    for (const [file, names] of Object.entries(drawnBy)) {
+        const found = names.filter((n) => SURFACES.some((s) => s.name === n));
+        assert.deepEqual(found, names, `surfaces read for ${file}`);
+    }
+    const token = "@tool:ab12";
+    const cases = [
+        ["no break", `a = 1; r = ${token}.length`],
+        ["break before the mark", `a = 1; r = \u2028${token}.length`],
+        ["break after the mark", `a = 1; r = ${token}\u2028.length`],
+    ];
+    const wrong = [];
+    let cells = 0;
+    for (const [label, code] of cases) {
+        const mark = { start: code.indexOf(token), end: code.indexOf(token) + token.length, from: token };
+        const expectedVisible = visibleOf(displaySource(code, "javascript", true, [mark]));
+        const seen = await drawnEverywhere(jsCall(code, { marks: [mark] }));
+        assert.equal(seen.length, SURFACES.length, "surfaces read");
+        for (const { name, visible, pre } of seen) {
+            cells++;
+            if (visible !== expectedVisible) wrong.push(`${label} ${name}: visible ${JSON.stringify(visible)}`);
+            const spans = [...pre.querySelectorAll(".tt-code.expanded")];
+            const got = spans.map((s) => flat(s).text).join("");
+            if (got !== token) wrong.push(`${label} ${name}: expanded ${JSON.stringify(got)}`);
+            const tips = [...pre.querySelectorAll(".tt-code.expanded .tt-pop")];
+            if (spans.length !== 1 || tips.length !== 1) wrong.push(`${label} ${name}: ${spans.length} spans, ${tips.length} tips`);
+            else if (tips[0].textContent !== `Expanded from ${token}`) wrong.push(`${label} ${name}: tip ${JSON.stringify(tips[0].textContent)}`);
+        }
+    }
+    assert.deepEqual(wrong, []);
+    assert.equal(cells, cases.length * SURFACES.length, "cells read");
+});
+
+// guards: Code a person approves is drawn with a line break wherever its language ends a line, and with a mark on every character that is not drawn.
+test("the corner card's refused-line mark sits on the line the card draws its refusal on", async () => {
+    const written = "if(a){b()}\nx = @tool:ab12";
+    const renderIn = execIn(written, false);
+    assert.equal(renderIn.type, "code");
+    const askWhy = { line: "Asking.", detail: "Asked.", cause: "outside-dialect", at: { line: 2 } };
+    const w = await opened([gate({ tool: "exec", arguments: { js: written }, renderIn, askWhy })], { card: true });
+    const block = w.shadow.querySelector(".card-body .action-codeblk");
+    assert.ok(block, "the card's code block is drawn");
+    const expected = visibleOf(displaySource(renderIn.text, "javascript", true, renderIn.marks));
+    const expectedLines = expected.split("\n");
+    const rows = [...block.querySelectorAll(".cline")];
+    const wrong = [];
+    if (rows.length !== expectedLines.length) wrong.push(`${rows.length} lines drawn, the card's text has ${expectedLines.length}`);
+    const drawn = rows.map((r) => flat(r.querySelector(".lcode") ?? r).text).join("\n");
+    if (drawn !== expected) wrong.push(`drawn ${JSON.stringify(drawn)}`);
+    const paused = rows.filter((r) => r.classList.contains("cline-paused"));
+    if (paused.length !== 1) wrong.push(`${paused.length} refused lines`);
+    else {
+        const line = rows.indexOf(paused[0]) + 1;
+        if (line !== askWhy.at.line) wrong.push(`refused line ${line}, the ask names ${askWhy.at.line}`);
+        const rowText = flat(paused[0].querySelector(".lcode") ?? paused[0]).text;
+        if (rowText !== expectedLines[line - 1]) wrong.push(`refused row text ${JSON.stringify(rowText)}`);
+    }
+    const arrows = [...block.querySelectorAll(".cline-pause-arrow")];
+    if (arrows.length !== 1) wrong.push(`${arrows.length} refused arrows`);
+    else {
+        if (!arrows[0].closest(".cline")?.classList.contains("cline-paused")) wrong.push("the refused arrow is not on the refused line");
+        if (arrows[0].getAttribute("aria-label") !== "Outside the read-only dialect") wrong.push(`arrow label ${JSON.stringify(arrows[0].getAttribute("aria-label"))}`);
+    }
+    if (block.querySelectorAll(".site-box").length !== 0) wrong.push("a site box is drawn for a refused line");
+    const spans = [...block.querySelectorAll(".tt-code.expanded")];
+    if (spans.length !== 1) wrong.push(`${spans.length} expansion spans`);
+    else if (flat(spans[0]).text !== 'ml.dereference("@tool:ab12")') wrong.push(`expansion span draws ${JSON.stringify(flat(spans[0]).text)}`);
+    assert.deepEqual(wrong, []);
+});
+
+// guards: Code a person approves is drawn with a line break wherever its language ends a line, and with a mark on every character that is not drawn.
+test("a template's box covers its literal when a break is drawn before it", async () => {
+    const from = "(d) => <p>x</p>", lit = JSON.stringify(from);
+    const tpl = `const v = ml.view.compile(${lit}); z = 1`;
+    const cases = [["no break", tpl, tpl.indexOf(lit)], ["break before it", `a = 1;\u2028${tpl}`, `a = 1;\u2028`.length + tpl.indexOf(lit)]];
+    const wrong = [];
+    let cells = 0;
+    for (const [label, code, start] of cases) {
+        const templates = [{ start, end: start + lit.length, from }];
+        const expectedVisible = visibleOf(displaySource(code, "javascript", true));
+        for (const { name, visible, pre } of await drawnAt(jsCall(code, { templates }))) {
+            cells++;
+            if (visible !== expectedVisible) wrong.push(`${label} ${name}: visible ${JSON.stringify(visible)}`);
+            const boxes = [...pre.querySelectorAll('.tpl-box[data-tpl="0"]')];
+            const got = boxes.map((b) => flat(b).text).join("");
+            if (got !== lit) wrong.push(`${label} ${name}: boxed ${JSON.stringify(got)}`);
+            if (!boxes.length) wrong.push(`${label} ${name}: no box`);
+        }
+    }
+    assert.deepEqual(wrong, []);
+    assert.equal(cells, cases.length * JS_PLACES.length, "cells read");
+});
+
+// --- the failure mark sits on the line the engine names ---
+
+const runExec = (js) => loadDomWorld("<button>b</button>").ml.domTools.find((t) => t.name === "exec").run({ js }, {});
+async function failedStep(code, r) {
+    const w = await opened([agentStep("dc", 1, { seq: 1, tool: "exec", result: r.content,
+        renderIn: { type: "code", text: code, lang: "javascript", format: true }, renderOut: r.render })], { sync: NUMBERED, local: NUMBERED });
+    const head = w.shadow.querySelector(".astep.tool > .astep-head");
+    assert.ok(head, "the tool step is drawn");
+    if (head.getAttribute("aria-expanded") !== "true") { head.click(); await w.tick(); }
+    const pre = w.shadow.querySelector(".astep pre.code");
+    assert.ok(pre, "the step's code is drawn");
+    return { pre, rows: [...pre.querySelectorAll(".cline")], line: w.shadow.querySelector(".astep .r-py-err .tb-line")?.textContent ?? "" };
+}
+
+for (const [label, c] of Object.entries(LONE)) {
+    // guards: Code a person approves is drawn with a line break wherever its language ends a line, and with a mark on every character that is not drawn.
+    test(`a failure mark stays on the line the engine names when the script is written with ${label} line ends`, async () => {
+        const cases = [
+            ["before the failing line", `const a = 1;${c}throw new Error('boom')\nconst b = 2`, 2],
+            ["on the failing line", `throw new Error('boom')${c}const b = 2\nconst d = 3`, 1],
+            ["after the failing line", `const a = 1;\nthrow new Error('boom')\nconst b = 2;${c}const d = 3`, 2],
+        ];
+        const wrong = [];
+        let cells = 0;
+        for (const [where, code, want] of cases) {
+            cells++;
+            const r = await runExec(code);
+            if (r.render?.error !== `boom (line ${want})` || r.render?.errorLine !== want) {
+                wrong.push(`${where}: engine ${JSON.stringify({ error: r.render?.error, errorLine: r.render?.errorLine })}`);
+                continue;
+            }
+            if (!r.content.includes(`boom (line ${want})`)) wrong.push(`${where}: content ${JSON.stringify(r.content)}`);
+            const { pre, rows, line } = await failedStep(code, r);
+            const expected = displaySource(code, "javascript", true);
+            const wantLines = expected.split("\n");
+            if (drawnText(pre) !== visibleOf(expected)) wrong.push(`${where}: drawn ${JSON.stringify(drawnText(pre))}`);
+            if (rows.length !== wantLines.length) wrong.push(`${where}: ${rows.length} lines drawn, the engine counts ${wantLines.length}`);
+            const failed = rows.filter((row) => row.classList.contains("cline-fail"));
+            if (failed.length !== 1) wrong.push(`${where}: ${failed.length} failure marks`);
+            else {
+                if (failed[0].getAttribute("data-line") !== String(want)) wrong.push(`${where}: mark on line ${failed[0].getAttribute("data-line")}, the engine names ${want}`);
+                const rowText = flat(failed[0].querySelector(".lcode") ?? failed[0]).text;
+                if (rowText !== visibleOf(wantLines[want - 1])) wrong.push(`${where}: marked row text ${JSON.stringify(rowText)}`);
+            }
+            if (!line.includes(`(line ${want})`)) wrong.push(`${where}: error shows ${JSON.stringify(line)}`);
+        }
+        assert.deepEqual(wrong, []);
+        assert.equal(cells, cases.length, "cells read");
+    });
+}
+
+// guards: Code a person approves is drawn with a line break wherever its language ends a line, and with a mark on every character that is not drawn.
+test("a failure on a script written in one line is marked on the second line the engine counts", async () => {
+    const wrong = [];
+    let cells = 0;
+    for (const [label, c] of Object.entries(LONE)) {
+        cells++;
+        const code = `const a = 1${c}throw new Error('boom')`;
+        const r = await runExec(code);
+        if (r.render?.error !== "boom (line 2)" || r.render?.errorLine !== 2) {
+            wrong.push(`${label}: engine ${JSON.stringify({ error: r.render?.error, errorLine: r.render?.errorLine })}`);
+            continue;
+        }
+        const { pre, rows, line } = await failedStep(code, r);
+        const expected = displaySource(code, "javascript", true);
+        if (drawnText(pre) !== visibleOf(expected)) wrong.push(`${label}: drawn ${JSON.stringify(drawnText(pre))}`);
+        if (rows.length !== 2) wrong.push(`${label}: ${rows.length} lines drawn`);
+        const failed = rows.filter((row) => row.classList.contains("cline-fail"));
+        if (failed.length !== 1) wrong.push(`${label}: ${failed.length} failure marks`);
+        else {
+            if (failed[0].getAttribute("data-line") !== "2") wrong.push(`${label}: mark on line ${failed[0].getAttribute("data-line")}`);
+            const rowText = flat(failed[0].querySelector(".lcode") ?? failed[0]).text;
+            if (rowText !== "throw new Error('boom')") wrong.push(`${label}: marked row text ${JSON.stringify(rowText)}`);
+        }
+        if (!line.includes("(line 2)")) wrong.push(`${label}: error shows ${JSON.stringify(line)}`);
+    }
+    assert.deepEqual(wrong, []);
+    assert.equal(cells, 3, "line-end characters read");
+});
+
+// --- the finished ml.sh row draws its command with the marks its ask drew ---
+
+const plant = (f) => CHARS.map((c) => `K${f}${hex(c)}${ch(c)}Q${f}`).join(" ");
+
+async function finishedRow(facts) {
+    const done = agentStep("dc", 1, { seq: 1, approval: "user", result: "ok", ...jsCall("await go()"),
+        asks: [askOf("sh", facts, { state: "allowed" })], shCalls: [{ program: "bash", durationMs: 5 }] });
+    const w = await opened([done]);
+    const head = w.shadow.querySelector(".astep.tool > .astep-head");
+    if (head.getAttribute("aria-expanded") !== "true") { head.click(); await w.tick(); }
+    for (let depth = 0; depth < 2; depth++) {
+        for (const b of w.shadow.querySelectorAll('.shcalls [aria-expanded="false"]')) b.click();
+        await w.tick();
+    }
+    const entry = w.shadow.querySelector(".shc-entry");
+    assert.ok(entry, "the row is drawn");
+    return entry;
+}
+
+const asking = (ask) => agentStep("dc", 1, { seq: 1, pending: true, awaitingApproval: false, approval: "user", ...jsCall("await go()"), asks: [ask] });
+
+for (const [label, script, first] of [
+    ["one line", `echo a # ${plant("s")} rm b`, `echo a # ${plant("s")} rm b`],
+    ["several lines after a hashbang", `#!/bin/bash\necho a # ${plant("s")}\nrm b`, `echo a # ${plant("s")}`],
+]) {
+    // guards: A finished ml.sh row draws its command with the marks its ask drew.
+    test(`a finished ml.sh row draws its ${label} script's command and preview with the marks its ask drew`, async () => {
+        const facts = shFacts(["bash", "-c", script]);
+        const entry = await finishedRow(facts);
+        const cmdPre = entry.querySelector(".shc-body pre.code");
+        const prevPre = entry.querySelector(".shc-prev");
+        assert.ok(cmdPre && prevPre, "the command and its preview are drawn");
+        const cmd = flat(cmdPre.querySelector("code") ?? cmdPre);
+        const prev = flat(prevPre);
+        const wrong = [];
+        if (cmd.text !== visibleOf(script)) wrong.push(`command text ${JSON.stringify(cmd.text.slice(0, 80))}`);
+        if (prev.text !== visibleOf(first)) wrong.push(`preview text ${JSON.stringify(prev.text.slice(0, 80))}`);
+        for (const c of CHARS) {
+            const want = markOf(c);
+            const at = cmd.text.indexOf(want);
+            if (at < 0 || !cmd.marked.slice(at, at + want.length).every(Boolean)) wrong.push(`${hex(c)} command: mark missing`);
+            const pat = prev.text.indexOf(want);
+            if (pat >= 0 && !prev.marked.slice(pat, pat + want.length).every(Boolean)) wrong.push(`${hex(c)} preview: mark missing`);
+        }
+        const raw = CHARS.filter((c) => cmd.text.includes(ch(c)) || prev.text.includes(ch(c)));
+        if (raw.length) wrong.push(`raw ${raw.map(hex).join(" ")}`);
+        let cells = 0;
+        for (const card of [true, false]) {
+            const w = await opened([asking(askOf("sh", facts))], { card });
+            assert.ok(approveButton(w), "an Approve button");
+            const askPre = w.shadow.querySelector(".ask-cmd pre");
+            assert.ok(askPre, "the ask's command is drawn");
+            const ask = flat(askPre.querySelector("code") ?? askPre);
+            cells++;
+            if (ask.text !== cmd.text) wrong.push(`${card ? "card" : "step"} ask vs finished text: ${JSON.stringify(ask.text.slice(0, 80))}`);
+            else if (ask.marked.join() !== cmd.marked.join()) wrong.push(`${card ? "card" : "step"} ask vs finished marks differ`);
+        }
+        assert.deepEqual(wrong, []);
+        assert.equal(cells, 2, "asks read");
+    });
+}
