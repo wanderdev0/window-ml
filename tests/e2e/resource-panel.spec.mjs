@@ -2897,7 +2897,9 @@ test("resource panel: the residual is named process by process when the driver l
 
         const track = frame.locator(".rc-track").first();
         const legend = track.locator(".rc-legend");
-        await expect.poll(async () => (await legend.textContent()) || "", { timeout: 25000 }).toMatch(/\+ 614\.4 MiB overhead/);
+        const own = legend.locator(".rc-key-model").filter({ has: frame.locator(".rc-key-name", { hasText: /^gemma4:31b$/ }) });
+        await expect(own.locator(".rc-key-over"), "the overhead is in its own model's entry").toContainText("+ 614.4 MiB overhead", { timeout: 25000 });
+        await expect(legend.locator(".rc-key").filter({ hasText: "614.4 MiB" }), "and in no other").toHaveCount(1);
         const text = await legend.textContent();
         expect(text).toMatch(/python3 \(pid 990\) 3\.00 GiB/);
         expect(text).toMatch(/\bother 2\.50 GiB/);

@@ -375,6 +375,14 @@ test("legend, a server with no per-device figures: a two-card track names no mod
     }
 });
 
+test("legend: a card with no figure for a model has no entry for it, while the card that has one names it", () => {
+    const row = onCards(BIG, { 0: 40, 1: 10 });
+    delete row.gpus[1].size_vram;
+    const named = (id) => [...cardLegend([row, onCards(SMALL, { 1: 4 })], { id }).querySelectorAll(".rc-key-name")].map((e) => e.textContent);
+    assert.deepEqual(named("0"), [BIG]);
+    assert.deepEqual(named("1"), [SMALL]);
+});
+
 test("legend, System RAM: a model with a reservation is listed once; an old server's RAM share is named", () => {
     const fresh = entries(track(PS_SPILL));
     assert.equal(fresh.filter((x) => x.includes(MODEL)).length, 1, fresh.join(" | "));
