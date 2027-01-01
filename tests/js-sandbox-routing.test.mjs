@@ -796,13 +796,14 @@ test("a cell that was stopped while it ran keeps nothing: what it left is cancel
     assert.deepEqual(await taskRows(r.bg), []);
 });
 
-test("an ask a cell raised before it returned waits on as its task's, and the approval starts the call the cell made", T, async () => {
+// The call is made, and the cell returns that many turns later: before its ask is raised, while its facts are kept, after.
+for (const ticks of [0, 1, 3, 10, 30, 200]) test(`an ask of a cell's call waits as its task's, and the approval starts the call, when the cell returned ${ticks} turns after the call`, T, async () => {
     const host = fakeNativeHost(), k = keeper();
     let answered;
     const r = await run({ calls: [exec(OUTSIDE[0]), task("await")], gates: ALWAYS, asks: () => null, onNative: host.onNative, cfg: { shellEnabled: true, shellRoots: ["/w/proj"] }, left: k.left, wait: false,
         sandbox: async (msg, bg) => {
             answered = call(bg, msg.wire.client, msg.run, "sh.run", [["python3", "x.py"]]);
-            for (let i = 0; i < 200; i++) await tick();
+            for (let i = 0; i < ticks; i++) await tick();
             return ok2({ kept: true });
         } });
     try {
@@ -817,6 +818,37 @@ test("an ask a cell raised before it returned waits on as its task's, and the ap
         await until(() => r.script.length === 0 && !r.live(), 20000);
         assert.equal(answered === undefined, false);
     } finally { r.stop(); r.cancel(); }
+});
+
+test("a call still being judged when its cell returned starts nothing once the cell's task is cancelled, a policy's allow included", T, async () => {
+    const started = {};
+    for (const cancel of [false, true]) {
+        const host = fakeNativeHost(), k = keeper();
+        let go, asked = false;
+        const gate = new Promise((res) => { go = res; });
+        // The first thing the host is asked of the call waits, answer and all, until the gate opens.
+        const onNative = (name, e) => {
+            const to = host.onNative(name, e);
+            return to && ((msg) => { if (!asked && JSON.stringify(msg).includes("x.py")) { asked = true; void gate.then(() => to(msg)); } else to(msg); });
+        };
+        const r = await run({ calls: [exec(OUTSIDE[0]), task("await")], gates: ALWAYS, asks: () => null, onNative, cfg: { shellEnabled: true, shellRoots: ["/w/proj"] }, left: k.left, wait: false,
+            sandbox: async (msg, bg) => {
+                await bg.send({ type: "POLICIES", payload: { op: "add", consumer: "sh", effect: "allow", source: "() => true", label: "sh" } }, { url: "chrome-extension://test/chat.html", origin: "chrome-extension://test" });
+                void call(bg, msg.wire.client, msg.run, "sh.run", [["python3", "x.py"]]);
+                assert.ok(await until(() => asked, 8000), "the host was asked about the call");
+                return ok2({ kept: true });
+            } });
+        try {
+            let row;
+            for (let i = 0; i < 2000 && !row; i++) { await tick(); row = (await taskRows(r.bg))[0]; }
+            assert.ok(row, "the cell is a task");
+            if (cancel) await r.bg.send({ type: "TASK_CANCEL", payload: { session: `local:${r.hash}`, run: r.hash, id: row.id } }, { url: "chrome-extension://test/chat.html", origin: "chrome-extension://test" });
+            go();
+            started[cancel] = await until(() => host.calls.some((c) => c.call === "start"), cancel ? 1500 : 8000);
+            k.end(r.jsRuns[0].wire.client);
+        } finally { r.stop(); r.cancel(); }
+    }
+    assert.deepEqual(started, { false: true, true: false }, "control: not cancelled, it starts");
 });
 
 // --- the cell's wire is bound to its run and its cell ---

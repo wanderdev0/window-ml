@@ -18,6 +18,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import "./stub-css.mjs";   // export.ts imports a bundled .css: stub it before the imports below
 import { wireRun, wireCall, OFFSCREEN, SITE } from "./ml-wire-harness.mjs";
+import { fakeNativeHost } from "./fake-native-host.mjs";
 
 const require = createRequire(import.meta.url);
 const { jsonResponse, loadBackground } = require("./helpers");
@@ -92,7 +93,7 @@ async function askRun(o = {}) {
         await held;
     }, {
         calls, openTabs: [SITE], bodies: { [OTHER]: '{"n":42}', [OTHER2]: '{"n":2}', [OTHER3]: '{"n":3}', [SITE.url]: "the report" },
-        ...(o.idb ? { idb: o.idb, keep: true } : {}),
+        ...(o.idb ? { idb: o.idb, keep: true } : {}), ...(o.onNative ? { onNative: o.onNative } : {}),
         configExtra: { ...ON, ...(o.config ?? {}) },
         ...(o.hold ? { beforeModel: async (n) => { if (n >= calls.length) await turnOpen; } } : {}),
         onEvent: (e) => { events.push(e); },
@@ -123,6 +124,57 @@ async function finish(run) {
 const taskRows = async (run) => (await run.bg.send({ type: "TASK_LIST" }, { ...OFFSCREEN })).data?.rows ?? [];
 
 // --- the move: the same ask, the deck's card, answered before and after ---
+
+/**
+ * {@link askRun} whose Python cell makes one `ml.sh.run` the host has not answered for yet when the cell is a task.
+ * @returns the run, `host`, `open()` (the host answers) and `call` (the call's answer)
+ */
+async function judgedRun(policy) {
+    const host = fakeNativeHost();
+    let open, held = false, called;
+    const gate = new Promise((res) => { open = res; });
+    const onNative = (name, e) => {
+        const to = host.onNative(name, e);
+        return to && ((msg) => { if (!held && JSON.stringify(msg).includes("x.py")) { held = true; void gate.then(() => to(msg)); } else to(msg); });
+    };
+    const run = await askRun({ urls: [], hold: true, onNative, beforeStart: async (_r, wire, bg) => {
+        if (policy) await bg.send({ type: "POLICIES", payload: { op: "add", consumer: "sh", effect: "allow", source: "() => true", label: "sh" } }, { url: "chrome-extension://test/chat.html", origin: "chrome-extension://test" });
+        called = wireCall(bg, wire, "sh.run", [["python3", "x.py"]]);
+        await until(() => held);
+    } });
+    await until(async () => (await taskRows(run)).length === 1);
+    return { run, host, open, call: () => called, started: () => host.calls.some((c) => c.call === "start") };
+}
+
+test("a Python cell's call still being judged when the cell detaches asks as its task, and its approval starts it", T, async () => {
+    const r = await judgedRun(false);
+    try {
+        assert.equal(r.run.taskAsks().length, 0, "control: nothing asked yet");
+        r.open();
+        await until(() => r.run.taskAsks().length > 0);
+        const { ask } = r.run.taskAsks().at(-1);
+        assert.deepEqual([ask.state, ask.task.id], ["pending", (await taskRows(r.run))[0].id]);
+        assert.ok(!r.started());
+        answer(r.run.bg, { runId: r.run.hash, seq: ask.task.seq, ask: ask.id, decision: true });
+        await until(() => r.started());
+    } finally { r.open(); await finish(r.run); }
+});
+
+test("a Python cell's call still being judged when the cell detaches starts nothing once that task is cancelled", T, async () => {
+    const started = {};
+    for (const cancel of [false, true]) {
+        const r = await judgedRun(true);
+        try {
+            const [row] = await taskRows(r.run);
+            if (cancel) await r.run.bg.send({ type: "TASK_CANCEL", payload: { session: `local:${r.run.hash}`, run: r.run.hash, id: row.id } }, { url: "chrome-extension://test/chat.html", origin: "chrome-extension://test" });
+            r.open();
+            const a = await r.call();
+            started[cancel] = r.started();
+            if (cancel) assert.ok(a?.error, JSON.stringify(a));
+        } finally { r.open(); await finish(r.run); }
+    }
+    assert.deepEqual(started, { false: true, true: false }, "control: not cancelled, it starts");
+});
 
 test("move 1: an Approve after the move runs the call once; the step's copy is `moved`, the deck's copy goes pending then allowed under the same id", T, async () => {
     const run = await askRun();

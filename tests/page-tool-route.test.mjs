@@ -6,7 +6,7 @@ import {
     isoWorld, offerInPage, ptCalls, runToEnd, execIso, jsonScript, probeScript, answerOf, toolMessages,
     until, flush, plain, shellOn, SITE, SITE_ORIGIN,
 } from "./redteam-page-tool-harness.mjs";
-import { wireCall } from "./ml-wire-harness.mjs";
+import { OFFSCREEN, wireCall } from "./ml-wire-harness.mjs";
 import { PAGE_REFUSAL, pageToolLabel } from "../src/sw/page-tool-text.ts";
 import { PRIVACY_REFUSAL } from "../src/sw/sw-privacy.ts";
 import { ASK_DEADLINE_MARGIN_MS, deadlineNote } from "../src/sw/sw-asks.ts";
@@ -49,6 +49,64 @@ test("an ask left unanswered until the cell's time limit is near sends nothing, 
     assert.equal(sends(w), 0, "an ask nobody answered sent the call");
     assert.equal(ptCalls(page).length, 0, "an ask nobody answered ran the page's handler");
     assert.equal(got?.error?.message, `ml.dynamicTools: ${pageToolLabel("buy")} was not approved (${deadlineNote(limit, true)})`);
+});
+
+// --- a call still being judged when its cell detaches ---
+
+/**
+ * A Python cell whose one page-tool call is held at its `nth` look at where the tab is, until the cell is a task.
+ * @returns what the call answered, and the world
+ */
+async function judgedAcross(nth, { policy = false, cancel = false } = {}) {
+    let w, got, open, looks = 0;
+    const gate = new Promise((r) => { open = r; });
+    const answered = new Promise((done) => {
+        w = isoWorld({
+            script: [{ name: "python_exec", args: { code: `r = await ml.dynamicTools["@page"].buy({})`, expect_ms: 30 } }],
+            decide: () => true,
+            backgroundOpts: { onPyRun: async (msg) => {
+                if (msg.type !== "PY_RUN") return { ok: true, prewarm: "started" };
+                if (policy) await w.bg.send({ type: "POLICIES", payload: { op: "add", consumer: "page", effect: "allow", source: "() => true", label: "all" } }, w.EXT_SENDER);
+                const nav = w.bg.context.chrome.webNavigation, real = nav.getFrame;
+                nav.getFrame = async function (...a) {
+                    if (/samePlace/.test(new Error().stack) && ++looks === nth) await gate;
+                    return real.apply(this, a);
+                };
+                const call = wireCall(w.bg, plain(msg.wire), "dynamicTools", ["@page", "buy", {}]);
+                assert.ok(await until(() => looks === nth, 6000), "control: the call is held");
+                void w.bg.send({ type: "PY_STARTED", cell: msg.cell, client: msg.wire.client, startedAt: Date.now() }, OFFSCREEN);
+                got = await call;
+                done();
+                return { ok: true, value: 1, stdout: "" };
+            } },
+        });
+    });
+    const page = w.join(7);
+    await offerInPage(page, [{ name: "buy", description: "d", body: 'return "x";' }]);
+    const hash = await w.startHeld();
+    w.gates.splice(0).forEach((f) => f());
+    let row;
+    for (let i = 0; i < 600 && !row; i++) { await flush(4); await new Promise((r) => setTimeout(r, 5)); row = (await w.bg.send({ type: "TASK_LIST" }, OFFSCREEN)).data.rows[0]; }
+    assert.ok(row, "control: the cell is a task");
+    if (cancel) await w.bg.send({ type: "TASK_CANCEL", payload: { session: `local:${hash}`, run: hash, id: row.id } }, w.EXT_SENDER);
+    open();
+    await answered;
+    const out = { got, asks: w.asks.length, sent: sends(w), ran: ptCalls(page).length };
+    await w.settle(hash);
+    return out;
+}
+const DETACHED = { got: { error: { code: "Denied", message: PAGE_REFUSAL.detached("buy") } }, asks: 0, sent: 0, ran: 0 };
+
+test("a page-tool call still being judged when its cell detaches is refused as a detached cell's: no ask, nothing sent", T, async () => {
+    const r = await judgedAcross(1);
+    assert.deepEqual(plain({ ...r, got: { error: { code: r.got?.error?.code, message: r.got?.error?.message } } }), DETACHED);
+});
+
+test("a page-tool call a policy allows, its cell detached before the send, sends nothing once that task is cancelled", T, async () => {
+    const kept = await judgedAcross(2, { policy: true });
+    assert.deepEqual([kept.asks, kept.sent, kept.ran], [0, 1, 1], `control: not cancelled, it is sent: ${JSON.stringify(kept.got)}`);
+    const r = await judgedAcross(2, { policy: true, cancel: true });
+    assert.deepEqual([r.asks, r.sent, r.ran], [0, 0, 0]);
 });
 
 // --- the tab covered while the page's handler runs ---

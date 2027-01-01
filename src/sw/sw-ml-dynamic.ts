@@ -45,6 +45,8 @@ export interface DynamicCallCtx {
     site?: import("../ask-site").SiteOfCall;
     /** The detached task the call is from, when its code is marked as one: its ask is that task's. */
     task?: CallTask;
+    /** The task its code is now (sw-asks.ts `AskRequest.lateTask`). */
+    lateTask?: () => string | undefined;
     /** Whether the turn that made the call has been stopped, read as a call is sent to the page. */
     stopped: StopCheck;
     /** Charge the answer's size to the code's one budget. */
@@ -72,7 +74,7 @@ export interface ServerAskFacts {
 export function dynamicMemberFor(client: WireClient, charge: (chars: number) => void, task?: CallTask): WireMember | undefined {
     const run = client.run;
     if (!run || !isWorkerRun(run) || client.realm !== "full") return undefined;
-    const ctx = (): DynamicCallCtx => ({ runId: run, ...(client.step ? { step: { seq: client.step.seq } } : {}), ...(client.deadline ? { deadline: client.deadline } : {}), ...(task ? { task } : {}), ...(client.cuts ? { cuts: client.cuts } : {}), stopped: () => clientTurnStopped(client), charge });
+    const ctx = (): DynamicCallCtx => ({ runId: run, ...(client.step ? { step: { seq: client.step.seq } } : {}), ...(client.deadline ? { deadline: client.deadline } : {}), ...(task ? { task } : {}), lateTask: () => client.task, ...(client.cuts ? { cuts: client.cuts } : {}), stopped: () => clientTurnStopped(client), charge });
     return {
         run: (...a: unknown[]) => dynamicToolCall(ctx(), a),
         at: (site, ...a) => dynamicToolCall({ ...ctx(), site: { ...site, call: `ml.${DYNAMIC_MEMBER}` } }, a),
@@ -121,7 +123,7 @@ export async function dynamicToolCall(ctx: DynamicCallCtx, a: readonly unknown[]
     if (!card) throw new WireError("Failed", `ml.dynamicTools: ${label} has no card to ask with`);
     if (!ctx.step) throw new WireError("Denied", `ml.dynamicTools: ${label} needs the person's approval, and this code has no step to ask on`);
     const facts: ServerAskFacts = { bundle, fn, args, card };
-    const o = await raiseAsk(ctx.runId, ctx.step.seq, { kind: SERVER_ASK_KIND, facts: facts as unknown as Record<string, unknown>, ...(ctx.deadline ? { deadline: ctx.deadline } : {}), ...(ctx.site ? { site: ctx.site } : {}), ...(ctx.task ? { task: ctx.task } : {}) });
+    const o = await raiseAsk(ctx.runId, ctx.step.seq, { kind: SERVER_ASK_KIND, facts: facts as unknown as Record<string, unknown>, ...(ctx.deadline ? { deadline: ctx.deadline } : {}), ...(ctx.site ? { site: ctx.site } : {}), ...(ctx.task ? { task: ctx.task } : {}), ...(ctx.lateTask ? { lateTask: ctx.lateTask } : {}) });
     if (!o.allowed) throw new WireError("Denied", `ml.dynamicTools: ${label} was ${unapprovedWords(o)}`);
     const t0 = Date.now();
     let r: string | ToolResult;   // a server tool is ours (buildServerTools): it answers one of these

@@ -70,7 +70,7 @@ const { openWireClient, markWireTask, wireClient } = await import("../src/sw/ml-
 const { sheetAsk } = await import("../src/sw/sw-ml-table.ts");
 const { DYNAMIC_MEMBER } = await import("../src/sw/sw-ml-dynamic.ts");
 const { hostAsks, hostTaskAsks, stepAsks, raiseAsk, WAITING_REFUSED, MAX_WAITING_TASK_ASKS, TASK_LIMIT_REFUSED, MAX_ASKS_PER_STEP, OPTION_REFUSED } = await import("../src/sw/sw-asks.ts");
-const { detachTask } = await import("../src/sw/sw-tasks.ts");
+const { detachTask, stopTaskByPerson } = await import("../src/sw/sw-tasks.ts");
 const { pendingApprovals, resolveApproval, externalApprovals } = await import("../src/sw/sw-consent.ts");
 const { runControllers, sessionTokens, turnByRun, stepsByRun, workerRunsStarting, bgRuns } = await import("../src/sw/sw-runs.ts");
 const { claimValue, storeFetchedBody, valueHolders } = await import("../src/sw/sw-values.ts");
@@ -440,6 +440,70 @@ for (const marked of [true, false]) {
             const a = await p;
             assert.equal(a.error?.code, "Denied", JSON.stringify(a));
         } finally { c.close(); }
+    });
+}
+
+// --- a call still being judged when its cell detaches is that task's, for its ask and for its cancel ---
+
+for (const [member, argsOf] of [...MEMBERS, ["table", () => ["https://docs.google.com/spreadsheets/d/sheet-id-3/edit"]], [DYNAMIC_MEMBER, () => ["srv1", "search", { q: "dogs" }]]]) {
+    test(`${member}: a call that arrived before its client was marked raises a task ask once it is marked, and no step ask`, async () => {
+        native = host().onNative;
+        const c = await cell({ marked: false });
+        try {
+            const p = c.call(member, argsOf(c));
+            assert.equal(markWireTask(c.w.handle, c.taskId), true);
+            await gateOf(c);
+            assert.deepEqual(c.taskAsks().map((a) => [a.state, a.task.id]), [["pending", c.taskId]]);
+            assert.deepEqual(c.stepAsks(), []);
+            await denyCard(c);
+            assert.equal((await p).error?.code, "Denied");
+        } finally { c.close(); }
+    });
+}
+
+test("an ask whose code detached is kept as the task's host keeps it: with the step's host gone, and when the detach fell while the step's kept it", async () => {
+    for (const gone of [true, false]) {
+        const runId = `task-late-${gone}`, events = [], steps = [];
+        let mark;
+        const keep = async (v) => { await tick(); mark = taskId; return JSON.parse(JSON.stringify(v).replaceAll("hunter22", "***")); };
+        const unhosts = [hostTaskAsks({ runId, routing: "ui", waitMs: WAIT_MS, keep, emit: (ev) => events.push(structuredClone(ev)) })];
+        if (!gone) unhosts.push(hostAsks({ runId, unattended: false, routing: "ui", signal: new AbortController().signal, emit: (...a) => steps.push(a), stepOf: () => 1, running: () => true, waitMs: WAIT_MS, keep }));
+        const taskId = detachTask(runId, { tool: "python_exec", startedMs: Date.now(), leaseMs: 1, expectMs: null, step: SEQ,
+            exec: { pageBound: false, cancel: async () => ({ confirmed: true, text: "" }), tail: () => "", tailAbsent: "", settled: new Promise(() => {}) } });
+        if (gone) mark = taskId;
+        try {
+            const p = raiseAsk(runId, SEQ, { kind: "fetch", consumer: "fetch", facts: { url: "https://api.example/?k=hunter22" }, lateTask: () => mark });
+            const key = await gateOf({ gates: () => [...pendingApprovals.entries()].filter(([k]) => k.startsWith(`${runId}:`)) });
+            assert.deepEqual(events.map((e) => [e.ask.state, e.ask.task.id, e.ask.facts.url]), [["pending", taskId, "https://api.example/?k=***"]]);
+            assert.deepEqual(steps, []);
+            resolveApproval(key, { approved: false, source: "user" });
+            assert.equal((await p).state, "denied");
+        } finally { for (const u of unhosts) u(); }
+    }
+});
+
+for (const [member, argsOf, consumer] of MEMBERS) {
+    test(`${member}: a call a policy allows, its client marked while it was judged, does nothing once that task is cancelled`, async () => {
+        putExists = false;
+        try {
+            await withPolicy({ consumer, effect: "allow", source: "() => true", label: "all" }, async () => {
+                const did = {};
+                for (const cancel of [false, true]) {
+                    native = host().onNative;
+                    const c = await cell({ marked: false });
+                    try {
+                        const before = effects().length + fetched.length;
+                        const p = c.call(member, argsOf(c));
+                        markWireTask(c.w.handle, c.taskId);
+                        if (cancel) void stopTaskByPerson(c.runId, c.taskId);
+                        const a = await p;
+                        did[cancel] = effects().length + fetched.length > before;
+                        if (cancel) assert.equal(a.error?.code, "Denied", JSON.stringify(a));
+                    } finally { c.close(); }
+                }
+                assert.deepEqual(did, { false: true, true: false }, "control: not cancelled, it runs");
+            });
+        } finally { putExists = true; }
     });
 }
 
