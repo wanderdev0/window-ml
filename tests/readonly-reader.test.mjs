@@ -251,6 +251,7 @@ test("a nested function that reads a name before its block declares it asks when
     await asksFor("let v = 0; { const g = () => v; let v = 2; return g() }", EARLY);
     breaks("(c) => { const ok = true; { const f = () => ok; const v = f(); const ok = false; return v } }", EARLY);
     await asksFor("const f = () => x; try { f() } catch (e) { return e.message } const x = 1", EARLY);
+    await assert.rejects(over("const f = () => x; try { f() } catch (e) { return e.message } const x = 1"), (e) => e instanceof NotInDialect && EARLY.test(e.message));
     breaks("(c) => { const f = () => x; try { f() } catch (e) { return true } const x = 1; return false }", EARLY);
     await agree(["const f = () => g(); const g = () => 1; return f()", "{ const f = () => g(); const g = () => 1; return f() }", "const fact = (n) => n < 2 ? 1 : n * fact(n - 1); return fact(5)", "const a = (n) => n ? b(n - 1) : 0; const b = (n) => n ? a(n - 1) : 1; return a(3)",
         "let v = 0; { let v = 2; const g = () => v; return g() }", "const f = () => { n++ }; let n = 1; f(); return n"], 6);
