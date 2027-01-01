@@ -59,6 +59,7 @@ import { OverlayShell } from "./overlay-shell";
 import { FilePreviewOverlay } from "./file-preview";
 import { useLayout, type Layout } from "./narrow";
 import { keepsFollow, pinGlide } from "./pin-glide";
+import { holdWhilePressed } from "../sidebar/press-hold";
 import { SessionWaiting } from "./session-waiting";
 import { Notices } from "./notices";
 
@@ -377,7 +378,31 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
         // the top of a phone with its tip. Only a tap: a wheel or flick that reached the bottom must keep following, and a
         // shrink (a tap closing a step) has nothing to follow.
         let lastH = inner.offsetHeight;
+        // THE FOLLOW HOLDS STILL WHILE A POINTER IS DOWN (press-hold.ts): neither the pin nor a glide moves the transcript,
+        // so the click reaches what was pressed. Only the follow is held: the other writers of the scroll position
+        // (keep-place.ts, the earlier pages, a jump) are not. Not under a press on what `keepsFollow` covers.
+        // `owed`: something arrived during the hold. A release owing nothing scrolls nothing, so a person who moved the
+        // scrollbar is left there. The release JUMPS: a glide's first frames are short of the bottom just after a gesture,
+        // which `onScroll` reads as the reader leaving. `disclosed` is the height at a click on a disclosure (a step's
+        // head, a folded output): what it opens grows over several frames, so that release scrolls nothing and the
+        // observer judges the growth since the click, by the tap rule below.
+        let owed = false, disclosed: number | null = null;
+        const hold = holdWhilePressed(el, () => {
+            const catchUp = owed && stuck.current && disclosed === null;
+            owed = false;
+            lastH = disclosed ?? inner.offsetHeight;
+            disclosed = null;
+            if (catchUp) el.scrollTop = el.scrollHeight;
+        }, (t) => t instanceof Element && keepsFollow(t));
+        // Registered after the hold's own listeners, so `at()` already answers for this press.
+        const pressed = (): void => { disclosed = null; if (hold.at() !== null && pin.stop()) owed = true; };
+        const click = (e: Event): void => {
+            if (hold.at() !== null && e.target instanceof Element && e.target.closest(".astep-head, [aria-expanded], summary")) disclosed = inner.offsetHeight;
+        };
+        el.addEventListener("pointerdown", pressed, true);
+        el.addEventListener("click", click, true);
         const ro = new ResizeObserver(() => {
+            if (hold.at() !== null) { owed = true; return; }
             const h = inner.offsetHeight, grew = h > lastH;
             lastH = h;
             if (!stuck.current) return;
@@ -385,7 +410,10 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
             pin.follow();
         });
         ro.observe(inner);
-        return () => { ro.disconnect(); pin.stop(); glide.current = null; };
+        return () => {
+            hold.off(); el.removeEventListener("pointerdown", pressed, true); el.removeEventListener("click", click, true);
+            ro.disconnect(); pin.stop(); glide.current = null;
+        };
     }, [sessionKey]);
     // ONLY A PERSON'S OWN GESTURE STOPS THE TRANSCRIPT FOLLOWING THE NEWEST TURN. Reading `scroll` alone could not
     // tell the two apart, and they look identical: content arriving under the reader moves the bottom away exactly as

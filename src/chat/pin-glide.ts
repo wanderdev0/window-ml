@@ -19,7 +19,7 @@ export const easeOut = (x: number): number => 1 - (1 - Math.min(1, Math.max(0, x
 export const glides = (delta: number, clientHeight: number): boolean => delta > 0 && delta <= clientHeight / 2;
 
 /** A follower for one scroller: `follow()` brings it to its bottom, gliding when the distance is small; `stop()`
- *  abandons a glide in flight (the reader took over). */
+ *  abandons a glide in flight (the reader took over, or a pointer went down) and says whether there was one. */
 export function pinGlide(el: HTMLElement, opts: { reduced?: () => boolean; still?: () => boolean; raf?: (f: FrameRequestCallback) => number; caf?: (id: number) => void; now?: () => number } = {}) {
     const raf = opts.raf ?? ((f: FrameRequestCallback) => requestAnimationFrame(f));
     const caf = opts.caf ?? ((id: number) => cancelAnimationFrame(id));
@@ -48,7 +48,7 @@ export function pinGlide(el: HTMLElement, opts: { reduced?: () => boolean; still
             start = now();
             if (!frame) frame = raf(step);
         },
-        stop(): void { if (frame) caf(frame); frame = 0; },
+        stop(): boolean { const was = frame !== 0; if (was) caf(frame); frame = 0; return was; },
     };
 }
 
