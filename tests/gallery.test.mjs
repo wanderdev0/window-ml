@@ -11,7 +11,7 @@ import { galleryManifest, parseTags, placeholder, customEntryFiles } from "../sc
 import { parseHash, formatHash, encodeJson, decodeJson, DEFAULT_STATE } from "../src/gallery/gallery-url.ts";
 
 // One manifest for the file: building the checker is the slow part (~2 s).
-const manifest = galleryManifest({ only: /^(ReplyBubble|PointerChip|CopyBtn|FilterChips|Stepper|ComponentTile|SessionList)$/ });
+const manifest = galleryManifest({ only: /^(ReplyBubble|PointerChip|CopyBtn|FilterChips|Stepper|ComponentTile|SessionList|SpendBadge)$/ });
 const byName = (n) => manifest.components.find((c) => c.name === n);
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -22,7 +22,7 @@ const HAVE_BROWSER = existsSync(chromium.executablePath());
 // --- discovery ------------------------------------------------------------------------------------------------------
 
 test("components are found through the code index, and the gallery's own are not listed", () => {
-    for (const n of ["ReplyBubble", "PointerChip", "CopyBtn", "Stepper"]) assert.ok(byName(n), `${n} missing`);
+    for (const n of ["ReplyBubble", "PointerChip", "CopyBtn", "Stepper", "SpendBadge"]) assert.ok(byName(n), `${n} missing`);
     assert.strictEqual(byName("ComponentTile"), undefined);
 });
 
