@@ -150,11 +150,12 @@ function convertingCalls() {
     }
     for (const [name, p] of Object.entries(ROOT_CONVERTS)) if (name !== "getComputedStyle") calls.push([name, at(p)]);
     for (const [name, p] of Object.entries(CTOR_CONVERTS)) calls.push([`new ${name}`, at(p)]);
-    for (const [name, p] of Object.entries(ML_CONVERTS)) if (name !== "queryAll" && name !== "fetch") calls.push([`ml.${name}`, at(p)]);
+    for (const [name, p] of Object.entries(ML_CONVERTS)) calls.push([`ml.${name}`, at(p)]);
     assert.ok(calls.length > 60, `only ${calls.length} converting calls`);
     return calls;
 }
-const ml = (v) => ({ models: async () => v, range: (a) => [Number(a)], dereference: async (r) => String(r), capabilities: async (m) => String(m) });
+const ml = (v) => ({ models: async () => v, range: (a) => [Number(a)], dereference: async (r) => String(r), capabilities: async (m) => String(m),
+    _fetchCached: (u) => String(u), queryAll: (q) => [String(q)] });   // a survey's `ml.fetch` is the cached read
 const shared = doc();   // one document for the thousands of scripts below: one each takes gigabytes
 const handedTo = (js, v) => evalReadonly(`const o = await ml.models(); ${js}`, shared, ml(v), undefined, {});
 
@@ -312,7 +313,9 @@ test("a page's FUNCTION in a converting position is refused like any page value:
         `const o = await ml.models(); return "abc".includes(o)`, `const o = await ml.models(); return "abc".slice(o)`, `const o = await ml.models(); return Math.floor(o)`,
         `const o = await ml.models(); return String(o)`, `const o = await ml.models(); return Number(o)`, `const o = await ml.models(); return Date.parse(o)`,
         `const o = await ml.models(); return document.querySelector(o)`, `const o = await ml.models(); return o + ""`, `const o = await ml.models(); return new Date(o)`,
-    ]) await assert.rejects(run(js, f), (e) => refused(e) && /function that is not an arrow/.test(e.message), js);
+        `const o = await ml.models(); return [2, 1].sort(() => o)`, `const o = await ml.models(); return "a".replace("a", () => o)`,
+        ...Object.keys(ML_CONVERTS).map((m) => `const o = await ml.models(); return ml.${m}(o)`),
+    ]) await assert.rejects(evalReadonly(js, shared, ml(f), undefined, {}), (e) => refused(e) && /function that is not an arrow/.test(e.message), js);
     assert.deepEqual(ran, []);
     // The script's own arrow and the inert method reference are still data.
     assert.equal((await run(`return "abc".replace("b", (m) => m.toUpperCase())`)).value, "aBc");
