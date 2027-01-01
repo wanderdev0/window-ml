@@ -116,6 +116,13 @@ test("reflowed python: span by tokens, line by the map", async () => {
     assert.equal(line.text.split("\n")[line.tint[0] - 1], "z = 3");
 });
 
+test("reflowed python: a call in a chain over several lines is boxed on the line the chain is drawn on", async () => {
+    const chain = "import pandas as pd\npath = (df\n        .head()\n        .to_pickle('a'))\nlen(df)";
+    const out = inBlock(await py("r5", chain, why({ line: 4, col: 9, endLine: 4, endCol: 18 })));
+    assert.deepEqual(marksOf(out), { span: "to_pickle", tint: [2], says: [2] });
+    assert.equal(out.text.split("\n")[1], "path = (df.head().to_pickle('a'))");
+});
+
 test("a masked secret inside the span: the line, no box", async () => {
     const code = "x = 1\nsend('[REDACTED:KEY]')";
     const out = inBlock(await py("r4", code, why({ line: 2, col: 0, endLine: 2, endCol: 20 })));
