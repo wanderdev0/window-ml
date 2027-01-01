@@ -2765,7 +2765,7 @@ test("a leader killed with SIGKILL and its child still alive: the next reap ends
     try {
         const { ticket } = submit({ cmd: [process.execPath, "-e", command], cwd: ROOT, dir });
         let job = null;
-        await until(() => { job = look(ticket, { dir }).job; return job?.pid && fs.existsSync(childFile); }, 5000, "the job and its command");
+        await until(() => { job = look(ticket, { dir }).job; return job?.pid && written(childFile); }, 5000, "the job and its command");
         pgid = job.pgid;
         child = Number(fs.readFileSync(childFile, "utf8"));
         assert.ok(Number.isInteger(pgid) && pgid === job.pid, "new record carries pgid");
