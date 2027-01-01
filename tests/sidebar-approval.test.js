@@ -1257,7 +1257,10 @@ test("the page's line arriving on a shown card does not let a press land where a
     c.w.window.Date.now = () => at;   // the press comes at once, however long the drawing takes here
     await c.again({ type: "action", verb: "Click", selector: "#go", page: { name: "Go" } });
     assert.match(c.q(".action-page").textContent, /The page calls it: “Go”\./, "setup: the line arrived");
-    c.q(".appr-btn.yes").click();
+    // A pointer's press: where the button stands is read at the click itself, whatever frames were drawn before it.
+    const yes = c.q(".appr-btn.yes");
+    yes.dispatchEvent(new c.w.window.Event("pointerdown", { bubbles: true }));
+    yes.dispatchEvent(new c.w.window.MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
     await c.w.flush();
     assert.deepEqual(c.posted.filter((m) => m.__mlSidebarApp === "approval"), [], "the moved button takes no press at once");
 });
