@@ -214,6 +214,11 @@ test("a value is free to change again once it is converted, also when the conver
     assert.deepEqual((await run("const k = ['a']; const x = { toString: () => 'a'.nope() }; for (const f of [() => x + k, () => 'a'.concat(x, k), () => new Date(x, k), () => Math.max(x, k), () => Object.fromEntries([[x, 1], [k, 1]])]) { try { f(); } catch (e) { k.push('threw'); } } return k")).value, ["a", ...Array(5).fill("threw")]);
 });
 
+test("every kind of conversion lets go of the script's array when it ends", async () => {
+    for (const e of ["`${k}`", "k + ''", "k < 1", "+k", "({})[k]", "String(k)", "Number(k)", "parseInt(k)", "new String(k)", "new Date(k)", "'a'.concat(k)", "Math.max(k)", "ml.range(k)", "[2, 1].sort(() => k)", "Object.fromEntries([[k, 1]])", "(5).toLocaleString(k)"])
+        assert.equal((await evalReadonly(`const k = ['1']; try { ${e}; } catch (x) { } k.push('2'); k[0] = '3'; return k.join('')`, shared, ml(null), undefined, {})).value, "32", e);
+});
+
 test("++ and -- refuse a page object before its valueOf runs, and count as JavaScript does otherwise", async () => {
     for (const js of ["let n = o; n++; return n", "let n = o; --n; return n", "const b = { n: o }; b.n++; return b.n"]) {
         const ran = [];
