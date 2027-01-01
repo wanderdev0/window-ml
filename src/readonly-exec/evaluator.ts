@@ -191,6 +191,8 @@ export class Evaluator {
     private coercingFor = "";
     /** The call depth of an `Object.groupBy` in progress, which makes a key of what its callback returns, or -1. */
     private groupingAt = -1;
+    /** The call depth at which a callback's answer is being converted ({@link answered}), or -1. */
+    private answeringAt = -1;
     /** A `replace` in progress whose replacer is a script arrow: the call depth, and the characters it has built so far
      *  (the receiver's, plus what each call returned). Each return is counted before the host adds it to the result. */
     private replacing: { depth: number; chars: number } | null = null;
@@ -529,6 +531,23 @@ export class Evaluator {
             this.scans(u);
             return typeof u === "symbol" ? u : `${u}`;
         } finally { this.letGo(still); }
+    }
+    /** Convert a callback's answer by `convert`. An arrow that runs inside it (the answer's own `valueOf` or `toString`) is a
+     *  conversion and no callback: what it answers is judged by {@link answersOurs} and left for the conversion to read. */
+    private answered<T>(convert: () => T): T {
+        const was = [this.coercingAt, this.groupingAt, this.answeringAt] as const;
+        this.coercingAt = this.groupingAt = -1;
+        this.answeringAt = this.depth;
+        try { return convert(); } finally { [this.coercingAt, this.groupingAt, this.answeringAt] = was; }
+    }
+    /** What a conversion method of a callback's answer may answer: a primitive, or an object or function the script made, which the
+     *  conversion drops as JavaScript does. Anything else asks. In the worker a handed-in object is marked owned too, so an object must
+     *  also convert by no method but the intrinsic ones and the script's own. */
+    private answersOurs(v: unknown): void {
+        if (v === null || (typeof v !== "object" && typeof v !== "function")) return;
+        if (typeof v === "function" ? this.ourFns.has(v) || v === METHOD_REF
+            : this.owned.has(v) && (Array.isArray(v) || dateMs(v) !== undefined || convertsByIntrinsics(v, (f) => this.ourFns.has(f as Function)))) return;
+        throw new NotInDialect("a conversion that answers with an object the script did not build");
     }
     /** THE predicate for a value a host call or an operator would CONVERT to a primitive (running its own `toString`/`valueOf`/
      *  `Symbol.toPrimitive`), answering the value to use instead. A primitive is data. A String object is its primitive, read by the
@@ -1477,13 +1496,14 @@ export class Evaluator {
                         self.chargeTo = null;
                         let ret: unknown;
                         try { ret = runSync(self.callArrow(node, scope, args)); } finally { self.chargeTo = host; }
+                        if (self.answeringAt === self.depth) self.answersOurs(ret);
                         if (coerced) self.expands(ret);
                         // `Object.groupBy` makes a key of what it answers, as `o[k]` does.
-                        if (self.groupingAt === self.depth) ret = self.toKey("Object.groupBy", ret);
+                        if (self.groupingAt === self.depth) ret = self.answered(() => self.toKey("Object.groupBy", ret));
                         const rep = self.replacing;
                         if (rep !== null && rep.depth === self.depth) ret = self.replaced(rep, ret, args[0]);
                         if (coerced && self.coercingFor === "stringify") self.writesAsData(ret, boxProtos());
-                        return coerced && (self.coercingFor === "sort" || self.coercingFor === "toSorted") ? self.toNumber("a sort comparator", ret) : ret;
+                        return coerced && (self.coercingFor === "sort" || self.coercingFor === "toSorted") ? self.answered(() => self.toNumber("a sort comparator", ret)) : ret;
                     };
                     this.ourFns.set(fn, { node, scope });
                     return fn;

@@ -6,6 +6,8 @@ import { dialectAnswer, disagreement } from "./dialect-scripts.mjs";
 
 const { readPolicy, readScript } = await import("../src/readonly-exec/read-script.ts");
 const { clockScan } = await import("../src/readonly-exec/policy-time.ts");
+const { HOST_SCAN_CHARS_PER_STEP } = await import("../src/readonly-exec/limits.ts");
+const { newCellMeter } = await import("../src/readonly-exec/evaluator.ts");
 const { Denied, evalPolicy, evalReadonly, NotInDialect, ResourceStop } = await import("../src/readonly-exec.ts");
 
 /** Every script runs and answers as V8 does. */
@@ -218,6 +220,71 @@ test("a sort with no comparator converts no page object, in place or as a copy",
     for (const src of ["return [p, 1].toSorted()", "return [p, 1].toSorted(undefined)", "return [[p], 1].toSorted()", "const a = [p, 1]; a.sort(); return a", "return [2, 1].toSorted(() => p)"]) await asksUntouched(src);
     await asksUntouched("return p.toSorted()", () => Object.assign([pageObject(), 2]), (p) => p[0].ran);
     await assert.rejects(evalReadonly("const a = [2, 1]; return a.toSorted((x, y) => { a.push(1); return x - y; })", {}), Denied);
+});
+
+/** How an object the script built converts: what its `valueOf` and its `toString` answer, and which are there. */
+const CONVERSIONS = {
+    "valueOf answers an object, toString text": "{ valueOf: () => ({}), toString: () => '-1' }", "valueOf answers an array": "{ valueOf: () => [5], toString: () => '-1' }",
+    "toString answers an object, valueOf a number": "{ valueOf: () => -1, toString: () => ({}) }", "both answer an object": "{ valueOf: () => ({}), toString: () => ({}) }",
+    "valueOf answers text": "{ valueOf: () => '-1', toString: () => '1' }", "valueOf answers text that is no number": "{ valueOf: () => 'x', toString: () => '-1' }", "valueOf answers undefined": "{ valueOf: () => undefined, toString: () => 'u' }",
+    "valueOf answers null": "{ valueOf: () => null, toString: () => 'n' }", "valueOf answers true": "{ valueOf: () => true, toString: () => 't' }", "only toString": "{ toString: () => '-1' }", "only valueOf": "{ valueOf: () => -1 }", "neither": "{ a: 1 }",
+    "valueOf throws": "{ valueOf: () => JSON.parse('v'), toString: () => '-1' }", "toString throws": "{ toString: () => JSON.parse('v') }", "valueOf converts another": "{ valueOf: () => -({ valueOf: () => ({}), toString: () => '1' }), toString: () => 'o' }",
+    "valueOf sorts by another": "{ valueOf: () => [1, 2].sort(() => ({ valueOf: () => ({}), toString: () => '1' }))[0] - 2, toString: () => 'o' }", "an array": "[-1]", "an array of two": "[1, 2]", "an empty array": "[]",
+};
+const said = (js) => `try { ${js} } catch (e) { return e.name }`;
+test("the answer of a comparator or a grouping function is converted as JavaScript converts it, where its methods answer with what the script made", async () => {
+    for (const o of Object.values(CONVERSIONS)) await same([
+        said(`return [1, 2, 3].sort(() => (${o}))`), said(`return [1, 2, 3].toSorted(() => (${o}))`), said(`return Object.groupBy([1, 2], () => (${o}))`),
+        said(`const o = ${o}; let n = 0; const r = [3, 1, 2].sort((a, b) => { n++; return o; }); return [r, n]`),
+    ]);
+    // One function as the callback and as the answer's own conversion.
+    await same(["sort", "toSorted"].map((m) => `let n = 0; const o = { toString: () => '1' }; const f = () => { n++; return o; }; o.valueOf = f; return [[1, 2].${m}(f), n]`));
+    await same(["let n = 0; const o = { valueOf: () => 'v' }; const f = () => { n++; return n % 2 ? o : 'k'; }; o.toString = f; return [Object.groupBy([1, 2], f), n]"]);
+});
+
+test("a conversion method of the answer that answers with a page object asks, and nothing of it runs", async () => {
+    const answers = ["{ valueOf: () => p, toString: () => '-1' }", "{ toString: () => p, valueOf: () => -1 }", "{ valueOf: () => p, toString: () => p }", "{ valueOf: () => ({}), toString: () => p }", "{ toString: () => ({}), valueOf: () => p }"];
+    for (const [call, first] of [["[1, 2].sort(() => o)", "valueOf"], ["[1, 2].toSorted(() => o)", "valueOf"], ["Object.groupBy([1], () => o)", "toString"]]) for (const o of answers) {
+        // The one JavaScript asks first, or the other when the first gives an object.
+        const reached = new RegExp(`${first}: \\(\\) => (p|\\(\\{\\}\\))`).test(o);
+        const src = `const o = ${o}; return ${call}`;
+        if (reached) { await asksUntouched(src); await asksUntouched(`try { ${src} } catch (e) { return 1 }`); }
+        else for (const realm of REALMS) { const p = pageObject(); await withPage(src, p, realm); assert.equal(p.ran, 0, `${realm}: ${src}`); }
+    }
+    for (const realm of REALMS) {
+        // `Object.groupBy` asks the inherited `toString` first, so a `valueOf` alone is never called. A page's method is read as an inert reference.
+        for (const [src, answer] of [["const o = { valueOf: () => p }; return Object.keys(Object.groupBy([1], () => o))", ["[object Object]"]], ["const o = { valueOf: () => p.toString, toString: () => '-1' }; return [1, 2].sort(() => o)", [2, 1]]]) {
+            const p = pageObject();
+            assert.deepEqual(await withPage(src, p, realm), answer, `${realm}: ${src}`);
+            assert.equal(p.ran, 0);
+        }
+    }
+});
+
+test("a grouping function's symbol stays a symbol, and once the call has ended a conversion is an ordinary one", async () => {
+    // The dialect has no `Symbol`, so the key is one the script is given.
+    const key = Symbol("k");
+    for (const realm of REALMS) {
+        const groups = await withPage("return Object.groupBy([1, 2], () => p)", key, realm);
+        assert.deepEqual([Object.keys(groups), Object.getOwnPropertySymbols(groups), groups[key]], [[], [key], [1, 2]]);
+    }
+    await same([
+        "Object.groupBy([1], () => 'k'); const o = { valueOf: () => ({}), toString: () => '7' }; return [+o, `${o}`, o + 1, [2, 1].map((x) => x)]",
+        "Object.groupBy([1], () => ({ toString: () => 'k' })); return Object.entries({ a: 1 }).map(([k]) => ({ k }))",
+        "const o = { toString: () => ({}), valueOf: () => 3 }; const g = Object.groupBy([1], () => o); return [g, `${o}`, [1].map(() => ({ a: 1 }))]",
+    ]);
+});
+
+test("a group is charged as it is made, and a long key by its length", async () => {
+    const spent = async (js) => { const meter = newCellMeter(); await evalReadonly(js, null, {}, undefined, { realm: "worker", meter }); return meter.steps.used; };
+    const groups = (n) => spent(`const a = Array.from({ length: 1000 }, (_, i) => i); Object.groupBy(a, (x) => x % ${n}); return 1`);
+    assert.ok(await groups(1000) - await groups(1) >= 900, "each of a thousand groups");
+    const key = (len) => spent(`const k = 'x'.repeat(${len}); Object.groupBy([1, 2, 3, 4], () => k); return 1`);
+    assert.ok(await key(640_000) - await key(64) >= 4 * 640_000 / HOST_SCAN_CHARS_PER_STEP, "a key's text, each time it is made");
+});
+
+test("a sort with no comparator converts its items as JavaScript converts them, or asks", async () => {
+    for (const m of ["sort", "toSorted"]) for (const o of Object.values(CONVERSIONS)) assert.equal(await disagreement(said(`const o = ${o}; return ['b', o, '-2', 'a'].${m}().map((x) => x === o ? 'o' : x)`)), null, `${m}: ${o}`);
 });
 
 // --- in a policy ---
