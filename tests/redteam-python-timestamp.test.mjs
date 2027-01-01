@@ -11,6 +11,8 @@ import fs from "node:fs";
 import { startPackages } from "../src/python/python-env.ts";
 import { wrapUserSetup, wrapUserScript } from "../src/python/python-runtime.ts";
 import { dialectSetup } from "../src/python/python-dialect-run.ts";
+import { importPath, ODD_PATH } from "../src/python/python-import-path.ts";
+import { postMarks } from "../src/python/py-mark.ts";
 import { DIALECT_TIME_ATTRIBUTES, DIALECT_TIME_METHODS, DIALECT_TIME_OPERATORS } from "../src/python/python-dialect-timestamp.ts";
 
 const PYODIDE_DIR = path.resolve(import.meta.dirname, "../dist/pyodide");
@@ -225,10 +227,17 @@ def plain_print(code):
         exec(code, {})
     return out.getvalue()`;
 
+/** A fresh interpreter booted as the worker boots it: Pyodide loaded, then the product's import path taken to the library folders. */
+async function bootWorker() {
+    const { loadPyodide } = await import(path.join(PYODIDE_DIR, "pyodide.mjs"));
+    const p = await loadPyodide({ indexURL: PYODIDE_DIR });
+    return { p, imports: importPath(p) };
+}
+async function bootPy() { return (await bootWorker()).p; }
+
 before(async () => {
     if (!hasPyodide) return;
-    const { loadPyodide } = await import(path.join(PYODIDE_DIR, "pyodide.mjs"));
-    py = await loadPyodide({ indexURL: PYODIDE_DIR });
+    py = await bootPy();
     if (py.runPython(`import importlib.util; importlib.util.find_spec("_restricted") is None`)) return;
     await startPackages(py);
     host = py.globals.get("dict")();
@@ -282,21 +291,21 @@ def time_restore_tz():
 
 const read = (ns, k) => { const v = ns.get(k); return v === undefined || v === null ? "" : String(v); };
 
-/** A fresh namespace holding the shared values, built by an approved cell. */
-async function fresh(full = VALUES) {
-    const ns = py.globals.get("dict")();
-    await py.runPythonAsync(wrapUserSetup(false, "run"), { globals: ns });
+/** A fresh namespace holding the shared values, built by an approved cell, in `P` (the shared interpreter by default). */
+async function fresh(full = VALUES, P = py) {
+    const ns = P.globals.get("dict")();
+    await P.runPythonAsync(wrapUserSetup(false, "run"), { globals: ns });
     if (full) {
-        await py.runPythonAsync(wrapUserScript(full, "run"), { globals: ns });
+        await P.runPythonAsync(wrapUserScript(full, "run"), { globals: ns });
         assert.strictEqual(read(ns, "_err"), "", "the approved cell itself runs");
     }
     return ns;
 }
-/** One cell run in `ns` (inside through the name check by default). */
-async function cell(ns, code, inside = true) {
+/** One cell run in `ns` (inside through the name check by default), in `P` (the shared interpreter by default). */
+async function cell(ns, code, inside = true, P = py) {
     for (const k of ["_ml_not_in_dialect", "_err", "_json_result", "_stdout"]) ns.set(k, undefined);
-    await py.runPythonAsync(wrapUserSetup(false, "run"), { globals: ns });
-    await py.runPythonAsync(wrapUserScript(code, "run", inside ? { nodes: NODES } : null), { globals: ns });
+    await P.runPythonAsync(wrapUserSetup(false, "run"), { globals: ns });
+    await P.runPythonAsync(wrapUserScript(code, "run", inside ? { nodes: NODES } : null), { globals: ns });
     return { refused: read(ns, "_ml_not_in_dialect"), error: read(ns, "_err"), out: read(ns, "_stdout") };
 }
 async function same(t, exprs) {
@@ -686,7 +695,7 @@ test("C4 ask rows: after an earlier cell reset zoneinfo's path, every later cell
     }
 });
 
-test("C4 pins: zoneinfo.TZPATH assigned alone, tzdata on sys.path and PYTHONTZPATH after setup", { timeout: 120000 }, async (t) => {
+test("C4 pins: zoneinfo.TZPATH assigned alone, tzdata on sys.path and PYTHONTZPATH after setup", { timeout: 240000 }, async (t) => {
     if (skip) return t.skip(skip);
     const opened = [];
     const open = py.FS.open;
@@ -707,15 +716,60 @@ test("C4 pins: zoneinfo.TZPATH assigned alone, tzdata on sys.path and PYTHONTZPA
             assert.deepStrictEqual(outside().filter((p) => !["/home/pyodide", "/home/pyodide/<unknown>"].includes(p)), []);
         }
         // pin: reached only with the outside mark stepped past; the mark covers it in the product.
-        // pin: a tzdata package planted on sys.path: the zone runs (1:00:00) and opens files under the planted package
+        // pin: a tzdata package planted on sys.path after setup changes no lookup and opens no file under the planted
+        // package: library tzdata is already in sys.modules from the earlier lookup in this interpreter, so zoneinfo
+        // does not read the planted copy
+        // pin: LIMIT: the plant does not drop tzdata from sys.modules; a plant that does is the browser spec's case
+        // (tests/e2e/python-outside-mark.spec.mjs, "plants a tzdata package and puts it first on sys.path"), where the
+        // next cell asks by the outside mark
         {
             const ns = await fresh("");
             assert.strictEqual((await cell(ns, PLANT_TZDATA, false)).error, "");
             outside();
             const r = await cell(ns, "import pandas as pd\nprint(pd.Timestamp('2026-01-01', tz='Europe/Planted').utcoffset())");
-            assert.deepStrictEqual([r.refused, r.error, r.out], ["", "", "1:00:00\n"]);
-            assert.ok(outside().some((p) => p.startsWith("/home/pyodide/tzpkg/")), "opens under the planted package");
+            assert.deepStrictEqual([r.refused, r.out], ["", ""]);
+            assert.match(r.error, /ZoneInfoNotFoundError/);
+            assert.deepStrictEqual(outside().filter((p) => p.startsWith("/home/pyodide/tzpkg/")), []);
             py.runPython(PURGE_TZDATA, { globals: host });
+        }
+        // pin: reached only with the outside mark and the import-path check stepped past; both cover it in the product.
+        // pin: in an interpreter that has looked no zone up, a tzdata package planted on sys.path is read: the lookup of
+        // the planted zone gives 1:00:00 and opens the planted zone's file
+        {
+            const other = await bootPy();
+            await startPackages(other);
+            assert.strictEqual(String(await other.runPythonAsync(dialectSetup(FILES))), "");
+            const seen = [], openOther = other.FS.open;
+            other.FS.open = function (p, ...rest) { seen.push(typeof p === "string" ? p : other.FS.getPath(p)); return openOther.call(this, p, ...rest); };
+            try {
+                const ns = await fresh("", other);
+                assert.strictEqual((await cell(ns, PLANT_TZDATA, false, other)).error, "");
+                seen.splice(0);
+                const r = await cell(ns, "import pandas as pd\nprint(pd.Timestamp('2026-01-01', tz='Europe/Planted').utcoffset())", true, other);
+                assert.deepStrictEqual([r.refused, r.error, r.out], ["", "", "1:00:00\n"]);
+                assert.ok(seen.includes("/home/pyodide/tzpkg/tzdata/zoneinfo/Europe/Planted"), JSON.stringify(seen));
+            } finally { other.FS.open = openOther; }
+        }
+        // guards: the approved plant marks the worker and the worker's import-path check refuses the next inside cell
+        // with ODD_PATH before it runs, so the lookup never reads the planted zone and nothing under the planted
+        // package opens
+        {
+            const { p: other, imports } = await bootWorker();
+            await startPackages(other);
+            assert.strictEqual(imports.library(true), true, "the library folders are noted as the worker notes them");
+            const seen = [], openOther = other.FS.open;
+            other.FS.open = function (p, ...rest) { seen.push(typeof p === "string" ? p : other.FS.getPath(p)); return openOther.call(this, p, ...rest); };
+            try {
+                const ns = await fresh("", other);
+                assert.strictEqual(imports.library(false), true, "before the plant the inside check passes");
+                imports.working();
+                assert.strictEqual((await cell(ns, PLANT_TZDATA, false, other)).error, "");
+                assert.strictEqual(postMarks({ id: 1, code: PLANT_TZDATA, image: null, hardened: true, stream: false }), true, "the outside plant cell marks the worker");
+                seen.splice(0);
+                assert.strictEqual(imports.library(false), false, "the worker's inside check refuses this path");
+                assert.strictEqual(ODD_PATH, "not in dialect: an earlier cell changed where imports are read from");
+                assert.deepStrictEqual(seen.filter((p) => p.startsWith("/home/pyodide/tzpkg/")), []);
+            } finally { other.FS.open = openOther; }
         }
         // pin: reached only with the outside mark stepped past; the mark covers it in the product.
         // pin: PYTHONTZPATH set after setup has no effect: zoneinfo was imported during the setup and reads it only at import
