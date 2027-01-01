@@ -556,6 +556,11 @@ is hosted). A start still waiting on its card has no record yet, and is its own 
 
 A page's session hashes are filed under its origin's namespace, and a page's `START_RUN` under an id another origin or
 the person holds is refused: docs/dev/state.md, "A page's sessions: its origin's namespace".
+A `START_RUN` that would make a new run under an id `shortHash` could not have made is refused before that
+(`newRunIdRefusal`, sw-sessions.ts; the router, the run host and the answer gate all ask it first of the refusals about
+the id). Its sentence, `RUN_ID_SHAPE_REFUSED`, depends on the text sent and on the asking origin's own row, so it is the
+same whether or not somebody else holds the id. A minted id somebody else holds still gets `WORKER_RUN_REFUSED`. Tests:
+`tests/run-id-shape.test.mjs`, which asks every page-started type and reads a run stored under an older id.
 
 Every refusal of a run id whose holder is not the caller's own origin is the one literal: `WORKER_RUN_REFUSED` for
 `START_RUN` and `RESUME_RUN`, `{ data: false }` for a steer or a wait for the person. An unknown id answers the same

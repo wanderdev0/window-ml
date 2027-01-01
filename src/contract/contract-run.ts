@@ -202,11 +202,14 @@ export const shortHash = (): string => {
     try {
         const b = new Uint8Array(16); crypto.getRandomValues(b);
         return [...b].map(x => x.toString(16).padStart(2, "0")).join("");
-    } catch { return Array.from({ length: 4 }, () => Math.random().toString(16).slice(2, 10)).join(""); }
+    } catch { return Array.from({ length: 4 }, () => Math.random().toString(16).slice(2, 10).padEnd(8, "0")).join(""); }
 };
 
 /** A session hash as runtimes mint them. No `:`, so it composes into a SessionKey. */
 export const HASH_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** Exactly what `shortHash` makes: the shape a page's START_RUN must name for a run that does not exist yet (sw-sessions.ts `newRunIdRefusal`). */
+export const MINTED_HASH_RE = /^[0-9a-f]{32}$/;
 
 /**
  * WHERE A PROMPT WAS TYPED — recorded per message, because one session can be driven from several places: a run

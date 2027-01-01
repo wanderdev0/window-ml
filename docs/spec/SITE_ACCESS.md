@@ -262,6 +262,13 @@ fetch a bank statement looks the same whoever wrote the task.
 - **What the agent level gates:** START_RUN, RESUME_RUN and INJECT_MESSAGE, a set of its own (`AGENT_LEVEL_TYPES`, to be
   added to `src/page-relay.ts`; `RUN_CONTROL_TYPES` there also holds the cancel), checked in the background from
   `sender`, like the origin gate. PAGE_CANCEL_RUN stays allowed: a page may always stop its own run. Without the level, START_RUN resolves with a refusal sentence and nothing runs.
+- **A new run's id has the shape window.ml makes** (`shortHash`: 32 lowercase hexadecimal characters). A page's START_RUN
+  that would create a run under any other id, a missing, empty or non-string one included, is refused with one sentence
+  and nothing is written. An id nobody can guess cannot be taken first by another site, so one site's run never stands in
+  the way of another's. `ml.agent` and `ml.createAgent` make the id themselves, so no caller sees this. A START_RUN on a
+  run the same site already has is not asked, nor are RESUME_RUN, a steer, a cancel, or an extension page: a run stored
+  under an older id goes on. The limit: the worker checks the shape, not how the id was made, so a site that posts a
+  guessable id of that shape can still find it taken.
 - **Every page-started agent asks to start, even with the level on.** A card in the extension's UI shows the origin
   verbatim, the task verbatim and labelled as the site's own words, the tools, the model and the step budget, and
   "started by this page, not by you". Allow once, always allow agents from this site, or deny. "Always" is today's
