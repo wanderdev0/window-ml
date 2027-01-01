@@ -392,3 +392,90 @@ test("UPGRADE: the transcript composer's drafts and a held send are left byte-id
     for (const [k, v] of Object.entries(fixture)) assert.equal(store.get(k), v, `${k} changed`);
     assert.deepEqual([...store.keys()].filter((k) => !(k in fixture)), [`wml-draft:${NEW(K)}`], "the HUD wrote more than its own draft");
 });
+
+// --- a send waits for what is still being read or drawn, and it stays with its run ---
+
+const PREPARING = "Still preparing what you attached.";
+const preparing = () => [...root().querySelectorAll('[role="status"]')].map((e) => e.textContent).filter((t) => t === PREPARING);
+const enter = async () => { box().dispatchEvent(new win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); await tick(); };
+const sendButton = () => [...root().querySelectorAll("button")].find((b) => b.textContent === "Send");
+const sendsOf = () => posts.filter((p) => p.__mlSidebarApp === "startRun" || p.__mlSidebarApp === "sessionSend");
+
+/** A picture that draws only at `drawn()` and a text file that reads only at `read()`; `done` undoes the stand-ins. */
+function slowAttach() {
+    const proto = win.HTMLCanvasElement.prototype, { getContext, toDataURL } = proto, Real = globalThis.Image;
+    proto.getContext = () => ({ drawImage() {} });
+    proto.toDataURL = () => DRAWN;
+    const drawings = [], reads = [];
+    globalThis.Image = class { naturalWidth = 4; naturalHeight = 3; set src(_url) { drawings.push(() => this.onload()); } };
+    const give = async (f) => {
+        const input = root().querySelector('input[type="file"]');
+        Object.defineProperty(input, "files", { configurable: true, value: [f] });
+        input.dispatchEvent(new win.Event("change", { bubbles: true }));
+        await tick();
+    };
+    return {
+        picture: () => give(new win.File(["<svg/>"], "slow.svg", { type: "image/svg+xml" })),
+        textFile: () => {
+            const f = new win.File(["a\n"], "slow.txt", { type: "text/plain" });
+            Object.defineProperty(f, "arrayBuffer", { value: () => new Promise((res) => reads.push(() => res(new TextEncoder().encode("a\n").buffer))) });
+            return give(f);
+        },
+        drawn: async () => { drawings.splice(0).forEach((f) => f()); await tick(); },
+        read: async () => { reads.splice(0).forEach((f) => f()); await tick(); },
+        done: () => { Object.assign(proto, { getContext, toDataURL }); globalThis.Image = Real; },
+    };
+}
+
+for (const [what, kind, release] of [["picture", "picture", "drawn"], ["text file", "textFile", "read"]]) {
+    test(`while a ${what} is still being read, Enter and Send send nothing and keep the text; then they send it`, async () => {
+        const slow = slowAttach();
+        try {
+            answer = kind === "picture" ? "c".repeat(64) : "d".repeat(64);
+            await open();
+            await type("look at this");
+            await slow[kind]();
+            assert.deepEqual(preparing(), [PREPARING]);
+            assert.equal(sendButton().disabled, true);
+            await enter();
+            await send();
+            assert.deepEqual(sendsOf(), [], "nothing went");
+            assert.equal(box().value, "look at this");
+            await slow[release]();
+            assert.deepEqual(preparing(), []);
+            assert.equal(sendButton().disabled, false);
+            assert.deepEqual(sendsOf(), [], "and nothing went by itself");
+            await enter();
+            await waitFor(() => sendsOf().length === 1, "the run did not go");
+            const [run] = sendsOf();
+            assert.equal(run.task, "look at this");
+            assert.equal(run.images.length + (run.files?.length ?? 0), 1, "with what was attached");
+            S.startSurfaced(Date.now() + 1000);
+        } finally { slow.done(); }
+    });
+
+    for (const [turn, from] of [["a new task to a run", { mode: "new" }], ["one run to another", { mode: "append", hash: "run-one" }]]) {
+        test(`a ${what} still being read when the card turns from ${turn} is not put there, and holds nothing up`, async () => {
+            const slow = slowAttach();
+            try {
+                services.installServices({ ...ext, draftKey, acceptsFiles: () => true });
+                answer = (kind === "picture" ? "e" : "f").repeat(63) + (from.mode === "new" ? "0" : "1");
+                S.composerTarget.value = from;
+                S.composerOpen.value = true;
+                await tick();
+                await slow[kind]();
+                assert.deepEqual(preparing(), [PREPARING], "control: it is being read");
+                S.composerTarget.value = { mode: "append", hash: "run-two" };
+                await tick();
+                assert.deepEqual(preparing(), []);
+                assert.equal(root().querySelectorAll(".cthumb-load").length, 0);
+                await slow[release]();
+                assert.equal(root().querySelectorAll(".cthumb, .file-pill").length, 0);
+                await type("for the second");
+                await send();
+                await waitFor(() => sendsOf().length === 1, "the follow-up did not go");
+                assert.deepEqual([sendsOf()[0].hash, sendsOf()[0].images, sendsOf()[0].files], ["run-two", [], undefined]);
+            } finally { slow.done(); }
+        });
+    }
+}

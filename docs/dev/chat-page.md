@@ -614,6 +614,10 @@ cannot draw it. An image alone is enough to start, as the backend accepts. They 
 draft key (`drafts.ts`, written through to IndexedDB), so they survive leaving the page, a refused start and a
 reload. The `＋` is at the left of the box's bottom row, at every width.
 
+Every box refuses a send while `useImageAttach` says `holdsSend` (something is still being read or drawn, or there
+are too many pictures), and `ThumbStrip` says why. A box that serves several sessions passes the hook `box`: what is
+still being read when it turns to another session is dropped.
+
 ### The files panel's folders on disk
 
 What a person sees, and where the runtime's token lives, is `docs/spec/FILE_ATTACHMENTS.md`, "The panel shows the
