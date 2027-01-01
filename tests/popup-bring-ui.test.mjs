@@ -74,8 +74,9 @@ test("popup bring: the row is there for a denied site and an allowed one, and ab
 });
 
 test("popup bring: the note about the site is shown only where the site is not allowed", async () => {
-    for (const [decision, shown] of [["unknown", true], ["denied", true], ["always", false], ["session", false]]) {
-        const p = await open({ site: { decision } });
+    for (const [decision, shown, presence] of [["unknown", true, "hidden"], ["unknown", true, "ask"], ["denied", true], ["always", false], ["session", false]]) {
+        const p = await open({ site: { decision, ...(presence ? { presence } : {}) } });
+        if (presence) assert.equal(byId(p, "siteState").textContent, presence === "ask" ? "Can ask" : "Off", "control: the level the card shows");
         await click(p, row(p));
         assert.equal(body(p).querySelector(".st-bring-note")?.textContent ?? null, shown ? NOTE : null, decision);
     }
