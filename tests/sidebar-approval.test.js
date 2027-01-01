@@ -1155,6 +1155,15 @@ for (const [surface, card] of SURFACES) {
         assert.match(shown.textContent, /ops-team/);
     });
 
+    test(`${surface}: a page's own tool states its arguments, whatever kind of render came with the step`, async () => {
+        for (const d of [{ type: "table", columns: ["a"], rows: [["other words"]] }, { type: "code", text: "other words", lang: "javascript" }, { type: "python-in", mode: "script", code: "other words" }]) {
+            const c = await waitingCall(card, "send_report", { to: "ops-team" }, d);
+            assert.match(c.whole().textContent, /send_report/, d.type);
+            assert.match(c.whole().textContent, /ops-team/, d.type);
+            assert.doesNotMatch(c.whole().textContent, /other words/, d.type);
+        }
+    });
+
     test(`${surface}: an old stored step's kind, target and frame are the page's word`, async () => {
         const c = await waitingCall(card, "click", { selector: "#danger" }, { type: "action", verb: "Click", kind: "button", target: "Delete account", selector: "#danger", crossOrigin: "pay.example" });
         assert.equal(c.statement(), "Agent wants to click #danger.");

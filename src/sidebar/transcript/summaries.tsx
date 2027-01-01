@@ -309,7 +309,7 @@ export function waitingIn(st: AgentStep): RenderDescriptor | undefined {
     if (tool === "exec") return d.type === "code" ? ownCard(tool, d) : typeof args.js === "string" ? { type: "code", text: args.js, lang: "javascript", format: true } : undefined;
     if (tool === "python_exec") return d.type === "python-in" && d.code === args.code ? d : typeof args.code === "string" ? { type: "python-in", mode: "script", code: args.code } : undefined;
     const intent = intentFor(st);
-    if (!intent || intent.tool !== undefined) return d.type === "action" ? undefined : ownCard(tool, d);
+    if (!intent || intent.tool !== undefined) return undefined;
     const focused = !intent.selector || intent.selector === "@focus";
     return {
         type: "action", verb: intent.verb, page: intent.page,

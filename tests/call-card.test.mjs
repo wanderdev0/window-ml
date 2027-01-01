@@ -24,6 +24,14 @@ test("each tool's card holds the call's own values", () => {
     assert.deepEqual(plain(callCard("search", {}, { server: "web" })), { type: "action", verb: "Run", kind: "server tool", target: "search", offMachine: "web" });
 });
 
+test("a fetch runs as the person only for the credentials values that ask for it", () => {
+    for (const [credentials, own] of [[undefined, false], [false, false], [null, false], ["omit", false], [true, true], ["include", true], ["other", true]]) {
+        const card = callCard("fetch_url", { url: "https://a.example/x", credentials });
+        assert.equal(card.asYou, own ? "a.example" : undefined, String(credentials));
+        assert.equal(card.note, own ? undefined : "full page", String(credentials));
+    }
+});
+
 test("an argument of the wrong type still gives a card, and an address that reads as none is shown as spelled", () => {
     for (const args of [{}, { selector: 7, text: null, url: {} }, { selector: null, url: "http://[" }])
         for (const tool of ["click", "type", "navigate", "fetch_url", "python_exec", "other"]) assert.ok(callCard(tool, args).type, tool);

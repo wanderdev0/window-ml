@@ -6,6 +6,7 @@
 
 import type { PageWords, RenderDescriptor } from "../contract/contract-render";
 import { INVISIBLE } from "../agent/security";
+import { asPerson } from "../fetch-credentials";
 
 /** The longest of a page's words a card draws, in characters. */
 export const PAGE_WORD_MAX = 120;
@@ -51,11 +52,12 @@ function resolved(url: string, base?: string): string {
 function fetchCard(args: Record<string, unknown>): RenderDescriptor {
     const url = text(args.url), trimmed = (x: unknown): string | undefined => (typeof x === "string" && x.trim() ? x.trim() : undefined);
     const host = (() => { try { return new URL(url).host; } catch { return ""; } })();
-    const note = args.rendered ? (args.credentials ? "rendered (runs the page's JS)" : "rendered privately (incognito — no cookies, runs the page's JS)")
-        : args.credentials ? undefined : args.schema ? "schema only" : args.ask ? undefined : "full page";
+    const own = asPerson(args.credentials);
+    const note = args.rendered ? (own ? "rendered (runs the page's JS)" : "rendered privately (incognito — no cookies, runs the page's JS)")
+        : own ? undefined : args.schema ? "schema only" : args.ask ? undefined : "full page";
     const ask = trimmed(args.ask), pipe = trimmed(args.pipe);
     return {
-        type: "action", verb: "fetch", target: url, ...(note ? { note } : {}), ...(args.credentials ? { asYou: host || "that site" } : {}),
+        type: "action", verb: "fetch", target: url, ...(note ? { note } : {}), ...(own ? { asYou: host || "that site" } : {}),
         ...(ask ? { ask } : {}), ...(pipe ? { pipe } : {}),
     };
 }
