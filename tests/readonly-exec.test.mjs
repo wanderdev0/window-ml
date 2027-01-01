@@ -937,6 +937,11 @@ test("an error of another realm, and one with a name or a message that is no tex
     assert.equal((await evalReadonly("return document.e.stack", { e: other }, {})).value, "TypeError: far");
     assert.equal((await evalReadonly("return document.e.stack", { e: odd }, {})).value, "Error: m");
     assert.equal((await evalReadonly("return document.e.stack", { e: bare }, {})).value, "");
+    const tagged = vm.runInNewContext("const e = new TypeError('m'); Object.defineProperty(e, Symbol.toStringTag, { value: 'T' }); e");
+    assert.equal((await evalReadonly("return document.e.stack", { e: tagged }, {})).value, "TypeError: m");
+    const told = Error.isError;
+    Error.isError = undefined;
+    try { assert.equal((await evalReadonly("return document.e.stack", { e: other }, {})).value, "TypeError: far", "an engine without `Error.isError`"); } finally { Error.isError = told; }
 });
 
 test("JSON.stringify with `stack` in its list of names asks, and any other list is read", async () => {
