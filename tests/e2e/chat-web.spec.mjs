@@ -9737,9 +9737,45 @@ test("files panel by touch: a 255-character name keeps the strip within a third 
     expect(size.bottom, "inside the window").toBeLessThanOrEqual(size.win + 0.5);
     const rows = await at(name).boundingBox();
     const b = await strip(page).boundingBox();
-    await cdp.send("Input.synthesizeScrollGesture", { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2), yDistance: -80, gestureSourceType: "touch" });
+    const finger = (type, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x: Math.round(b.x + b.width / 2), y: Math.round(y) }] });
+    const from = b.y + b.height - 30;
+    await finger("touchStart", from);
+    for (let i = 1; i <= 10; i++) { await finger("touchMove", from - i * 10); await page.waitForTimeout(16); }
+    await finger("touchEnd");
     await expect.poll(() => strip(page).evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
     expect(await at(name).boundingBox(), "the list kept its place").toEqual(rows);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files panel by touch: a new width draws or removes the strip for the selected name", async () => {
+    const names = Array.from({ length: 40 }, (_, i) => `${"n".repeat(10 + i)}.bin`);
+    const { page, errors, at, hold } = await namedPanel(names, "tree");
+    const cut = [];
+    for (const n of names) cut.push(await isCut(at(n)));
+    const name = names[cut.indexOf(true) - 1];
+    expect(name, "the longest name this width holds").toBeTruthy();
+    await hold(at(name), 1);
+    await expect(page.locator(".fp-selcount")).toHaveText("1 selected");
+    await expect(strip(page)).toHaveCount(0);
+    await page.setViewportSize({ width: PHONE.width - 50, height: PHONE.height });
+    await expect.poll(() => isCut(at(name)), "the narrower row cuts it").toBe(true);
+    await expect(strip(page)).toHaveText(name);
+    await page.setViewportSize(PHONE);
+    await expect.poll(() => isCut(at(name)), "the first width holds it again").toBe(false);
+    await expect(strip(page)).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files panel by touch: an attached file drawn in place of its folder shows the file's whole name", async () => {
+    const { page, errors, hold } = await namedPanel(["a.txt"], "tree");
+    await page.evaluate(([k, n]) => { globalThis.__chatFake.setFiles(k, [{ name: "attached", children: [{ name: "c41d7a0", children: [{ name: n, size: 10, mtimeMs: 1795100000000 }] }] }]); globalThis.__chatFake.filesChanged(k); }, [CHAT, LONG_TXT]);
+    await page.locator(".fp-body [data-sel='attached'] .tri").click();
+    const row = page.locator(".fp-body [data-sel='attached/c41d7a0']");
+    await expect(row).toContainText(LONG_TXT);
+    await hold(row, 1);
+    await expect(strip(page)).toHaveText(LONG_TXT);
     expect(errors).toEqual([]);
     await page.close();
 });
