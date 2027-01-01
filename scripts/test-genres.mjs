@@ -746,6 +746,7 @@ const GENRES = {
         "python-keep-fixes.test.mjs",
         "python-load-record.test.mjs",
         "python-lease-offscreen.test.mjs",
+        "python-left-offscreen.test.mjs",
         "python-lease-stop-names.test.mjs",
         "python-lease.test.mjs",
         "python-ns-dropped.test.mjs",

@@ -71,6 +71,8 @@ import type { SlotWorker } from "./worker-slot";
 import { scanCode } from "./python/pkg-scan";
 import { readScan, type ScanResult } from "./python/pkg-scan-note";
 import { holdResult, takeResult } from "./python/py-held-results";
+import { LeftRows, interrupt, type PyLeave } from "./python/left-rows";
+import { INT_SLOTS } from "./python/cell-left";
 import { CELL_NOT_SENT, JsHost, jsTableRefusal, type JsWorkerLike } from "./js-sandbox/js-host";
 import { shownText } from "./python/pkg-card";
 import { MARKED_AGAIN, MARKED_FIRST, postMarks } from "./python/py-mark";
@@ -222,7 +224,7 @@ async function storeReturnedTable(r: PyResult & { ipc?: ArrayBuffer }, budget: u
 // `bootMs`/`runMs` come from the WORKER, which is the executor — anything measured downstream of it is
 // measuring the message bus as well. See python-worker.ts.
 type PyEnv = { python: string; pyodide: string; packages: { name: string; version?: string }[] };
-type PyResult = { edits?: CellEdits; names?: import("./python/name-record").NameRecord; stopped?: "restarted"; prewarm?: "started" | "already" | "warm" | "starting"; ok: boolean; env?: PyEnv; completions?: { name: string; type: string; complete: string }[]; bench?: { id: string; vars: { name: string; type: string; repr?: string }[] }; value?: unknown; stdout: string; error?: string; table?: { columns: string[]; rows: (string | number | null)[][] }; render?: "latex" | "img" | "figure"; bootMs?: number; runMs?: number; nsReset?: string; nsResetAt?: number; dropped?: { count: number; afterCell: number }; fatal?: boolean; notInDialect?: string;
+type PyResult = { edits?: CellEdits; names?: import("./python/name-record").NameRecord; stopped?: "restarted"; prewarm?: "started" | "already" | "warm" | "starting"; ok: boolean; env?: PyEnv; completions?: { name: string; type: string; complete: string }[]; bench?: { id: string; vars: { name: string; type: string; repr?: string }[] }; value?: unknown; left?: boolean; leftMany?: boolean; stdout: string; error?: string; table?: { columns: string[]; rows: (string | number | null)[][] }; render?: "latex" | "img" | "figure"; bootMs?: number; runMs?: number; nsReset?: string; nsResetAt?: number; dropped?: { count: number; afterCell: number }; fatal?: boolean; notInDialect?: string;
     /** This document's word, never the worker's: the inside try was refused by the outside mark (py-mark.ts). */
     marked?: true;
     /** This document's word, never the worker's: this cell's post set the outside mark. */
@@ -345,6 +347,24 @@ function unbindPyWire(id: number, wire: WireStamp | undefined): void {
     const entry = wireByClient.get(wire.client);
     if (entry?.sandbox === "py" && entry.runMsgId === id) wireByClient.delete(wire.client);
 }
+
+/** The Python cells whose work runs on after their return. */
+const leftRows = new LeftRows({   // state: python.left-cells
+    post: (principal, msg) => { try { workers.get(principal)?.w.postMessage(msg); } catch { /* a dead worker: its error ends the rows */ } },
+    flag: (principal) => workers.get(principal)?.flag,
+    kill: (principal) => killWorker(principal, "stopped"),
+    unbind: (id, client) => unbindPyWire(id, { client, run: null }),
+    idle: (principal) => armReap(principal),
+});
+defineState({
+    id: "python.left-cells", scope: "run", realm: "offscreen", audience: "human", lostOn: ["offscreen-close", "browser-restart"],
+    describe: "Whether asyncio tasks of a returned cell still run in the run's Python, which keeps its worker from the idle reap.",
+    heldOnly: true,
+    read: ({ runId }) => runId && leftRows.busy(`run:${runId}`) ? true : undefined,
+});
+
+/** Whether a principal's worker has a cell in flight, or work a returned cell left running. */
+const inUse = (principal: string): boolean => [...pending.values()].some((p) => p.principal === principal) || leftRows.busy(principal);
 
 /** The names in the store `ml.vars` keeps its values in, as this document reaches it. */
 const varsStore = (): VarsStore => varsNames ??= new VarsStore(store());
@@ -527,6 +547,7 @@ function killWorker(principal: string, reason: string): void {
         pending.delete(id);
         unbindPyWire(id, p.wire);
     }
+    leftRows.gone(principal);
 }
 
 /** Terminate every principal's worker (the offscreen document is going away). */
@@ -550,7 +571,7 @@ function heldRun(principal: string): string | null {
 /** Start a principal's idle clock if its worker is idle and may be reaped (py-reap.ts). */
 function armReap(principal: string): void {
     clearReap(principal);
-    if (!workers.has(principal) || [...pending.values()].some((p) => p.principal === principal)) return;
+    if (!workers.has(principal) || inUse(principal)) return;
     const held = heldRun(principal);
     const ms = reapDelay(principal, held !== null, keptPrincipals.has(principal), held !== null && endedRuns.has(held), betweenTurnsMs);
     if (ms === null) return;
@@ -568,7 +589,7 @@ const REAP_ANSWER_MS = 2000;
  */
 async function reapWorker(principal: string, idleMs: number): Promise<void> {
     const entry = workers.get(principal);
-    if (!entry || [...pending.values()].some((p) => p.principal === principal)) return;
+    if (!entry || inUse(principal)) return;
     const run = heldRun(principal);
     const between = run !== null && endedRuns.has(run);
     const id = nextId++;
@@ -581,7 +602,7 @@ async function reapWorker(principal: string, idleMs: number): Promise<void> {
     });
     // A cell posted while the worker answered: it is not idle any more, and its own answer restarts the clock.
     // A cell that started and finished inside the window is no longer pending, and still means the worker was not idle.
-    if (workers.get(principal) !== entry || (workerUses.get(principal) ?? 0) !== usesBefore || [...pending.values()].some((p) => p.principal === principal)) return;
+    if (workers.get(principal) !== entry || (workerUses.get(principal) ?? 0) !== usesBefore || inUse(principal)) return;
     try { entry.w.terminate(); } catch { /* already gone */ }
     workers.delete(principal);
     libraryPrincipals.delete(principal);
@@ -616,9 +637,10 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
         post(msg, transfer as Transferable[]);
     }) as Worker["postMessage"];
     // The interrupt buffer goes first, before any run is posted, so the worker holds it when the runtime boots.
-    // Two Int32 slots: [0] the SIGINT the interpreter polls (2 from us, 0 once it has read it), [1] the note the
-    // worker's `endInterrupt` leaves when a run ends with that SIGINT still pending, which is not a kill (`stopWhyOf`).
-    const flag = typeof SharedArrayBuffer === "function" ? new Int32Array(new SharedArrayBuffer(8)) : undefined;
+    // Int32 slots (cell-left.ts): [0] the SIGINT the interpreter polls (2 from us, 0 once it has read it), [1] the note the
+    // worker's `endInterrupt` leaves when a run ends with that SIGINT still pending, which is not a kill (`stopWhyOf`),
+    // [2] the cell it is meant for, [3] the cell whose code runs, which the worker writes.
+    const flag = typeof SharedArrayBuffer === "function" ? new Int32Array(new SharedArrayBuffer(INT_SLOTS * 4)) : undefined;
     if (flag) w.postMessage({ interruptBuffer: flag });
     // A worker-hosted run's worker also gets `/files` (files-host.ts), its channel's memory posted before any run.
     attachFiles(principal, w);
@@ -642,12 +664,36 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
         reportHousekeeping({ subsystem: "pyodide", kind: "foreign-id", reason: branch, key: principal });
         return undefined;
     };
+    /** The same for a cell whose work runs on ({@link leftRows}): its id, when the row is this worker's. */
+    const ownLeft = (id: unknown, branch: string): number | undefined => {
+        const whose = leftRows.principalOf(id);
+        if (whose === principal) return id as number;
+        if (whose !== undefined) reportHousekeeping({ subsystem: "pyodide", kind: "foreign-id", reason: branch, key: principal });
+        return undefined;
+    };
+    /** The wire of a returned cell of this worker; a cell in flight is {@link own}'s alone, so a refusal is recorded once. */
+    const leftWire = (id: number, branch: string): WireStamp | undefined => pending.has(id) ? undefined : leftRows.wireOf(ownLeft(id, branch));
     w.onmessage = (e: MessageEvent) => {
         // A `/files` request from the mount: served by the run's channel, never a reply to a run.
         if (filesMessage(principal, e.data)) return;
         // The runtime finished starting (not a reply to anything): what started it and how long it took.
         if (e.data?.booted) {
             reportHousekeeping({ subsystem: "pyodide", kind: "cold-start", reason: e.data.by === "prewarm" ? "prewarm" : "run", ms: e.data.ms, key: principal });
+            return;
+        }
+        // What a returned cell left running printed, is over, or died with its interpreter while no cell ran.
+        if (e.data?.leftSaid !== undefined) {
+            const id = ownLeft(e.data.leftSaid, "left-said");
+            if (id !== undefined) leftRows.said(id, String(e.data.chunk ?? ""), e.data.ts);
+            return;
+        }
+        if (e.data?.leftOver !== undefined) {
+            const id = ownLeft(e.data.leftOver, "left-over");
+            if (id !== undefined) leftRows.ended(id, e.data.end);
+            return;
+        }
+        if (e.data?.leftDied !== undefined) {
+            if (leftRows.busy(principal) && workers.get(principal)?.w === w) killWorker(principal, "kernel-death");
             return;
         }
         // A `partial` message is a LIVE stdout chunk (opt-in streaming) — forward it to the background keyed by
@@ -675,6 +721,7 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
             // Read BEFORE the kill timer is set below, so the cell is killed no earlier than `startedAt` + its limit: the
             // worker moves the cell's ask deadline to this stamp (`anchorDeadline`, ml-wire-serve.ts), never past the kill.
             const startedAt = Date.now();
+            if (entry) leftRows.started(e.data.id, startedAt);
             // A LEASED cell: the service worker starts its lease now (it detaches the call past it), and the sandbox holds
             // it to the detached ceiling instead of the 15 s, which the lease replaces.
             if (entry?.cell !== undefined && !entry.stopping) {
@@ -697,7 +744,7 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
         if (e.data?.mlCall && typeof e.data.id === "number") {
             // Another principal's id has no wire here: the sender is answered as a cell with none, and the victim's stamp is never used.
             const entry = own(e.data.id, "ml-call");
-            const wire = entry?.wire;
+            const wire = entry?.wire ?? leftWire(e.data.id, "ml-call");
             const { seq, call, args, site, table } = e.data.mlCall as { seq: number; call: string; args: unknown[]; site?: unknown; table?: unknown };
             const placed = sentSiteOf(site);   // display only: a bad one is dropped here, and the worker checks it again
             if (!wire || wireByClient.get(wire.client)?.sandbox !== "py") {
@@ -728,7 +775,7 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
         }
         // Where the cell is stopped while a call of it waits: the position alone, stamped here like a call. Display only.
         if (e.data?.mlStopped && typeof e.data.id === "number") {
-            const wire = own(e.data.id, "ml-stopped")?.wire;
+            const wire = own(e.data.id, "ml-stopped")?.wire ?? leftWire(e.data.id, "ml-stopped");
             if (wire && wireByClient.get(wire.client)?.sandbox === "py") {
                 const at = askSiteOf((e.data.mlStopped as { at?: unknown }).at) ?? null;
                 try { chrome.runtime.sendMessage({ type: "ML_STOPPED", client: wire.client, run: wire.run, at }).catch(() => { /* the worker stopped: the arrow stays as it was */ }); } catch { /* context gone */ }
@@ -773,7 +820,14 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
         }
         const cellVars = entry?.wire ? wireByClient.get(entry.wire.client)?.vars : undefined;
         if (cellVars && !(result as { notInDialect?: unknown }).notInDialect) varsOfResult.set(result, cellVars);
-        if (entry) { pending.delete(id); unbindPyWire(id, entry.wire); clearTimeout(entry.timer); entry.resolve(result); armReap(entry.principal); }
+        if (entry) {
+            pending.delete(id);
+            // Work it left running keeps the wire, until that is over.
+            const left = leftRows.returned(id, result.left === true && !died, !!entry.stopping);
+            delete result.left;
+            if (left) result.left = true; else unbindPyWire(id, entry.wire);
+            clearTimeout(entry.timer); entry.resolve(result); armReap(entry.principal);
+        }
         // The kernel death's namespace record is `killWorker`'s (`dropNamespace`, reason "kernel-death"): one writer.
         if (died && workers.get(principal)?.w === w) killWorker(principal, "kernel-death");
     };
@@ -927,7 +981,7 @@ async function installTest(run: string, refs: WheelRef[], modules: string[], sco
  *   ends there wedges the single Pyodide instance for every later call with nobody watching. In the bench a
  *   person is sitting in front of it, chose this, and can close the panel.
  */
-function runInWorker(code: string, image: string | null, hardened: boolean, stream?: boolean, streamId?: string, env?: boolean, noTimeout?: boolean, complete?: { line: number; column: number; bench?: string }, bench?: { persist?: boolean; reset?: boolean }, transfer: ArrayBuffer[] = [], principal = hardened ? "own" : "full", wire?: WireStamp, inside = false, libraries?: { libraries?: unknown; library?: unknown }, bridges = false, cell?: string, detachedMaxMs?: number, wheels: WheelBytes[] = [], edits = false): Promise<PyResult> {
+function runInWorker(code: string, image: string | null, hardened: boolean, stream?: boolean, streamId?: string, env?: boolean, noTimeout?: boolean, complete?: { line: number; column: number; bench?: string }, bench?: { persist?: boolean; reset?: boolean }, transfer: ArrayBuffer[] = [], principal = hardened ? "own" : "full", wire?: WireStamp, inside = false, libraries?: { libraries?: unknown; library?: unknown }, bridges = false, cell?: string, detachedMaxMs?: number, wheels: WheelBytes[] = [], edits = false, leave?: PyLeave): Promise<PyResult> {
     // `hardened` is the mode (true = readonly, the locked-down sandbox); `principal` is WHOSE sandbox.
     // A readonly run gets one worker per principal so a patch one principal left cannot reach the next;
     // `full` is its own worker and is never locked.
@@ -982,6 +1036,7 @@ function runInWorker(code: string, image: string | null, hardened: boolean, stre
         // run's namespace it is — never `client` (LANE_1_PR2_DESIGN.md, "Who stamps the handle").
         if (wire && wireByClient.get(wire.client)?.sandbox !== "js") wireByClient.set(wire.client, { sandbox: "py", post: (m, transfer) => { try { w.postMessage(m, transfer ?? []); } catch { /* worker gone */ } }, runMsgId: id, principal, fakeKey: fakeKeyOf(wire, wire.client), calls: new Map(),
             ...(wire.run ? { vars: new CellVars({ store: varsStore, forms: () => cellForms(fakeKeyOf(wire, wire.client)) }, wire.run, wire.client, !!inside) } : {}) });
+        if (leave && wire) leftRows.open(id, principal, wire, leave);
         // A leased cell always streams to this document, which keeps its tail; the chunks go on only for a `streamId`.
         try {
         w.postMessage({ id, code, image, hardened, stream: stream || cell !== undefined, ...(wire ? { wire: true, run: wire.run } : {}), ...(env ? { env: true } : {}), ...(complete ? { complete } : {}), ...(bench?.persist ? { persist: true } : {}), ...(bench?.reset ? { benchReset: true } : {}), ...(inside ? { inside: true } : {}),
@@ -991,6 +1046,8 @@ function runInWorker(code: string, image: string | null, hardened: boolean, stre
             // The JavaScript-bridge lift for this one cell (bridge-names.ts); readonly only, a full worker has no refusal.
             ...(bridges && hardened && !inside ? { bridges: true } : {}),
             ...(libraries?.library ? { library: libraries.library } : {}),
+            // What an approved cell of a run leaves running may run on as its task (left-rows.ts).
+            ...(leave && wire ? { left: true } : {}),
             // A run's installs (python_install): the ones this worker lacks, with their bytes (`wheelsForCell`).
             ...(wheels.length ? { wheels } : {}) }, [...transfer, ...wheels.map((x) => x.bytes)]);
         } catch {
@@ -998,6 +1055,7 @@ function runInWorker(code: string, image: string | null, hardened: boolean, stre
             // untouched, and the mark-before-post order in ensureWorker stays as it was.
             if (timer) clearTimeout(timer);
             pending.delete(id);
+            leftRows.unsent(id);
             unbindPyWire(id, wire);
             armReap(principal);   // ensureWorker stopped the idle clock for this cell, and only a cell's answer restarts it
             resolve({ ok: false, stdout: "", error: CELL_NOT_SENT });
@@ -1176,6 +1234,9 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     // Only the service worker may arm one, and only for a turn `PY_DELETE_RUN` has not ended: its cell says so with `turnLive`
     // (it checked the run was live when it sent), which a resumed turn of the same run id needs to re-open the gate.
     const ownLive = !sender.tab && !!wireStamp?.run && msg.principal === `run:${wireStamp.run}`;
+    // What the cell may leave running: the service worker's word, for its run's own approved cell.
+    const allowed = ownLive && sender.id === chrome.runtime.id && msg.hardened !== false && msg.inside !== true ? msg.left as { capMs?: unknown; from?: unknown } | undefined : undefined;
+    const leave: PyLeave | undefined = allowed && typeof allowed.from === "number" && Number.isFinite(allowed.from) ? { capMs: clampDetachedMs(allowed.capMs), from: allowed.from } : undefined;
     // The store's budget holds from the cell's start: `ml.vars.set` of a DataFrame writes to the store while the cell runs.
     if (ownLive && typeof msg.valueBudget === "number" && msg.valueBudget > 0) writeBudget = msg.valueBudget;
     if (ownLive && msg.turnLive === true) endedRuns.delete(wireStamp!.run!);   // a cell of a live turn: the run is between turns no more
@@ -1211,7 +1272,8 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
                 msg.detachedMaxMs,
                 wheels,
                 // A cell's edits as diffs (FILE_ATTACHMENTS.md): only the service worker asks, and only for its run's own cell.
-                msg.edits === true && ownLive && sender.id === chrome.runtime.id);
+                msg.edits === true && ownLive && sender.id === chrome.runtime.id,
+                leave);
             if (w) noteWheels(w, sent, !(r as { installFailed?: boolean }).installFailed);
             const told = await storeReturnedTable(r, msg.valueBudget);   // a copy of the result, so its `ml.vars` relay follows it
             const cellVars = varsOfResult.get(r);
@@ -1263,10 +1325,10 @@ export function interruptBench(): { interrupted: true } | { running: false } {
 function interruptEntry(id: number, entry: NonNullable<ReturnType<typeof pending.get>>, flag: Int32Array, ms: number, killed: string | ((why: CellCancelWhy) => string)): void {
     if (entry.stopping) return;
     entry.stopping = true;
-    // The second slot's note speaks only for the run the PREVIOUS stop was meant for (worker `endInterrupt`): clear it
-    // before this interrupt, so the kill that may follow cannot read that run's ending instead of this one's shape.
-    if (flag.length > 1) Atomics.store(flag, 1, 0);
-    Atomics.store(flag, 0, 2);   // SIGINT: `KeyboardInterrupt` at the next bytecode
+    // Meant for this cell alone: what a returned cell left running takes no interrupt of another's. It clears the second
+    // slot's note first, which speaks only for the run the PREVIOUS stop was meant for (worker `endInterrupt`), so the kill
+    // that may follow cannot read that run's ending instead of this one's shape.
+    interrupt(flag, id);
     clearTimeout(entry.timer);
     entry.timer = killAfter(id, ms, killed, "stopped");
 }
@@ -1343,6 +1405,16 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     return true;
 });
 
+// WHAT A RETURNED CELL LEFT RUNNING (left-rows.ts), by the cell's wire handle: its end (PY_LEFT, answered when it comes, or null),
+// its cancel (PY_LEFT_CANCEL, answered once none of it runs) and what it printed since (PY_LEFT_TAIL). The service worker's word only.
+chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
+    if (msg?.type !== "PY_LEFT" && msg?.type !== "PY_LEFT_CANCEL" && msg?.type !== "PY_LEFT_TAIL") return undefined;
+    if (sender.id !== chrome.runtime.id || sender.tab || /\.html(?:[?#]|$)/.test(sender.url ?? "") || typeof msg.client !== "string") return undefined;
+    if (msg.type === "PY_LEFT_TAIL") { sendResponse(leftRows.output(msg.client)); return undefined; }
+    void (msg.type === "PY_LEFT" ? leftRows.take(msg.client) ?? Promise.resolve(null) : leftRows.cancel(msg.client).then(() => true)).then(sendResponse);
+    return true;
+});
+
 // THE `ml` WIRE'S LATER ANSWER (ML_WIRE.md): a call that answered `ask` first is resolved here when the
 // person decides. Matched by the client handle this document stamped; the worker is told only `seq` +
 // the answer. Not in HANDLE_MAP, and answered only to the service worker's `deliverLater` push: a content script
@@ -1375,7 +1447,10 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     // A worker's answer can carry callables the run's last cell handed to JavaScript that fired after its result
     // (cell-gate.ts): only the run's own locked-down worker has the gate, so at most one answer does.
     const asks: Promise<PyResult["dropped"] | undefined>[] = [];
-    for (const principal of principals) forgetPlaces(principal, run);
+    for (const principal of principals) {
+        forgetPlaces(principal, run);
+        if (principal.startsWith("run:")) leftRows.cancelAll(principal);   // its kill too, were the worker held and unable to answer below
+    }
     for (const principal of principals) {
         const entry = workers.get(principal);
         if (!entry) continue;
