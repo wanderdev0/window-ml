@@ -37,7 +37,9 @@ function word(x: unknown): string | undefined {
 export function pageWords(render: unknown): PageWords | undefined {
     if (!render || typeof render !== "object" || (render as { type?: unknown }).type !== "action") return undefined;
     const r = render as Record<string, unknown>;
-    const kind = word(r.kind), name = word(r.target), frame = word(r.crossOrigin);
+    const name = word(r.target), frame = word(r.crossOrigin), noun = word(r.kind);
+    // "point" and "region" say only how the call spelled its target, which the card states already.
+    const kind = !name && (noun === "point" || noun === "region") ? undefined : noun;
     return kind || name || frame ? { ...(kind ? { kind } : {}), ...(name ? { name } : {}), ...(frame ? { frame } : {}) } : undefined;
 }
 
@@ -61,6 +63,16 @@ function fetchCard(args: Record<string, unknown>): RenderDescriptor {
         ...(ask ? { ask } : {}), ...(pipe ? { pipe } : {}),
     };
 }
+
+/** The tools whose card states all there is to say: an address, a question or code, which a page has no name for. */
+const NO_PAGE_WORDS: ReadonlySet<string> = new Set(["navigate", "fetch_url", "python_exec"]);
+
+/**
+ * Whether a page is asked for its words about a call: an element it can name, or a tool of its own.
+ * @param tool the tool's name
+ * @param facts what the worker knows beside the arguments
+ */
+export const asksPageWords = (tool: string, facts: CallFacts = {}): boolean => facts.server === undefined && !NO_PAGE_WORDS.has(tool);
 
 /**
  * The In of an approval card for a call the page runs, from the call alone.

@@ -578,9 +578,11 @@ same way for a tool that asks. Cards the worker draws from its own facts (`exec`
 `propose_files_rule`, `python_install`, `change_setting`) and those of the tools it runs itself are drawn there as before.
 
 What the page says about a call is asked for once the card is up (`addPageWords`, sw-run-host.ts), and the same step is
-emitted again with it in the render's `page` field, if the gate still waits. `pageWords` reads three strings of an
-`action` reply, each one line of at most 120 characters with no control or direction characters, and nothing else. The
-panel draws them as plain text in one line named as the page's word. A card never waits for the page. A line that
+emitted again with it in the render's `page` field, if the gate still waits. The page is asked only
+for `click`, `type` and a tool of its own (`asksPageWords`), once, and a second reply is not read. `pageWords` reads three strings of an `action` reply and nothing else: `kind` (the element's
+noun), `target` (its name) and `crossOrigin` (the embedded frame it lands in), each one line of at most 120 characters
+with no control or direction characters. When the cleaned words are only the kind "point" or "region", they are dropped
+and no second step is emitted. The panel draws the words as plain text in one line named as the page's word. A card never waits for the page. A line that
 moves the card's buttons starts their hold again (`docs/spec/ASYNC_CALLS.md`, "The hold").
 
 The sidebar holds the same rule for a step it is handed from elsewhere or read from storage: the sentence, the code and
@@ -592,6 +594,7 @@ Who says each warning line of a card:
 | --- | --- | --- |
 | "This runs as you" | the worker | `fetch_url`'s `credentials` and the host of its `url` |
 | "This reaches your machine or local network" | the panel | the host of `fetch_url`'s `url` |
+| a `navigate` to a local address | nobody | no such line: the card states the address |
 | "These arguments leave this machine" | the worker | the run's tool list: a tool of the configured server |
 | a spreadsheet or host the call would be granted | the worker | the call's code and its `url` |
 | why the call asked | the worker | `askWhy` |

@@ -2,7 +2,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { callCard, pageWords, withPageWords, PAGE_WORD_MAX } from "../src/sw/call-card.ts";
+import { asksPageWords, callCard, pageWords, withPageWords, PAGE_WORD_MAX } from "../src/sw/call-card.ts";
 import { runOn } from "./isolated-harness.mjs";
 
 const plain = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
@@ -54,6 +54,16 @@ test("a reply of another kind, or with no words, leaves the card as it is", () =
     assert.equal(withPageWords(code, { type: "action", target: "Search" }), code);
 });
 
+test("a kind of point or region with nothing else is no word, decided on the cleaned words", () => {
+    for (const kind of ["point", "region", " po\u200bint\n"]) {
+        assert.equal(pageWords({ type: "action", kind }), undefined, kind);
+        assert.equal(pageWords({ type: "action", kind, target: "\u202e " }), undefined, kind);
+    }
+    assert.deepEqual(plain(pageWords({ type: "action", kind: "point", crossOrigin: "https://f.example" })), { frame: "https://f.example" });
+    assert.deepEqual(plain(pageWords({ type: "action", kind: "region", target: "Map" })), { kind: "region", name: "Map" });
+    assert.deepEqual(plain(pageWords({ type: "action", kind: "button" })), { kind: "button" });
+});
+
 test("a page's word is one line, without control or direction characters, and cut", () => {
     assert.equal(pageWords({ type: "action", target: "a\u202eb\u0007\n c\u2028d" }).name, "ab c d");
     const long = pageWords({ type: "action", target: "😀".repeat(100_000) }).name;
@@ -89,7 +99,7 @@ test("the card of every gated page tool states the call, whatever the page answe
         const { cards } = await cardOfRun(name, args, { onRender: () => LIE });
         assert.ok(cards.length, `${name} asked`);
         for (const c of cards) { assert.equal(c.renderIn[key], value, name); seen++; }
-        assert.deepEqual(cards.at(-1).renderIn.page, { kind: "button", name: "Search" }, name);
+        assert.deepEqual(cards.at(-1).renderIn.page, name === "navigate" ? undefined : { kind: "button", name: "Search" }, name);
     }
     assert.ok(seen >= GATED.length);
 });
@@ -106,6 +116,28 @@ test("a page that never answers leaves the card as the call states it", async ()
     assert.ok(asked.length, "the page was asked");
     assert.equal(cards.length, 1);
     assert.deepEqual(cards[0].renderIn, { type: "action", verb: "Click", selector: "#pay" });
+});
+
+test("a page is asked for its words about an element or a tool of its own, and about nothing else", async () => {
+    for (const t of ["click", "type", "shopTool"]) assert.equal(asksPageWords(t), true, t);
+    for (const t of ["navigate", "fetch_url", "python_exec"]) assert.equal(asksPageWords(t), false, t);
+    assert.equal(asksPageWords("search", { server: "web" }), false);
+    const { cards, asked } = await cardOfRun("navigate", { url: "https://other.example/x" }, { onRender: () => LIE });
+    assert.equal(cards.length, 1);
+    assert.equal(asked.length, 0);
+});
+
+test("the page is asked once for a card, and its card is sent at most twice", async () => {
+    const { cards, asked } = await cardOfRun("click", { selector: "#pay" }, { onRender: () => LIE });
+    assert.equal(asked.length, 1);
+    assert.equal(cards.length, 2);
+});
+
+test("a click on a point whose page says only that it is a point has one card", async () => {
+    const { cards, asked } = await cardOfRun("click", { selector: "@pt:10,20" }, { onRender: () => ({ renderIn: { type: "action", verb: "Click", kind: "point", selector: "@pt:10,20" } }) });
+    assert.equal(asked.length, 1);
+    assert.equal(cards.length, 1);
+    assert.deepEqual(cards[0].renderIn, { type: "action", verb: "Click", selector: "@pt:10,20" });
 });
 
 test("a page's words that arrive after the answer put no card back up", async () => {

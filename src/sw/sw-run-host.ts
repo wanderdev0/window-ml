@@ -45,7 +45,7 @@ import { type RequestHint, hintSession, HASH_RE } from "../contract/contract-run
 import { externalSheetIds, clipOut, clipValue, isCurrentPage } from "../dom/dom";
 import { sealedDescribe } from "../tools/tools";
 import { sealedRefused } from "../tools/builtin-tools";
-import { callCard, withPageWords } from "./call-card";
+import { asksPageWords, callCard, withPageWords } from "./call-card";
 import { misplacedAsk, misplacedRefusal, REPLY_ASKS } from "./reply-asks";
 import { extractGrants, fetchUrlLiterals, tabGrantsForCall } from "./grant-extract";
 import { cdpClick, cdpShadowResolve, cdpKeyType, cdpEval, hasDebuggerPermission, releaseDebugger, releaseDebuggerAfter } from "./sw-cdp";
@@ -1159,7 +1159,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
      * @param emit emits a step
      */
     const addPageWords = async (key: string, tool: string, args: Record<string, unknown>, shown: Record<string, unknown>, emit: (ev: Record<string, unknown>) => void): Promise<void> => {
-        if (isNoTab(tabId) || !shown.renderIn) return;
+        if (isNoTab(tabId) || !shown.renderIn || !asksPageWords(tool, { server: p.tools.find((t) => t.name === tool)?.remote?.toolId })) return;
         const reply = await sendTool({ runId, name: tool, args, renderOnly: true }).catch(() => null) as { renderIn?: unknown } | null;
         const card = withPageWords(shown.renderIn as import("../contract").RenderDescriptor, reply?.renderIn);
         if (card === shown.renderIn || !pendingApprovals.has(key)) return;
