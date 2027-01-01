@@ -3,8 +3,8 @@
 - [snapshot.ipynb](snapshot.ipynb) (generator [make-snapshot.py](make-snapshot.py)): every table below, read from the
   pinned files in [data/](data/).
 - [measure-snapshot.mjs](measure-snapshot.mjs): the driver. One item per run (feasibility, delta, timing, breaks,
-  binding, determinism, fs-state), each a series of [snap-child.mjs](snap-child.mjs) processes (`fs-state`:
-  [fs-state-child.mjs](fs-state-child.mjs)), one Pyodide per process. [stages.mjs](stages.mjs) holds the cells and the
+  binding, determinism, fs-state, first-import), each a series of [snap-child.mjs](snap-child.mjs) processes (`fs-state`:
+  [fs-state-child.mjs](fs-state-child.mjs), `first-import`: [first-import-child.mjs](first-import-child.mjs)), one Pyodide per process. [stages.mjs](stages.mjs) holds the cells and the
   checks.
 - [chrome-harness.mjs](chrome-harness.mjs): the same route in Chromium, in a stand-in for the python worker (section 7).
 
@@ -397,6 +397,31 @@ What is measured, per figure:
   `sys.modules` in the heap), `pytz.timezone('Pacific/Auckland')` raised `UnknownTimeZoneError` and `import pytz.reference`
   raised `ModuleNotFoundError`, and `site-packages/pytz` was not in `MEMFS`. With `loadPackage(["pytz"])` in the
   restoring boot before the overwrite: all four worked and the files were there.
+
+## 9. Libraries loaded after the start (slice 2)
+
+`measure-snapshot.mjs first-import --reps 5`, 2027-01-01: Node, the shipped fork core, one arm64 Mac, a fixed hash seed
+per repetition. Every case gave the same answer in all five repetitions.
+
+An installed wheel's compiled libraries are loaded at their first import. Two wheels the core ships (contourpy and
+kiwisolver, one library each) played the installed ones over a start that loaded numpy only. Each row compares the worker
+that would be saved with a fresh one that repeats its loads:
+
+| The libraries were loaded | The fresh worker repeats | Libraries | Same addresses |
+| --- | --- | --- | --- |
+| at the import, after cells had run | the load list, files only | 16 against 14 | no: two are missing |
+| at the import, after cells had run | the load list, then those two libraries in order | 16 and 16 | no: both elsewhere |
+| at the install, after cells had run | the same install | 16 and 16 | no: both elsewhere |
+| at the install, before any cell | the same install | 16 and 16 | yes |
+
+So what matters is whether cells ran before the load, not whether the import or the install made it: the linker asks the
+heap for a library's data, and the answer depends on what the cells had allocated.
+
+The shipped packages, loaded at the start and moved to `/shared/packages` as the worker moves them: 196 compiled files,
+189 asked for, 185 imported, 4 refused to import on their own (`matplotlib.backends._tkagg`, `pyarrow.libarrow_python`,
+`scipy.libs.libopenblas`, `scipy.linalg._matfuncs_sqrtm_triu`). 197 libraries were loaded before the imports and the same
+197 after. Left out: the packages' own test modules, some of which end the interpreter, and `PIL._imagingtk`, which does
+too. An import does open another handle on a library already loaded, which a save records and a restore puts back.
 
 ## What a design would have to record and guarantee
 

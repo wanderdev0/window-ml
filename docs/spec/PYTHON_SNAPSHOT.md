@@ -289,9 +289,11 @@ Each is a test or a row a builder writes.
      worker has no such cells. Measured 2027-01-01 (Node, the shipped core, contourpy and kiwisolver on numpy, 5
      repetitions, the same each time): with the libraries loaded after cells had run, a replay put both at other
      addresses, whether they were loaded at the import or at the install; loaded before any cell, it put both at the same
-     ones. The shipped packages are not affected: of 189 of their compiled modules asked for, 185 imported and 4 refused, and
-     no library was loaded that the start had not. A wheel with no compiled part, and a compiled one no cell has imported, do not stop an image. Recorded
-     addresses in the linker would lift this (Slices, 4).
+     ones. The shipped packages are not affected. Measured the same day, in the same way, with the packages moved to
+     `/shared/packages` as the worker moves them: of 189 of their compiled modules asked for, 185 imported and 4 refused,
+     and the start's 197 libraries were the only ones loaded afterwards. A package's own test modules and pillow's Tk
+     bridge, whose import ends the interpreter, were left out (README, section 9). A wheel with no compiled part, and a
+     compiled one no cell has imported, do not stop an image. Recorded addresses in the linker would lift this (Slices, 4).
    - **A load of unknown outcome** (it threw, or its answer could not be read) leaves no entry and sets a mark on the
      record, which stays for the worker's life even when the same load works later. The mark is what stops the take. A
      refused or failed load leaves neither; a wheel refused for a clash counts as refused, since nothing was written.
