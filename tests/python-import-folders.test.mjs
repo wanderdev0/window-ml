@@ -11,6 +11,7 @@ import { PY_PACKAGE_LOADS } from "../src/python/python-env.ts";
 import { ODD_PATH, importPath } from "../src/python/python-import-path.ts";
 import { pythonOutsideWhy } from "../src/agent/python-dialect.ts";
 import { DIALECT_MODULES } from "../src/python/dialect-data.ts";
+import { NO_CDN_URL } from "./no-cdn-fetch.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const PYODIDE = path.join(ROOT, "dist", "pyodide");
@@ -28,7 +29,7 @@ const T = { skip: missing.length ? `run \`npm run build\` with the Pyodide core 
 /** One worker's life: seed `/files`, run the steps, and answer what each said, every path opened and every file read. */
 function boot(input) {
     return new Promise((resolve, reject) => {
-        const child = spawn(process.execPath, ["--import", "tsx", path.join(ROOT, "tests/fixtures/import-folders-child.mjs")], { cwd: ROOT });
+        const child = spawn(process.execPath, ["--import", "tsx", "--import", NO_CDN_URL, path.join(ROOT, "tests/fixtures/import-folders-child.mjs")], { cwd: ROOT });
         let out = "", err = "";
         child.stdout.on("data", (d) => { out += d; });
         child.stderr.on("data", (d) => { err += d; });
