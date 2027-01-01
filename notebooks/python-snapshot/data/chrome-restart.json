@@ -1,0 +1,2954 @@
+{
+  "commit": "6911082158b72c534255ad56efeeed60a0e1f014",
+  "extracted_at": "2026-12-27T14:42:34+00:00",
+  "rows": {
+    "env": {
+      "coi": false,
+      "cores": 15,
+      "deviceMemory": 16,
+      "sab": true,
+      "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.0.0 Safari/537.36"
+    },
+    "idFirst": "lkdjjkgfnepiklgildiioloiccgclahm",
+    "idSecond": "lkdjjkgfnepiklgildiioloiccgclahm",
+    "item": "restart",
+    "machine": {
+      "arch": "arm64",
+      "cores": 15,
+      "cpu": "Apple M5 Pro",
+      "load1": 6.23,
+      "memGB": 24,
+      "platform": "darwin"
+    },
+    "runs": [
+      {
+        "bytes": 35059354,
+        "kind": "restart",
+        "make": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireCount": 17,
+          "bootIds": "[14798632, 15482744, 14812392]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "harnessPtr": 132803024,
+          "hiwire": {
+            "hash": "a0e732a70442c9a1",
+            "immortals": 2,
+            "keys": 10,
+            "kinds": {
+              "boot": 10
+            }
+          },
+          "hiwireNow": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 2",
+          "job": {
+            "early": true,
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "restricted": false,
+            "role": "make",
+            "seed": 1740110347,
+            "seq": true,
+            "stage": "a"
+          },
+          "layout": {
+            "heap": 145883136,
+            "layoutHash": "64235d35455e1207",
+            "libs": 200,
+            "mainDict": 15482744,
+            "orderHash": "d478bf07aac5663c",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 145883136,
+          "ok": true,
+          "size": {
+            "gzip": 35059354,
+            "raw": 145883136
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "t": {
+            "boot": 757.5,
+            "copy": 27.1,
+            "gzip": 1409.9,
+            "load": 2264.8,
+            "lockdown": 30.6,
+            "setup": 3.7,
+            "total": 4763.4
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          }
+        },
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireSame": true,
+          "bootIds": "[14798632, 15482744, 14812392]",
+          "bootIdsSame": true,
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "fdsTaken": [
+            3
+          ],
+          "filesMounted": true,
+          "harnessPtr": 132803024,
+          "harnessPtrSame": true,
+          "hiwireRepaired": {
+            "dead": 0,
+            "kept": 10,
+            "slots": 10
+          },
+          "immortals": {
+            "here": 2,
+            "image": 2
+          },
+          "job": {
+            "early": true,
+            "files": true,
+            "keepBoot": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "restricted": false,
+            "role": "restore",
+            "seed": 1740110347,
+            "seq": true,
+            "stage": "a"
+          },
+          "layout": {
+            "heap": 145883136,
+            "layoutHash": "64235d35455e1207",
+            "libs": 200,
+            "mainDict": 15482744,
+            "orderHash": "d478bf07aac5663c",
+            "table": 106837
+          },
+          "layoutDiff": null,
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "ok": true,
+          "t": {
+            "boot": 660.5,
+            "check": 7.3,
+            "decompress": 172.9,
+            "load": 1998,
+            "lockdown": 25.6,
+            "overwrite": 13.3,
+            "total": 3127.9
+          },
+          "tableRepaired": {
+            "slots": 0,
+            "unknown": 0
+          }
+        },
+        "read": 35059354,
+        "seed": 1740110347,
+        "stage": "a",
+        "verdict": "EQUAL"
+      },
+      {
+        "bytes": 35083829,
+        "kind": "restart",
+        "make": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireCount": 17,
+          "bootIds": "[14798632, 15482744, 14812392]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "harnessPtr": 125149552,
+          "hiwire": {
+            "hash": "a0e732a70442c9a1",
+            "immortals": 2,
+            "keys": 10,
+            "kinds": {
+              "boot": 10
+            }
+          },
+          "hiwireNow": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 2",
+          "job": {
+            "early": true,
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "restricted": false,
+            "role": "make",
+            "seed": 2718174970,
+            "seq": true,
+            "stage": "a"
+          },
+          "layout": {
+            "heap": 146079744,
+            "layoutHash": "206ee82d5ef42771",
+            "libs": 200,
+            "mainDict": 15482744,
+            "orderHash": "5dc14621d0d78302",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 146079744,
+          "ok": true,
+          "size": {
+            "gzip": 35083829,
+            "raw": 146079744
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "t": {
+            "boot": 674.1,
+            "copy": 47.5,
+            "gzip": 1430.9,
+            "load": 2009.4,
+            "lockdown": 29,
+            "setup": 5.1,
+            "total": 4477.1
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          }
+        },
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireSame": true,
+          "bootIds": "[14798632, 15482744, 14812392]",
+          "bootIdsSame": true,
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "fdsTaken": [
+            3
+          ],
+          "filesMounted": true,
+          "harnessPtr": 125149552,
+          "harnessPtrSame": true,
+          "hiwireRepaired": {
+            "dead": 0,
+            "kept": 10,
+            "slots": 10
+          },
+          "immortals": {
+            "here": 2,
+            "image": 2
+          },
+          "job": {
+            "early": true,
+            "files": true,
+            "keepBoot": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "restricted": false,
+            "role": "restore",
+            "seed": 2718174970,
+            "seq": true,
+            "stage": "a"
+          },
+          "layout": {
+            "heap": 146079744,
+            "layoutHash": "206ee82d5ef42771",
+            "libs": 200,
+            "mainDict": 15482744,
+            "orderHash": "5dc14621d0d78302",
+            "table": 106837
+          },
+          "layoutDiff": null,
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "ok": true,
+          "t": {
+            "boot": 647.3,
+            "check": 6.7,
+            "decompress": 160.5,
+            "load": 2001.4,
+            "lockdown": 24.9,
+            "overwrite": 15.3,
+            "total": 3107.8
+          },
+          "tableRepaired": {
+            "slots": 0,
+            "unknown": 0
+          }
+        },
+        "read": 35083829,
+        "seed": 2718174970,
+        "stage": "a",
+        "verdict": "EQUAL"
+      },
+      {
+        "bytes": 38842222,
+        "kind": "restart",
+        "make": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireCount": 17,
+          "bootIds": "[14798632, 15482744, 14812392]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "harnessPtr": 132737488,
+          "hiwire": {
+            "hash": "a0e732a70442c9a1",
+            "immortals": 2,
+            "keys": 10,
+            "kinds": {
+              "boot": 10
+            }
+          },
+          "hiwireNow": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 2",
+          "job": {
+            "early": true,
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "restricted": false,
+            "role": "make",
+            "seed": 2620738116,
+            "seq": true,
+            "stage": "c"
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "63be612ad1703c65",
+            "libs": 200,
+            "mainDict": 15482744,
+            "orderHash": "35f47d354c281aca",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 175374336,
+          "ok": true,
+          "size": {
+            "gzip": 38842222,
+            "raw": 175374336
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "t": {
+            "boot": 674.7,
+            "copy": 27.7,
+            "gzip": 1995.7,
+            "load": 2051.5,
+            "lockdown": 26.2,
+            "setup": 20,
+            "total": 5093.5
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          }
+        },
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireSame": true,
+          "bootIds": "[14798632, 15482744, 14812392]",
+          "bootIdsSame": true,
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+            }
+          },
+          "fdsTaken": [
+            3
+          ],
+          "filesMounted": true,
+          "harnessPtr": 132737488,
+          "harnessPtrSame": true,
+          "hiwireRepaired": {
+            "dead": 0,
+            "kept": 10,
+            "slots": 10
+          },
+          "immortals": {
+            "here": 2,
+            "image": 2
+          },
+          "job": {
+            "early": true,
+            "files": true,
+            "keepBoot": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "restricted": false,
+            "role": "restore",
+            "seed": 2620738116,
+            "seq": true,
+            "stage": "c"
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "63be612ad1703c65",
+            "libs": 200,
+            "mainDict": 15482744,
+            "orderHash": "35f47d354c281aca",
+            "table": 106837
+          },
+          "layoutDiff": null,
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "ok": true,
+          "t": {
+            "boot": 644.6,
+            "check": 32.4,
+            "decompress": 182.1,
+            "load": 1964.5,
+            "lockdown": 24.1,
+            "overwrite": 14.8,
+            "total": 3105.3
+          },
+          "tableRepaired": {
+            "slots": 0,
+            "unknown": 0
+          }
+        },
+        "read": 38842222,
+        "seed": 2620738116,
+        "stage": "c",
+        "verdict": "EQUAL"
+      },
+      {
+        "bytes": 38830522,
+        "kind": "restart",
+        "make": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireCount": 17,
+          "bootIds": "[14798632, 15482744, 14812392]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "harnessPtr": 27592744,
+          "hiwire": {
+            "hash": "a0e732a70442c9a1",
+            "immortals": 2,
+            "keys": 10,
+            "kinds": {
+              "boot": 10
+            }
+          },
+          "hiwireNow": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 2",
+          "job": {
+            "early": true,
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "restricted": false,
+            "role": "make",
+            "seed": 4282334052,
+            "seq": true,
+            "stage": "c"
+          },
+          "layout": {
+            "heap": 146210816,
+            "layoutHash": "a4c52c79a1687e4d",
+            "libs": 200,
+            "mainDict": 15482744,
+            "orderHash": "c0890ba83223765e",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 175505408,
+          "ok": true,
+          "size": {
+            "gzip": 38830522,
+            "raw": 175505408
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "t": {
+            "boot": 656.4,
+            "copy": 17.2,
+            "gzip": 1991.9,
+            "load": 1940.2,
+            "lockdown": 25.5,
+            "setup": 20.2,
+            "total": 4938.3
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          }
+        },
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireSame": true,
+          "bootIds": "[14798632, 15482744, 14812392]",
+          "bootIdsSame": true,
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+            }
+          },
+          "fdsTaken": [
+            3
+          ],
+          "filesMounted": true,
+          "harnessPtr": 27592744,
+          "harnessPtrSame": true,
+          "hiwireRepaired": {
+            "dead": 0,
+            "kept": 10,
+            "slots": 10
+          },
+          "immortals": {
+            "here": 2,
+            "image": 2
+          },
+          "job": {
+            "early": true,
+            "files": true,
+            "keepBoot": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "restricted": false,
+            "role": "restore",
+            "seed": 4282334052,
+            "seq": true,
+            "stage": "c"
+          },
+          "layout": {
+            "heap": 146210816,
+            "layoutHash": "a4c52c79a1687e4d",
+            "libs": 200,
+            "mainDict": 15482744,
+            "orderHash": "c0890ba83223765e",
+            "table": 106837
+          },
+          "layoutDiff": null,
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "ok": true,
+          "t": {
+            "boot": 648.5,
+            "check": 32.7,
+            "decompress": 180.5,
+            "load": 1936.1,
+            "lockdown": 24.8,
+            "overwrite": 15.1,
+            "total": 3084.7
+          },
+          "tableRepaired": {
+            "slots": 0,
+            "unknown": 0
+          }
+        },
+        "read": 38830522,
+        "seed": 4282334052,
+        "stage": "c",
+        "verdict": "EQUAL"
+      },
+      {
+        "bytes": 72361502,
+        "kind": "restart",
+        "make": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireCount": 17,
+          "bootIds": "[14798632, 15482744, 14812392]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"dfsum\": 499500.0, \"fresh_label\": 1, \"gen\": 2, \"k\": 42, \"lab\": 1275, \"nlab\": 50, \"parquet\": 1000, \"pcsum\": 6, \"png\": \"89504e470d0a1a0a\", \"px\": [10, 20, 30], \"resized\": [10, 20, 30], \"rows\": 3, \"soup\": \"hi\", \"sym\": \"(y - 1)*(y + 1)\", \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "harnessPtr": 133687760,
+          "hiwire": {
+            "hash": "a0e732a70442c9a1",
+            "immortals": 2,
+            "keys": 10,
+            "kinds": {
+              "boot": 10
+            }
+          },
+          "hiwireNow": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 2",
+          "job": {
+            "early": true,
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "restricted": false,
+            "role": "make",
+            "seed": 2195995583,
+            "seq": true,
+            "stage": "e"
+          },
+          "layout": {
+            "heap": 146079744,
+            "layoutHash": "547973e0ad6723b0",
+            "libs": 200,
+            "mainDict": 15482744,
+            "orderHash": "c4d222258f37b80f",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 252444672,
+          "ok": true,
+          "size": {
+            "gzip": 72361502,
+            "raw": 252444672
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ],
+          "t": {
+            "boot": 653,
+            "copy": 37.3,
+            "gzip": 2784.4,
+            "load": 2026.9,
+            "lockdown": 26.1,
+            "setup": 3998.5,
+            "total": 10067
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          }
+        },
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireSame": true,
+          "bootIds": "[14798632, 15482744, 14812392]",
+          "bootIdsSame": true,
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"dfsum\": 499500.0, \"fresh_label\": 1, \"gen\": 2, \"k\": 42, \"lab\": 1275, \"nlab\": 50, \"parquet\": 1000, \"pcsum\": 6, \"png\": \"89504e470d0a1a0a\", \"px\": [10, 20, 30], \"resized\": [10, 20, 30], \"rows\": 3, \"soup\": \"hi\", \"sym\": \"(y - 1)*(y + 1)\", \"x\": 42}"
+            }
+          },
+          "fdsTaken": [
+            3,
+            4
+          ],
+          "filesMounted": true,
+          "harnessPtr": 133687760,
+          "harnessPtrSame": true,
+          "hiwireRepaired": {
+            "dead": 0,
+            "kept": 10,
+            "slots": 10
+          },
+          "immortals": {
+            "here": 2,
+            "image": 2
+          },
+          "job": {
+            "early": true,
+            "files": true,
+            "keepBoot": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "restricted": false,
+            "role": "restore",
+            "seed": 2195995583,
+            "seq": true,
+            "stage": "e"
+          },
+          "layout": {
+            "heap": 146079744,
+            "layoutHash": "547973e0ad6723b0",
+            "libs": 200,
+            "mainDict": 15482744,
+            "orderHash": "c4d222258f37b80f",
+            "table": 106837
+          },
+          "layoutDiff": null,
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "ok": true,
+          "t": {
+            "boot": 652,
+            "check": 262.8,
+            "decompress": 338.8,
+            "load": 1952.4,
+            "lockdown": 25.4,
+            "overwrite": 33.2,
+            "total": 3512.3
+          },
+          "tableRepaired": {
+            "slots": 0,
+            "unknown": 0
+          }
+        },
+        "read": 72361502,
+        "seed": 2195995583,
+        "stage": "e",
+        "verdict": "EQUAL"
+      },
+      {
+        "bytes": 72360126,
+        "kind": "restart",
+        "make": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireCount": 17,
+          "bootIds": "[14798632, 15482744, 14812392]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"dfsum\": 499500.0, \"fresh_label\": 1, \"gen\": 2, \"k\": 42, \"lab\": 1275, \"nlab\": 50, \"parquet\": 1000, \"pcsum\": 6, \"png\": \"89504e470d0a1a0a\", \"px\": [10, 20, 30], \"resized\": [10, 20, 30], \"rows\": 3, \"soup\": \"hi\", \"sym\": \"(y - 1)*(y + 1)\", \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "harnessPtr": 137424536,
+          "hiwire": {
+            "hash": "a0e732a70442c9a1",
+            "immortals": 2,
+            "keys": 10,
+            "kinds": {
+              "boot": 10
+            }
+          },
+          "hiwireNow": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 2",
+          "job": {
+            "early": true,
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "restricted": false,
+            "role": "make",
+            "seed": 424274649,
+            "seq": true,
+            "stage": "e"
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "252b0b4341b21779",
+            "libs": 200,
+            "mainDict": 15482744,
+            "orderHash": "02de6822ed265af1",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 252641280,
+          "ok": true,
+          "size": {
+            "gzip": 72360126,
+            "raw": 252641280
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ],
+          "t": {
+            "boot": 656.9,
+            "copy": 50.4,
+            "gzip": 2684.3,
+            "load": 1960.3,
+            "lockdown": 26.3,
+            "setup": 4068.2,
+            "total": 9951.5
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          }
+        },
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireSame": true,
+          "bootIds": "[14798632, 15482744, 14812392]",
+          "bootIdsSame": true,
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"dfsum\": 499500.0, \"fresh_label\": 1, \"gen\": 2, \"k\": 42, \"lab\": 1275, \"nlab\": 50, \"parquet\": 1000, \"pcsum\": 6, \"png\": \"89504e470d0a1a0a\", \"px\": [10, 20, 30], \"resized\": [10, 20, 30], \"rows\": 3, \"soup\": \"hi\", \"sym\": \"(y - 1)*(y + 1)\", \"x\": 42}"
+            }
+          },
+          "fdsTaken": [
+            3,
+            4
+          ],
+          "filesMounted": true,
+          "harnessPtr": 137424536,
+          "harnessPtrSame": true,
+          "hiwireRepaired": {
+            "dead": 0,
+            "kept": 10,
+            "slots": 10
+          },
+          "immortals": {
+            "here": 2,
+            "image": 2
+          },
+          "job": {
+            "early": true,
+            "files": true,
+            "keepBoot": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "restricted": false,
+            "role": "restore",
+            "seed": 424274649,
+            "seq": true,
+            "stage": "e"
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "252b0b4341b21779",
+            "libs": 200,
+            "mainDict": 15482744,
+            "orderHash": "02de6822ed265af1",
+            "table": 106837
+          },
+          "layoutDiff": null,
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "ok": true,
+          "t": {
+            "boot": 659.1,
+            "check": 260.5,
+            "decompress": 337.1,
+            "load": 1925.4,
+            "lockdown": 25.1,
+            "overwrite": 36.3,
+            "total": 3495.5
+          },
+          "tableRepaired": {
+            "slots": 0,
+            "unknown": 0
+          }
+        },
+        "read": 72360126,
+        "seed": 424274649,
+        "stage": "e",
+        "verdict": "EQUAL"
+      },
+      {
+        "bytes": 49255695,
+        "kind": "restart",
+        "make": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireCount": 17,
+          "bootIds": "[14798632, 15482744, 14812392]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "restricted": {
+              "ok": true,
+              "value": "{\"cellBinding\": [0, 1, 4, 9, 16, 25, 36, 49, 64, 81], \"fileSurvived\": true, \"inside\": 12, \"osRemoveRefused\": \"NotInDialect: not in dialect: attribute 'remove' of module\", \"outsideRefused\": \"NotInDialect: not in dialect: call on builtin_function_or_method\", \"plainPathUnrestricted\": true}"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "dialectReady": "",
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "harnessPtr": 18916192,
+          "hiwire": {
+            "hash": "2968f456dd249955",
+            "immortals": 2,
+            "keys": 14,
+            "kinds": {
+              "boot": 10,
+              "empty": 4
+            }
+          },
+          "hiwireNow": {
+            "hash": "76c63e1b7b7e30a4",
+            "kinds": [
+              [
+                "null",
+                5
+              ],
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 21
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 2",
+          "job": {
+            "early": true,
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "restricted": true,
+            "role": "make",
+            "seed": 3342454113,
+            "seq": true,
+            "stage": "r"
+          },
+          "layout": {
+            "heap": 146210816,
+            "layoutHash": "d4496c094adb4bd9",
+            "libs": 200,
+            "mainDict": 15482744,
+            "orderHash": "58005819d91ce0df",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 210632704,
+          "ok": true,
+          "size": {
+            "gzip": 49255695,
+            "raw": 210632704
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "t": {
+            "boot": 668.3,
+            "copy": 18.3,
+            "gzip": 1939.1,
+            "load": 1976.1,
+            "lockdown": 25,
+            "setup": 1223,
+            "total": 6114
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          }
+        },
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireSame": true,
+          "bootIds": "[14798632, 15482744, 14812392]",
+          "bootIdsSame": true,
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "restricted": {
+              "ok": true,
+              "value": "{\"cellBinding\": [0, 1, 4, 9, 16, 25, 36, 49, 64, 81], \"fileSurvived\": true, \"inside\": 12, \"osRemoveRefused\": \"NotInDialect: not in dialect: attribute 'remove' of module\", \"outsideRefused\": \"NotInDialect: not in dialect: call on builtin_function_or_method\", \"plainPathUnrestricted\": true}"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "fdsTaken": [
+            3
+          ],
+          "filesMounted": true,
+          "harnessPtr": 18916192,
+          "harnessPtrSame": true,
+          "hiwireRepaired": {
+            "dead": 0,
+            "kept": 10,
+            "slots": 14
+          },
+          "immortals": {
+            "here": 2,
+            "image": 2
+          },
+          "job": {
+            "early": true,
+            "files": true,
+            "keepBoot": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "restricted": true,
+            "role": "restore",
+            "seed": 3342454113,
+            "seq": true,
+            "stage": "r"
+          },
+          "layout": {
+            "heap": 146210816,
+            "layoutHash": "d4496c094adb4bd9",
+            "libs": 200,
+            "mainDict": 15482744,
+            "orderHash": "58005819d91ce0df",
+            "table": 106837
+          },
+          "layoutDiff": null,
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "ok": true,
+          "t": {
+            "boot": 654.4,
+            "check": 12.1,
+            "decompress": 226.6,
+            "load": 1922.7,
+            "lockdown": 26.6,
+            "overwrite": 18.9,
+            "total": 3118.9
+          },
+          "tableRepaired": {
+            "slots": 0,
+            "unknown": 0
+          }
+        },
+        "read": 49255695,
+        "seed": 3342454113,
+        "stage": "r",
+        "verdict": "EQUAL"
+      },
+      {
+        "bytes": 49138372,
+        "kind": "restart",
+        "make": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireCount": 17,
+          "bootIds": "[14798632, 15482744, 14812392]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "restricted": {
+              "ok": true,
+              "value": "{\"cellBinding\": [0, 1, 4, 9, 16, 25, 36, 49, 64, 81], \"fileSurvived\": true, \"inside\": 12, \"osRemoveRefused\": \"NotInDialect: not in dialect: attribute 'remove' of module\", \"outsideRefused\": \"NotInDialect: not in dialect: call on builtin_function_or_method\", \"plainPathUnrestricted\": true}"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "dialectReady": "",
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "harnessPtr": 133299456,
+          "hiwire": {
+            "hash": "2968f456dd249955",
+            "immortals": 2,
+            "keys": 14,
+            "kinds": {
+              "boot": 10,
+              "empty": 4
+            }
+          },
+          "hiwireNow": {
+            "hash": "76c63e1b7b7e30a4",
+            "kinds": [
+              [
+                "null",
+                5
+              ],
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 21
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 2",
+          "job": {
+            "early": true,
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "restricted": true,
+            "role": "make",
+            "seed": 2821520180,
+            "seq": true,
+            "stage": "r"
+          },
+          "layout": {
+            "heap": 146079744,
+            "layoutHash": "51a2e7ef5224bf68",
+            "libs": 200,
+            "mainDict": 15482744,
+            "orderHash": "aafcb030cfec0e29",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 210370560,
+          "ok": true,
+          "size": {
+            "gzip": 49138372,
+            "raw": 210370560
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "t": {
+            "boot": 658.7,
+            "copy": 19.7,
+            "gzip": 1925,
+            "load": 2010.2,
+            "lockdown": 26.1,
+            "setup": 1209.8,
+            "total": 6126.8
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          }
+        },
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireSame": true,
+          "bootIds": "[14798632, 15482744, 14812392]",
+          "bootIdsSame": true,
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "restricted": {
+              "ok": true,
+              "value": "{\"cellBinding\": [0, 1, 4, 9, 16, 25, 36, 49, 64, 81], \"fileSurvived\": true, \"inside\": 12, \"osRemoveRefused\": \"NotInDialect: not in dialect: attribute 'remove' of module\", \"outsideRefused\": \"NotInDialect: not in dialect: call on builtin_function_or_method\", \"plainPathUnrestricted\": true}"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "fdsTaken": [
+            3
+          ],
+          "filesMounted": true,
+          "harnessPtr": 133299456,
+          "harnessPtrSame": true,
+          "hiwireRepaired": {
+            "dead": 0,
+            "kept": 10,
+            "slots": 14
+          },
+          "immortals": {
+            "here": 2,
+            "image": 2
+          },
+          "job": {
+            "early": true,
+            "files": true,
+            "keepBoot": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "restricted": true,
+            "role": "restore",
+            "seed": 2821520180,
+            "seq": true,
+            "stage": "r"
+          },
+          "layout": {
+            "heap": 146079744,
+            "layoutHash": "51a2e7ef5224bf68",
+            "libs": 200,
+            "mainDict": 15482744,
+            "orderHash": "aafcb030cfec0e29",
+            "table": 106837
+          },
+          "layoutDiff": null,
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "ok": true,
+          "t": {
+            "boot": 656.6,
+            "check": 11.6,
+            "decompress": 227.3,
+            "load": 1928.9,
+            "lockdown": 27.4,
+            "overwrite": 25.8,
+            "total": 3126
+          },
+          "tableRepaired": {
+            "slots": 0,
+            "unknown": 0
+          }
+        },
+        "read": 49138372,
+        "seed": 2821520180,
+        "stage": "r",
+        "verdict": "EQUAL"
+      },
+      {
+        "kind": "restart-other-seed",
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireSame": true,
+          "bootIds": "[14798632, 15482744, 14812392]",
+          "bootIdsSame": true,
+          "filesMounted": true,
+          "harnessPtr": 133252848,
+          "harnessPtrSame": false,
+          "job": {
+            "early": true,
+            "files": true,
+            "keepBoot": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "restricted": false,
+            "role": "restore",
+            "seed": 2195995584,
+            "seq": true,
+            "stage": "e"
+          },
+          "layout": {
+            "heap": 146014208,
+            "layoutHash": "68256f08c8e145c5",
+            "libs": 200,
+            "mainDict": 15482744,
+            "orderHash": "88de330a4737bbd3",
+            "table": 106837
+          },
+          "layoutDiff": "library 1 is _common.cpython-314-wasm32-emscripten.so here, _generator.cpython-314-wasm32-emscripten.so in the image",
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "ok": false,
+          "refused": "library 1 is _common.cpython-314-wasm32-emscripten.so here, _generator.cpython-314-wasm32-emscripten.so in the image",
+          "t": {
+            "boot": 645.2,
+            "load": 2052.8,
+            "lockdown": 25.6
+          }
+        },
+        "stage": "e",
+        "verdict": "refused: library 1 is _common.cpython-314-wasm32-emscripten.so here, _generator.cpython-314-wasm32-emscripten.so in the image"
+      }
+    ]
+  },
+  "source": {
+    "item": "restart",
+    "raw": "$SNAP_SCRATCH/raw/chrome-restart.json",
+    "script": "notebooks/python-snapshot/chrome-harness.mjs"
+  }
+}

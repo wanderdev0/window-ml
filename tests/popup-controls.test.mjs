@@ -376,7 +376,7 @@ async function twoAsking() {
 
 test("popup: a request's row that took an answered one's place does not answer for a second", async () => {
     // guards: src/popup/waiting.tsx, RequestItem's `held`
-    for (const second of ["Always allow", "Allow this session", "Deny"]) {
+    for (const second of ["Always allow", "Allow until browser restarts", "Deny"]) {
         const { p, told, top, drawn, listed } = await twoAsking();
         top("Always allow").click();
         await drawn();
@@ -619,9 +619,8 @@ test("popup: every control that had a tooltip still has one, in the panel's", as
         [el(p, "stopAllRuns"), "Abort all in-flight agent runs and clear their saved state"],
         [el(p, "unload"), "Evict all loaded models from VRAM"],
         [el(p, "refreshVram"), "Refresh VRAM usage"],
-        [radio(p, "access", "session"), "Allowed until the browser restarts"],
+        [radio(p, "access", "session"), "Allow until browser restarts"],
         [el(p, "siteDeny"), "Refuse it, and stop it asking"],
-        [button("Allow this session"), "Allowed until the browser restarts"],
         [button("Deny"), "Refuse it, and stop it asking. Undo in DevTools Settings → Permissions."],
     ]) assert.equal(await tipOf(p, find), tip);
     sameNode(p.doc.querySelector("[title]"), null, "no browser tooltips");

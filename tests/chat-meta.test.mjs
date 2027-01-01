@@ -58,6 +58,14 @@ test("resolveChatMeta: a resident local model reports context, VRAM, capabilitie
     assert.equal(m.capacity, null, "and a server that does not serve it leaves it unknown, never zero");
 });
 
+test("a failed read of the machine and an answer that carries none give one line, which names no cause", async () => {
+    const { capacityLines } = await import("../src/agent/agent-loop.ts");
+    for (const info of [async () => { throw new Error("500"); }, async () => null]) {
+        const m = await resolveChatMeta(src({ info }));
+        assert.deepEqual(capacityLines(m.capacity), ["devices: not reported by the server"]);
+    }
+});
+
 test("resolveChatMeta: a model whose capabilities cannot be read is not local, and the machine is not asked", async () => {
     let asked = false;
     const m = await resolveChatMeta(src({ capabilities: async () => { throw new Error("no show"); }, info: async () => { asked = true; return {}; } }));

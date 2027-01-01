@@ -8,7 +8,7 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createRequire } from "node:module";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 // Read through createRequire so both this file and scripts/test-slot.mjs share one loaded instance under tsx.
 const { ALL, GENRES } = createRequire(import.meta.url)("../scripts/test-genres.mjs");
@@ -18,7 +18,7 @@ const SLOT = path.join(ROOT, "scripts", "test-slot.mjs");
 // The bench's ledger, which a granted job joins: this file's own, set before the import reads it.
 process.env.BENCH_LEDGER_FILE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "test-slot-ledger-")), "ledger.json");
 const { ledger, register, unregister, fmtBytes, processTable } = await import("../tests/e2e/bench/memory-budget.mjs");
-const { filesIn, jobsFor, capFor, skipReason, submit, finish, exitOf, look, cancel, waitFor, acquire, waitingLine, jobEnv, procLive, startTime, startTimeLocal, startKey, sameStart, staleStart, staleWriter, priceFor, classOf, runShape, priceIn, priceAt, priceOfSizing, fitIn, shapeOf, SHAPE_MAX, BASE_DEFAULT, SLOPE_DEFAULT, SLOPE_MIN, SLOPE_MAX, UNIT_ONE_WORKER_MIN, grantLine, admit, minWorkersFor, maxWorkersFor, promisedBy, MAX_RUNS, BATCH_OVERRUN_MS, BATCH_MAX_WORKERS, BATCH_TIME_CAP_MS, BATCH_AGE_MS, BATCH_CAP_VERSION, batchRefusal, batchTimeRefusal, usualMsFor, timeCapFor, enforceCap, parseMaxTime, TIME_CAP_MIN_MS, TIME_CAP_FACTOR, KILL_GRACE_MS, MAX_TIME_MAX_MIN, ARCHIVE_KEEP, signalJob, safePgid, ownPgid, groupAlive, memoryCapFor, memoryCapOf, memoryCeiling, memorySampleMs, samplePeak, footprintReaderExpected, MEMORY_CAP_FACTOR, MEMORY_CAP_HEADROOM, MEMORY_CEILING_MAX, MEMORY_CEILING_FRACTION, MEMORY_SAMPLE_FAR_MS, MEMORY_SAMPLE_NEAR_MS, MEMORY_GROWTH_NEAR, trackTree, treeLive, SCRIPT_VERSION, readFloor, versionRefusal, copyAtMain, raiseFloor, raiseFloorLine, SHORT_MEMORY_BYTES, SHORT_CAP_MS, SHORT_COMMANDS, shortCommandFor, capStopReason } = await import(SLOT);
+const { readFootprints, filesIn, jobsFor, capFor, skipReason, submit, finish, exitOf, look, cancel, waitFor: waitForJob, acquire, waitingLine, jobEnv, procLive, startTime, startTimeLocal, startKey, sameStart, staleStart, staleWriter, priceFor, classOf, runShape, priceIn, priceAt, priceOfSizing, fitIn, shapeOf, SHAPE_MAX, BASE_DEFAULT, SLOPE_DEFAULT, SLOPE_MIN, SLOPE_MAX, UNIT_ONE_WORKER_MIN, grantLine, admit, minWorkersFor, maxWorkersFor, promisedBy, MAX_RUNS, BATCH_OVERRUN_MS, BATCH_MAX_WORKERS, BATCH_TIME_CAP_MS, BATCH_AGE_MS, BATCH_CAP_VERSION, batchRefusal, batchTimeRefusal, usualMsFor, timeCapFor, enforceCap, parseMaxTime, TIME_CAP_MIN_MS, TIME_CAP_FACTOR, KILL_GRACE_MS, MAX_TIME_MAX_MIN, ARCHIVE_KEEP, signalJob, safePgid, ownPgid, groupAlive, memoryCapFor, memoryCapOf, memoryCeiling, memorySampleMs, samplePeak, footprintReaderExpected, MEMORY_CAP_FACTOR, MEMORY_CAP_HEADROOM, MEMORY_CEILING_MAX, MEMORY_CEILING_FRACTION, MEMORY_SAMPLE_FAR_MS, MEMORY_SAMPLE_NEAR_MS, MEMORY_GROWTH_NEAR, trackTree, treeLive, SCRIPT_VERSION, readFloor, versionRefusal, copyAtMain, raiseFloor, raiseFloorLine, SHORT_MEMORY_BYTES, SHORT_CAP_MS, SHORT_COMMANDS, shortCommandFor, capStopReason } = await import(SLOT);
 
 process.env.TEST_SLOT_POLL_MS = "50";
 process.env.TEST_SLOT_MAX_RUNS = "1";
@@ -27,6 +27,8 @@ const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), "test-slot-"));
 const memory = () => ({ available: 16 * GB, total: 32 * GB, perWorker: GB, cap: 4, cores: 15 });
 const tree = (dirty = null) => ({ clone: "/c", head: "abc", dirty });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** How long a test waits for a job to end: far past any job here, far short of the CI job's limit. */
+const WAIT_END_MS = 120_000;
 /** A pid that existed and has exited. */
 const deadPid = () => spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout.trim() * 1;
 const writeQueue = (dir, jobs) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, "queue.json"), JSON.stringify({ jobs })); };
@@ -35,6 +37,19 @@ const holder = (pid, started, extra = {}) => ({ ticket: "held", mode: "attached"
 async function until(pred, ms = 10_000, what = "condition") {
     for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) if (await pred()) return;
     assert.fail(`timed out waiting for ${what}`);
+}
+/** Whether `file` has its content: a file exists before it is written, so a wait for one that is READ next asks this. */
+const written = (file) => { try { return fs.statSync(file).size > 0; } catch { return false; } };
+/** The queue's `waitFor`, which has no end of its own, given one: a job that never ends fails its test with the queue's
+ *  state, and does not hold the file open until the CI job is cut. */
+async function waitFor(ticket, o = {}) {
+    const end = AbortSignal.timeout(WAIT_END_MS);
+    try { return await waitForJob(ticket, { ...o, signal: o.signal ? AbortSignal.any([o.signal, end]) : end }); }
+    catch (e) {
+        if (!end.aborted || e !== end.reason) throw e;
+        const jobs = look(null, { dir: o.dir }).state.jobs.map((j) => `${j.ticket} ${j.state} pid ${j.pid ?? "none"} exit ${j.exit ?? "none"}`);
+        assert.fail(`${ticket} did not end in ${WAIT_END_MS / 1000} s; the queue holds: ${jobs.join("; ") || "nothing"}`);
+    }
 }
 
 // --- how many workers a run gets ---
@@ -303,6 +318,55 @@ test("a job's class is read from its WHOLE command, so a long file run whose pat
     const job = look(t, { dir, deps: real }).job;
     assert.equal(job.class, "files");
     assert.equal(job.sizing.from, "default", "priced as a file run with no history, not from the suites");
+});
+
+// --- reading the run history: what was read is kept, and only what was added is read ---
+
+test("the run history is read whole once, then only what was added; a cut, replaced or rewritten file is read again from its start", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "slot-history-")), file = path.join(dir, "footprints.jsonl");
+    const line = (n, pad = "") => `${JSON.stringify({ kind: "unit", n, pad })}\n`, ns = () => readFootprints(dir).map((f) => f.n);
+    const real = fs.readSync;
+    let read = 0;
+    try {
+        fs.readSync = (...a) => { const got = real(...a); read += got; return got; };
+        syncBuiltinESMExports();
+        assert.deepEqual(ns(), [], "no file: no history");
+        // Longer than one chunk, with characters of several bytes, so lines and characters cross the chunk's edge.
+        const many = Array.from({ length: 900 }, (_, i) => line(i, "\u00e9\u6f22".repeat(40)));
+        fs.writeFileSync(file, many.join(""));
+        const size = fs.statSync(file).size;
+        assert.ok(size > 3 * 64 * 1024, "the fixture: more than three chunks");
+        const first = readFootprints(dir);
+        assert.deepEqual(first.map((f) => f.n), Array.from({ length: 900 }, (_, i) => i));
+        assert.ok(first.every((f) => f.pad === "\u00e9\u6f22".repeat(40)), "no character is broken at a chunk's edge");
+        read = 0;
+        assert.equal(ns().length, 900);
+        assert.equal(read, 0, "an unchanged file is not read again");
+        fs.appendFileSync(file, `${line(900)}not json\n`);
+        assert.equal(ns().at(-1), 900);
+        assert.ok(read > 0 && read < 1000, `only the added lines are read, not the ${size} bytes before them (${read})`);
+        const half = line(901);
+        fs.appendFileSync(file, half.slice(0, 9));
+        assert.equal(ns().at(-1), 900, "half a line is no record");
+        fs.appendFileSync(file, half.slice(9));
+        assert.deepEqual(ns().slice(-2), [900, 901], "and it is read whole once it is finished");
+        fs.appendFileSync(file, line(902).trimEnd());
+        assert.deepEqual(ns().slice(-2), [901, 902], "a last line with no newline counts");
+        fs.appendFileSync(file, `\n${line(903)}`);
+        assert.deepEqual(ns().slice(-3), [901, 902, 903], "and counts once");
+        fs.writeFileSync(file, line(1) + line(2));
+        assert.deepEqual(ns(), [1, 2], "a cut file");
+        fs.writeFileSync(file, line(5) + line(6) + line(7));
+        assert.deepEqual(ns(), [5, 6, 7], "a file rewritten in place, longer than before");
+        fs.writeFileSync(`${file}.new`, line(5) + line(6) + line(7) + line(8));
+        fs.renameSync(`${file}.new`, file);
+        assert.deepEqual(ns(), [5, 6, 7, 8], "another file in its place");
+        fs.writeFileSync(file, line(4) + line(3) + line(2) + line(1));
+        fs.utimesSync(file, 1, 1);
+        assert.deepEqual(ns(), [4, 3, 2, 1], "the same length with other lines");
+        fs.rmSync(file);
+        assert.deepEqual(ns(), [], "a removed file");
+    } finally { fs.readSync = real; syncBuiltinESMExports(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 // --- booking: the files and jobs a unit command names ---
@@ -1058,7 +1122,7 @@ test("batch: the CLI takes --kind batch --workers N and refuses a bad count with
 });
 
 test("batch: a job asking for longer than BATCH_TIME_CAP_MS is refused at submit; the cap is 20 min, above the 15 min overrun mark", () => {
-    assert.deepEqual([BATCH_OVERRUN_MS, BATCH_TIME_CAP_MS, BATCH_CAP_VERSION, SCRIPT_VERSION], [15 * 60_000, 20 * 60_000, 3, 11]);
+    assert.deepEqual([BATCH_OVERRUN_MS, BATCH_TIME_CAP_MS, BATCH_CAP_VERSION, SCRIPT_VERSION], [15 * 60_000, 20 * 60_000, 3, 15]);
     const refusal = "a batch job may run at most 20 minutes; split the work into chunks and submit each chunk as its own batch job";
     assert.equal(batchTimeRefusal(BATCH_TIME_CAP_MS), null);
     assert.equal(batchTimeRefusal(BATCH_TIME_CAP_MS + 1), refusal);
@@ -1211,7 +1275,7 @@ const queueRec = (dir, ticket) => queueRecs(dir).find((j) => j.ticket === ticket
 
 test("short: only the five exact command arrays are short, whatever kind the submitter names", () => {
     assert.deepEqual(SHORT_COMMANDS.map((a) => [...a]), [["npm", "run", "build:all"], ["npx", "tsc", "--noEmit", "-p", "."], ["npm", "run", "-s", "build:all"], ["npm", "run", "build"], ["npm", "run", "-s", "build"]]);
-    assert.deepEqual([SHORT_MEMORY_BYTES, SHORT_CAP_MS, SCRIPT_VERSION], [2 * GB, 2 * 60_000, 11]);
+    assert.deepEqual([SHORT_MEMORY_BYTES, SHORT_CAP_MS, SCRIPT_VERSION], [2 * GB, 2 * 60_000, 15]);
     for (const cmd of SHORT_COMMANDS) assert.equal(shortCommandFor([...cmd]), "short");
     for (const cmd of [["npm", "test"], ["npm", "run", "build", "-s"], ["npm", "-s", "run", "build"], ["npm", "run", "-s", "build", "--", "--watch"], ["npm", "run", "-s", "test"], ["npm", "run", "build:all", "--silent"], ["npm", "run", " build:all"], ["sh", "-c", "npm run build:all"], ["npx", "tsc", "--noEmit"], ["npx", "tsc", "--noEmit", "-p", "./"], ["./node_modules/.bin/tsc", "--noEmit", "-p", "."], ["node", "scripts/test.mjs"], ["npm", "run", "build:all", 1], [], "npm run build:all", null, undefined]) assert.equal(shortCommandFor(cmd), null, JSON.stringify(cmd));
     const deps = noRoom(), t1 = tree();
@@ -2701,7 +2765,7 @@ test("a leader killed with SIGKILL and its child still alive: the next reap ends
     try {
         const { ticket } = submit({ cmd: [process.execPath, "-e", command], cwd: ROOT, dir });
         let job = null;
-        await until(() => { job = look(ticket, { dir }).job; return job?.pid && fs.existsSync(childFile); }, 5000, "the job and its command");
+        await until(() => { job = look(ticket, { dir }).job; return job?.pid && written(childFile); }, 5000, "the job and its command");
         pgid = job.pgid;
         child = Number(fs.readFileSync(childFile, "utf8"));
         assert.ok(Number.isInteger(pgid) && pgid === job.pid, "new record carries pgid");
@@ -2722,7 +2786,7 @@ test("reap stops a running record's group when no process has pid == pgid: the l
         const leader = spawn(process.execPath, ["-e", leaderScript], { detached: true, stdio: "ignore" });
         leaderPid = leader.pid;
         await new Promise((r) => leader.once("exit", r));
-        await until(() => fs.existsSync(childFile), 5000, "the surviving child");
+        await until(() => written(childFile), 5000, "the surviving child");
         child = Number(fs.readFileSync(childFile, "utf8"));
         assert.doesNotThrow(() => process.kill(-leaderPid, 0), "the group still has the child");
         assert.throws(() => process.kill(leaderPid, 0), "no process has pid == pgid");
@@ -2889,7 +2953,7 @@ test("attached: killing the parent with SIGKILL ends the supervisor's group", { 
     let P = null, pgid = null, child = null;
     try {
         P = runWrapper(dir, [process.execPath, "-e", command]);
-        await until(() => fs.existsSync(pidFile), 5000, "the command to start");
+        await until(() => written(pidFile), 5000, "the command to start");
         child = Number(fs.readFileSync(pidFile, "utf8"));
         const running = look(null, { dir }).running[0];
         pgid = running.pgid;
@@ -2911,7 +2975,7 @@ test("attached: the command runs in the supervisor's recorded group, not the cal
     let P = null, pgid = null, child = null;
     try {
         P = runWrapper(dir, [process.execPath, "-e", command]);
-        await until(() => fs.existsSync(info), 5000, "the command to start");
+        await until(() => written(info), 5000, "the command to start");
         const got = JSON.parse(fs.readFileSync(info, "utf8"));
         child = got.pid;
         const running = look(null, { dir }).running[0];
@@ -3298,7 +3362,7 @@ test("detached job: a direct child exits 0 leaving a SIGTERM-ignoring descendant
     try {
         const t = submit({ cmd, cwd: ROOT, dir, deps: { ...bookDeps(20 * GB), memoryCap: CAP } });
         ticket = t.ticket;
-        await until(() => fs.existsSync(dFile) && look(ticket, { dir }).job.pid, 8000, "the job and its descendant");
+        await until(() => written(dFile) && look(ticket, { dir }).job.pid, 8000, "the job and its descendant");
         pgid = look(ticket, { dir }).job.pgid;
         dpid = Number(fs.readFileSync(dFile, "utf8"));
         const job = await waitFor(ticket, { dir, log: () => {} });
@@ -3327,7 +3391,7 @@ test("attached job: a direct child exits 0 leaving a SIGTERM-ignoring descendant
         sup = await startAttachedSupervisor(dir, cmd, { deps: { ...bookDeps(20 * GB), memoryCap: CAP } });
         const t0 = Date.now();
         sup.child.send({ type: "go", ticket: sup.ticket, dir, cmd, cwd: ROOT, jobs: sup.granted.jobs });
-        await until(() => fs.existsSync(dFile), 8000, "the descendant to start");
+        await until(() => written(dFile), 8000, "the descendant to start");
         dpid = Number(fs.readFileSync(dFile, "utf8"));
         const end = await sup.exited;
         assert.equal(end.code, 0, sup.err());
@@ -3356,7 +3420,7 @@ test("cancel during the stop grace: a SIGTERM-ignoring tree that grows is killed
         sup = await startAttachedSupervisor(dir, cmd, { deps: { ...bookDeps(20 * GB), memoryCap: CAP } });
         const t0 = Date.now();
         sup.child.send({ type: "go", ticket: sup.ticket, dir, cmd, cwd: ROOT, jobs: sup.granted.jobs });
-        await until(() => fs.existsSync(dFile), 5000, "the descendant to start");
+        await until(() => written(dFile), 5000, "the descendant to start");
         dpid = Number(fs.readFileSync(dFile, "utf8"));
         assert.equal(cancel(sup.ticket, { dir }), "running");
         await sup.exited;
@@ -3383,7 +3447,7 @@ for (const [how, state, maxTimeMs, delayMs] of [["a cancel", "cancelled", null, 
         let ticket = null, pgid = null, dpid = null;
         try {
             ({ ticket } = submit({ cmd, cwd: ROOT, dir, maxTimeMs, deps: { ...bookDeps(20 * GB), memoryCap: CAP } }));
-            await until(() => fs.existsSync(dFile) && look(ticket, { dir }).job.pid, 8000, "the job and its descendant");
+            await until(() => written(dFile) && look(ticket, { dir }).job.pid, 8000, "the job and its descendant");
             pgid = look(ticket, { dir }).job.pgid;
             dpid = Number(fs.readFileSync(dFile, "utf8"));
             if (maxTimeMs) await until(() => look(ticket, { dir }).job.termAt, 8000, "SIGTERM at the time cap");
@@ -3605,7 +3669,7 @@ test("a grandchild counts toward the job's footprint and is stopped by pid even 
     try {
         const t = submit({ cmd, cwd: ROOT, dir, deps: { ...bookDeps(20 * GB), memoryCap: CAP } });
         ticket = t.ticket;
-        await until(() => fs.existsSync(gFile) && look(ticket, { dir }).job.pid, 8000, "the job and its grandchild");
+        await until(() => written(gFile) && look(ticket, { dir }).job.pid, 8000, "the job and its grandchild");
         pgid = look(ticket, { dir }).job.pgid;
         gpid = Number(fs.readFileSync(gFile, "utf8"));
         assert.ok(pidLive(gpid), "the grandchild is alive");
@@ -3656,7 +3720,7 @@ test("timeout: a descendant that left the job's process group is tracked and sto
     try {
         const t = submit({ cmd, cwd: ROOT, dir, maxTimeMs: 400, deps: { ...bookDeps(20 * GB), memoryCap: 1 * GB } });
         ticket = t.ticket;
-        await until(() => fs.existsSync(gFile) && look(ticket, { dir }).job.pid, 8000, "the job and its detached grandchild");
+        await until(() => written(gFile) && look(ticket, { dir }).job.pid, 8000, "the job and its detached grandchild");
         pgid = look(ticket, { dir }).job.pgid;
         gpid = Number(fs.readFileSync(gFile, "utf8"));
         assert.notEqual(pgidOf(gpid), pgid, "the grandchild is in its own process group");
@@ -3675,7 +3739,7 @@ test("cancel: a descendant in its own process group is tracked by pid and stoppe
     try {
         const t = submit({ cmd, cwd: ROOT, dir, deps: { ...bookDeps(20 * GB), memoryCap: 1 * GB } });
         ticket = t.ticket;
-        await until(() => fs.existsSync(gFile) && look(ticket, { dir }).job.pid, 8000, "the job and its detached grandchild");
+        await until(() => written(gFile) && look(ticket, { dir }).job.pid, 8000, "the job and its detached grandchild");
         pgid = look(ticket, { dir }).job.pgid;
         gpid = Number(fs.readFileSync(gFile, "utf8"));
         assert.notEqual(pgidOf(gpid), pgid, "the grandchild is in its own process group");

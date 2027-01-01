@@ -28,8 +28,9 @@ export function askSiteOf(v: unknown): AskSite | undefined {
 export type PausedCall = "ml.sh.run" | "ml.sh.read" | "ml.sh.put" | "ml.fetch" | "ml.table";
 
 /** A site as a member hands it to the ask: the span, and the call it says it is the span of. `call` is the member's own
- *  (the worker knows which member is asking), never anything the cell sent. */
-export type SiteOfCall = AskSite & { call?: string };
+ *  (the worker knows which member is asking), never anything the cell sent. `values` is what the cell reported of its
+ *  variables (ask-values.ts), through `sentSiteOf`. */
+export type SiteOfCall = AskSite & { call?: string; values?: { name: string; text: string }[] };
 
 /**
  * A site kept only when its span, in the code the WORKER holds for the step, is a call of the member that is asking, read

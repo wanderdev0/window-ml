@@ -11,26 +11,31 @@
 // the table from it, and the executor's end, told by its own message (`PY_DONE`), settles the rebuilt row.
 
 import { askSiteOf } from "../ask-site";
+import { ASK_VALUES_MAX, askValuesOf } from "../ask-values";
 import { defineState } from "../state-registry";
 import { DEFAULT_CONFIG } from "../contract/contract-config";
 import { tableOf } from "../table/table-data";
 import type { TableLike } from "../table/table-data";
 import type { CurrentSnapshot } from "../agent/current-context";
-import type { StepAsk, TaskStopAnswer } from "../contract";
-import { bgRuns, isWorkerRun, onSessionRelease, runControllers, runInboxes, startingControllers, stepsByRun } from "./sw-runs";
+import type { StepAsk, TaskStopAnswer, ViewRecord } from "../contract";
+import { bgRuns, isWorkerRun, onSessionRelease, runControllers, runInboxes, startingControllers, stepsByRun, type ReleaseReason } from "./sw-runs";
 import { dispatchClock, dispatchedAfter, dropAllDispatches, dropDispatches } from "./sw-call-dispatch";
 import { recordRunLog } from "./sw-run-log";
 import { PrivacyRefused, placementRefusal, placementText } from "./sw-privacy";
 import { PlacementRefused } from "../privacy-placement";
-import { forModel, forPage } from "./sw-scrub";
+import { forModel, forRunError } from "./sw-scrub";
 import { personRead, type KeptRead, type PersonRead } from "./task-person-read";
 import { carryCuts, REGISTRY_NAME, scrubRegistry, shiftCuts, type RedactionCut } from "../secret-registry";
 import { registryIsReady, registrySubsNow } from "./sw-secret-registry";
-import { storeText } from "./sw-values";
+import { readStoredText, releaseFileKeys, storeTaskImage, storeText } from "./sw-values";
+import { IMAGE_GONE, lighterTables, withImageSaid, type LighterTable } from "./lighter-tasks";
+import { rasterRefusal } from "../raster";
+import { imageLeftOut, type ImageRefusal } from "../step-images";
 import { capMinutes, clampDetachedMs, PY_LEASE_MAX_MS } from "../python/py-lease";
 import { MAX_TIMER_MS } from "../python/py-reap";
 import { tabNow } from "./top-frame";
 import { isNoTab } from "./no-tab";
+import { runCovered } from "./run-covered";
 import { CANCELS_ITSELF, TaskCallError, claimKey, collectedLines, waitRefusal, type CodeCell, type CodeWait } from "./task-waits";
 
 /** Where a task is. A detached call is `running`; `detached` is how it got here, not a status. */
@@ -63,6 +68,11 @@ export interface TaskOutcome {
     /** Where the executor's own scrub already cut in `text` (an `ml.sh` task's streams, `taskOutcomeOf`); after the end
      *  is recorded, where every scrub cut in the text the model reads. */
     cuts?: RedactionCut[];
+    /** The views the call compiled, for its own step, which was answered when the call detached ({@link sendTaskViewsTo}).
+     *  Kept only for a call that ended by itself (`done`, `failed`), and never part of what the model or a waiter reads. */
+    views?: ViewRecord[];
+    /** A python_exec cell's record of the names it set, unread: told to {@link onTaskNames} and kept on no row. */
+    names?: unknown;
 }
 
 /** How a finished task is announced to the run's surfaces beside its text, so a short line never parses the text. */
@@ -171,8 +181,13 @@ export interface StoredTask {
     v: 1; id: string; tool: string; startedMs: number; leaseMs: number; expectMs: number | null; status: TaskStatus;
     result: string | null; text: string | null; delivered: boolean; endedMs?: number; code: number | null;
     value?: string; chars?: number; image?: string; ref?: TaskRef;
-    /** {@link TaskSpec.cell}: stored only while the task runs; absent on an ended row, on a table storage refused with the cells
-     *  in it, on a row stored before it, and on any but a python_exec cell's. */
+    /** {@link Task.imageRefused}. Absent on a row stored before it, whose image is checked as the row is read back. */
+    imageRefused?: ImageRefusal;
+    /** The value store's key of an image longer than {@link IMAGE_IN_ROW_MAX}, in place of `image`. Absent on a row stored
+     *  before it, whose image is in the row whatever its size. */
+    imageKey?: string;
+    /** {@link TaskSpec.cell}: stored only while the task runs; absent on an ended row, on a smaller copy stored after a
+     *  refused write, on a row stored before it, and on any but a python_exec cell's. */
     cell?: string;
     /** The stored whole was kept as JSON (TaskOutcome.kind). Absent on a row stored before it: its pointer is text. */
     kind?: "json";
@@ -262,6 +277,10 @@ interface Task extends Omit<TaskSpec, "exec" | "what" | "onAsk"> {
     /** The stored whole was kept as JSON. */
     kind?: "json";
     image?: string;
+    /** {@link StoredTask.imageKey}: memory keeps `image` as well. */
+    imageKey?: string;
+    /** An image came with the result and the check (`rasterRefusal`) refused it: why. Never beside `image`; `text` says it to the model. */
+    imageRefused?: ImageRefusal;
     /** Where the scrubs cut a registered value out of `text`, offsets in it: what the `task` tool's answer carries for the
      *  step's pills (SECRET_HANDLES.md, "Cuts made inside a tool"). */
     cuts?: RedactionCut[];
@@ -304,13 +323,32 @@ const unread = new Set<string>();   // state: plumbing — runs whose stored row
 const reading = new Map<string, number>();   // state: plumbing — runs whose storage read is in flight, and how many persists waited on it
 const unmerged = new Map<string, { rows: unknown[]; from: number }>();   // state: plumbing — the rows a read got, and the first the merge has not finished: a persist meanwhile keeps those from it on
 /** Where a run's finished task is announced to its surfaces (the run host's fan), set while the run's turn is live. */
-const sinks = new Map<string, (text: string, id: string, end: TaskEnd) => void>();   // state: plumbing — the run host's fan, for the live turn
+const sinks = new Map<string, (text: string, id: string, end: TaskEnd, image?: string, imageRefused?: ImageRefusal) => void>();   // state: plumbing — the run host's fan, for the live turn
 defineState({
     id: "run.tasks", scope: "run", realm: "worker", audience: "model", lostOn: ["browser-restart"],
     exposedAs: "ml.current.tasks",
     describe: "The run's calls that outran their lease and were detached: each one's tool, status, how long it has run, and its result once it finished. Kept in session storage (`ml_tasks:<runId>`), so a worker eviction does not lose it; a browser restart does.",
     read: ({ runId }) => (runId && tasks.get(runId)?.size ? rowsOf(runId, Date.now()) : undefined),
 });
+
+let viewSink: ((runId: string, seq: number, views: ViewRecord[]) => void) | null = null;   // state: plumbing — one slot, filled once at load by the run host
+
+/**
+ * Register who puts a finished task's views on the step its call was made in. One slot: the run host fills it at load.
+ * @param sink takes the run, the step's stored seq and the records
+ */
+export function sendTaskViewsTo(sink: (runId: string, seq: number, views: ViewRecord[]) => void): void { viewSink = sink; }
+
+/** The records a finished task may still put on its step: those of a call that ended by itself, each checked against the
+ *  scrub as it is NOW, since a value may have been registered while the task ran. None for a run privacy mode covers, which
+ *  is asked last, so nothing is awaited between that answer and the step. */
+async function viewsToKeep(runId: string, status: TaskOutcome["status"], views: readonly ViewRecord[]): Promise<ViewRecord[]> {
+    if (status !== "done" && status !== "failed") return [];
+    const changed = await Promise.all(views.map(async (v) => (await Promise.all([v.template, v.handle, v.name ?? ""].map((x) => forModel(x)))).some((r) => r.changed)));
+    const tab = runInboxes.get(runId)?.tabId ?? bgRuns.get(runId)?.tabId;
+    if (!isNoTab(tab) && await runCovered(runId, tab)) return [];
+    return views.filter((_v, i) => !changed[i]);
+}
 
 /** Forget every run's table, sink and read in memory: what a worker eviction does (the eviction test hook). The stored copy stays. */
 export function dropAllTaskMemory(): void { tasks.clear(); sinks.clear(); levelLost.clear(); dropAllDispatches(); hydrating.clear(); chains.clear(); persists.clear(); }
@@ -423,7 +461,7 @@ async function turnPolicy(): Promise<{ notifyOnly: boolean; max: number }> {
 async function startTurnFor(runId: string, t: Task): Promise<void> {
     const host = turnHost;
     if (!host) return;
-    const why = (reason: string, level: "warn" | undefined = undefined): void => { recordRunLog(runId, { ...(level ? { level } : {}), subsystem: "task", kind: "not-started", reason, detail: { id: t.id } }); };
+    const why = (reason: "page-run" | "busy" | "no-tab" | "own-page" | "notify-only" | "chain-cap" | "empty-inbox" | "start-refused", level: "warn" | undefined = undefined): void => { recordRunLog(runId, { ...(level ? { level } : {}), subsystem: "task", kind: "not-started", reason, detail: { id: t.id } }); };
     // The awaits come first: the settings, the chain count and whether the run's tab is still there.
     const stored0 = bgRuns.get(runId);
     const [policy, used, tab] = await Promise.all([
@@ -472,7 +510,7 @@ async function startTurnFor(runId: string, t: Task): Promise<void> {
  * @param runId the run
  * @param fan the run host's announcement to its surfaces
  */
-export function openTasks(runId: string, fan: (text: string, id: string, end: TaskEnd) => void): void {
+export function openTasks(runId: string, fan: (text: string, id: string, end: TaskEnd, image?: string, imageRefused?: ImageRefusal) => void): void {
     sinks.set(runId, fan);
     const inbox = runInboxes.get(runId);
     if (!inbox) return;
@@ -593,14 +631,17 @@ export function cellEnded(cell: CodeCell, done: boolean): string {
  * @returns the task's id
  */
 export function detachTask(runId: string, spec: TaskSpec): string {
-    const id = `t${crypto.randomUUID().replace(/-/g, "").slice(0, 6)}`;
+    let mine = tasks.get(runId);
+    if (!mine) tasks.set(runId, (mine = new Map()));
+    // Six hex digits can repeat, and a taken id would put this task in the other's place. Only the rows in memory are
+    // checked: a stored row not read back yet can hold the same id, and `mergeStored` then keeps this task and drops that row.
+    let id: string;
+    do id = `t${crypto.randomUUID().replace(/-/g, "").slice(0, 6)}`; while (mine.has(id));
     const { what, onAsk, cell, ...rest } = spec;
     // The step it was detached from, by the numbers the turn's step event carries, while that step is this turn's.
     const at = rest.step !== undefined ? stepsByRun.get(runId)?.(rest.step) : undefined;
     const t: Task = { ...rest, ...(cellOf(cell) !== undefined ? { cell: cellOf(cell) } : {}), ...(onAsk === "refuse" ? { onAsk: "refuse" as const } : {}), ...(at ? { stepNo: at.step, localStep: at.localStep } : {}),
         id, status: "running", result: null, text: null, delivered: false, code: null };
-    let mine = tasks.get(runId);
-    if (!mine) tasks.set(runId, (mine = new Map()));
     mine.set(id, t);
     watch(runId, t);
     persist(runId);
@@ -631,7 +672,7 @@ export const SUMMARY_MAX = 120;
 export async function summaryText(raw: string): Promise<string> {
     const one = raw.replace(/\s+/g, " ").trim();
     if (!one) return "";
-    const line = await forPage((await forModel(one)).text);
+    const line = await forRunError((await forModel(one)).text);
     return line.length > SUMMARY_MAX ? `${line.slice(0, SUMMARY_MAX - 1)}…` : line;
 }
 
@@ -707,12 +748,15 @@ export function taskCellOf(runId: string, taskId: string): string | undefined {
     return tasks.get(runId)?.get(taskId)?.cell;
 }
 
+/** The longest image (its data URL, in characters) a stored row holds; a longer one goes to the value store. */
+export const IMAGE_IN_ROW_MAX = 65_536;
+
 /** A task as it is stored: plain data, never its executor, its waiters or its ending flag. */
 function rowOf(t: Task): StoredTask {
     return {
         v: 1, id: t.id, tool: t.tool, startedMs: t.startedMs, leaseMs: t.leaseMs, expectMs: t.expectMs, status: t.status,
         result: t.result, text: t.text, delivered: t.delivered, ...(t.endedMs !== undefined ? { endedMs: t.endedMs } : {}), code: t.code,
-        ...(t.value ? { value: t.value } : {}), ...(t.chars !== undefined ? { chars: t.chars } : {}), ...(t.kind ? { kind: t.kind } : {}), ...(t.image ? { image: t.image } : {}),
+        ...(t.value ? { value: t.value } : {}), ...(t.chars !== undefined ? { chars: t.chars } : {}), ...(t.kind ? { kind: t.kind } : {}), ...(t.imageKey ? { imageKey: t.imageKey } : t.image ? { image: t.image } : {}), ...(t.imageRefused ? { imageRefused: t.imageRefused } : {}),
         ...(t.ref ? { ref: t.ref } : {}), ...(t.queuedBehind !== undefined && t.status === "running" ? { queuedBehind: t.queuedBehind } : {}), ...(t.cell !== undefined && t.status === "running" && storableCell(t.cell) ? { cell: t.cell } : {}), ...(t.releasedAt !== undefined ? { releasedAt: t.releasedAt } : {}), ...(t.cuts?.length ? { cuts: t.cuts } : {}),
         ...(t.summary ? { summary: t.summary } : {}), ...(t.step !== undefined ? { step: t.step } : {}), ...(t.stepNo !== undefined ? { stepNo: t.stepNo } : {}),
         ...(t.localStep !== undefined ? { localStep: t.localStep } : {}), ...(t.title ? { title: t.title } : {}),
@@ -772,6 +816,14 @@ const endListeners: ((runId: string, id: string, end: TaskEndKind) => void)[] = 
  */
 export function onTaskEnd(f: (runId: string, id: string, end: TaskEndKind) => void): void { endListeners.push(f); }
 
+let namesListener: ((runId: string, step: number, names: unknown) => void) | undefined;   // state: plumbing — one slot, filled once at load
+
+/**
+ * Hear the names record of each detached python_exec cell that ended on its own, done or failed: a cancelled one has none.
+ * @param f called with the run, the stored seq of the step that started the cell, and the record as it came
+ */
+export function onTaskNames(f: (runId: string, step: number, names: unknown) => void): void { namesListener = f; }
+
 /**
  * Tell each listener a task's end was decided.
  * @param runId the run
@@ -789,7 +841,7 @@ function announceCounts(runId: string): void {
 
 /**
  * Write the run's table through to session storage, best effort: memory still holds it when the write fails (the quota,
- * an image too large), and the failure is a run-log record. A run with no tasks has no key. The rows are read now and the
+ * an image too large), a smaller copy is stored instead ({@link lighterTables}), and the failure is a run-log record. A run with no tasks has no key. The rows are read now and the
  * writes land in the order they were made.
  * @param runId the run
  */
@@ -808,20 +860,22 @@ function persist(runId: string): void {
     const rows: unknown[] = [...mine.values()].map(rowOf);
     const left = unmerged.get(runId);
     for (const r of left ? left.rows.slice(left.from) : []) if (!mine.has(String((r as { id?: unknown } | null)?.id))) rows.push(r);
-    const failed = (e: unknown) => recordRunLog(runId, { level: "warn", subsystem: "task", kind: "persist-failed", reason: "write", detail: { rows: rows.length, error: String((e as Error)?.message || e).slice(0, 120) } });
+    const failed = (e: unknown) => recordRunLog(runId, { level: "warn", subsystem: "task", kind: "persist-failed", reason: "write", detail: { rows: rows.length, error: String((e as Error)?.message || e) } });
     const generation = (persists.get(runId) ?? 0) + 1;
     persists.set(runId, generation);
     const write = (rs: unknown[]): Promise<void> => { try { return Promise.resolve(chrome.storage.session.set({ [KEY(runId)]: rs })); } catch (e) { return Promise.reject(e); } };
     try {
         if (rows.length) {
-            const bare = (r: unknown): unknown => { if (!r || typeof r !== "object" || !("cell" in r)) return r; const { cell: _cell, ...rest } = r as Record<string, unknown>; return rest; };
-            void write(rows).catch((e: unknown) => {
-                // A refused write with cells in it (the code is the one large field a row holds): once more without them, unless a
-                // later persist has begun, which writes the table as it is then. Memory keeps its cells either way.
-                if (!rows.some((r) => r && typeof r === "object" && "cell" in r)) return failed(e);
+            // A refused write is tried again with a smaller copy of the same rows, unless a later persist has begun, which
+            // writes the table as it is then. When none fits, the last good copy stays: a running cell is found again through it.
+            let smaller: LighterTable[] | undefined;
+            const next = (e: unknown): void => {
+                const t = (smaller ??= lighterTables(rows)).shift();
+                if (!t) return failed(e);
                 if (persists.get(runId) !== generation) return;
-                void write(rows.map(bare)).then(() => recordRunLog(runId, { level: "warn", subsystem: "task", kind: "persist-failed", reason: "quota-cells-dropped", detail: { rows: rows.length } }), failed);
-            });
+                void write(t.rows).then(() => recordRunLog(runId, { level: "warn", subsystem: "task", kind: "persist-failed", reason: t.reason, detail: { rows: rows.length } }), next);
+            };
+            void write(rows).catch(next);
         } else void Promise.resolve(chrome.storage.session.remove(KEY(runId))).catch(() => { /* nothing stored */ });
     } catch (e) { failed(e); }
 }
@@ -876,10 +930,11 @@ function storedAsk(x: unknown, taskId: string): StepAsk | null {
     if (typeof a.id !== "string" || !/^a[0-9a-f]{24}$/.test(a.id) || typeof a.kind !== "string" || a.state !== "pending") return null;
     if (!a.facts || typeof a.facts !== "object" || typeof a.raisedAt !== "number" || typeof a.expiresAt !== "number") return null;
     if (!a.task || typeof a.task !== "object" || a.task.id !== taskId) return null;
-    // Its site is display only and checked against no code here: only its shape is held, so a forged value shows nothing.
-    const { site: raw, ...rest } = a as StepAsk;
-    const site = askSiteOf(raw);
-    return (site ? { ...rest, site } : rest) as StepAsk;
+    // Its site and values are display only and checked against no code here: only their shape is held, so a forged one
+    // shows nothing.
+    const { site: raw, values: said, ...rest } = a as StepAsk;
+    const site = askSiteOf(raw), values = site && askValuesOf(said)?.slice(0, ASK_VALUES_MAX);
+    return { ...rest, ...(site ? { site } : {}), ...(values?.length ? { values } : {}) } as StepAsk;
 }
 
 async function readBack(runId: string): Promise<void> {
@@ -890,6 +945,8 @@ async function readBack(runId: string): Promise<void> {
     try {
         let stored: unknown;
         try { stored = (await chrome.storage.session.get(KEY(runId)))?.[KEY(runId)]; read = true; } catch { unread.add(runId); }
+        // Before the table is made: the run's end waits on this read while there is none, and so sees every row merged.
+        const images = await storedImages(runId, stored);
         // A task detached while the read was in flight made the table: the stored rows join it.
         if (!tasks.has(runId)) tasks.set(runId, new Map());
         const waited = reading.get(runId) ?? 0;
@@ -901,7 +958,7 @@ async function readBack(runId: string): Promise<void> {
         wasUnread = unread.delete(runId);
         if (Array.isArray(stored)) {
             unmerged.set(runId, { rows: stored, from: 0 });
-            changed = await mergeStored(runId, stored);
+            changed = await mergeStored(runId, stored, images);
             unmerged.delete(runId);   // merged: what a dropped row was is not written back
         }
         if (changed || waited || wasUnread) persist(runId);
@@ -911,12 +968,25 @@ async function readBack(runId: string): Promise<void> {
 }
 
 /**
+ * The images the stored rows name by key, read from the value store; one that cannot be read is left out.
+ * @param runId the run that holds them
+ * @param stored the stored rows
+ */
+async function storedImages(runId: string, stored: unknown): Promise<Map<string, string>> {
+    const keys = (Array.isArray(stored) ? stored : []).map((r) => (r as Partial<StoredTask> | null)?.imageKey).filter((k): k is string => typeof k === "string");
+    const out = new Map<string, string>();
+    await Promise.all(keys.map(async (k) => { try { out.set(k, await readStoredText(k, runId)); } catch { /* gone: the row says so */ } }));
+    return out;
+}
+
+/**
  * Merge the rows a read got into the run's table, {@link hydrateTasks}'s second half.
  * @param runId the run
  * @param stored the stored rows
+ * @param images the images they name by key ({@link storedImages})
  * @returns whether the table now differs from what is stored
  */
-async function mergeStored(runId: string, stored: unknown[]): Promise<boolean> {
+async function mergeStored(runId: string, stored: unknown[], images: ReadonlyMap<string, string>): Promise<boolean> {
     const mine = tasks.get(runId)!;
     let changed = false;
     const now = Date.now();
@@ -929,7 +999,7 @@ async function mergeStored(runId: string, stored: unknown[]): Promise<boolean> {
         if (left) left.from = i;   // the rows before this one are merged or dropped: a persist no longer writes them as read
         const row = raw as Partial<StoredTask> | null;
         if (!row || typeof row !== "object" || row.v !== 1 || typeof row.id !== "string" || typeof row.tool !== "string") {
-            recordRunLog(runId, { level: "warn", subsystem: "task", kind: "dropped", reason: "unknown-version", detail: { v: String((row as { v?: unknown } | null)?.v ?? "none").slice(0, 20) } });
+            recordRunLog(runId, { level: "warn", subsystem: "task", kind: "dropped", reason: "unknown-version", detail: { v: String((row as { v?: unknown } | null)?.v ?? "none") } });
             changed = true;
             continue;
         }
@@ -939,9 +1009,18 @@ async function mergeStored(runId: string, stored: unknown[]): Promise<boolean> {
             continue;
         }
         const r = row as StoredTask;
-        const base = { id: r.id, tool: r.tool, startedMs: Number(r.startedMs) || now, leaseMs: Number(r.leaseMs) || 0, expectMs: r.expectMs ?? null, status: r.status, result: r.result ?? null, text: r.text ?? null,
+        const had = typeof r.imageKey === "string" ? images.get(r.imageKey) : r.image;
+        const imageGone = typeof r.imageKey === "string" && !had;
+        // A row stored before the check at a task's end: the same check as it is read back.
+        const refused = had ? rasterRefusal(had) : null;
+        const image = refused ? undefined : had;
+        const imageRefused = refused ?? (r.imageRefused === "type" || r.imageRefused === "size" ? r.imageRefused : undefined);
+        const text = imageGone ? withImageSaid(r.text ?? null, IMAGE_GONE) : refused ? withImageSaid(r.text ?? null, imageLeftOut(refused)) : r.text ?? null;
+        if (imageGone || refused) changed = true;
+        if (refused && typeof r.imageKey === "string") void releaseFileKeys(runId, [r.imageKey]).catch(() => { /* the store's own sweep takes it */ });
+        const base = { id: r.id, tool: r.tool, startedMs: Number(r.startedMs) || now, leaseMs: Number(r.leaseMs) || 0, expectMs: r.expectMs ?? null, status: r.status, result: r.result ?? null, text,
             delivered: r.delivered === true, ...(r.endedMs !== undefined ? { endedMs: r.endedMs } : {}), code: r.code ?? null,
-            ...(r.value ? { value: r.value } : {}), ...(r.chars !== undefined ? { chars: r.chars } : {}), ...(r.kind === "json" ? { kind: "json" as const } : {}), ...(r.image ? { image: r.image } : {}), ...(r.ref ? { ref: r.ref } : {}),
+            ...(r.value ? { value: r.value } : {}), ...(r.chars !== undefined ? { chars: r.chars } : {}), ...(r.kind === "json" ? { kind: "json" as const } : {}), ...(image ? { image, ...(r.imageKey ? { imageKey: r.imageKey } : {}) } : {}), ...(imageRefused ? { imageRefused } : {}), ...(r.ref ? { ref: r.ref } : {}),
             ...(cellOf(r.cell) !== undefined ? { cell: cellOf(r.cell) } : {}),
             ...(typeof r.releasedAt === "number" ? { releasedAt: r.releasedAt } : {}), ...(storedCuts(r.cuts).length ? { cuts: storedCuts(r.cuts) } : {}),
             // The task list's fields (absent on a row stored before it): each kept only in the shape it was written in.
@@ -963,7 +1042,7 @@ async function mergeStored(runId: string, stored: unknown[]): Promise<boolean> {
             continue;
         }
         changed = true;
-        const orphan = (why: string, text: string) => {
+        const orphan = (why: "worker-restart" | "past-cap", text: string) => {
             mine!.set(r.id, { ...base, status: "orphaned", endedMs: now, text, exec: { cancel: async () => ({ confirmed: true, text: "it had already ended." }), tail: () => null, tailAbsent: "", settled: new Promise<TaskOutcome>(() => { /* ended */ }) } });
             recordRunLog(runId, { level: "warn", subsystem: "task", kind: "orphaned", reason: why, ms: now - base.startedMs, detail: { id: r.id, tool: r.tool } });
         };
@@ -1045,21 +1124,31 @@ export async function detachedCapMs(): Promise<number> {
  * A task ended: record it, then hand its result to whoever is waiting, or to the inbox. With no turn live it is
  * parked in the table and read at the next turn; one ended by `endTasks` (session release, archive) is dropped.
  */
-async function finish(runId: string, t: Task, o: TaskOutcome): Promise<void> {
+async function finish(runId: string, t: Task, outcome: TaskOutcome): Promise<void> {
     if (t.ending) return;
     if (t.claimed) { recordRunLog(runId, { subsystem: "task", kind: "dropped", reason: "claimed", detail: { id: t.id, tool: t.tool } }); return; }
     // Ended already (its run's end, a page change's cancel): a result that comes late is dropped, and nothing starts.
     if (t.status !== "running") { recordRunLog(runId, { subsystem: "task", kind: "dropped", reason: "late-result", detail: { id: t.id, tool: t.tool } }); return; }
     t.ending = true;
+    // An image the check refuses goes nowhere from here: not to the store, the row, whoever waits, or the inbox.
+    const refused = outcome.image ? rasterRefusal(outcome.image) : null;
+    const o = refused ? { ...outcome, image: undefined } : outcome;
     taskEnded(runId, t.id, o.status === "cancelled" || o.status === "orphaned" ? "cancelled" : "finished");
     const endedMs = Date.now();
     const scrubbed = await forModel(o.text);
-    const text = scrubbed.text;
+    const text = refused ? withImageSaid(scrubbed.text, imageLeftOut(refused)) : scrubbed.text;
     // The executor's own scrub cut first (an `ml.sh` task's streams): its cuts are carried through this one's.
-    const cuts = carryCuts(o.cuts, o.text, text, scrubbed.cuts);
+    const cuts = carryCuts(o.cuts, o.text, scrubbed.text, scrubbed.cuts);
     // Only a whole longer than the text is kept: one the cap did not cut is already all there in the text.
     const whole = o.whole && o.whole.length > o.text.length ? (await forModel(o.whole)).text : undefined;
     const value = whole ? await storeText(whole, `task ${t.id}`).catch(() => undefined) : undefined;
+    // A large image goes beside the row. This result's own text and every other row's are named, held by the run or not.
+    const named = [value, o.value, ...[...tasks.get(runId)?.values() ?? []].flatMap((x) => [x.value, x.imageKey])].filter((k): k is string => !!k);
+    const imageKey = o.image && o.image.length > IMAGE_IN_ROW_MAX ? await storeTaskImage(o.image, t.id, runId, named) : undefined;
+    // After every other wait: whether the run is covered is asked last.
+    const views = o.views?.length ? await viewsToKeep(runId, o.status, o.views) : [];
+    // Its run or its task ended in the meantime: nothing will name it.
+    if (imageKey && (t.status !== "running" || tasks.get(runId)?.get(t.id) !== t)) void releaseFileKeys(runId, [imageKey]).catch(() => { /* the store's own sweep takes it */ });
     // Ended in the meantime (a cancel or the session's end): its status is that end's.
     if (t.status !== "running") { recordRunLog(runId, { subsystem: "task", kind: "dropped", reason: "late-result", detail: { id: t.id, tool: t.tool } }); return; }
     // All at once, after the scrub: a read in between sees a running task, never an ended one with no text.
@@ -1074,12 +1163,18 @@ async function finish(runId: string, t: Task, o: TaskOutcome): Promise<void> {
     if (value) { t.value = value; t.chars = whole!.length; }
     else if (o.value) { t.value = o.value; t.chars = o.chars; if (o.kind === "json") t.kind = "json"; }
     if (o.image) t.image = o.image;
+    if (refused) t.imageRefused = refused;
+    if (imageKey) t.imageKey = imageKey;
     // An orphan is recorded as the page change's and the run's end record theirs: the cancel was not confirmed.
     if (o.status === "orphaned") recordRunLog(runId, { level: "warn", subsystem: "task", kind: "orphaned", reason: "cancel", ms: Date.now() - t.startedMs, detail: { id: t.id, tool: t.tool } });
     else recordRunLog(runId, { ...(o.status === "done" ? {} : { level: "warn" as const }), subsystem: "task", kind: "ended", reason: o.status, ms: Date.now() - t.startedMs, detail: { id: t.id, tool: t.tool } });
     // The run ended first (release, archive, delete): no task is left to finish, and nothing starts.
     if (tasks.get(runId)?.get(t.id) !== t) { recordRunLog(runId, { subsystem: "task", kind: "dropped", reason: "run-ended", detail: { id: t.id, tool: t.tool } }); return; }
-    if (release(runId, t, { ...o, text: t.text, cuts: t.cuts })) return;
+    // On its step before anyone is handed the result, so a view exists before the model can name it.
+    if (views.length && t.step !== undefined) viewSink?.(runId, t.step, views);
+    if (o.names !== undefined && t.tool === "python_exec" && t.step !== undefined && (o.status === "done" || o.status === "failed")) namesListener?.(runId, t.step, o.names);
+    const { views: _views, names: _names, ...answer } = o;
+    if (release(runId, t, { ...answer, text: t.text, cuts: t.cuts })) return;
     persist(runId);
     if (t.delivered) return;
     // No turn is live: the result stays in the table, undelivered, and the next turn's `openTasks` queues it. By default that
@@ -1126,15 +1221,16 @@ function answered(t: Task, head: string, tail = "", text = t.text ?? "", cuts = 
  * @param runId the run
  * @param id the task
  * @param text the text the inbox carried
+ * @param image the picture the inbox carried beside it, so the surfaces are handed what the model was
  * @returns false when the model already read it, or a running cell did (an await answered between the queue and the drain): drop the item
  */
-export function taskDrained(runId: string, id: string, text: string): boolean {
+export function taskDrained(runId: string, id: string, text: string, image?: string): boolean {
     const t = tasks.get(runId)?.get(id);
     // A cell read it since it was queued: it goes back to the inbox only if that cell does not end `done`.
     if (!t || t.delivered || t.collectors?.size) return false;
     deliver(t);
     persist(runId);
-    sinks.get(runId)?.(text, id, { status: t.status, ms: (t.endedMs ?? Date.now()) - t.startedMs, code: t.code });
+    sinks.get(runId)?.(text, id, { status: t.status, ms: (t.endedMs ?? Date.now()) - t.startedMs, code: t.code }, image, t.imageRefused);
     recordRunLog(runId, { subsystem: "task", kind: "collected", reason: "inbox", detail: { id } });
     return true;
 }
@@ -1149,7 +1245,7 @@ export function taskDrained(runId: string, id: string, text: string): boolean {
  * @param reason what ended them, for the run log: "session-release" (the default), "archived" or "deleted"
  * @param opts `keepUndelivered`: keep the ended rows no turn has read (the release); archive and delete keep nothing
  */
-export async function endTasks(runId: string, reason = "session-release", opts: { keepUndelivered?: boolean } = {}): Promise<void> {
+export async function endTasks(runId: string, reason: "session-release" | `released:${ReleaseReason}` | "deleted" | "archived" = "session-release", opts: { keepUndelivered?: boolean } = {}): Promise<void> {
     sinks.delete(runId);
     levelLost.delete(runId);
     dropDispatches(runId);
@@ -1176,7 +1272,7 @@ export async function endTasks(runId: string, reason = "session-release", opts: 
         for (const [id, t] of mine) {
             if (t.status === "running" || t.delivered || t.endedMs === undefined || t.text === null) continue;
             // What the call drew and the key of the whole it was cut from go with the value: the row keeps only its text.
-            t.result = null; delete t.image; delete t.value; delete t.chars; t.releasedAt = at; t.collectors = undefined;
+            t.result = null; delete t.image; delete t.imageKey; delete t.imageRefused; delete t.value; delete t.chars; t.releasedAt = at; t.collectors = undefined;
             kept.set(id, t);
         }
     }
@@ -1528,7 +1624,7 @@ function stopClaimed(runId: string, t: Task, why: StopWhy = PERSON_STOP): Promis
 }
 
 /** Why a claimed task was stopped: what the model reads when the cancel is confirmed, when it is not, and the run log's reason. */
-interface StopWhy { text: string; unconfirmed: string; reason: string }
+interface StopWhy { text: string; unconfirmed: string; reason: "person" | "level-lost" }
 
 /** The person's Stop from the task list. */
 const PERSON_STOP: StopWhy = { text: PERSON_STOPPED, unconfirmed: PERSON_STOPPED_UNCONFIRMED, reason: "person" };

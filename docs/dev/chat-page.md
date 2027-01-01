@@ -30,7 +30,7 @@ The spec is [`docs/spec/CHAT_PAGE.md`](../spec/CHAT_PAGE.md) and the contract it
 
 **The sub-line says the device only when there are several, and holds the page pick** (`session-where.tsx`). The device's name ("This browser") is drawn when the store knows two or more runtimes, online or not (an offline second device still makes the first one's name worth reading), in the session header and in the transcript's first line alike. The page pick (`PagePick`, which opens the attach form) lives there and not in the composer: the sub-line holds at most one page element (`pageParts`): where `pagePickState` allows picking (between turns, this device may resume, the runtime can run or detach a tab) the pick is drawn alone, naming the page when there is one; a busy run, or a device that may not resume, shows the page's read-only chip alone. A run with no page has only the pick, or what it says (`page: none`, or that picking waits for the turn to end). The sub-line wraps instead of clipping, or at 390px the pick was cut off behind an ellipsis. The phone app asks the same question through `SessionChrome.pagePick` and is unchanged.
 
-The address is the hash (`route.ts`): `#/s/<runtime:hash>`, `#/search`, `#/attention`, `#/settings[/<tab>[/<anchor>]]`. An
+The address is the hash (`route.ts`): `#/s/<runtime:hash>[/step/<n>]`, `#/search`, `#/attention`, `#/settings[/<tab>[/<anchor>]]`. An
 anchor (`#/settings/extension/backup`) names a block inside a tab; `settingsAnchor` carries it to the settings view,
 which opens the section through its persisted collapsed state and scrolls to the block once. An unknown anchor is
 dropped.
@@ -165,8 +165,17 @@ runtime must not write into a record by mislabelling); an event from another epo
 rather than a high-water mark, because the contract allows reordering around a reconnect: a lower cursor after a
 higher one is new, not a repeat.
 
-- `reset` adopts the new epoch and the store drops the reduced session: the backfill that follows rebuilds it. Merely
-  appending would double every turn the client already had.
+- `reset` adopts the new epoch and the backfill that follows rebuilds the session; merely appending would double every
+  turn the client already had. For a session ON SCREEN the store does not drop it yet (`ChatStore.holding`): the old
+  transcript stays drawn, what arrives is held, and `backfilled` forgets the one and reduces the other in one signals
+  batch, so views with the same keys stay mounted (an open step, the scroll position) and nothing says "Loading…".
+  An event of the OLD epoch that arrives meanwhile is still dropped as stale: the feed (`session-feed.ts`) decides
+  that before anything is held. Paging is refused while it holds. A `backfilled` that never comes swaps anyway,
+  `LOADED_CEILING_MS` after the last held event or `WAIT_SILENT_MS` after the first. A `backfilled` that holds nothing
+  and is `truncated` keeps what is shown. The swap forgets this surface's answers to what the new history still shows
+  waiting (`forgetUntakenAnswers`): the runtime restarted before it took them, so the buttons come back. Leaving the
+  session mid-rebuild drops both histories and its feed, so the next open starts fresh. A session with nothing on
+  screen is dropped at the `reset`, as before.
 - `backfilled` with `truncated` under a NEW epoch and no `reset` (a runtime that lost the session's history) keeps
   what is shown and adopts the epoch. Keeping the old epoch was the first version, and it dropped every live event
   after the restart as stale.
@@ -179,8 +188,8 @@ transcript alone cannot tell a resume from a full replay.
 **A command given while the port is down.** `LocalHost.send` does not wait out the backoff: when a reconnect only waits
 for its timer, it connects at once and posts the command once, after the re-subscriptions. A command already posted when
 the port dropped is answered `unavailable` and never posted again, since it may have run. When the attempt fails, the
-command is answered `unavailable` and the backoff goes on from its next step. `HubHost.send` has no such step: with no
-connection it answers `unavailable` while its retry timer runs. A subscription waits for the worker with no bound.
+command is answered `unavailable` and the backoff goes on from its next step. `HubHost.send` does the same, and waits,
+because its connection opens asynchronously (docs/dev/hub-client.md). A subscription waits for the worker with no bound.
 
 **Paging back (`store.earlier`, `store.loadEarlier(key)`).** A `backfilled` with `from > 0` makes the session
 pageable: `earlier` holds `{ from, more, truncated, loading, error? }`, and `loadEarlier` asks
@@ -189,10 +198,12 @@ is applied by REPLAY, not by prepending: the store keeps the raw events it appli
 session can still page, and on each page clears the reduced session (`forgetSessionReduced`, which also drops events
 parked for a start) and re-applies page + held in history order. That makes the transcript the one the runtime's own
 order produces, whatever the reducer assumes about order (an `agent-say` appends and records `atStep`, so applying
-it before its steps puts it in the wrong place). A held event inside the page's range is the session's start, sent
-ahead of a short ring, and is dropped by `pos`. A page from another epoch is discarded. When the ring holds no start
-at all (`awaitingStart`), the store pages back on its own, at most `AUTO_PAGES` times, since the reducer shows
-nothing until a start arrives. `FakeHost.ringLimit` (and `ringDropsStart`) script all of this.
+it before its steps puts it in the wrong place). A held event before the tail is the session's start, sent ahead of a
+short ring: a page that covers its `pos` replaces it, and one that does not reach it leaves it first. A page from another epoch is discarded. When the subscription
+brought no start at all, the store asks for that one event (`before: 1, limit: 1`) and puts it first, so the tail is drawn
+at once and the rest is paged as the reader scrolls. Only a runtime whose history does not reach the start is paged back
+for it, at most `AUTO_PAGES` times. The one-event request goes out once when a history has arrived without its start, and
+once more with each page the reader asks for while nothing is drawn; never two at a time for one history. `FakeHost.ringLimit` (and `ringDropsStart`) script all of this.
 
 Timestamps are moved onto this client's clock (`ts - clockOffsetMs`) on the way in, for `ts` only.
 
@@ -218,7 +229,9 @@ A subscription that HEARS something but forms no session is a different case: it
 shared reducer built nothing from it, as when a run's first `chat` event never reached its runtime's index and all it
 holds is a `chat-result` with no turn to put it in. That session is in `ChatStore.empty`, and the pane says "This
 session's start was not recorded, so there is nothing to show." instead of "Loading…" with no end. An event that forms
-the session takes it out again, and so do a reset and the session going.
+the session takes it out again, and so do a reset and the session going. While older events are known to exist
+(`earlier.more`) nothing has been lost, so the pane does not say so: the edge above the transcript is all it shows, which
+is loading them or says why it could not, with "Try again".
 
 ## Rendering by capability and grant
 
@@ -226,6 +239,22 @@ The page never branches on "is it local". A runtime without a `session.send` gra
 saying so; an offline one says when it was last seen; one speaking another contract major is listed with a note and
 its sessions are not shown. Grants are presentation only: the runtime checks every command itself, so a wrong answer
 here costs a missing button or a `forbidden` notice, never access.
+
+A session's approval cards follow the `approve` scope, never `drive`: the chat host answers
+`services().answersApprovals(session)` and, without the grant, sends no `approval.answer`. The step's gate, a nested
+ask and the detached tasks' deck then keep what was asked and draw one line in place of the answers
+(`sidebar/transcript/answer-scope.tsx`). A new answer control goes inside `AnswerScope`, and what it calls asks
+`mayAnswerNow` first: a press that lands after the grant went, before the redraw, marks nothing decided and sends
+nothing. An offline runtime where the grant is held draws as before, and the extension's own surfaces do not define
+the member.
+
+A gate this device may only watch is not waiting on the person: it is out of "Needs you", the waiting bar and the
+notifications (`approvalsToAnswer` / `answerableIndex`, `grants.ts`). Its row keeps its place in the list and its
+"N pending" badge. The phone app's header asks the same rule; its list and notifications read the raw index.
+
+An answer refused AFTER it was sent (`forbidden`, `invalid`, `not-found`, `unsupported`, `conflict`) brings its card back
+with the sentence the page's notice would say, and raises no notice (`answerNotTaken`). `unavailable`, `failed` and
+`aborted` may mean the answer arrived, so the card stays gone and the notice is raised.
 
 ## The web build
 
@@ -353,7 +382,7 @@ browser. Nothing new decides a gate, starts a loop or builds a request.
 | `session.pin` | pinning keeps the session first (`keepSession`, so the ring reaches the store), then sets `pinned` on the row, which `planEviction` never drops and a restarted worker restores. At most `MAX_PINNED` (100); unpinning leaves it saved |
 | `page.highlight` | `ML_HL_REMOTE` to the session's tab with `anyMode`, since the shell otherwise draws remote highlights only in devtools mode |
 | `side.call` | `fetchLLM` on the utility profile, `think: false`, `maxTokens` capped at 1024, the session on the hint; `unsupported` without a utility model, which `capabilities.sideCalls` also says (kept current from storage) |
-| `tab.screenshot` | `captureVisibleTab`, only for a tab in front in its window; PNG, then JPEG at falling quality until it fits `maxBytes` (ceiling 4 MB); size read from the image header |
+| `tab.screenshot` | `captureVisibleTab` for a tab in front in its window; any other tab through the debugger with our own panels masked, or refused (`shot-behind.ts`); PNG, then JPEG at falling quality until it fits `maxBytes` (ceiling 4 MB); size read from the image header |
 | `tabs.list` | `chrome.tabs.query`, http(s) tabs only, in strip order with the focused window first (`stripOrder`). Icons from each tab's `favIconUrl`, fetched by the worker without cookies, once per icon URL, images of 16 KB or less, as data URLs (`tab-favicons.ts`); a slow one is left out of this answer and cached for the next. `groups` from `chrome.tabGroups`, an OPTIONAL permission (install warning "View and manage your tab groups"), granted from Settings → DevTools; without it, `groupId` alone still groups. The `favicon` permission was not used: it carries a warning too, and `favIconUrl` needs none |
 | `chat.start` | a chat the worker hosts itself: `sw-chat.ts` (below) |
 | `agent.start` | the worker's run start (`sw-run-start.ts`), the one the HUD composer uses (below) |
@@ -406,8 +435,10 @@ another device (`PromptOrigin.remote`), on every path: a steer, a page's turn an
 the command body can say it, and a page's own `RESUME_RUN` cannot either: `hostRun` takes a resumed turn's origin as
 an argument only the worker passes. Before this, a steer carried no origin and inherited the HUD's.
 
-**A screenshot of a background tab is refused, not taken with the debugger.** CDP could capture it, but attaching
-puts the debugging banner on someone's screen for a look they did not start.
+**A screenshot of a tab that is not in front is taken through the debugger, or refused.** Attaching shows Chrome's
+debugging bar, so the debugger is let go after the last such shot of the tab, a shot given up while it was still attaching
+included, unless a run holds the debugger or is attaching it (`borrowDebugger`, `sw-cdp.ts`). With the debugger off, the
+shot is refused (SESSION_CONTRACT.md, "A one-off screenshot").
 
 ## Chats the worker hosts
 
@@ -600,6 +631,11 @@ roots". What to keep when changing it:
 - **A name from disk goes through `Name`** (visible-text.tsx), and a tip or an accessible name through
   `visibleControlsLine`.
 
+The row a "go to" asked for is marked (`fp-target`) until the person acts in the panel: selecting a row, clearing the
+selection, Escape or a click on empty space (`onAct`, `files-pointer.tsx`). A click on empty space also clears the
+selection. A row left focused by X or Escape draws no ring and no `⋮` until the next key press or the next press on a
+row (`data-quiet`); a pointer on it, and touch, show the `⋮`.
+
 ### The files panel's rename, move, delete and download
 
 `files-actions.tsx` holds what a row offers (`rowActions`, the one place), the commands and the drag; the dialogs and the
@@ -620,7 +656,7 @@ panel closed is still told; `ChatStore.onSessionGone` drops it with a session th
 for one merely missing from a snapshot. The note is a card, `SavedNote`, in a live region that is always mounted
 (`SavedNotes`); it leaves after `SAVED_NOTE_MS` drawn in a
 visible document (not behind another tab of the dock; held under the pointer or focus), collapsing before it is removed;
-refusals, `PanelNote`, do not expire.
+refusals, `PanelNote`, do not expire. The clock and the collapse are `useLeavingNote` (`leaving-note.ts`).
 
 ### Attaching files
 
@@ -1072,7 +1108,10 @@ store, and only `installViewPrefs` turns it off; the panel's focus button sets `
   the line was and closes on `--calm-flow-ms` (`.thought-leaving`, chat.css), so the reply under it slides up instead of
   jumping. Under reduced motion it is gone at once. Only within `THOUGHT_HANDOFF_MS` of the line leaving the screen: a
   transcript opened later has nothing to see out.
-- **The phone app is always calm and has no switch for this yet**, so it gets the default.
+- **The phone app is always calm and has its own switch** (the app's Settings → Replies, `mobile/src/show-thinking.ts`;
+  off when absent). The WebView keeps nothing, so the app stores it (AsyncStorage `wml-show-thinking`, not `view.thinking`)
+  and sends it on the theme message (`BridgeTheme.showThinking`), where the page reads anything but `true` as off. An
+  open chat redraws at once.
 
 ### Grouping a run's tool calls
 
@@ -1093,6 +1132,7 @@ three, a tail still growing, a revision's header. Two do not, and neither is abo
   about the tool or about it having needed approval.)
 - **prose is never grouped.** What the model SAID is the thing this view exists to show. A turn that said something AND called tools is split (`splitProse`, `step-streak.tsx`): the remark stays where it is and its calls fold with the neighbouring run; a split whose calls folded with nothing is rejoined, so an unfolded turn looks as it always did.
 - **the thinking after a group's last call comes out of it.** With a final answer directly after the group, the thinking turns after its last tool call lift to just before that answer (`splitTrailingThinking`, `step-streak.tsx`), so they open without opening the group; a block under `MOVE_THINKING_MIN_TOKENS` (20) or with no text stays in, thinking between calls stays in, and a run with no final answer (stopped, failed, running) keeps all of it in the group. With finished thinking left out (above) there is usually nothing to lift.
+- **a call the person opened is never grouped, under either rule** (`noteOpenedByPerson`, `step-settle.ts`). Grouping builds a row again, closed, in another place in the tree. So a click on a call's head (or its fold rail) while it stands outside every group leaves it out for good, closed again or not, and the calls on each side group among themselves. A call the page opened itself (an approval card, an ask, a jump) takes no mark; a call opened inside a group stays in that group.
 
 Two consequences worth knowing before changing it. The minimum is counted in CALLS, not turns, which is the only
 counting that answers both halves of the question — one lone step is not a group, while ONE turn whose model call
@@ -1250,6 +1290,12 @@ A detached task's ask deck (`task-ask-deck.tsx`, `CardDeck` in `ui-kit.tsx`) mov
 - **In.** The first card opens from nothing (`chat-ask-in`: height, margin and padding from 0, fading), so what is under it settles over the beat. The second ask's count and arrows (`DeckHead`, drawn INSIDE each card at two or more) fade in over the card's corner; they are out of flow, so the card neither moves nor restarts.
 - **A card replacing a card** (answered, or moved to with the arrows) is drawn as a STACK. The new card is in place from the first frame, with no animation (`.swap` only switches the entry one off), so its Approve button never moves. The outgoing card stays on as ONE overlay (`.task-ask-ghost`): `DeckView` copies the old card's DOM before the redraw replaces it (no id, no `data-ask-id`, `inert`, `aria-hidden`, laid over the old place), and it slides out sideways over 200 ms, opaque (the card's own `--panel`, with a ring and a soft shadow) until 60% of the way and fading only after (`task-ask-out`, to the left for an answer or `›`, to the right for `‹`: `task-ask-out-back`). It is taken away when its own animation ends (`afterOwnAnimations`, no timer); a newer swap removes it and starts its own, so ghosts never stack. The count is part of each card, so the copy carries the count it showed ("1 of 3") and slides away with it while the incoming card shows its own; nothing floats above the deck (a counter drawn once by the deck, over the corner, had the outgoing title butting against it). The deck clips while the overlay is there, and a POINTER press on the incoming card's buttons is refused for the overlay's life (the copy is inert and catches no click, so after a move, which has no hold, the press would approve a card not yet seen; a keyboard press is accepted), and its height eases from the old card's to the new one's on a Web Animation with the overlay's duration and easing, so two cards of different height do not make a jump. Reduced motion makes no overlay, and a deck that starts to leave drops it. Fading the new card in from 30% (the first version) still read as a pop; opening it from nothing, as a first card does, collapsed the deck for a frame and clamped the scroller.
 - **Out.** When the last card goes the deck is drawn once more from its last frame (`DeckFrame`, kept in a ref), with `leaving` on the same DOM node (no remount, so no card replays its entry), and folds away on `chat-ask-leave`; its buttons keep their place unseen and it is `inert`. It stays mounted until its own animations end (`afterOwnAnimations`, which also lets go of one that stalls or of a hidden document), so a missed end leaves no ghost. A new ask during the exit draws a normal deck at once. The exit is the calm view's only: elsewhere the deck leaves in the frame the last card does.
+- **The hold.** While an approval card waits, the transcript's follow jumps instead of gliding (`still` of `pinGlide`; the
+  sidebar's `pinBottom` does the same), because a glide moves the card out of its place and back on every streamed line,
+  and each move holds its answers again (`answer-hold.ts`; ASYNC_CALLS.md, "The hold"). The place is read after each frame
+  is drawn, since a frame callback runs before the follow, and the hold starts again once a button is off its place in two
+  frames running. A drift that spans the end of a hold can go 2 px in all before the next one starts, since the place is
+  taken again there. The dimming is one animation of the hold's own length.
 - **A foot line** (a card that stopped waiting without an answer here) opens the way a card does.
 - **Reduced motion** draws none of it; the exit then ends in the frame after the last card goes, the one unavoidable jump.
 

@@ -27,7 +27,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => { await browser?.close(); server?.close(); });
 
 // A screenshot result: an image with a size of its own, so the body has something taller than a line to open onto.
-const SHOT = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500"><rect width="800" height="500" fill="#8ab"/></svg>').toString("base64")}`;
+const SHOT = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAyAAAAH0AQMAAAD/jts7AAAAA1BMVEWIqrtAB0mFAAAASElEQVR42u3BAQ0AAADCoPdPbQ43oAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIBnA8VEAAFcbf9TAAAAAElFTkSuQmCC";
 const execStep = (seq, title, token) => ({
     tool: "exec", seq, step: seq, arguments: { js: `document.title.length + ${seq}`, title }, result: `console:\nline ${seq}\n\nvalue: ${seq}`,
     token, approval: "readonly", toolMs: 40,

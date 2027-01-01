@@ -303,6 +303,62 @@ test("a shot's watch reports every place the UI was seen from its begin to its e
     } finally { Object.assign(globalThis, saved); }
 });
 
+test("a shot's begin is answered inside the worker's bound on a tab that is not showing, where no frame runs and the browser runs timers only on whole seconds", () => {
+    const saved = { requestAnimationFrame: globalThis.requestAnimationFrame, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout };
+    const WORKER_WAITS_MS = 1000;   // worker-vision.ts SHOT_RECTS_MS
+    let now = 100, timers = [];     // the question arrives 100 ms into a second
+    globalThis.requestAnimationFrame = () => 1;   // asked for, never run
+    globalThis.setTimeout = (fn, ms = 0) => { const t = { fn, at: Math.ceil((now + ms) / 1000) * 1000 }; timers.push(t); return t; };
+    globalThis.clearTimeout = (t) => { timers = timers.filter((q) => q !== t); };
+    document.visibilityState = "hidden"; document.hidden = true;
+    const until = (end) => { for (;;) { const t = timers.filter((q) => q.at <= end).sort((a, b) => a.at - b.at)[0]; if (!t) break; timers = timers.filter((q) => q !== t); now = t.at; t.fn(); } now = end; };
+    try {
+        const panel = { tagName: "DIV", id: "", getBoundingClientRect: () => ({ left: 700, top: 0, width: 300, height: 700, right: 1000, bottom: 700 }), closest: () => null };
+        const r = () => roots([{ host: host([panel]), kind: "sidebar" }]);
+        for (const at of [100, 799, 801, 950]) {   // either side of where 200 ms more passes the next whole second
+            now = at; timers = [];
+            let answered = null;
+            answerShotRects(WORKER, r, (a) => { answered = { a, now }; }, { watch: "begin", id: `h${at}` });
+            until(at + WORKER_WAITS_MS - 1);
+            assert.ok(answered, `asked ${at} ms into a second, no answer in ${WORKER_WAITS_MS} ms`);
+            assert.equal(answered.a.unpainted, true, "and it says no frame was painted");
+            assert.deepEqual(answered.a.rects, [{ x: 700, y: 0, w: 300, h: 700, kind: "sidebar" }]);
+            endWatch(`h${at}`, r);
+        }
+    } finally { Object.assign(globalThis, saved); delete document.visibilityState; delete document.hidden; }
+});
+
+test("a begin says whether two frames were painted under its own watch: not on a showing page that paints none inside the bound, and two begins at once each say it for themselves", async () => {
+    const saved = { requestAnimationFrame: globalThis.requestAnimationFrame };
+    let ticks = [];
+    globalThis.requestAnimationFrame = (fn) => { ticks.push(fn); return ticks.length; };
+    const frameNow = () => { for (const fn of ticks.splice(0)) fn(); };
+    try {
+        const panel = { tagName: "DIV", id: "", getBoundingClientRect: () => ({ left: 700, top: 0, width: 300, height: 700, right: 1000, bottom: 700 }), closest: () => null };
+        const r = () => roots([{ host: host([panel]), kind: "sidebar" }]);
+        const got = {};
+        const begin = (id) => answerShotRects(WORKER, r, (a) => { got[id] = a; }, { watch: "begin", id });
+        begin("p1");
+        frameNow(); frameNow();
+        assert.equal(got.p1.unpainted, undefined, "two frames ran");
+        begin("p2");
+        frameNow();   // one frame is not two
+        const t0 = Date.now();
+        while (!got.p2 && Date.now() - t0 < 1000) await new Promise((res) => setTimeout(res, 10));
+        assert.equal(got.p2?.unpainted, true, "answered inside the worker's second, as unpainted");
+        document.visibilityState = "hidden";
+        begin("p3");
+        assert.equal(got.p3.unpainted, true, "a hidden document, at once");
+        delete document.visibilityState;
+        begin("p4");
+        assert.equal(got.p4, undefined, "the begin before it does not answer for this one");
+        frameNow(); frameNow();
+        assert.equal(got.p4.unpainted, undefined);
+        assert.equal(endWatch("p3", r).unpainted, undefined, "an end carries no such word");
+        for (const id of ["p1", "p2", "p4"]) endWatch(id, r);
+    } finally { delete document.visibilityState; Object.assign(globalThis, saved); }
+});
+
 test("a shot's watch is `tampered` when the top-layer keeper found one of our hosts out past a task while it ran, though every read saw the host on top: out for one painted frame between two reads is seen by none of them", () => {
     const saved = { requestAnimationFrame: globalThis.requestAnimationFrame };
     globalThis.requestAnimationFrame = () => 0;

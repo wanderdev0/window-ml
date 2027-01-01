@@ -7,7 +7,7 @@ import http from "node:http";
 import path from "node:path";
 import { test, expect } from "./fake-log-fixture.mjs";
 import { registerNativeHost, tempProfile, tempWorkspace } from "./native-host.mjs";
-import { HAS_PYODIDE, NO_PYODIDE, WMLHOST, NO_WMLHOST, alive, chatPage, expectNothingRunning, sent, tabRun, taskRows, toolText } from "./background-helpers.mjs";
+import { HAS_PYODIDE, NO_PYODIDE, WMLHOST, NO_WMLHOST, chatPage, expectNothingRunning, markedJob, sent, tabRun, taskId, taskRows, toolText } from "./background-helpers.mjs";
 
 /** Output is compared across this long, to tell "stopped growing" from "between two lines": the loops print every 200 ms. */
 const WATCH_MS = 2000;
@@ -83,21 +83,20 @@ test("the composer's Stop on an attached Python cell: it ends at once, is never 
     } finally { await run.end(); }
 });
 
-/** A workspace with a script that writes its own pid and prints for two minutes, and what a run needs to reach it. */
+/** A workspace with a marked job that prints for two minutes, and what a run needs to reach it. */
 function shellJob() {
     const profile = tempProfile(), ws = tempWorkspace();
-    fs.writeFileSync(path.join(ws, "job.sh"), 'echo $$ > pid.txt\ni=0\nwhile [ $i -lt 600 ]; do i=$((i+1)); echo "line $i"; sleep 0.2; done\n');
-    const pid = () => { try { return Number(fs.readFileSync(path.join(ws, "pid.txt"), "utf8")); } catch { return 0; } };
+    const job = markedJob(ws);
     return {
-        pid,
+        ...job,
         options: {
             profile,
             config: { autoApproveReadonly: false, shellEnabled: true, shellRoots: [ws], shellSandbox: true },
             beforeStart: async (ext) => registerNativeHost(profile, ext.extensionId, WMLHOST),
         },
         remove() {
-            // Left running only when the row failed: the pid is the one this test's own script wrote.
-            if (pid() && alive(pid())) process.kill(pid(), "SIGKILL");
+            // Something is left to kill only when the row failed.
+            job.kill();
             fs.rmSync(profile, { recursive: true, force: true });
             fs.rmSync(ws, { recursive: true, force: true });
         },
@@ -109,13 +108,13 @@ test("the composer's Stop on a cell attached to an ml.sh command: the process is
     test.skip(!WMLHOST, NO_WMLHOST);
     test.setTimeout(120_000);
     const job = shellJob();
-    const run = await tabRun([python('await ml.sh.run(["bash", "job.sh"])'), { content: "never reached" }], job.options);
+    const run = await tabRun([python(`await ml.sh.run(${JSON.stringify(job.argv)})`), { content: "never reached" }], job.options);
     const { fake, tasksPage, errors } = run;
     try {
-        await expect.poll(() => job.pid() > 0 && alive(job.pid()), { timeout: 60_000, message: "the command is running" }).toBe(true);
+        await expect.poll(() => job.running(), { timeout: 60_000, message: "the command is running" }).toBe(true);
         const view = await sessionPage(run);
         await view.stop();
-        await expect.poll(() => alive(job.pid()), { timeout: 10_000, message: `process ${job.pid()} is gone from the operating system` }).toBe(false);
+        await expect.poll(() => job.processes(), { timeout: 10_000, message: "no process of the command is left on the operating system" }).toEqual([]);
         await expect(view.chat.locator(".chat-main"), "the turn reads as cancelled").toContainText(/cancelled/i);
         expect(await taskRows(tasksPage), "no task was made of it").toEqual([]);
         expect(fake.calls().length, "the model was asked nothing after Stop").toBe(1);
@@ -148,22 +147,59 @@ test("the composer's Stop on an attached isolated-world exec: cancelled, never a
     } finally { await run.end(); }
 });
 
-test("the composer's Stop ends the script of an attached isolated-world exec", async () => {
+/** Two loops of one script, each counting into the document from its own timer. */
+const twoLoops = (expect_ms) => ({ tool: "exec", args: { js: 'const count = async (k) => { for (let i = 0; i < 600; i++) { document.documentElement.dataset[k] = String(i); await new Promise((r) => setTimeout(r, 100)); } }; await Promise.all([count("a"), count("b")]);', world: "isolated", expect_ms } });
+/** Both loops' counts in the run's page, and the page's own: a ticker, and a `debugger;` statement it gets past. */
+const countsOf = (ext) => ext.context.pages().find((p) => p.url().startsWith("http")).evaluate(() => ({ a: Number(document.documentElement.dataset.a ?? -1), b: Number(document.documentElement.dataset.b ?? -1), page: window.pageTicks ?? 0 }));
+/** Give the run's page work of its own. The step window's cost to it, over 20 runs of a script: the longest gap of a 20 ms
+ *  ticker was 22 ms (median) with the breakpoints on and before them (docs/dev/detection-surface.md, row 29). */
+const pageWork = (ext) => ext.context.pages().find((p) => p.url().startsWith("http")).evaluate(() => { window.pageTicks = 0; setInterval(() => { window.pageTicks++; }, 20); setInterval(() => { debugger; window.pageTicks++; }, 100); });
+
+test("the composer's Stop ends the script of an attached isolated-world exec, each of its loops, and the page's own work goes on", async () => {
     test.setTimeout(90_000);
-    const run = await tabRun([COUNTING_EXEC, { content: "never reached" }]);
+    const run = await tabRun([twoLoops(150_000), { content: "never reached" }]);
     const { ext } = run;
     try {
-        await expect.poll(() => ticksOf(ext), { timeout: 30_000, message: "the script is running" }).toBeGreaterThanOrEqual(3);
+        await expect.poll(async () => (await countsOf(ext)).b, { timeout: 30_000, message: "the script is running" }).toBeGreaterThanOrEqual(3);
+        await pageWork(ext);
         const view = await sessionPage(run);
         await view.stop();
         await expect(view.chat.locator(".chat-main"), "the turn reads as cancelled").toContainText(/cancelled/i);
-        await sleep(WATCH_MS);   // the time an end is given to land
-        const at = await ticksOf(ext);
+        await sleep(2 * WATCH_MS);   // the pause and the 2 s step window
+        // In front: Chrome slows the timers of a tab that is not, once no debugger is attached to it (with no Stop too).
+        await ext.context.pages().find((p) => p.url().startsWith("http")).bringToFront();
+        const at = await countsOf(ext);
         await sleep(WATCH_MS);
-        const later = await ticksOf(ext);
-        // Marked only here, so a failure of anything above still fails the row.
-        test.fail(true, "not built: a Stop ends an attached exec's script");
-        expect(later, "the count stands still after the Stop").toBe(at);
+        const later = await countsOf(ext);
+        expect([later.a, later.b], "both counts stand still after the Stop").toEqual([at.a, at.b]);
+        expect(later.page, "the page's own work goes on").toBeGreaterThan(at.page + 20);
+        // Asked as the extension: `getTargets` also counts the test runner's own attachment.
+        const held = await ext.sw.evaluate(async () => {
+            const tabs = (await chrome.tabs.query({})).filter((t) => /^http/.test(t.url ?? ""));
+            return Promise.all(tabs.map((t) => chrome.debugger.sendCommand({ tabId: t.id }, "Runtime.evaluate", { expression: "1" }).then(() => "attached", (e) => String(e?.message ?? e))));
+        });
+        expect(held.length, "control: the run's tab is there").toBeGreaterThan(0);
+        expect(held.every((h) => /not attached/.test(h)), `the turn's release let go of the debugger once the script was ended: ${held}`).toBe(true);
+    } finally { await run.end(); }
+});
+
+test("a cancel of a detached isolated-world exec: neither loop runs once the model has read the answer", async () => {
+    test.setTimeout(90_000);
+    const run = await tabRun([
+        twoLoops(1000),
+        (body) => ({ tool: "task", args: { op: "cancel", id: taskId(body) } }),
+        { content: "Cancelled." },
+        { content: "Noted." },
+    ]);
+    const { fake, ext } = run;
+    try {
+        await expect.poll(() => fake.calls().length, { timeout: 40_000, message: "the cancel answered" }).toBeGreaterThanOrEqual(3);
+        const at = await countsOf(ext);
+        expect(toolText(fake.calls()[2])).toContain("It was stopped; the page's state is as the script left it.");
+        expect(at.b, "control: the script had run").toBeGreaterThan(3);
+        await sleep(WATCH_MS);
+        const later = await countsOf(ext);
+        expect([later.a, later.b]).toEqual([at.a, at.b]);
     } finally { await run.end(); }
 });
 
@@ -268,21 +304,21 @@ test("Stop all with a Python task and a shell task running: both end, the proces
     test.skip(!WMLHOST, NO_WMLHOST);
     test.setTimeout(120_000);
     const job = shellJob();
-    const js = 'try { await ml.sh.run(["bash", "job.sh"], { expectMs: 300 }); return "ENDED"; } catch (e) { return e.code; }';
+    const js = `try { await ml.sh.run(${JSON.stringify(job.argv)}, { expectMs: 300 }); return "ENDED"; } catch (e) { return e.code; }`;
     const run = await tabRun([python(tickLoop(600), 300), { tool: "exec", args: { js } }, { content: "Both are under way." }], job.options);
     const { fake, tasksPage, errors } = run;
     try {
         await expect.poll(() => fake.calls().length, { timeout: 60_000, message: "both detached and the turn ended" }).toBe(3);
         await run.turnOver();
         await expect(tasksPage.locator(".task-row.st-running")).toHaveCount(2);
-        expect(alive(job.pid()), "control: the command is running").toBe(true);
+        expect(job.running(), "control: the command is running").toBe(true);
         await tasksPage.getByRole("button", { name: "Stop all" }).click();
         const confirm = tasksPage.getByRole("alertdialog");
         await expect(confirm).toContainText("Stop 2 running tasks?");
         await expect(confirm).toContainText("1 of them may reset Python");
         await confirm.getByRole("button", { name: /^Stop/ }).click();
         await expect(tasksPage.locator(".task-row.st-cancelled")).toHaveCount(2);
-        await expect.poll(() => alive(job.pid()), { timeout: 10_000, message: `process ${job.pid()} is gone from the operating system` }).toBe(false);
+        await expect.poll(() => job.processes(), { timeout: 10_000, message: "no process of the command is left on the operating system" }).toEqual([]);
         await expectNothingRunning(tasksPage);
         expect(fake.calls().length, "a person's Stop starts no turn").toBe(3);
         expect(errors).toEqual([]);

@@ -15,7 +15,7 @@ import { SH_FACTS, T, REFUSED, fire, mouse, keydown, press, otherInput, assertMa
 
 const require = createRequire(import.meta.url);
 const { closeSidebarWorlds, loadSidebarWorld, FakeMessageChannel, FakeMessageEvent } = require("./helpers");
-const { agentStart, agentStep, agentResult, openSettings } = require("./sidebar-helpers");
+const { agentStart, agentStep, agentResult, openSettings, untilUnheld, actInCard } = require("./sidebar-helpers");
 const { JSDOM } = require("jsdom");
 
 after(closeSidebarWorlds);
@@ -89,6 +89,7 @@ for (const [name, key, init, step, ok] of [
 ]) {
     test(`the card's own ${name} on a waiting gate: by a key`, T, async () => {
         const u = await gated({ card: true, step });
+        await actInCard(u.win);
         const ev = keydown(u.win, u.doc.body, key, init);
         const m = await until(() => approval(u), "the answer");
         assert.equal(m.decision, ok);
@@ -99,6 +100,7 @@ for (const [name, key, ok] of [["Enter", "Enter", true], ["Escape", "Escape", fa
     test(`the card's own ${name} on a nested ask: by a key`, T, async () => {
         const u = await nested({ card: true });
         await u.el(".ask");
+        await actInCard(u.win);
         const ev = keydown(u.win, u.doc.body, key);
         const m = await until(() => approval(u), "the answer");
         assert.equal(m.decision, ok);
@@ -294,11 +296,11 @@ async function overPort({ stopCost = "kills-process" } = {}) {
     await u.w.flush();
     return u;
 }
-const menu = async () => { const u = await overPort(); (await u.el("button[aria-label='Session options']")).click(); await u.el(".sb-session-menu"); return u; };
+const menu = async () => { const u = await overPort(); (await u.el("button[aria-label='Session options and panels']")).click(); await u.el(".sb-head-menu"); return u; };
 pressRows([
-    { name: "session menu's pin (the sessions port)", world: menu, control: (u) => u.button("Pin to the top", ".sb-session-menu"), msg: (u) => u.cmds("session.pin")[0] },
-    { name: "session delete, confirmed", world: async () => { const u = await menu(); (await u.button("Delete", ".sb-session-menu")).click(); await u.el("#chat-del-h"); return u; }, control: (u) => u.el(".chat-dialog-actions .btn.primary"), msg: (u) => u.cmds("session.delete")[0] },
-    { name: "session rename, submitted", world: async () => { const u = await menu(); (await u.button("Rename", ".sb-session-menu")).click(); await u.el("#chat-ren-h"); return u; }, control: (u) => u.el(".chat-dialog-actions .btn.primary"), msg: (u) => u.cmds("session.rename")[0] },
+    { name: "session menu's pin (the sessions port)", world: menu, control: (u) => u.button("Pin to the top", ".sb-head-menu"), msg: (u) => u.cmds("session.pin")[0] },
+    { name: "session delete, confirmed", world: async () => { const u = await menu(); (await u.button("Delete", ".sb-head-menu")).click(); await u.el("#chat-del-h"); return u; }, control: (u) => u.el(".chat-dialog-actions .btn.primary"), msg: (u) => u.cmds("session.delete")[0] },
+    { name: "session rename, submitted", world: async () => { const u = await menu(); (await u.button("Rename", ".sb-head-menu")).click(); await u.el("#chat-ren-h"); return u; }, control: (u) => u.el(".chat-dialog-actions .btn.primary"), msg: (u) => u.cmds("session.rename")[0] },
 ]);
 
 const tasksTab = async (opts) => { const u = await overPort(opts); (await u.el(".tasks-pill, [class*='tasks-pill']")).click(); await u.el(".task-stop"); return u; };
@@ -777,7 +779,7 @@ writeRow("Always allow a program (the list write)", async () => {
     return {
         u, writes: () => got,
         // Each press answers its ask, so the next one is a new step's.
-        again: async () => { n++; if (n > 1) { await u.w.dispatch(agentStep("n1", n, { seq: n, tool: "exec", arguments: { js: "x" }, pending: true, asks: [shAsk({ ...REVEALS, id: `a${String(n).repeat(24)}` })] })); await u.w.flush(); } },
+        again: async () => { n++; if (n > 1) { await u.w.dispatch(agentStep("n1", n, { seq: n, tool: "exec", arguments: { js: "x" }, pending: true, asks: [shAsk({ ...REVEALS, id: `a${String(n).repeat(24)}` })] })); await u.w.flush(); await untilUnheld(u.doc); } },
         act: clicking(u, () => u.button("Always allow", ".ask")),
     };
 });
@@ -793,7 +795,7 @@ writeRow("the host permission an approval asks for", async () => {
     let seq = 0;
     return {
         u, writes: () => calls,
-        again: async () => { if (seq) { await u.w.dispatch(agentStep("g1", seq + 1, { ...STEP, seq, tool: "fetch_url", arguments: { url: "https://h.test/x" }, renderIn: undefined })); await u.w.flush(); } seq++; },
+        again: async () => { if (seq) { await u.w.dispatch(agentStep("g1", seq + 1, { ...STEP, seq, tool: "fetch_url", arguments: { url: "https://h.test/x" }, renderIn: undefined })); await u.w.flush(); await actInCard(u.win); } seq++; },
         // The approval's own made is what MAY_DECIDE carries.
         act: clicking(u, () => u.button("Approve", ".card-foot")),
     };
@@ -1065,6 +1067,7 @@ test("a refused nested ask leaves the step's own given answer in place", T, asyn
     await until(() => approval(u), "the step's answer");
     await u.w.dispatch(agentStep("g1", 1, { ...STEP, awaitingApproval: false, asks: [shAsk()] }));
     await u.w.flush();
+    await untilUnheld(u.doc);
     press(u.win, await u.el(ask), "pointer");
     const m = await until(() => u.toHost("approval")[1], "the ask's answer");
     await until(() => !u.$(ask), "the ask's controls to leave");
@@ -1101,6 +1104,7 @@ for (const [name, world, gone] of [
         await until(() => !u.$(gone), "the answered controls to leave");
         await notTaken(u, { hash: m.hash, seq: m.seq });
         await u.el(gone);
+        await untilUnheld(u.doc);
         assert.ok(u.doc.body.textContent.includes(REFUSED));
         if (name === "the task ask deck") await unheld(u);
         press(u.win, u.$(gone), "pointer");
@@ -1184,6 +1188,7 @@ const DECIDES_NOTHING = [
     ["app.tsx: chrome.storage.local.set({ [BENCH_OPEN_KEY]: true });", PREF],
     ["app.tsx: chrome.storage.local.set({ [BENCH_OPEN_KEY]: false });", PREF],
     ["app.tsx: chrome.storage.local.set({ [RESWIN_KEY]: secs }); } catch { /* opaque origin */ } };   //", "the chart's window width"],
+    ["card/card-answers.tsx: chrome.runtime.sendMessage({ type: \"GET_INVOCATION\", payload: {} }, (r: { data?: Invocatio", "a read: the shortcut's name, to show it"],
     ["card/card-state.ts: chrome.storage.local.set({ [VISION_KEY]: visionChoices.value }); } catch { /* no storage:", "keepVision: its one caller, setComposerVision, asks first"],
     ["housekeeping-log.tsx: chrome.runtime.sendMessage({ type: \"DUMP_HOUSEKEEPING\", payload: {} }, (r: { data?: Housek", READ],
     ["housekeeping-log.tsx: chrome.runtime.sendMessage({ type: \"DUMP_JOBS\", payload: {} }, (r: { data?: JobStatus[]; e", READ],

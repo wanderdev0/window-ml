@@ -9,6 +9,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 
 const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
@@ -21,8 +22,18 @@ const sent = [];
 const listeners = new Set();
 /** How the mock answers: where a pause lands (a frame URL, or null for none; `pauseQueue` gives each pause its own, in
  *  order, before `pauseIn`), whether the enable answers, and whether the verify's evaluate confirms. A pause lands only
- *  while the Debugger domain is enabled, as in Chrome. */
-const dbg = { pauseIn: null, pauseQueue: [], enableHangs: false, enabled: false, verifies: true, scripts: [], onTerminate: null };
+ *  while the Debugger domain is enabled, as in Chrome. A frame whose URL is a call's own (`wml-exec-…`) is reported as
+ *  parsed in an isolated world first, as a user-script world's script is. `places` breakpoints fit in each script, `points`
+ *  are the ones set now, `active` whether they are active, and `onActive` runs when they become so. */
+const dbg = { pauseIn: null, pauseQueue: [], enableHangs: false, enabled: false, verifies: true, scripts: [], onTerminate: null, places: 2, points: new Set(), active: false, onActive: null };
+const ISOLATED = { isDefault: false, type: "isolated" }, PAGE_WORLD = { isDefault: true, type: "default" };
+/** The script id a frame of `url` has: one per URL. */
+const scriptIds = new Map();
+const idOf = (url) => scriptIds.get(url) ?? (scriptIds.set(url, `s${scriptIds.size + 1}`), scriptIds.get(url));
+/** Report a script as parsed. */
+const parsed = (tabId, url, aux = ISOLATED, ctx = 5) => emit(tabId, "Debugger.scriptParsed", { scriptId: idOf(url), url, executionContextId: ctx, executionContextAuxData: aux });
+/** Pause the tab with these frames, outermost last. */
+const pauseAt = (tabId, ...urls) => emit(tabId, "Debugger.paused", { reason: "other", callFrames: urls.map((url) => ({ url, location: { scriptId: idOf(url) } })) });
 const emit = (tabId, method, params) => { for (const fn of [...listeners]) fn({ tabId }, method, params); };
 globalThis.chrome = {
     runtime: { id: "ext-id", lastError: undefined, onMessage: { addListener() {} }, getURL: (p) => `chrome-extension://ext-id/${p}`, sendMessage: async () => ({}) },
@@ -50,10 +61,17 @@ globalThis.chrome = {
                 for (const s of dbg.scripts) emit(target.tabId, "Debugger.scriptParsed", s);
                 return {};
             }
-            if (method === "Debugger.disable") { dbg.enabled = false; return {}; }
+            if (method === "Debugger.disable") { dbg.enabled = false; dbg.points.clear(); dbg.active = false; return {}; }
+            if (method === "Debugger.getPossibleBreakpoints") return { locations: Array.from({ length: dbg.places }, (_, i) => ({ scriptId: params.start.scriptId, lineNumber: 0, columnNumber: i })).filter((l) => l.columnNumber >= Math.min(params.start.columnNumber, dbg.places - 1)).slice(0, 1000) };   // V8 answers the last place again past it
+            if (method === "Debugger.setBreakpoint") { const breakpointId = `${params.location.scriptId}:${params.location.columnNumber}`; dbg.points.add(breakpointId); return { breakpointId }; }
+            if (method === "Debugger.removeBreakpoint") { dbg.points.delete(params.breakpointId); return {}; }
+            if (method === "Debugger.setBreakpointsActive") { dbg.active = params.active; if (params.active) dbg.onActive?.(target.tabId); return {}; }
             if (method === "Debugger.pause") {
                 const url = dbg.pauseQueue.length ? dbg.pauseQueue.shift() : dbg.pauseIn;
-                if (url !== null && dbg.enabled) setTimeout(() => emit(target.tabId, "Debugger.paused", { reason: "other", callFrames: [{ url: "inner.js", location: { scriptId: "9" } }, { url, location: { scriptId: "1" } }] }), 5);
+                if (url !== null && dbg.enabled) setTimeout(() => {
+                    if (url.startsWith("wml-exec-")) parsed(target.tabId, url);
+                    pauseAt(target.tabId, "inner.js", url);
+                }, 5);
                 return {};
             }
             if (method === "Runtime.terminateExecution") dbg.onTerminate?.();
@@ -69,6 +87,7 @@ const { taskAction, endTurnTasks, turnTasksRunning, cancelPageTasks, openTasks, 
 const { runInboxes, runControllers, bgRuns } = await import("../src/sw/sw-runs.ts");
 const { runLog } = await import("../src/sw/sw-run-log.ts");
 const { TURN_STOPPED, dispatchClock, dispatchedAfter, noteDispatch } = await import("../src/sw/sw-call-dispatch.ts");
+const { __resetPrivacyCopy, PRIVACY_KEY, PRIVACY_SALT_KEY } = await import("../src/sw/sw-privacy.ts");
 const { withoutWorld } = await import("../src/sw/exec-routing.ts");
 const { offersTask } = await import("../src/tools/task-tool.ts");
 const { lifetimesClause } = await import("../src/agent/prompts.ts");
@@ -78,7 +97,7 @@ let n = 0;
 function fresh() {
     n++;
     sent.length = 0;
-    Object.assign(dbg, { pauseIn: null, pauseQueue: [], enableHangs: false, enabled: false, verifies: true, scripts: [], onTerminate: null });
+    Object.assign(dbg, { pauseIn: null, pauseQueue: [], enableHangs: false, enabled: false, verifies: true, scripts: [], onTerminate: null, places: 2, points: new Set(), active: false, onActive: null });
     const runId = `run-x${n}`;
     runInboxes.set(runId, { tabId: 900 + n, queue: [] });
     return { runId, tabId: 900 + n };
@@ -127,7 +146,7 @@ test("the description, expect_ms and the lifetimes list read the lease's figures
     assert.ok(EXEC_EXPECT_PARAM.includes(`At most ${EXEC_LEASE_MAX_MS / 1000} s`));
     assert.match(EXEC_DETACH_DESC, /one in the page's world never detaches: the call ends within 120 s\.$/);
     assert.ok(lifetimesClause(30, 60).includes(`An exec task: until you answer, the page changes, or ${EXEC_DETACHED_MAX_MS / 60_000} min.`));
-    assert.equal(execCapText("t9", "terminated"), "exec task t9 was cancelled at the 5 min cap: It was stopped; the page's state is as the script left it.");
+    assert.equal(execCapText("t9", "terminated"), "exec task t9 was cancelled at the 5 min cap: It was stopped; the page's state is as the script left it. A timer or listener it set may still run in the page.");
 });
 
 test("each cancel verdict has its own text, and only 'terminated' says the script stopped", () => {
@@ -241,21 +260,78 @@ test("a detached exec task ends with the answer (turnBound), the clause the task
     await wait(30);
 });
 
-test("a Stop while an exec runs attached: it never detaches into a task nothing would end, and its served calls are refused", T, async () => {
-    const { runId, tabId } = fresh();
+/** Stop the turn of an exec that runs attached, as the composer does. */
+function stopTurn(runId, start) {
     const ctl = new AbortController();
     runControllers.set(runId, ctl);
-    const x = leased({ runId, tabId, expectMs: 40 });
-    const served = x.ctl().guard(async () => ({ ok: "read" }));
+    const x = start();
     ctl.abort();
     runControllers.delete(runId);
     runInboxes.delete(runId);
+    return x;
+}
+
+test("a Stop while an exec runs attached: it never detaches into a task nothing would end, its served calls are refused, and its script is ended", T, async () => {
+    const { runId, tabId } = fresh();
+    let names = 0;
+    const x = stopTurn(runId, () => {
+        const y = leased({ runId, tabId, expectMs: 40, seq: 3 });
+        y.ctl().atStop(async () => { names++; });
+        dbg.scripts = [{ scriptId: idOf(`wml-exec-${y.ctl().tag}`), url: `wml-exec-${y.ctl().tag}`, executionContextId: 5, executionContextAuxData: ISOLATED }];
+        dbg.onActive = (tab) => pauseAt(tab, `wml-exec-${y.ctl().tag}`);
+        return y;
+    });
+    const served = x.ctl().guard(async () => ({ ok: "read" }));
     assert.deepEqual(await served({}), { error: "This exec's task was cancelled, so its ml.* calls now fail." });
-    assert.deepEqual(methods(), [], "nothing sent to the page: it was never armed");
-    await wait(80);
+    assert.ok(X.execStopsUnderWay(runId), "the turn's release has something to wait for");
+    await assert.rejects(x.p, new RegExp(TURN_STOPPED.slice(0, 20).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
     assert.equal(turnTasksRunning(runId), false);
+    assert.ok(methods().includes("Runtime.terminateExecution"));
+    assert.equal(names, 1, "its names are recorded once");
+    await wait(20);
+    assert.equal(X.execStopsUnderWay(runId), undefined);
+    assert.deepEqual([dbg.enabled, dbg.active, dbg.points.size], [false, false, 0], "nothing is left on the tab");
+    assert.deepEqual((await runLog.forRun(runId)).filter((e) => e.kind === "cancelled").map((e) => [e.reason, e.detail]), [["terminated", { seq: 3, why: "stop" }]]);
+});
+
+test("a Stop of an attached exec sends nothing where the debugger may not be used, and nothing after a call that ended by itself first", T, async () => {
+    const a = fresh();
+    const x = stopTurn(a.runId, () => leased({ ...a, canDebug: false }));
+    await wait(60);
+    assert.deepEqual(methods(), []);
+    assert.equal(X.execStopsUnderWay(a.runId), undefined);
     x.settle({ result: "late" });
-    assert.deepEqual(await x.p, { result: "late" });
+    assert.deepEqual(await x.p, { result: "late" }, "it is only no longer awaited, as before");
+
+    const b = fresh();
+    dbg.enableHangs = true;   // the thread is busy at the Stop
+    let names = 0;
+    const y = stopTurn(b.runId, () => { const l = leased(b); l.ctl().atStop(async () => { names++; }); return l; });
+    await wait(10);
+    y.settle({ result: "its own end" });
+    assert.deepEqual(await y.p, { result: "its own end" });
+    await wait(20);
+    assert.ok(!methods().includes("Debugger.pause"), "a call that ended has nothing to stop");
+    assert.equal(names, 0, "its names are not ended a second time");
+    assert.deepEqual((await runLog.forRun(b.runId)).filter((e) => e.kind === "cancelled"), [], "nothing says it was cancelled");
+    assert.equal(X.execStopsUnderWay(b.runId), undefined, "and the release waits no longer");
+});
+
+test("a Stop of an attached exec whose script was not sent yet sends nothing; once it was sent, the Stop ends it", T, async () => {
+    const a = fresh();
+    const x = stopTurn(a.runId, () => { const l = leased(a); l.ctl().onBody(null); return l; });
+    await wait(60);
+    assert.deepEqual(methods(), []);
+    assert.equal(X.execStopsUnderWay(a.runId), undefined, "the turn's release waits for nothing");
+    x.settle({ result: "not run" });
+    await x.p;
+
+    const b = fresh();
+    const y = stopTurn(b.runId, () => { const l = leased(b); l.ctl().onBody(null); l.ctl().onBody({ lineNumber: 0, columnNumber: 0 }); return l; });
+    await wait(60);
+    assert.ok(methods().includes("Debugger.enable"), "control: sent, it is ended");
+    y.settle({ result: "x" });
+    await y.p.catch(() => {});
 });
 
 test("a run that does not stream tool output opens no console channel for the exec, and its tail says it cannot be read", T, async () => {
@@ -332,14 +408,33 @@ test("armed, a pause in the task's own frame (its sourceURL) is terminated, resu
     assert.match(runInboxes.get(runId).queue[0].text, new RegExp(`^\\[task ${r.detached.id} cancelled after \\d+ s: It was stopped`));
 });
 
-test("armed, a pause in the CDP world's context (no sourceURL on the frame) counts as the task's own", T, async () => {
-    const { runId, tabId } = fresh();
-    dbg.scripts = [{ scriptId: "1", executionContextId: 77, url: "" }];
-    const x = leased({ runId, tabId });
-    x.ctl().onContext(77);
-    dbg.pauseIn = "";
-    const r = await x.p;
-    assert.match(String(await taskAction(runId, { op: "cancel", id: r.detached.id })), /It was stopped/);
+test("whose script a paused frame is: the call's tag in the call's world, as the browser reports the world", T, async () => {
+    const own = (tag) => `wml-exec-${tag}`;
+    const cases = [
+        { name: "the tag in the CDP world's context", ctx: 77, url: own, in: 77, ends: true },
+        { name: "that context without the tag (an earlier exec's timer in the kept world)", ctx: 77, url: () => "wml-exec-earlier", in: 77, ends: false },
+        { name: "the tag in another context", ctx: 77, url: own, in: 78, ends: false },
+        { name: "the tag in an isolated world, no context known (userScripts)", url: own, in: 5, ends: true },
+        { name: "the tag in another isolated world, no context known (the stated limit)", url: own, in: 9, ends: true },
+        { name: "the tag in the page's own world", url: own, in: 1, aux: PAGE_WORLD, ends: false },
+        { name: "the tag in a script whose world was not reported", url: own, in: 5, aux: undefined, bare: true, ends: false },
+    ];
+    for (const c of cases) {
+        const { runId, tabId } = fresh();
+        const x = leased({ runId, tabId });
+        if (c.ctx) x.ctl().onContext(c.ctx);
+        const r = await x.p;
+        const url = c.url(x.ctl().tag);
+        if (c.bare) emit(tabId, "Debugger.scriptParsed", { scriptId: idOf(url), url, executionContextId: c.in });
+        else parsed(tabId, url, c.aux ?? ISOLATED, c.in);
+        const cancel = taskAction(runId, { op: "cancel", id: r.detached.id });
+        await wait(10);
+        sent.length = 0;
+        pauseAt(tabId, "inner.js", url);
+        assert.deepEqual(methods(), c.ends ? ["Runtime.terminateExecution", "Debugger.resume"] : ["Debugger.resume"], c.name);
+        assert.equal(await cancel, `task ${r.detached.id}: ${execCancelText(c.ends ? "terminated" : "idle")}`, c.name);
+        x.settle({ result: "late" });
+    }
 });
 
 test("armed, a pause in the page's own code is resumed and never terminated: the verdict is idle", T, async () => {
@@ -377,6 +472,111 @@ test("armed, a terminate the verify does not confirm settles the task orphaned, 
     assert.match(runInboxes.get(runId).queue[0].text, new RegExp(`^\\[task ${r.detached.id} orphaned after \\d+ s: `), "a stop sent and not confirmed is orphaned (confirmedVerdict)");
 });
 
+// --- the step window: a script that waits at an await when it is cancelled ---
+
+/** A detached exec whose script is known to the tab, waiting at an await: no pause lands by itself. */
+async function waiting(o) {
+    const x = leased(o);
+    const r = await x.p;
+    const url = `wml-exec-${x.ctl().tag}`;
+    parsed(o.tabId, url);
+    sent.length = 0;
+    return { ...x, id: r.detached.id, url, script: idOf(url), cancel: () => taskAction(o.runId, { op: "cancel", id: r.detached.id }) };
+}
+const setOn = () => new Set(sent.filter(([m]) => m === "Debugger.setBreakpoint").map(([, p]) => p.location.scriptId));
+
+test("a script waiting at an await is ended at its next step: breakpoints on its own scripts only, and none left", T, async () => {
+    const f = fresh();
+    const x = await waiting(f);
+    parsed(f.tabId, "https://site.example/app.js", PAGE_WORLD);
+    parsed(f.tabId, "wml-exec-other");
+    dbg.onActive = () => setTimeout(() => pauseAt(f.tabId, x.url), 50);
+    assert.equal(await x.cancel(), `task ${x.id}: ${execCancelText("terminated")}`);
+    assert.deepEqual([...setOn()], [x.script]);
+    assert.deepEqual([dbg.enabled, dbg.active, dbg.points.size], [false, false, 0]);
+    assert.ok(methods().lastIndexOf("Runtime.evaluate") > methods().indexOf("Debugger.disable"), "confirmed once, after the window");
+});
+
+test("a script with more places than one answer holds: read in pages from where its own code begins", T, async () => {
+    const f = fresh();
+    dbg.places = 2500;
+    const x = await waiting(f);
+    x.ctl().onBody({ lineNumber: 0, columnNumber: 300 });
+    dbg.onActive = null;
+    const cancel = x.cancel();
+    await wait(1000);
+    const at = sent.filter(([m]) => m === "Debugger.setBreakpoint").map(([, p]) => p.location.columnNumber);
+    assert.deepEqual([at.length, at[0], at.at(-1)], [2200, 300, 2499]);
+    assert.equal(methods().filter((m) => m === "Debugger.getPossibleBreakpoints").length, 3);
+    assert.equal(dbg.points.size, 2200);
+    await cancel;
+    assert.equal(dbg.points.size, 0);
+});
+
+test("two branches of one script are both ended: the window is kept after the first terminate", T, async () => {
+    const f = fresh();
+    const x = await waiting(f);
+    dbg.onActive = () => { setTimeout(() => pauseAt(f.tabId, x.url), 20); setTimeout(() => pauseAt(f.tabId, x.url), 400); };
+    await x.cancel();
+    assert.equal(methods().filter((m) => m === "Runtime.terminateExecution").length, 2);
+});
+
+test("in the window a page's frame outermost is resumed at once and never terminated, also when it called into our script", T, async () => {
+    const f = fresh();
+    const x = await waiting(f);
+    dbg.onActive = () => { for (let i = 0; i < 50; i++) pauseAt(f.tabId, ...(i % 2 ? [x.url, "https://site.example/app.js"] : ["https://site.example/app.js"])); };
+    const t0 = Date.now();
+    assert.equal(await x.cancel(), `task ${x.id}: ${execCancelText("idle")}`);
+    assert.ok(Date.now() - t0 < X.EXEC_PAUSE_WAIT_MS + X.EXEC_STEP_WINDOW_MS + 500, "the pauses held the window open");
+    assert.equal(methods().filter((m) => m === "Debugger.resume").length, 50);
+    assert.ok(!methods().includes("Runtime.terminateExecution"));
+    assert.equal(dbg.enabled, false);
+});
+
+test("the window ends when the call ends by itself with nothing terminated", T, async () => {
+    const f = fresh();
+    const x = await waiting(f);
+    dbg.onActive = () => setTimeout(() => x.settle({ result: "the real value" }), 20);
+    const t0 = Date.now();
+    await x.cancel();
+    assert.ok(Date.now() - t0 < X.EXEC_STEP_WINDOW_MS);
+    await wait(20);
+    assert.match(runInboxes.get(f.runId).queue[0].text, /done after \d+ s: the real value\]$/);
+});
+
+test("a window that ends leaves another armed task of the tab as it was, and that task's own cancel still ends it", T, async () => {
+    for (const pending of [false, true]) {
+        const f = fresh();
+        const a = await waiting(f), b = await waiting(f);
+        const before = [dbg.enabled, dbg.active, dbg.points.size];
+        // A pause of the page's takes the pending one; without it, only a disable does.
+        if (!pending) dbg.pauseIn = "https://site.example/app.js";
+        assert.equal(await a.cancel(), `task ${a.id}: ${execCancelText("idle")}`);
+        assert.deepEqual([...setOn()], [a.script], "control: the window was opened, for the first task alone");
+        assert.deepEqual([dbg.enabled, dbg.active, dbg.points.size], before);
+        assert.equal(methods().includes("Debugger.disable"), pending, "the domain is disabled only to take a pending pause back");
+        dbg.pauseIn = null;
+        dbg.onActive = () => pauseAt(f.tabId, b.url);
+        assert.equal(await b.cancel(), `task ${b.id}: ${execCancelText("terminated")}`);
+    }
+});
+
+test("two windows at once: the one that ends first leaves the other's breakpoints set and active", T, async () => {
+    const f = fresh();
+    const a = await waiting(f), b = await waiting(f);
+    const first = a.cancel();
+    await wait(300);
+    const second = b.cancel();
+    dbg.onActive = null;
+    await first;
+    assert.deepEqual([dbg.enabled, dbg.active, new Set([...dbg.points].map((p) => p.split(":")[0]))], [true, true, new Set([b.script])]);
+    pauseAt(f.tabId, a.url);
+    assert.ok(!methods().includes("Runtime.terminateExecution"), "a frame of the ended window is anyone else's");
+    pauseAt(f.tabId, b.url);
+    assert.equal(await second, `task ${b.id}: ${execCancelText("terminated")}`);
+    assert.deepEqual([dbg.active, dbg.points.size], [false, 0]);
+});
+
 // --- two tasks on one tab share its armed domain ---
 
 test("two detached execs on one tab: the first one ending leaves the domain armed for the second, whose cancel still terminates", T, async () => {
@@ -390,14 +590,15 @@ test("two detached execs on one tab: the first one ending leaves the domain arme
     assert.ok(ra.detached.id !== rb.detached.id);
 });
 
-test("two cancels at once on one tab run one at a time: each pause is taken by its own cancel, and both terminate", T, async () => {
+test("two cancels at once on one tab share its pauses: each ends its own script, and both terminate", T, async () => {
     const { runId, tabId } = fresh();
     const a = leased({ runId, tabId }), b = leased({ runId, tabId });
     const [ra, rb] = await Promise.all([a.p, b.p]);
+    for (const x of [a, b]) parsed(tabId, `wml-exec-${x.ctl().tag}`);
     dbg.pauseQueue = [`wml-exec-${a.ctl().tag}`, `wml-exec-${b.ctl().tag}`];
     const [ca, cb] = await Promise.all([taskAction(runId, { op: "cancel", id: ra.detached.id }), taskAction(runId, { op: "cancel", id: rb.detached.id })]);
     assert.equal(ca, `task ${ra.detached.id}: ${execCancelText("terminated")}`);
-    assert.equal(cb, `task ${rb.detached.id}: ${execCancelText("terminated")}`, "the cancels were serialised on the tab's lock");
+    assert.equal(cb, `task ${rb.detached.id}: ${execCancelText("terminated")}`, "a pause in the second one's frame ended it");
 });
 
 test("an idle cancel with another task on the tab enables the domain again, so the other's cancel still pauses and terminates", T, async () => {
@@ -410,6 +611,127 @@ test("an idle cancel with another task on the tab enables the domain again, so t
     assert.ok(m.lastIndexOf("Debugger.enable") > m.indexOf("Debugger.disable"), `the pending pause was taken back and the domain enabled again: ${m.join(", ")}`);
     dbg.pauseQueue = [`wml-exec-${b.ctl().tag}`];
     assert.equal(await taskAction(runId, { op: "cancel", id: rb.detached.id }), `task ${rb.detached.id}: ${execCancelText("terminated")}`);
+});
+
+/** Privacy mode holding `url` under another tab, for `f`. */
+async function whileHeld(url, f) {
+    const get = chrome.storage.local.get, salt = "a".repeat(64);
+    const local = { [PRIVACY_SALT_KEY]: salt, [PRIVACY_KEY]: { all: false, tabs: [77], urls: { 77: createHash("sha256").update(`${salt}\n${url}`).digest("hex") }, pending: [] } };
+    const hold = () => { chrome.storage.local.get = async (k) => (typeof k === "string" ? { [k]: local[k] } : { ...local }); __resetPrivacyCopy(); };
+    try { return await f(hold); } finally { chrome.storage.local.get = get; __resetPrivacyCopy(); }
+}
+
+test("a run privacy mode covers uses no domain another run armed on the same tab, by its detach, its cancel or its Stop", T, async () => {
+    const PAGE = "https://held.example/doc";
+    const other = fresh();
+    const a = await waiting(other);
+    const { tabId } = other, runId = `${other.runId}-held`;
+    runInboxes.set(runId, { tabId, queue: [] });
+    bgRuns.set(runId, { tabId, p: { pageUrl: PAGE }, messages: [] });
+    try {
+        await whileHeld(PAGE, async (hold) => {
+            hold();
+            const b = leased({ runId, tabId });
+            const r = await b.p;
+            dbg.pauseIn = `wml-exec-${b.ctl().tag}`;
+            assert.equal(await taskAction(runId, { op: "cancel", id: r.detached.id }), `task ${r.detached.id}: ${execCancelText("orphaned")}`);
+            const c = stopTurn(runId, () => leased({ runId, tabId, seq: 4 }));
+            await X.execStopsUnderWay(runId);
+            c.settle({ result: "late" });
+            await c.p;
+            assert.deepEqual(sent, [], "nothing was sent for it");
+            assert.deepEqual([dbg.enabled, dbg.active], [true, false], "and the domain is as the other run armed it");
+        });
+        dbg.pauseIn = a.url;
+        assert.equal(await a.cancel(), `task ${a.id}: ${execCancelText("terminated")}`, "control: the other run's own cancel still uses it");
+    } finally { bgRuns.delete(runId); runInboxes.delete(runId); }
+});
+
+test("a cover that begins while a cancel's own commands are under way does not recall them", T, async () => {
+    const PAGE = "https://held.example/doc";
+    const f = fresh();
+    const x = await waiting(f);
+    bgRuns.set(f.runId, { tabId: f.tabId, p: { pageUrl: PAGE }, messages: [] });
+    try {
+        await whileHeld(PAGE, async (hold) => {
+            dbg.onActive = (tab) => { dbg.onActive = null; hold(); pauseAt(tab, x.url); };
+            assert.equal(await x.cancel(), `task ${x.id}: ${execCancelText("terminated")}`);
+            assert.deepEqual([dbg.enabled, dbg.active, dbg.points.size], [false, false, 0], "and its window leaves nothing on the tab");
+        });
+    } finally { bgRuns.delete(f.runId); }
+});
+
+test("a call that ends while its detach is still reading the cover arms nothing", T, async () => {
+    const get = chrome.storage.local.get;
+    let answer;
+    const held = new Promise((r) => { answer = r; });
+    /** One detached call whose cover read waits for `held` when `hold`; what was sent by the time it is over. */
+    const run = async (hold) => {
+        const f = fresh();
+        bgRuns.set(f.runId, { tabId: f.tabId, p: { pageUrl: "https://site.example/doc" }, messages: [] });
+        let reads = 0;
+        if (hold) chrome.storage.local.get = async (...a) => { reads++; await held; return get(...a); };
+        __resetPrivacyCopy();
+        try {
+            const x = leased(f);
+            await wait(80);
+            if (hold) assert.ok(reads > 0, "control: the detach's cover read is waiting");
+            const before = methods().includes("Debugger.enable");
+            x.settle({ result: "done" });
+            await wait(20);
+            answer();
+            await x.p;
+            await wait(50);
+            return [before, methods().includes("Debugger.enable")];
+        } finally { chrome.storage.local.get = get; bgRuns.delete(f.runId); __resetPrivacyCopy(); }
+    };
+    assert.deepEqual(await run(true), [false, false], "it had ended before the read answered");
+    assert.deepEqual(await run(false), [true, true], "control: with the read answered at once, the detach arms");
+});
+
+test("a breakpoint that is answered after its window has ended is removed, while another exec keeps the domain", T, async () => {
+    const f = fresh();
+    const a = await waiting(f);
+    const g = { runId: `${f.runId}-b`, tabId: f.tabId };
+    runInboxes.set(g.runId, { tabId: g.tabId, queue: [] });
+    const send = chrome.debugger.sendCommand;
+    let late;
+    const go = new Promise((r) => { late = r; });
+    let held = 0;
+    try {
+        const b = await waiting(g);
+        chrome.debugger.sendCommand = async (target, method, params) => {
+            if (method === "Debugger.setBreakpoint" && params.location.columnNumber === 1) { held++; await go; }
+            return send(target, method, params);
+        };
+        dbg.onActive = (tab) => { dbg.onActive = null; pauseAt(tab, a.url); };
+        assert.equal(await a.cancel(), `task ${a.id}: ${execCancelText("terminated")}`);
+        assert.deepEqual([held, dbg.enabled, dbg.points.size], [1, true, 0], "control: one is unanswered, and the other exec keeps the domain on");
+        late();
+        await wait(20);
+        assert.ok(sent.some(([m, p]) => m === "Debugger.setBreakpoint" && p.location.columnNumber === 1), "control: it was set after all");
+        assert.equal(dbg.points.size, 0, "none is left in the page");
+        b.settle({ result: "done" });
+    } finally { chrome.debugger.sendCommand = send; runInboxes.delete(g.runId); }
+});
+
+test("the attach that ends a stopped call's script is no new use of the debugger: the turn's release still detaches", T, async () => {
+    const { releaseDebuggerAfter } = await import("../src/sw/sw-cdp.ts");
+    const detach = chrome.debugger.detach, gone = [];
+    chrome.debugger.detach = async ({ tabId }) => { gone.push(tabId); };
+    try {
+        const { runId, tabId } = fresh();
+        const x = stopTurn(runId, () => leased({ runId, tabId, seq: 3 }));
+        x.p.catch(() => {});
+        const stops = X.execStopsUnderWay(runId);
+        assert.ok(stops, "control: the Stop is under way");
+        releaseDebuggerAfter(tabId, stops, 60_000);
+        await stops;
+        await wait(20);
+        assert.ok(methods().includes("Debugger.enable"), "control: it attached for the Stop");
+        assert.deepEqual(gone, [tabId]);
+        x.settle({ result: "late" });
+    } finally { chrome.debugger.detach = detach; }
 });
 
 test("a real result that arrives while the cancel verifies wins over the verdict", T, async () => {
@@ -831,6 +1153,175 @@ test("a round whose first exec outruns its lease: the second call starts only on
     assert.deepEqual(msgs, ["c1", "c2"]);
     exec({ result: "late" });
     await wait(30);
+});
+
+// --- two execs on one tab, and a thread that does not answer ---
+
+test("an exec that detaches while an earlier one's cancel still records its names is armed, and its cancel ends it", T, async () => {
+    const { runId, tabId } = fresh();
+    const a = leased({ runId, tabId });
+    a.ctl().atStop(() => wait(400));
+    const ra = await a.p;
+    dbg.pauseQueue = [`wml-exec-${a.ctl().tag}`];
+    const first = taskAction(runId, { op: "cancel", id: ra.detached.id });
+    for (let i = 0; dbg.enabled && i < 500; i++) await wait(20);
+    assert.equal(dbg.enabled, false, "control: the first cancel's window is over");
+    const b = leased({ runId, tabId, expectMs: 10 });
+    const rb = await b.p;
+    dbg.pauseQueue = [`wml-exec-${b.ctl().tag}`];
+    const second = await taskAction(runId, { op: "cancel", id: rb.detached.id });
+    assert.equal(await first, `task ${ra.detached.id}: ${execCancelText("terminated")}`);
+    assert.equal(second, `task ${rb.detached.id}: ${execCancelText("terminated")}`);
+    assert.equal(dbg.enabled, false, "and the domain is disabled again");
+});
+
+/** Answer some of the debugger's commands another way while `f` runs. */
+async function answering(how, f) {
+    const real = chrome.debugger.sendCommand;
+    chrome.debugger.sendCommand = async (t, m, p) => how(m, p, () => real(t, m, p));
+    try { return await f(); } finally { chrome.debugger.sendCommand = real; }
+}
+
+for (const [other, silent] of [[false, ["Debugger.disable"]], [true, ["Debugger.setBreakpointsActive", "Debugger.removeBreakpoint", "Debugger.disable"]]])
+    test(`a busy thread that does not answer the window's clean-up holds no cancel past its bound (${other ? "another exec of the tab armed" : "the only one"})`, T, async () => {
+        const f = fresh();
+        const y = other ? leased(f) : null;
+        if (y) await y.p;
+        const x = await waiting(f);
+        dbg.pauseIn = "https://page.example/app.js";
+        const r = await answering((m, p, real) => { if (!silent.includes(m) || p?.active) return real(); sent.push([m, p]); return new Promise(() => {}); },
+            () => Promise.race([x.cancel(), wait(X.EXEC_CANCEL_BOUND_MS + 1000).then(() => "no answer")]));
+        assert.equal(r, `task ${x.id}: ${execCancelText("idle")}`);
+        assert.ok(methods().includes(silent[0]), "control: the clean-up was sent");
+        y?.settle({ result: "x" });
+    });
+
+/** Two detached execs of one tab, the first cancelled idle with the domain's enable unanswered: `f` gets the second's cancel and the answer. */
+async function enabledAgainLate(f) {
+    const at = fresh();
+    const a = leased(at), b = leased(at);
+    const [ra, rb] = await Promise.all([a.p, b.p]);
+    let answer;
+    const held = new Promise((r) => { answer = r; });
+    await answering(async (m, p, real) => { if (m === "Debugger.enable") await held; return real(); }, async () => {
+        assert.equal(await taskAction(at.runId, { op: "cancel", id: ra.detached.id }), `task ${ra.detached.id}: ${execCancelText("idle")}`);
+        sent.length = 0;
+        dbg.pauseQueue = [`wml-exec-${b.ctl().tag}`];
+        await f({ cancel: () => taskAction(at.runId, { op: "cancel", id: rb.detached.id }), ended: `task ${rb.detached.id}: ${execCancelText("terminated")}`, answer });
+    });
+}
+
+test("a cancel that begins while the domain is being enabled again sends its pause only once that is answered, and ends its script", T, () => enabledAgainLate(async ({ cancel, ended, answer }) => {
+    const c = cancel();
+    await wait(60);
+    assert.ok(!methods().includes("Debugger.pause"), `sent before the enable was answered: ${methods().join(", ")}`);
+    answer();
+    assert.equal(await c, ended);
+    const m = methods();
+    assert.ok(m.indexOf("Debugger.setBreakpointsActive") < m.indexOf("Debugger.pause"), `the earlier window's last command comes first: ${m.join(", ")}`);
+}));
+
+test("an enable that is not answered holds the next cancel for its bound only, and its late answer leaves that cancel's breakpoints active", T, () => enabledAgainLate(async ({ cancel, answer }) => {
+    const c = cancel();
+    await wait(X.EXEC_TERMINATE_MS + 100);
+    assert.ok(methods().includes("Debugger.pause"), "the cancel went on past the bound");
+    const before = sent.length;
+    answer();
+    await wait(50);
+    assert.ok(sent.slice(before).some(([m]) => m === "Debugger.enable"), "control: the enable was answered");
+    assert.deepEqual(sent.slice(before).filter(([m, p]) => m === "Debugger.setBreakpointsActive" && !p.active), [], "made inactive while the cancel's window is open");
+    await c;
+}));
+
+test("an arm let go of while its enable is unanswered disables the domain, except when a newer arm of the tab has it on", T, async () => {
+    for (const newer of [false, true]) {
+        const { tabId } = fresh();
+        let answer;
+        const held = new Promise((r) => { answer = r; });
+        let first = true;
+        await answering(async (m, p, real) => { if (m === "Debugger.enable" && first) { first = false; await held; } return real(); }, async () => {
+            const a = X.armExecTask(tabId);
+            await wait(20);
+            assert.equal(first, false, "control: its enable is waiting");
+            a.disarm();
+            const b = newer ? X.armExecTask(tabId) : null;
+            if (b) assert.equal(await b.armed, true, "control: the newer one is armed");
+            answer();
+            assert.equal(await a.armed, false);
+            assert.deepEqual([methods().includes("Debugger.disable"), dbg.enabled], [!newer, newer]);
+            b?.disarm();
+            assert.equal(dbg.enabled, false, "the last one disables it");
+        });
+    }
+});
+
+test("a script that returns while its cancel waits for the enable ends that cancel, and the tab's newer exec stays armed", T, async () => {
+    const at = fresh();
+    const a = leased(at), b = leased(at);
+    const [ra, rb] = await Promise.all([a.p, b.p]);
+    let answer, first = true;
+    const held = new Promise((r) => { answer = r; });
+    await answering(async (m, p, real) => { if (m === "Debugger.enable" && first) { first = false; await held; } return real(); }, async () => {
+        await taskAction(at.runId, { op: "cancel", id: ra.detached.id });
+        assert.equal(first, false, "control: the enable waits");
+        a.settle({ result: "a" });
+        const c = taskAction(at.runId, { op: "cancel", id: rb.detached.id });
+        await wait(20);
+        b.settle({ result: "b" });
+        await wait(20);
+        const d = leased(at);
+        const rd = await d.p;
+        await wait(50);
+        answer();
+        assert.equal(await c, `task ${rb.detached.id}: ${execCancelText("idle")}`);
+        await wait(50);
+        assert.equal(dbg.enabled, true, "the newer exec's domain is still on");
+        dbg.pauseQueue = [`wml-exec-${d.ctl().tag}`];
+        assert.equal(await taskAction(at.runId, { op: "cancel", id: rd.detached.id }), `task ${rd.detached.id}: ${execCancelText("terminated")}`);
+    });
+});
+
+test("places that arrive after the window's end make no breakpoint active while another exec of the tab is armed", T, async () => {
+    const f = fresh();
+    const y = leased(f);
+    await y.p;
+    const x = await waiting(f);
+    let late;
+    await answering((m, p, real) => m === "Debugger.getPossibleBreakpoints" ? new Promise((r) => { late = async () => r(await real()); }) : real(), async () => {
+        await x.cancel();
+        assert.ok(late, "control: the places were asked for");
+        sent.length = 0;
+        await late();
+        await wait(50);
+        assert.deepEqual(sent.filter(([m, p]) => m === "Debugger.setBreakpoint" || (m === "Debugger.setBreakpointsActive" && p.active)), []);
+        assert.deepEqual([dbg.enabled, dbg.active, dbg.points.size], [true, false, 0]);
+    });
+    y.settle({ result: "x" });
+});
+
+test("the place a call names for its script is where the script begins in the source that is sent, in both worlds", T, async () => {
+    const { runInUserScriptWorld, runInCdpWorld } = await import("../src/sw/sw-isolated-exec.ts");
+    const code = "const placed = 1; return placed + 1;";
+    const seen = [];
+    let place, answer;
+    const hooks = { tag: "place", onBody: (p) => { place = p; } };
+    const note = (world, source) => { if (source.includes(code.slice(0, -1))) seen.push([world, source, place]); };
+    chrome.webNavigation = { getFrame: async () => ({ documentId: "doc-7", frameId: 0 }) };
+    chrome.userScripts = { configureWorld: async () => {}, execute: async ({ js }) => { note("userScripts", js[0].code); return [{ result: undefined }]; } };
+    try {
+        await runInUserScriptWorld(7, "doc-7", "r1", code, { reads: [] }, undefined, undefined, hooks);
+        answer = await answering((m, p) => {
+            if (m === "Page.getFrameTree") return { frameTree: { frame: { id: "F1" } } };
+            if (m === "Page.createIsolatedWorld") return { executionContextId: 11 };
+            if (m === "Runtime.evaluate") note("cdp", p.expression);
+            return m === "Runtime.evaluate" ? { result: { value: { __mlWrapped: true, v: "2", logs: [] } } } : {};
+        }, () => runInCdpWorld(880, "doc-7", "r1", code, { reads: [] }, undefined, undefined, hooks));
+    } finally { delete chrome.userScripts; delete chrome.webNavigation; }
+    assert.deepEqual([...new Set(seen.map(([w]) => w))], ["userScripts", "cdp"], `control: both worlds were sent the script (${JSON.stringify(answer)})`);
+    for (const [world, source, p] of seen) {
+        assert.ok(p.lineNumber > 0, "control: the wrapper's helpers stand in front of it");
+        assert.match((source.split("\n")[p.lineNumber] ?? "").slice(p.columnNumber) + "\n" + source.split("\n").slice(p.lineNumber + 1).join("\n"), /^[({\s]*const placed = 1;/, world);
+    }
 });
 
 test.after(() => dropAllTaskMemory());

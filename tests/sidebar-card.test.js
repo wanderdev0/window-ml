@@ -5,7 +5,7 @@ const { test, after } = require("node:test");
 const assert = require("node:assert");
 const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
-const { agentStart, agentStep, agentResult, agentSay, agentSaySeen, streamConfig } = require("./sidebar-helpers");
+const { agentStart, agentStep, agentResult, agentSay, agentSaySeen, streamConfig, actInCard } = require("./sidebar-helpers");
 
 // Close every jsdom window after the file — the VRAM panel's setInterval keeps a
 // window's timers alive, which would otherwise hang the runner after all pass.
@@ -69,6 +69,7 @@ test("card surface: a pending approval shows the action directly + Approve posts
     // The Deny/Approve controls live in the fixed footer (outside the scroll area), with key hints.
     const approve = doc.querySelector(".card-foot .appr-btn.yes");
     assert.ok(approve && approve.textContent.includes("Approve"), "Approve control rendered in the footer");
+    await actInCard(w.window);
     approve.click(); await w.flush();
 
     const decision = posted.find(m => m.__mlSidebarApp === "approval");
@@ -127,7 +128,7 @@ test("card surface: answer element visuals render in the HUD card (user-facing d
     await w.raw({ __mlSidebarSurface: "card" });
 
     const hash = "ansmedia";
-    const media = [{ image: "data:image/png;base64,CATPIC", label: "the best cat", selector: "img.cat" }];
+    const media = [{ image: "data:image/png;base64,iVBORw0KGgoAAAANCATPIC", label: "the best cat", selector: "img.cat" }];
     await w.dispatch(agentStart(hash, "find the best cat", "m"));
     await w.dispatch(agentStep(hash, 1, { seq: 0, tool: "answer", arguments: { selector: "img.cat" }, result: "Answer: 1 element(s)" }));
     await w.dispatch({ ...agentResult(hash, "Here's the best cat.", 1), answerMedia: media });
@@ -151,7 +152,7 @@ test("card surface: answer media renders inline vs highlight-chip, and hover-hig
     await w.raw({ __mlSidebarSurface: "card" });
     const hash = "ansmode";
     const media = [
-        { image: "data:image/png;base64,IMG", label: "the cat", selector: "img.cat", kind: "image", mode: "inline" },
+        { image: "data:image/png;base64,iVBORw0KGgoAAAANIMG", label: "the cat", selector: "img.cat", kind: "image", mode: "inline" },
         { image: "", label: "the buy button", selector: "button.buy", kind: "element", mode: "highlight" },
     ];
     await w.dispatch(agentStart(hash, "find things", "m"));
@@ -347,7 +348,7 @@ test("card surface: a NEW round with no answer CLEARS the prior answer media (re
     const hash = "ansreset";
     await w.dispatch(agentStart(hash, "find the cat", "m"));
     await w.dispatch(agentStep(hash, 1, { seq: 0, tool: "answer", arguments: { selector: "img.cat" }, result: "Answer: 1 element(s)" }));
-    await w.dispatch({ ...agentResult(hash, "here it is", 1), answerMedia: [{ image: "data:image/png;base64,CATPIC", label: "cat" }] });
+    await w.dispatch({ ...agentResult(hash, "here it is", 1), answerMedia: [{ image: "data:image/png;base64,iVBORw0KGgoAAAANCATPIC", label: "cat" }] });
     await w.flush();
     assert.ok(w.window.document.querySelector(".card-answer-media"), "media shows after the answer");
 

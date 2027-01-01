@@ -35,6 +35,7 @@ import { storeHeld } from "./sw-values";
 import { originOf } from "../site-access";
 import { siteDecision } from "./sw-site-access";
 import { ingestSessionEvent, keepSession, noteSession } from "./sw-sessions";
+import { forgetVars } from "./sw-vars-life";
 import { forgetAgentFiles, seedAgentFilesForTest } from "./sw-agent-files";
 import { workerMl } from "./worker-ml";
 import { noteWorkerVision } from "./run-vision";
@@ -108,6 +109,7 @@ export async function startUserRun(tabId: number, req: UserRunRequest, opts: { k
     // Minted before the task is framed: an attached PDF is held for this session, and its outline names its pointer.
     const runId = shortHash();
     try {
+        await forgetVars(runId);   // a new run starts with no `ml.vars`, whatever an earlier one left under this id
         if (opts.agentFiles) await seedAgentFilesForTest(runId, opts.agentFiles);
         return await startMinted(tabId, tab, url, ml, runId, req, checked.files, opts);
     } catch (e) {
@@ -150,7 +152,7 @@ async function startMinted(tabId: number, tab: chrome.tabs.Tab | undefined, url:
     const base = [...(recipe.options.tools ?? (ml as { domTools?: { name: string }[] }).domTools ?? []), ...(recipe.options.extraTools ?? [])];
     const extraTools = [...(recipe.options.extraTools ?? []), proposePolicyTool(defineTool, undefined, { shell: shellOn }), changeSettingTool(defineTool), ...(shellOn ? [proposeManifestTool(defineTool), proposeFilesRuleTool(defineTool)] : []), ...(offersTask(shellOn, base.map((t) => t?.name)) ? [taskTool(defineTool)] : []),
         ...(OFFER_PYTHON_INSTALL ? [pythonInstallTool(defineTool)] : []), ...(OFFER_COMPILE_VIEW ? [compileViewTool(defineTool)] : [])];
-    const asm = await assembleRun(ml, recipe.task, { ...recipe.options, extraTools, ...(shellOn ? { shell: true } : {}), ...(opts.answer ? { answer: true } : {}), current: true, functionSurface });
+    const asm = await assembleRun(ml, recipe.task, { ...recipe.options, extraTools, ...(shellOn ? { shell: true } : {}), ...(opts.answer ? { answer: true } : {}), current: true, functionSurface, jsNames: true });
     const rebuild = rebuildFor(asm, true, "worker");
     noteWorkerVision(runId);   // its vision facts are the worker's own (run-vision.ts)
     // Remote tools, and the builtins that never read the page, run HERE (sw-local-tools.ts, worker-tools.ts); everything

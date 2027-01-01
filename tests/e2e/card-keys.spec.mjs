@@ -16,7 +16,7 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => { await ext?.context.close(); await fake?.stop(); await new Promise((r) => (server ? server.close(r) : r())); });
 
-/** A run waiting on its exec card: the page, and the frame the card is in. */
+/** A run waiting on its exec card, its answers open and the person having pressed in it: the page, and the frame the card is in. */
 async function waitingCard() {
     await configureExtension(ext.sw, { chatUrl: fake.url, apiKey: "", apiFormat: "openai", model: "fake-model", modelFilter: "", debugMode: "off", autoApproveReadonly: false });
     const page = await ext.context.newPage();
@@ -28,6 +28,8 @@ async function waitingCard() {
     await ext.sw.evaluate((t) => { void globalThis.__mlStartUserRunForTest(t, { task: "go", surface: "hud" }, { approvalRouting: "both" }); }, tabId);
     let foot;
     await expect.poll(async () => { for (const f of page.frames().filter((f) => f.url().includes("sidebar.html"))) { const b = f.locator(".card-foot .appr-btn.yes").first(); if (await b.count()) { foot = f.locator(".card-foot"); return true; } } return false; }, { timeout: 20000 }).toBe(true);
+    await expect(foot.locator(".appr-btn.hold")).toHaveCount(0);
+    await foot.page().frames().find((f) => f.url().includes("sidebar.html")).locator(".card-head").first().click();
     return { page, foot, asked: () => fake.calls().length - from, ran: () => page.evaluate(() => document.body.dataset.ran ?? "") };
 }
 
@@ -50,8 +52,11 @@ test("Enter with the chevron beside Deny focused opens the note and answers noth
     await expect(c.foot.locator(".card-deny-note textarea")).toBeVisible();
     expect(c.asked()).toBe(1);
     expect(await c.ran()).toBe("");
-    await c.foot.getByRole("button", { name: /deny with this/i }).click();
-    await expect.poll(c.asked, { timeout: 20000 }).toBe(2);
+    // The note moved the answers, and moved answers ignore a press for a moment: press until one is taken.
+    await expect(async () => {
+        if (c.asked() < 2) await c.foot.getByRole("button", { name: /deny with this/i }).click({ timeout: 1000 });
+        expect(c.asked()).toBe(2);
+    }).toPass({ timeout: 20000 });
     expect(await c.ran()).toBe("");
     await c.page.close();
 });

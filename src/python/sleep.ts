@@ -11,7 +11,8 @@ export const SLEEP_SLICE_S = 0.05;
  * (python-worker.ts). Everything it uses is held in the closure, so a name a cell rebinds later changes nothing here.
  * The arguments keep CPython's results: a float (a subclass by its own value), or what `operator.index` takes; the C
  * sleep itself raises for a negative number and for NaN. Infinity, and a number past what C can hold, wait until the
- * cell's cap ends them, where CPython raises OverflowError.
+ * cell's cap ends them, where CPython raises OverflowError. A timer of the page can end a little early, so a short sleep
+ * too waits until its deadline has passed.
  *
  * A Stop read while Pyodide's sleep hands its wait to JavaScript comes out as a ConversionError, mostly with no trace of
  * the interrupt in its chain, and a cell's `except Exception` would swallow it. What is handed over here is always a plain
@@ -35,8 +36,8 @@ def _install():
     @wraps(whole)
     def sleep(seconds, /):
         secs = plain(seconds) if is_a(seconds, real) else index(seconds)
-        if not secs > step:
-            return wait(secs) if secs >= 0 else c_sleep(secs)
+        if not secs > 0:
+            return wait(secs) if secs == 0 else c_sleep(secs)
         try:
             end = now() + secs
         except too_big:

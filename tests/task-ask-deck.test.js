@@ -123,6 +123,7 @@ test("Approve, Deny and Deny the rest each post one approval under task.seq and 
     for (const [which, decision, rest] of [["yes", true, undefined], ["no", false, undefined], ["rest", false, true]]) {
         const w = await detached(`tdk2${which}`, [ask(1)]);
         const sent = posts(w);
+        await untilUnheld(w);
         await press(w, btn(w, which));
         const all = sent();
         assert.equal(all.length, 1, `${which}: exactly one post`);
@@ -204,6 +205,7 @@ test("ArrowRight and ArrowLeft on the deck move one card; a horizontal wheel mov
 
 test("after the shown card is answered, the next card's buttons are held for 400 ms: a click inside posts nothing, one after posts once", async () => {
     const w = await detached("tdk6", [ask(1), ask(2)]);
+    await untilUnheld(w);
     const sent = posts(w);
     await press(w, btn(w, "yes"));
     assert.equal(sent().length, 1);
@@ -234,16 +236,20 @@ test("a move the person makes starts no hold: after next, the buttons are live a
     assert.deepEqual(sent().map((m) => m.ask), [aid(2)]);
 });
 
-test("the first card of a new deck is not held", async () => {
+test("the first card of a new deck is held like any other: a press inside the hold posts nothing, one after it posts once", async () => {
     const w = await detached("tdk8", [ask(1)]);
-    for (const b of held(w)) assert.equal(b.getAttribute("aria-disabled"), null);
     const sent = posts(w);
+    for (const b of held(w)) assert.equal(b.getAttribute("aria-disabled"), "true");
+    await press(w, btn(w, "yes"));
+    assert.equal(sent().length, 0);
+    await untilUnheld(w);
     await press(w, btn(w, "yes"));
     assert.equal(sent().length, 1);
 });
 
 test("a press begun on card A, with A settled and another task's ask arriving before the click, posts nothing", async () => {
     const w = await detached("tdk9", [ask(1), ask(2)]);
+    await untilUnheld(w);
     const sent = posts(w);
     const a = btn(w, "yes");
     a.dispatchEvent(ev(w, "pointerdown", { detail: 1 }));
@@ -273,6 +279,7 @@ test("a press begun on card B after the person moved to it, with B settled by a 
 
 test("a keyboard click (detail 0, no pointerdown) on the shown card's Approve posts one approval under task.seq and its ask id", async () => {
     const w = await detached("tdk17", [ask(1)]);
+    await untilUnheld(w);
     const sent = posts(w);
     btn(w, "yes").dispatchEvent(ev(w, "click", { detail: 0 }));
     await settle(w);
@@ -348,6 +355,7 @@ test("time left never reads negative or 0 s while the answer buttons are present
 
 test("a card answered here leaves no foot line; one a policy settled leaves its settled line", async () => {
     const w = await detached("tdk13", [ask(1), ask(2), ask(3)]);
+    await untilUnheld(w);
     await press(w, btn(w, "yes"));
     await w.dispatch(taskAsk("tdk13", ask(1, { state: "allowed", answeredAt: Date.now() })));
     await settle(w);
@@ -399,6 +407,14 @@ test("a settled, a born-refused, a malformed-id and a no-task.seq ask draw no de
         const w = await detached(`tdk16${name}`, [a]);
         sameNodeLoose(deck(w), null, `${name}: no .task-ask-deck`);
     }
+});
+
+// --- a policy's name on the card ---
+
+test("a task ask whose why line carries a policy id draws the policy's name as a button", async () => {
+    const why = { line: 'Asking because the policy "No git" asks about calls like this.', detail: "d", cause: "ask-policy", policy: "No git", policyId: "p1" };
+    const w = await detached("tdkpol", [ask(1, { why })]);
+    assert.equal(shown(w).querySelector("button.policy-name")?.textContent, "No git");
 });
 
 // --- the count, only at two or more cards ---
@@ -674,4 +690,66 @@ test("the whole-cell state belongs to its card: expand on the first ask's card, 
     assert.equal(shownId(w), aid(2));
     assert.equal(toggle(w).textContent.trim(), "Show the whole cell");
     assert.deepEqual(exLines(w), CELL.split("\n").slice(4, 8));
+});
+
+// --- the call's site, marked on the step that started the cell ---
+
+const PYCELL = "import asyncio\nawait ml.sh.run(['one'])\nawait ml.sh.run(['two'])";
+const lineSite = (line) => ({ line, col: 6, endLine: line, endCol: 24 });
+/** `detached` with the cell rendered as python code and its step's row open. */
+async function cellWorld(hash, asks) {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart(hash, "run it"));
+    await w.dispatch(agentStep(hash, 3, { seq: 7, localStep: 2, tool: "python_exec", arguments: { code: PYCELL }, renderIn: { type: "python-in", mode: "script", code: PYCELL }, result: "detached: running as task t1", approval: "sandbox" }));
+    await w.dispatch(agentResult(hash, "started it", 3));
+    for (const a of asks()) await w.dispatch(taskAsk(hash, a));
+    w.shadow.querySelector(".row").click();
+    await w.tick();
+    w.shadow.querySelector(".astep.tool .astep-head").click();
+    await settle(w);
+    return w;
+}
+const inCode = (w, sel) => [...w.shadow.querySelectorAll(`.astep.tool .r-py-in ${sel}`)];
+const hotText = (w) => inCode(w, ".site-box.is-hot").map((e) => e.textContent).join("");
+
+test("a waiting task ask marks its call on the origin step, the card's hover and focus light it, and answering takes it", async () => {
+    const w = await cellWorld("tdkm1", () => [ask(1, { site: lineSite(2) })]);
+    assert.equal(inCode(w, ".site-box").map((e) => e.textContent).join(""), "ml.sh.run(['one'])");
+    assert.equal(inCode(w, ".cline-pause-arrow").length, 1);
+    assert.equal(inCode(w, ".pause-badge").length, 0, "one card: no number");
+    shown(w).dispatchEvent(ev(w, "pointerenter", {}, "Event"));
+    await settle(w);
+    assert.equal(hotText(w), "ml.sh.run(['one'])");
+    shown(w).dispatchEvent(ev(w, "pointerleave", {}, "Event"));
+    await settle(w);
+    assert.equal(hotText(w), "");
+    btn(w, "no").dispatchEvent(ev(w, "focusin", {}, "FocusEvent"));
+    await settle(w);
+    assert.equal(hotText(w), "ml.sh.run(['one'])");
+    await untilUnheld(w);
+    await press(w, btn(w, "yes"));
+    assert.equal(inCode(w, ".site-box").length, 0, "answered here: the mark is gone");
+    assert.equal(inCode(w, ".cline-paused").length, 0);
+});
+
+test("two tasks' marks are numbered as the deck counts them, as outlines, and follow it when the shown card leaves", async () => {
+    const w = await cellWorld("tdkm2", () => [ask(1, { site: lineSite(2) }), ask(2, { site: lineSite(3), expiresAt: Date.now() + 50_000 })]);
+    const badges = () => inCode(w, ".pause-badge.task").map((b) => b.textContent);
+    assert.deepEqual(badges(), ["2", "1"]);
+    assert.equal(count(w), "1 of 2");
+    await next(w);
+    assert.deepEqual(badges(), ["2", "1"], "a move does not renumber");
+    await w.dispatch(taskAsk("tdkm2", ask(1, { state: "allowed", answeredAt: Date.now(), site: lineSite(2) })));
+    await settle(w);
+    assert.equal(inCode(w, ".pause-badge").length, 0);
+    assert.equal(inCode(w, ".site-box").map((e) => e.textContent).join(""), "ml.sh.run(['two'])");
+});
+
+test("a mark goes when its ask expires with no event, though its card is not the one shown", async () => {
+    const w = await cellWorld("tdkm3", () => [ask(1, { site: lineSite(2), expiresAt: Date.now() + 100_000 }), ask(2, { site: lineSite(3), expiresAt: Date.now() + 2500, raisedAt: T0 + 2 })]);
+    await next(w);   // the shown card is ask 1's: the deck's own clock does not run for ask 2
+    assert.equal(shownId(w), aid(1));
+    assert.equal(inCode(w, ".cline-paused").length, 2);
+    await until(w, () => inCode(w, ".cline-paused").length === 1, "the expired ask's mark to go", 6000);
+    assert.equal(inCode(w, ".site-box").map((e) => e.textContent).join(""), "ml.sh.run(['one'])");
 });

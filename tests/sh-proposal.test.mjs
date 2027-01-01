@@ -336,7 +336,7 @@ test("for every reason the lifter returns, refusal 1 carries no identifier, stri
     const REWORDED = { "a call the fragment does not have": "a call the rule language does not have", "has of an operation or kind outside the algebra": "has of an operation or kind the rule language does not know" };
     for (const w of fixed) assert.equal(SHP.liftWhy(w), REWORDED[w] ?? w, `a fixed reason is listed: ${w}`);
     for (const r of SHP.SH_LIFT_REASONS) assert.ok(!/fragment|algebra/.test(r), `listed: ${r}`);
-    assert.equal(SHP.SH_LIFT_REASONS.length, 49);
+    assert.equal(SHP.SH_LIFT_REASONS.length, 51);
     // Every reason it builds from the source is mapped to a listed one whatever it quotes: each site's text with a token.
     const built = [...lifter.matchAll(/\bno\(`((?:[^`\\]|\\.)*)`\)/g)].map((m) => m[1]);
     assert.ok(built.length >= 12, `control: the lifter's built reasons were read (${built.length})`);
@@ -1254,6 +1254,7 @@ test("a proposed allow leaves an abbreviated option, an unlisted flag and an unk
 });
 
 test("the hold follows the policy's origin through an edit, a removed proposed allow is not named as the reason, and a name is drawn on one line", async () => {
+    (await import("../src/sw/sw-secret-registry.ts"))._setRegistryForTest([]);   // read, and none registered
     const { shFacts } = await import("../src/shell/sh-call.ts");
     const P = await import("../src/sw/sw-policies.ts");
     await P.policiesReady;
@@ -1337,6 +1338,7 @@ test("the question counts the rules one Accept adds: two, the most a call may se
         assert.deepEqual(next.cards[0].renderIn.rules.map((x) => [x.note.startsWith(`${CARD.HELD_RULE}\n`), x.card.under[0] === CARD.HELD_RULE]), [[true, true], [false, false], [false, false]], "and says so on its own card");
         assert.equal((await w.stored())[r.hash].length, 5);
         assert.deepEqual((await w.runLog()).filter((e) => e.subsystem === "policy" && e.kind === "added").map((e) => e.detail.policy), (await w.stored())[r.hash].map((p) => p.id), "one record per rule added, none for a held one");
+        assert.deepEqual((await w.runLog()).filter((e) => e.subsystem === "policy" && e.kind === "added").map((e) => [e.detail.label, "reason" in e]), (await w.stored())[r.hash].map((p) => [p.label, false]), "each names its rule by the label, in detail");
     }
     const no = wkGit({ card: () => false }), refused = await no.run([of(many(2))]);
     assert.equal(refused.cards.length, 1, "control: the card was shown");
@@ -1510,6 +1512,14 @@ test("a stored sh proposed record whose source the current lifter refuses is jud
     storedUnderived('(c) => c.argv.join(" ") === "mytool build"'));
 test("upgrade: a stored sh proposed record that names the resource kind api is judged by its source and marked not derived", WK_T, () =>
     storedUnderived('(c) => c.argv[0] === "mytool" && (c.argv[1] === "build" || c.effects.writes.some((r) => r.kind === "api"))'));
+
+test("upgrade: a run policy whose stored label ends in a cut is read as it was stored", WK_T, async () => {
+    const url = `https://card.example/${"n".repeat(300)}`, label = `${`fetch ${url}`.slice(0, 199)}…`;
+    const old = wkRec("r-old", "run", "fetch", "allow", `(c) => c.url === ${JSON.stringify(url)}`, label, "card");
+    const w = wkWorker({ fixedRun: true, local: { ml_policies_run: { [WK_RUN]: [old] } } });
+    const r = await w.run([{ name: "exec", args: { js: "JSON.stringify(ml.current.policies.map((p) => [p.effect, p.label]))" } }]);
+    assert.ok(r.results[0].startsWith(JSON.stringify([["allow", label]])), r.results[0].slice(0, 300));
+});
 
 // --- a call a policy refuses leaves a sign, whatever the script does with the error ---
 

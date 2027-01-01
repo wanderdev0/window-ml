@@ -121,9 +121,18 @@ test("a running script counts up, and settles on what it measured", async () => 
             chatUrl: fake.url, apiKey: "", apiFormat: "openai", model: "fake-model",
             debugMode: "overlay", autoApprovePython: true,
         });
-        // Slow on purpose, and it PRINTS — so the footer has a console to sit inside.
+        // The first cell pays for Python's cold start, which on a busy runner takes longer than the slow cell itself.
+        // The model is asked for its second turn once that cell has answered, so Python is ready then, and the turn is
+        // held until the sidebar shows the run. The slow cell PRINTS, so the footer has a console to sit inside.
+        let ready = false, release = () => {};
+        const watched = new Promise((r) => { release = r; });
         fake.setScript([
-            { tool: "python_exec", args: { code: "import time\nprint('working')\ntime.sleep(4)\n'done'", mode: "readonly" } },
+            { tool: "python_exec", args: { code: "'ready'", mode: "readonly" } },
+            async () => {
+                ready = true;
+                await watched;
+                return { tool: "python_exec", args: { code: "import time\nprint('working')\ntime.sleep(4)\n'done'", mode: "readonly" } };
+            },
             { content: "done" },
         ]);
         const page = await ext.context.newPage();
@@ -135,8 +144,7 @@ test("a running script counts up, and settles on what it measured", async () => 
         });
         // The run parks at the gate before any step exists, so the transcript is empty and
         // `openRunInSidebar` (rightly) refuses to call that "open". Resolve gates in the BACKGROUND while
-        // opening, rather than up front: the step we want to watch is the one the approval releases, so
-        // draining first and opening second races the 4s window we are trying to observe.
+        // opening, rather than up front.
         approving = true;
         approver = (async () => {
             while (approving) {
@@ -146,19 +154,22 @@ test("a running script counts up, and settles on what it measured", async () => 
             }
         })();
         const frame = await openRunInSidebar(page, { task: "run something slow", timeout: 30000 });
+        await expect.poll(() => ready, { message: "the first cell answered, so Python is ready", timeout: 50000 }).toBe(true);
+        release();
+        const slow = frame.locator(".astep.tool", { hasText: "working" });
 
         // EXPAND the running step. A step is collapsed until you open it, so its Out block — and the footer
         // hanging off it — do not exist yet; collapsed, the row already says "running…" in its preview.
         for (let i = 0; i < 40; i++) {
-            if (await frame.locator(".r-ranfor.live").count()) break;
-            const head = frame.locator(".astep-head").first();
+            if (await slow.locator(".r-ranfor.live").count()) break;
+            const head = slow.locator(".astep-head").first();
             if (await head.count()) await head.click().catch(() => {});
             await sleep(200);
         }
 
         // WHILE IT RUNS: it says so, and the number moves. Two readings a second apart, because a ticker that
         // never fires is indistinguishable from one that does if you only look once.
-        const live = frame.locator(".r-ranfor.live").first();
+        const live = slow.locator(".r-ranfor.live").first();
         await expect(live).toBeVisible({ timeout: 20000 });
         await expect(live).toContainText("running…");
         // Parse the UNITS: the footer humanises ("782ms" → "1.9s" → "1m 5s"), so stripping non-digits
@@ -175,8 +186,8 @@ test("a running script counts up, and settles on what it measured", async () => 
         expect(await read(), "the elapsed figure is moving").toBeGreaterThan(first);
 
         // AND THEN IT SETTLES on the measured figure — not a number still quietly growing.
-        await expect.poll(() => frame.locator(".r-ranfor:not(.live)").count(), { timeout: 30000 }).toBeGreaterThan(0);
-        const done = frame.locator(".r-ranfor:not(.live)").first();
+        await expect.poll(() => slow.locator(".r-ranfor:not(.live)").count(), { timeout: 30000 }).toBeGreaterThan(0);
+        const done = slow.locator(".r-ranfor:not(.live)").first();
         await expect(done).toContainText(/ran in \d/);
         expect(await frame.locator(".r-ranfor.live").count(), "nothing is still counting").toBe(0);
         // It printed, so the footer belongs INSIDE the console rather than after the last section.
@@ -338,12 +349,13 @@ test("a first python_exec splits its cold start from its script; the second repo
             window.ml.agent("add twice", { approvalRouting: "both", extraTools: [window.ml.pythonTool()] });
         });
         const frame = await openRunInSidebar(page, { task: "add twice" });
-        for (let i = 0; i < 60; i++) {
+        // Both calls ask, and the second asks only once the first has run, its cold start included: approve until the run
+        // is over, not until the second step is drawn or a count of tries is used up.
+        await expect.poll(async () => {
             const pending = await ext.sw.evaluate(() => (globalThis.__mlApprovals?.list?.() || []).map((d) => d.key));
             for (const k of pending) await ext.sw.evaluate((key) => globalThis.__mlApprovals.resolve(key, true), k);
-            if (await frame.locator(".astep.tool").count() >= 2) break;
-            await sleep(400);
-        }
+            return fake.calls().length >= 3 && await frame.locator(".astep.tool").count() >= 2 && !(await frame.locator(".astep.tool.pending").count());
+        }, { message: "both calls ran and the run is over", timeout: 50_000, intervals: [400] }).toBe(true);
         for (const i of [0, 1]) {
             const st = frame.locator(".astep").nth(i);
             if (!(await st.locator(".r-py-out").count())) await st.locator(".astep-head").click();
@@ -357,6 +369,7 @@ test("a first python_exec splits its cold start from its script; the second repo
         await expect(first).toContainText("script");
         // The SECOND is warm: the absence is the signal, so there is nothing to explain and it says nothing.
         await expect(second).toBeVisible();
+        await expect(second, "the second call ran").toContainText("ran in");
         await expect(second).not.toContainText("cold start");
         // The split is real arithmetic, not a label: the two parts are each less than the whole.
         const [whole, boot, script] = (await first.textContent()).match(/([\d.]+m?s)/g).map((t) =>

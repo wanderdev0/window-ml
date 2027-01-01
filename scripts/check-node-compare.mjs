@@ -5,8 +5,9 @@
 //   node scripts/check-node-compare.mjs --staged   # only the staged test files, as staged (the pre-commit hook)
 //   node scripts/check-node-compare.mjs --json     # every hit, exempt ones included, one JSON object a line
 //
-// WHY. When `assert.equal(a, b)` fails, Node writes out both values to build its message. A page element leads to its
-// document and from there to the whole jsdom window, so one failing line can cost the test process gigabytes. Use
+// WHY. When `assert.equal(a, b)` fails, Node writes out both values to build its message. An element with a property that
+// leads to the window writes out the window too, over a gigabyte for one failing line, and a test cannot easily tell
+// which elements those are. Use
 // `sameNode(a, b)` and `notSameNode(a, b)` from tests/same-node.mjs: they compare the same way and name each side in
 // one short line. A comparison with `null` counts too, since it fails exactly when the element is there.
 //

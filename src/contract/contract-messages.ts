@@ -94,9 +94,13 @@ export interface MlWireRequest {
     seq: number;
     call: string;
     args: unknown[];
-    /** Where in the cell's code the call was made (`AskSite`), when the cell's runtime could tell: DISPLAY ONLY, checked by
-     *  `askSiteOf` where it is read, and a bad one is ignored, never refused. Python cells only. */
+    /** Where in the cell's code the call was made (`AskSite`), when the cell's runtime could tell, and inside it `values`,
+     *  the texts of the call's variables: DISPLAY ONLY, checked by `sentSiteOf` where it is read, and a bad one is ignored,
+     *  never refused. Python cells only. */
     site?: unknown;
+    /** An `ml.vars.set` of a DataFrame: the row its Arrow bytes were stored under, written by the offscreen document, which
+     *  stored them for the run it is executing the cell for. Nothing a cell sends becomes this field. */
+    table?: { key: string; bytes: number };
 }
 
 /** Why a wire call failed. `Absent`: the client's realm has no such member (the dialect reports it as a refusal).
@@ -112,7 +116,9 @@ export type MlWireErrorCode = "Absent" | "Refused" | "SecretHandle" | "Denied" |
     | "Asks"
     /** `ml.tasks`: the run holds no task of that id; the wait ran out while the task (`error.task`) runs on; the code's own
      *  end came during its wait (docs/spec/ASYNC_CALLS.md "(b)"). */
-    | "UnknownTask" | "StillRunning" | "Aborted";
+    | "UnknownTask" | "StillRunning" | "Aborted"
+    /** `ml.vars`: the run has no such name; the name was set and its value was evicted since (docs/spec/ONE_EXECUTOR.md). */
+    | "NotFound" | "Evicted";
 
 /** A value too big to cross: it stays in the run's store under `token`, and a narrower read (a pipe) fetches part of it. */
 export interface MlWirePointer { token: string; label: string; size: number }
@@ -123,6 +129,9 @@ export interface MlWirePointer { token: string; label: string; size: number }
 export type MlWireAnswer =
     | { seq: number; value: unknown }
     | { seq: number; pointer: MlWirePointer }
+    /** A stored table (`ml.vars.get`): its row and its name quoted for a sentence, for the offscreen document, which hands the cell the bytes and drops the key. Its
+     *  own field, never a shape inside `value`, so no stored data can be read as one. */
+    | { seq: number; table: { key: string; name: string } }
     | { seq: number; error: { code: MlWireErrorCode; message: string; task?: string } }
     | { seq: number; ask: { card: string } };
 
@@ -394,6 +403,8 @@ export interface RunToolInPagePayload {
      *  produces the result, so the background can skip the human gate; out-of-dialect → falls through.
      *  Side-effect-free either way (the interpreter can't mutate), which is why it needn't be gated. */
     readonlyTry?: boolean;
+    /** With `readonlyTry`: the names of earlier execs the script may read here (page data of this page's site) and those it leaves. */
+    names?: import("../readonly-exec/names-wire").NamesToPage;
     /** Doomed-action precheck (design A, click/type): run the tool's side-effect-free precheck (resolve
      *  the target). A non-null error means the action can only fail → the background SKIPS the human gate
      *  and returns it. The tool's run() never fires; the precheck must not mutate the DOM. */
@@ -455,6 +466,8 @@ export interface PageToolEnvelope {
     remoteMs?: RemoteTiming;
     /** a readonlyTry that the mediated interpreter HANDLED (→ auto-approve) */
     readonly?: boolean;
+    /** what an answered survey left of the run's names; the page's word, which the worker rebuilds (names-wire.ts) */
+    names?: import("../readonly-exec/names-wire").NamesFromPage;
     /** prior grants a readonlyTry REUSED (cached ml.fetch URLs) — surfaced as the "reused a grant" note on
      *  the step, so a background-hosted run explains why it auto-ran, same as the page path. */
     reused?: ReusedGrant[];

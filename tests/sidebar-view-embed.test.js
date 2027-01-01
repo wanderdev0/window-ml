@@ -7,7 +7,7 @@ const { test, after } = require("node:test");
 const assert = require("node:assert");
 const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld, loadPageWorld } = require("./helpers");
-const { agentStart, agentStep, agentResult, openRun, hoverTip } = require("./sidebar-helpers");
+const { agentStart, agentStep, agentResult, agentSay, openRun, hoverTip } = require("./sidebar-helpers");
 
 after(closeSidebarWorlds);
 
@@ -326,6 +326,66 @@ test("a PIPED dereference over a JSON pointer emits viewCopy, the reduction with
 });
 
 // --- the bare form `![caption](@view:<id>)`: this run's record, over the output it names ---
+
+test("OWN VIEW: `view:<name>` and `@tool:<view id>` draw this run's view, counted with the answer's others; one with no such view is not drawn", async () => {
+    const r = { ...await record(2), name: "hotels" };
+    const { VIEW_EMBEDS_PER_ANSWER } = await import("../src/view/view-node.ts");
+    const w = await viewRun(`![a](view:hotels)\n\n![b](@tool:${r.view.slice(6)})\n\n![c](view:other)`, { views: [r] });
+    assert.deepEqual([...answerEl(w).querySelectorAll(".view-drawn")].map((d) => d.querySelector(".view-frame").textContent), Array(2).fill(`view of @tool:${OUT} · fetch_url · step 1`));
+    const many = await viewRun(Array(VIEW_EMBEDS_PER_ANSWER + 1).fill("![a](view:hotels)").join("\n\n"), { views: [r] });
+    assert.equal(answerEl(many).querySelectorAll(".view-drawn").length, VIEW_EMBEDS_PER_ANSWER);
+    assert.equal(answerEl(many).querySelectorAll(".view-fallback").length, 1);
+});
+
+test("OWN VIEW: the Result block under an answer draws both spellings too", async () => {
+    const r = { ...await record(2), name: "hotels" };
+    for (const ref of ["view:hotels", `@tool:${r.view.slice(6)}`]) {
+        const w = await loadSidebarWorld();
+        await w.dispatch(agentStart(HASH, "hotels"));
+        await w.dispatch(agentStep(HASH, 1, { seq: 1, tool: "fetch_url", token: OUT, result: JSON.stringify(VALUE) }));
+        await w.dispatch(agentStep(HASH, 2, { seq: 2, tool: "compile_view", result: "compiled", views: [r] }));
+        await w.dispatch({ ...agentResult(HASH, "Done.", 2), answer: `![the hotels](${ref})` });
+        await w.flush();
+        await openRun(w);
+        assert.equal(w.shadow.querySelectorAll(".card-result .view-drawn").length, 1, ref);
+    }
+});
+
+test("OWN VIEW: an answer that arrived before the view was compiled keeps `view:<name>` as written", async () => {
+    const r = { ...await record(2), name: "hotels" }, said = "![a](view:hotels)";
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart(HASH, "hotels"));
+    await w.dispatch(agentStep(HASH, 1, { seq: 1, tool: "fetch_url", token: OUT, result: JSON.stringify(VALUE) }));
+    await w.dispatch(agentResult(HASH, `Early: ${said}`, 1));
+    await w.dispatch(agentSay(HASH, "again", undefined, Date.now() + 200));
+    await w.dispatch(agentStep(HASH, 2, { seq: 2, tool: "compile_view", result: "compiled", views: [r] }));
+    await w.dispatch({ ...agentResult(HASH, `Late: ${said}`, 2), ts: Date.now() + 300 });
+    await w.flush();
+    await openRun(w);
+    const replies = [...w.shadow.querySelectorAll(".msg.asst")];
+    const early = replies.find((m) => m.textContent.includes("Early:")), late = replies.find((m) => m.textContent.includes("Late:"));
+    assert.ok(early && late, "control: both answers are drawn");
+    assert.equal(late.querySelectorAll(".view-drawn").length, 1, "control: the later answer draws the view");
+    assert.ok(early.textContent.includes(said), early.textContent);
+});
+
+test("OWN VIEW: while a reply streams `view:<name>` is shown as written, and the settled reply draws the view", async () => {
+    const r = { ...await record(2), name: "hotels" }, said = "![a](view:hotels)";
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart(HASH, "hotels"));
+    await w.dispatch(agentStep(HASH, 1, { seq: 1, tool: "fetch_url", token: OUT, result: JSON.stringify(VALUE) }));
+    await w.dispatch(agentStep(HASH, 2, { seq: 2, tool: "compile_view", result: "compiled", views: [r] }));
+    await w.dispatch({ kind: "agent-stream", id: HASH, ts: Date.now(), save: false, session: { hash: HASH, turn: 1 }, step: 3, localStep: 3, content: `Here:\n\n${said}\n\nand more` });
+    await w.flush();
+    await openRun(w);
+    const live = [...w.shadow.querySelectorAll(".msg.asst.streaming")].at(-1);
+    assert.ok(live, "control: the reply is streaming");
+    assert.ok(live.textContent.includes(said), live.textContent);
+    sameNodeLoose(live.querySelector(".view-drawn, img, a"), null);
+    await w.dispatch(agentResult(HASH, said, 3));
+    await w.flush();
+    assert.equal(answerEl(w).querySelectorAll(".view-drawn").length, 1);
+});
 
 test("BARE: `![caption](@view:<id>)` draws the recorded view over the output the record names, with the same frame", async () => {
     const r = await record(2);

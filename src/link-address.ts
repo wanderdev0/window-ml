@@ -17,9 +17,11 @@ export interface PanelRoute {
     setting?: keyof MlConfig;
     /** an element id to scroll to (the Backup block) */
     target?: string;
-    /** a policy (by id) to open for editing on the Policies section. Never part of an address: a surface that cannot open
-     *  the panel (the HUD card) opens the section only. */
+    /** a policy (by id) the Policies section shows alone, with a way back to all. Never part of an address: a surface that
+     *  cannot open the panel (the HUD card) opens the section only. */
     policy?: string;
+    /** with `policy`: open its editor too */
+    edit?: boolean;
     /** The literals of a page-tool call a card's "Make a policy from this" opens the add form with. Set only by that card's
      *  click inside an extension surface: `parseAddress` never produces it, `formatAddress` leaves it out (so the HUD card, which
      *  can only name an address, offers no such link), and nothing a page posts reaches it. */
@@ -81,6 +83,7 @@ export function parseViewAddress(address: string): ViewRoute | null {
     try { canonical = decodeURIComponent(hash); } catch { return null; }
     if (decodeURIComponent(formatRoute(r)) !== canonical) return null;
     if (r.policy) return null;   // the page's own address names a policy; a link a model writes does not
+    if (r.step !== undefined) return null;   // nor a step: the task list's rows write that one
     if (r.main === "tasks") return r.status ? { main: "tasks", status: r.status } : { main: "tasks" };
     if (r.session && !r.main && parseSessionKey(r.session)) return r.summary ? { session: r.session, summary: r.summary } : { session: r.session };
     return null;

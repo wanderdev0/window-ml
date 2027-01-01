@@ -149,6 +149,7 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
                 window.__f.push({
                     grouped: !!document.querySelector(".astreak"), bar: !!document.querySelector(".chat-waiting"), cardSeen: (() => { const c = document.querySelector(".astep-approve:not(.leaving):not(.closing)"); if (!c) return false; const r = c.getBoundingClientRect(); return r.height > 20 && r.top >= 0 && r.bottom <= innerHeight; })(), reply: !!document.querySelector(".msg.asst"), folding: !!document.querySelector(".astep.closing, .astreak-body.closing"), quiet: document.querySelectorAll(".live-call-quiet").length, liveTips: [...document.querySelectorAll(".live-call .dot-tip-line")].map((e) => e.textContent).join("|"), t: performance.now() - t0, cells, thinking: document.querySelectorAll(".athinking").length,
                     written: w ? parseFloat(getComputedStyle(w).opacity) : null,
+                    opened: !!document.querySelector(".chat-transcript .msg"),
                     foot: [".run-stats", ".usage-gauge"].map((q) => { const e = document.querySelector(q); return e ? getComputedStyle(e).animationName : ""; }).join(","),
                     ended: ended.splice(0),
                     cancels: cancels.splice(0),
@@ -242,9 +243,18 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
         expect(ops[2], dump(`the middle of the fade is at ${ops[2]}, neither end: ${curve(fade)}`)).toBeLessThan(0.95);
         // Every tenth below the one before it: a `steps(1)` curve holds its start value and jumps, so it fails here.
         for (let i = 1; i < ops.length; i++) expect(ops[i], dump(`the readout's opacity did not fall at every step of its fade: ${curve(fade)}`)).toBeLessThan(ops[i - 1]);
-        // 3d. What sits under the composer arrives instead of appearing: when drawn, it carries its slide-in.
-        const foot = f.map((r) => r.foot.split(",")).filter((x) => x[0] || x[1]);
-        if (foot.length) expect(foot[0].some((n) => /chat-foot-from/.test(n)), dump(`the run's figures appeared with no slide (${foot[0]})`)).toBe(true);
+        // 3d. What sits under the composer arrives instead of appearing: a figure first drawn after the chat carries its slide-in,
+        // one drawn in the same frame as the chat was already there and carries none.
+        const openedAt = f.findIndex((r) => r.opened);
+        expect(openedAt, dump("the chat was never drawn")).toBeGreaterThanOrEqual(0);
+        const firsts = [0, 1].map((i) => ({ name: [".run-stats", ".usage-gauge"][i], at: f.findIndex((r) => r.foot.split(",")[i]), i })).filter((x) => x.at >= 0);
+        for (const x of firsts) {
+            const anim = f[x.at].foot.split(",")[x.i];
+            if (x.at > openedAt) expect(anim, dump(`${x.name} came after the chat and appeared with no slide`)).toMatch(/chat-foot-from/);
+            else expect(anim, dump(`${x.name} was drawn with the chat and slid in`)).toBe("none");
+        }
+        // On a slow runner every figure may be there before the chat is: then no slide was judged, and the log says so.
+        console.log(`3d figures after the chat: ${firsts.filter((x) => x.at > openedAt).map((x) => x.name).join(", ") || "none"}`);
         // 4a. Each cell's height changes over time, and the curve that moves it is read by seeking: every size animation that runs
         // in a cell is paused and placed at a tenth … nine tenths of its duration, the cell's box measured at each point. The
         // steepest fifth of a cubic-bezier(.4, 0, .2, 1) moves under half the total, so a box that snaps — or is moved by a

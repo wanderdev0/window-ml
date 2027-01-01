@@ -95,6 +95,13 @@ test("step 2's task call and step 3's dereference call fit their tools' schemas"
     assert.match(SECTION, new RegExp(`\\(${deref.token}:out\\)`), "step 4 embeds that same pointer");
 });
 
+test("every pointer the section shows has an id the product accepts as well formed", async () => {
+    const { isTokenValid } = await import("../src/pointers/token-id.ts");
+    const ids = [...SECTION.matchAll(/@tool:([^\s:",)]*)/g)].map((m) => m[1].replace(/\.$/, ""));
+    assert.equal(ids.length, 3, "steps 2, 3 and 4 each show one");
+    for (const id of ids) assert.ok(isTokenValid(id), `"${id}" is no id the product mints`);
+});
+
 test("step 3's pipe, run over gh's real device prompt, returns the link line and the code line and nothing else", async () => {
     const { runPipe } = await import("../src/pointers/text-pipe.ts");
     const { pipe } = callArgs(SECTION, "dereference");
@@ -116,7 +123,7 @@ const sentences = (text) => text.split("\n").flatMap((line) => line.split(/(?<=\
 const MENTIONS_ALLOWED = [
     "If its output asks the person to sign in or open a link: agent_api_docs({search: \"sign-in prompts\"}).",
     "Some programs print a link and a code and wait for the person to approve (gh auth login, huggingface-cli login).",
-    "Optional: dereference({token: \"@tool:a1b2\", pipe: \"grep -i -E 'https|code'\"}) for only those lines; it names a new pointer.",
+    "Optional: dereference({token: \"@tool:a1b2c3f\", pipe: \"grep -i -E 'https|code'\"}) for only those lines; it names a new pointer.",
     "Answer the person with the pointer, never the link or code retyped, e.g.:",
     "To sign in, open this link and enter the code:",
     "Do not open the link yourself, and do not await the task before answering: the person cannot see your answer until you finish.",

@@ -6,6 +6,7 @@ import { PYTHON } from "../tools/tool-details";
 import { outputCapPrecheck, resolveOutputCap } from "../contract/contract-pointers";
 import { UI_OUT_CAP } from "../contract/contract-chat";
 import { clipHeadTail, panelHead, ceilingNote } from "../agent/output-clip";
+import { cutTraceback } from "./py-traceback";
 import { type MlTool, type ToolResult } from "../contract/contract-agent";
 import { type RenderDescriptor, READER_MAX_TOKENS, VISION_NUM_CTX } from "../contract/contract-render";
 import { googleSheetCsvUrl, nonEmptyTables, clipOut, clipValue } from "../dom/dom";
@@ -13,6 +14,7 @@ import { tableLiterals, staleTableArgs } from "./table-literals";
 import type { Box } from "../dom/locate";
 import { pyValueParts } from "./py-render";
 import { POINTS_CUT, POINTS_DESCRIPTION, POINTS_NOT_JSON, POINTS_WITH_IMAGE, mintPoints, pointsLost, readPoints } from "./ml-points";
+import { isPlainPointer } from "../pointers/token-pipe";
 import { PY_PACKAGE_LABELS } from "./python-env";
 import { PY_LEASE_MAX_MS } from "./py-lease";
 import { outputCapParams, retryParams } from "../tools/tool-params";
@@ -175,7 +177,9 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
                 // What the cell was handed and what it read, stated at the top: the image is PRE-loaded as `img`, and each
                 // table the cell read with `ml.table` is listed with its size.
                 // `rowCount` is the WHOLE table's when the render holds only its preview (a stored table): the model is told the size it has.
-                const read = (r.inputTables || []).map((t) => t.rows ? `${JSON.stringify(t.name)} (${t.rowCount ?? t.rows.length}×${(t.columns?.length || t.rows[0]?.length || 0)})` : JSON.stringify(t.name));
+                // The name is a string the cell built: only a whole plain pointer goes without quotes, so no name can write a second entry or a size.
+                const nameOf = (n: string): string => (isPlainPointer(n) ? n : JSON.stringify(n));
+                const read = (r.inputTables || []).map((t) => t.rows ? `${nameOf(t.name)} (${t.rowCount ?? t.rows.length}×${(t.columns?.length || t.rows[0]?.length || 0)})` : nameOf(t.name));
                 const loadedNote = (r.inputImage ? "[loaded, reference directly] the screenshot → `img` (PIL) / `img_np` (numpy).\n" : "") +
                     (read.length ? `[ml.table read] ${read.join(", ")}.\n` : "") + (r.inputImage || read.length ? "\n" : "");
                 const capNote = capClamped ? `(output limit clamped to ${PY_OUT_MAX} chars — the hard ceiling.)\n\n` : "";
@@ -211,7 +215,9 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
                     ({ content, renderIn, render: { type: "python-out", stdout, ...(capture ? { capture } : {}), seen, ...out }, ...(remoteMs ? { remoteMs } : {}) });
 
                 if (!r.ok) {
-                    const err = clipOut(r.error || "", PY_OUT_MAX, cut);
+                    // The model's copy leaves whole library frames out first (py-traceback.ts); the panel's is the whole text.
+                    const err = cutTraceback(r.error || "", (r as { errorPieces?: unknown }).errorPieces, PY_OUT_MAX, cut);
+                    const shown = clipHeadTail(r.error || "", UI_OUT_CAP, UI_OUT_CAP / 2, cut);
                     // Don't fight a hallucinated load pattern with docs alone — when the image was PRELOADED
                     // and the code errored trying to (re)load it (Image.open/open/requests/…), redirect to the
                     // preloaded var. Fires on the failure, so it covers every variant instead of enumerating them.
@@ -220,7 +226,7 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
                     const hint = r.inputImage && looksLikeReload
                         ? `\n\nHint: the tool ALREADY loaded the screenshot as \`img\`/\`img_np\` (the image parameter did it) — reference it directly; do not open or fetch it.`
                         : "";
-                    return done(`${tableNote}Python error: ${err}${hint}${stdoutClipped ? `\n\nstdout:\n${stdoutClipped}` : ""}`, { error: err });
+                    return done(`${tableNote}Python error: ${err}${hint}${stdoutClipped ? `\n\nstdout:\n${stdoutClipped}` : ""}`, { error: shown });
                 }
                 const v = r.value;
                 // HOW it is drawn is shared with the bench (py-render.ts); what the model is TOLD stays here.
@@ -322,8 +328,8 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
                 const out = await formatBody(r, verify);
                 // The worker's own lines about the cell, after every cut of the result: page tool answers it cut, then file edits.
                 // The tasks whose results the cell read come last (task-waits.ts `collectedLines`): nothing it printed follows them.
-                const { cutsLine, filesLine, collectedLine } = r as { cutsLine?: unknown; filesLine?: unknown; collectedLine?: unknown };
-                const line = [cutsLine, filesLine, collectedLine].filter((l) => typeof l === "string" && l).join("\n\n");
+                const { cutsLine, filesLine, varsLine, collectedLine } = r as { cutsLine?: unknown; filesLine?: unknown; varsLine?: unknown; collectedLine?: unknown };
+                const line = [cutsLine, filesLine, varsLine, collectedLine].filter((l) => typeof l === "string" && l).join("\n\n");
                 if (!line) return out;
                 return typeof out === "string" ? `${out}\n\n${line}` : { ...out, content: `${out.content}\n\n${line}` };
             };

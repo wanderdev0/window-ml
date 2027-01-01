@@ -1,6 +1,7 @@
 // python-dialect-run.ts — the Python a cell runs INSIDE the read-only dialect: the fork's gate, the readiness probe and the allow tables' load.
 
 import { CALLERS_SETUP } from "./python-dialect-callers";
+import { SCANS_SETUP } from "./python-dialect-scan";
 
 /**
  * The cell INSIDE the read-only dialect (docs/spec/PYTHON_DIALECT.md, "Membership replaces `mode`"): checked and run by
@@ -215,8 +216,15 @@ def _ml_inside_run(_src, _g):
             del _os.environ[_k]
         _os.environ.update(_environ)
         _slot.put_back = None
+    # The collector does not run during an inside cell: off for the run, then as it was. Its functions are those of the
+    # setup, and the record in the slot (CTX_HEAL) switches it on again when a Stop cuts the put-back short.
+    _gc = _rs._ml_std["gc"]
+    _collects = _gc.isenabled()
+    _slot.collects = _collects
     try:
         try:
+            if _collects:
+                _gc.disable()
             _v = _rs.run_cell(_ml_trailing_return(_src), _ns, frozenset(${JSON.stringify(nodes)}))
         finally:
             for _s, _on in _flags.items():
@@ -224,12 +232,15 @@ def _ml_inside_run(_src, _g):
             for _s, _on in _traps.items():
                 _ctx_traps[_s] = _on
             _slot.saved = None
+            if _collects:
+                _gc.enable()
+            _slot.collects = False
     except (_r.NotInDialect, SystemError) as _e:
         # SystemError: the undo log did not replay cleanly, so nothing about the run is trusted.
         _msg = str(_e) or type(_e).__name__
         # A refusal AT CHECK time names the cell's line itself; one AT RUN TIME (a module, call or attribute) names none,
-        # and the cell's own frame knows it.
-        if "(line " not in _msg:
+        # and the cell's own frame knows it. Only the end is looked at: a name quoted in the reason may hold "(line 9)".
+        if _msg[-1:] != ")" or "(line " not in _msg[-16:]:
             _t, _ln = _e.__traceback__, None
             while _t is not None:
                 if _t.tb_frame.f_code.co_filename == "<cell>":
@@ -279,6 +290,7 @@ def _ml_inside_run(_src, _g):
  * (`put_back`, `(cwd, environ)`), recorded before the run and cleared once complete or once the cell is kept: a
  * record of exactly `(str, {str: str})` is put back, any other is dropped, and so is one whose put-back raises (what it
  * put back stays); a directory that is gone is skipped and the environment still put back.
+ * Between the two it switches the collector on again when an inside run left it off (`collects`).
  */
 export const CTX_HEAL = /* python */ `
 def _ml_ctx_heal():
@@ -307,6 +319,11 @@ def _ml_ctx_heal():
             except Exception:
                 pass
         _slot.put_back = None
+    if type(_slot) is _module and vars(_slot).get("collects") is True:
+        _rs = _sys.modules.get("restricted")
+        if type(_rs) is _module and "_ml_std" in vars(_rs):
+            vars(_rs)["_ml_std"]["gc"].enable()
+        _slot.collects = False
     _saved = vars(_slot).get("saved") if type(_slot) is _module else False
     if _saved is None:
         return
@@ -441,7 +458,7 @@ eval(compile(${JSON.stringify(value)}, "<dialect>", "eval"), _ml_own)
  * leaves every cell outside (it asks).
  * @param files the dialect's data files by name (whitelist.json, manifest-*.json)
  */
-export const dialectSetup = (files: Record<string, string>): string => inOwnDict(/* python */ `${CALLERS_SETUP}
+export const dialectSetup = (files: Record<string, string>): string => inOwnDict(/* python */ `${CALLERS_SETUP}${SCANS_SETUP}
 def _ml_dialect_setup(_files):
     import importlib.util, json, os
     if importlib.util.find_spec("_restricted") is None or importlib.util.find_spec("restricted") is None:
@@ -468,10 +485,12 @@ def _ml_dialect_setup(_files):
             or _ml_lifted_reads(_restricted, restricted, _done["kinds"], json.loads(_files["manifest-pandas.json"]))
             or _ml_buffer_args(_restricted, restricted)
             or _ml_out_args(_restricted, restricted)
+            or _ml_zone_functions(_restricted, restricted, _done["modules"].get("pandas", []))
             or _ml_read_csv_inside(_restricted, restricted, _done)
             or _ml_os_reads(_restricted, restricted, _done["modules"])
             or _ml_callers_after(_restricted, restricted, {**_done["modules"], **${JSON.stringify(DIALECT_OS_READS)}},
-                                 json.loads(_files["whitelist.json"])["refused_builtins"]))
+                                 json.loads(_files["whitelist.json"])["refused_builtins"])
+            or _ml_scans(_restricted, restricted, _done["kinds"]))
 
 def _ml_stdlib(_restricted, restricted, _man):
     # load_manifests admits READING each name manifest-stdlib.json lists (allow_module) but registers no call, so a
@@ -620,8 +639,10 @@ def _ml_read_csv_inside(_restricted, restricted, _done):
         raise restricted.NotInDialect("not in dialect: pd.read_csv " + _why)
     def _charge(_n):
         _restricted.charge(max(1, math.ceil(_n / _per)))
+    _zones = restricted._ml_zone_args("pd.read_csv", [], False)
     def _check(func, self, args, kwargs):
         _k = dict(kwargs or {})
+        _zones((), _k)
         if "filepath_or_buffer" in _k:
             if args:
                 _no("with its source given twice")
@@ -860,6 +881,8 @@ def _ml_library_load(_libs, _nodes, _reserved):
                 raise _restricted.NotInDialect(_why)
             _code = restricted.mark(compile(_src, "<library " + _name + ">", "exec"))
             _ns = {"__name__": _name}
+            _scans = restricted._ml_scan_values(_code)
+            restricted._ml_scan_only(_scans)
             _restricted.run(_code, _ns, restricted.DEFAULT_BUDGET)
         except _restricted.NotInDialect as _e:
             return str(_e)
@@ -885,6 +908,7 @@ def _ml_library_load(_libs, _nodes, _reserved):
         sys.modules[_name] = _mod
         _restricted.allow_module(_name, list(_lib["names"]))
         _loaded[_name] = _lib["sha256"]
+        restricted._ml_scan_always.update(_scans)
         return ""
     return json.dumps([{"name": _l["name"], "why": _one(_l)} for _l in _libs])
 `, `_ml_library_load(${JSON.stringify(libs)}, frozenset(${JSON.stringify(nodes)}), frozenset(${JSON.stringify(reserved)}))`);

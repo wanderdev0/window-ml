@@ -19,7 +19,7 @@ globalThis.chrome = {
     storage: { local: { ...area0, get: async (keys) => { if (broken) throw new Error("no storage"); return area0.get(keys); } }, session: area({}), sync: area(sync), onChanged: { addListener: (fn) => listeners.push(fn) } },
     runtime: { getManifest: () => ({ version: "1" }), getURL: (p) => `chrome-extension://x/${p}` },
 };
-const { forHistory, forPage, historyCheck, REQUEST_HELD, stepHeld, turnHeld, STEP_HELD, TURN_HELD } = await import("../src/sw/sw-scrub.ts");
+const { forCurrent, forHistory, forPage, historyCheck, REQUEST_HELD, stepHeld, turnHeld, STEP_HELD, TURN_HELD } = await import("../src/sw/sw-scrub.ts");
 const { _setRegistryForTest: register, registryStateNow, registryReady, SECRET_REGISTRY_KEY } = await import("../src/sw/sw-secret-registry.ts");
 const { fetchLLM, streamAgentTurn } = await import("../src/sw/sw-llm.ts");
 const { snapshotCurrent } = await import("../src/agent/current-context.ts");
@@ -56,6 +56,13 @@ const ok = (message = { content: "done" }) => new Response(JSON.stringify({ choi
 const limited = () => new Response("slow down", { status: 429, headers: { "retry-after": "0" } });
 
 // --- the check: what one mask changes ---
+
+test("a script reading its run's messages while the registry was never read is handed none of their text", () => {
+    assert.equal(registryStateNow().ready, false, "control: not read");
+    const got = JSON.stringify(forCurrent(history().map(({ images, ...m }) => m)));
+    assert.ok(!got.includes(VALUE) && !/person|said|thought|result/.test(got), got);
+    assert.match(got, /not read yet/);
+});
 
 test("a registry that was never read holds the send, for a history begun in that state too", async () => {
     await assert.rejects(registryReady());
@@ -521,7 +528,7 @@ test("a task's result, a notice and a tool's images carry the mark; what a perso
     const inbox = [{ text: "task done", task: "t1" }, { text: "two writes were lost", notice: "files" }, { text: "typed on the way", origin: { surface: "hud" } }, "a plain line"];
     await runBackgroundAgent({ task: "typed first", systemPrompt: "SYS", tools: [{ name: "look", capabilities: ["vision"] }] }, {
         callModel: async (messages) => { seen = structuredClone(messages); return step++ ? { content: "done", tool_calls: [] } : { content: "", tool_calls: [{ id: "c1", name: "look", arguments: {} }] }; },
-        delegateTool: async () => ({ result: "captured", image: PIXEL, imageLabel: "viewport" }),
+        delegateTool: async () => ({ result: "captured", image: "data:image/png;base64,iVBORw0KGgoAAAAN", imageLabel: "viewport" }),
         approve: async () => true,
         drainInbox: () => inbox.splice(0),
     });
@@ -560,4 +567,23 @@ test("the mark is in no snapshot a script reads and in no message given to a pag
 
 test("control: what the sends above asked besides chat requests were questions about the model", () => {
     for (const url of others) assert.match(url, /\/api\/(models|show|ps|info|v1\/models)|\/tokenize$/);
+});
+
+// --- a page is shown a bare marker, whichever mask wrote it ---
+
+test("an error bound for a page shows every marker bare: one an earlier mask wrote, one a cut left short, and one of its own", async () => {
+    const { _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+    _setRegistryForTest([{ name: "DB_PASS", value: "hunter2-correct-horse" }]);
+    try {
+        const said = async (error) => (await forPage({ error })).error;
+        assert.equal(await said('the policy "reads [REDACTED:DB_PASS]" refuses it'), 'the policy "reads [REDACTED]" refuses it');
+        assert.equal(await said("[REDACTED:DB_PASS] and hunter2-correct-horse"), "[REDACTED] and [REDACTED]");
+        assert.equal(await said('the policy "nnn [REDACTED:DB_P…" refuses it'), 'the policy "nnn [REDACTED]…" refuses it');
+        assert.deepEqual(await forPage({ data: "[REDACTED:DB_PASS]" }), { data: "[REDACTED:DB_PASS]" }, "an answer that is no error is left as it is");
+        const { forRunError } = await import("../src/sw/sw-scrub.ts");
+        assert.deepEqual(await forRunError({ error: "[REDACTED:DB_PASS] and hunter2-correct-horse" }), { error: "[REDACTED:DB_PASS] and [REDACTED]" }, "control: an error for the run's own cell keeps the name a mask wrote, and holds no value");
+        const { forCodeError } = await import("../src/sw/sw-scrub.ts");
+        const at = async (code) => (await forCodeError({ error: "[REDACTED:DB_PASS]" }, code)).error;
+        assert.deepEqual([await at("Denied"), await at("Failed"), await at(undefined)], ["[REDACTED]", "[REDACTED:DB_PASS]", "[REDACTED:DB_PASS]"], "a refusal thrown into a script is the page's form, any other error the run's");
+    } finally { _setRegistryForTest([]); }
 });

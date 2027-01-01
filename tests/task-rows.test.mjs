@@ -367,12 +367,12 @@ test("task detail: every output state says something, both error strings include
     assert.equal(say({ kind: "absent", sentence: "No output yet." }), "No output yet.");
     const text = "line 1\n  indented\nline 3\n";
     const box = outBox(rowView({}, { output: { kind: "text", text } }));
-    assert.equal(box.tagName, "PRE");
-    assert.equal(box.textContent, text, "drawn as typed");
+    assert.equal(box.querySelector("pre").textContent, text, "drawn as typed");
 });
 
 test("task detail: output, an absent sentence and the owner's words are text nodes, never markup or a link", () => {
-    const hostile = "<b>x</b> [a](http://e) <img src=x onerror=alert(1)>";
+    // No http(s) address here: in the output one IS a link (task-output.test.mjs); markup and every other scheme never are.
+    const hostile = "<b>x</b> [a](javascript:alert(1)) <img src=x onerror=alert(1)>";
     for (const output of [{ kind: "text", text: hostile }, { kind: "absent", sentence: hostile }]) {
         const el = rowView({}, { output });
         const box = outBox(el);
