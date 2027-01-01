@@ -567,8 +567,8 @@ deadline. `asyncio.sleep` is untouched: it yields already. In Chromium, a bench 
   our frame as its `frame`; at an inside cell's start it runs as the approved code it is, in mid-cell under the
   dialect. A cell that fails to launch puts the handler back too. Only our launch code and what an approved cell left
   run in between: an approved cell can change what a later cell's launch runs, the hold included, and a Stop it
-  swallows ends the sandbox after the grace. An inside cell reaches none of it. It costs each cell about 0.3 ms
-  (`tests/python-launch-hold.test.mjs`).
+  swallows ends the sandbox after the grace. An inside cell reaches none of it. It costs about 0.3 ms a cell, measured
+  2027-01-01 on one laptop (`tests/python-launch-hold.test.mjs`).
 - **What still loses the names** is a C call that runs past the grace, and a cell that catches `KeyboardInterrupt` and goes on.
 
 **The bench editor's COMPLETION is Jedi, in the sandbox (`COMPLETE_HELPER`/`completeIn`, python-runtime.ts).**

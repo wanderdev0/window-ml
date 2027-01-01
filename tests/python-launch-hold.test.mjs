@@ -169,3 +169,23 @@ test("a launch that fails in the worker itself puts the handler back", T, async 
     py.runPython(`${REFS}["run_script"] = _ml_gone\ndel _ml_gone`);
     assert.match((await cell("print('next')")).stdout, /next/);
 });
+
+test("letting go for a cell that ran keeps the handler that cell set", T, async () => {
+    const own = launchHold(py), ns = py.toPy({});
+    try {
+        cellBoundary();
+        const held = own.begin();
+        py.runPython("import signal\nmine = lambda *a: None\n_ = signal.signal(signal.SIGINT, mine)", { globals: ns });
+        // The two ways out after a cell: the lockdown's runner, with a script that fails, and the worker's `finally`.
+        ns.set("h", held);
+        const r = await hostRunScript(py.globals.get("_ml_harness"), "raise RuntimeError('late')", ns, held);
+        assert.match(r.error, /late/);
+        const still = () => py.runPython("signal.getsignal(signal.SIGINT) is mine", { globals: ns });
+        assert.equal(still(), true, "after the runner");
+        own.release(held);
+        assert.equal(still(), true, "after the release");
+    } finally {
+        py.runPython("import _signal\n_ = _signal.signal(2, _signal.default_int_handler)", { globals: py.toPy({}) });
+        ns.destroy();
+    }
+});
