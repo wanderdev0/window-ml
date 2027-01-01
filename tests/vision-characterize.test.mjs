@@ -534,8 +534,8 @@ test("locate by grid: the reader picks a cell on a grid the worker drew over its
 test("click verify of a worker-built run, native: the worker crops 300 px around the element and the driver gets it inline; the page sends nothing", T, async () => {
     const w = await startVisionRun({ model: "vlm-driver", capture: () => PNG_VIEWPORT, html: BTNS, before: verifyPage, turns: [{ name: "click", args: { selector: "#save", verify: true } }] });
     try {
-        assert.deepEqual(toolCallsToPage(w.bg).map(sendKind), ["renderOnly", "precheck", "renderOnly", "stream,verifyInWorker", "geometry:mint", "geometry:target", "geometry:view", "geometry:legend"],
-            "preview, the doomed-action precheck, the gate's preview, the call (told its verify is the worker's), then the verify's geometry");
+        assert.deepEqual(toolCallsToPage(w.bg).map(sendKind), ["precheck", "renderOnly", "stream,verifyInWorker", "geometry:mint", "geometry:target", "geometry:view", "geometry:legend"],
+            "the doomed-action precheck, the page's words for the card, the call (told its verify is the worker's), then the verify's geometry");
         assert.deepEqual(pageSent(w.page), [], "no CAPTURE_TAB and no FETCH_LLM from the page");
         assert.deepEqual(w.bg.debuggerCalls.filter((c) => c[0] === "sendCommand").map((c) => c[2]), ["Page.captureScreenshot"], "the worker's own capture of the run's tab (CDP is on by default)");
         assert.doesNotMatch(JSON.stringify(toolCallsToPage(w.bg)), /data:image/, "no image was sent to the page");
@@ -573,7 +573,7 @@ test("a canvas click with CDP on: the worker clicks through the debugger, then t
     try {
         const sends = toolCallsToPage(w.bg);
         assert.ok(!sends.some((p) => "verifyAt" in p), "no verifyAt ring-back to the page");
-        assert.deepEqual(sends.map(sendKind).slice(3), ["stream,verifyInWorker", "geometry:mint", "geometry:target", "geometry:view", "geometry:legend"]);
+        assert.deepEqual(sends.map(sendKind).slice(2), ["stream,verifyInWorker", "geometry:mint", "geometry:target", "geometry:view", "geometry:legend"]);
         assert.deepEqual(sends.find((p) => p.geometry?.op === "mint").geometry.pt, { x: 300, y: 250 }, "the verify is at the canvas centre");
         assert.deepEqual(w.bg.debuggerCalls.map((c) => c[0] === "sendCommand" ? c[2] : c[0]), ["attach", "Page.getFrameTree", "Page.createIsolatedWorld", "Runtime.callFunctionOn", "Input.dispatchMouseEvent", "Input.dispatchMouseEvent", "Input.dispatchMouseEvent", "Runtime.callFunctionOn", "Page.captureScreenshot", "detach"],
             "the canvas found and hit-tested, the move+press+release click, the hit test again, then the worker's own capture through the debugger (CDP on)");
@@ -592,7 +592,7 @@ test("a trusted type with CDP on: the worker pictures the focused element for @f
     try {
         const sends = toolCallsToPage(focus.bg);
         assert.ok(!sends.some((p) => "verifyFocus" in p), "no verifyFocus ring-back to the page");
-        assert.deepEqual(sends.map(sendKind).slice(3), ["stream,verifyInWorker", "geometry:focus", "geometry:target", "geometry:view"]);
+        assert.deepEqual(sends.map(sendKind).slice(2), ["stream,verifyInWorker", "geometry:focus", "geometry:target", "geometry:view"]);
         assert.deepEqual(pageSent(focus.page), []);
         const seen = seenByDriver(focus);
         assert.equal(seen.text, "Typed \"hi\" into the page's current focus via the debugger (trusted keyboard, additive).\n\n Here's the focused element input#q after you typed it. Read the result and continue — no need to look() first.");
@@ -615,7 +615,7 @@ test("type verify of a worker-built run: the page names the field, and the worke
     const t = await startVisionRun({ model: "vlm-driver", capture: () => PNG_VIEWPORT, html: '<input id="q">', before: (p) => { p.place("#q", { x: 10, y: 10, w: 200, h: 30 }); rangeRects(p); },
         turns: [{ name: "type", args: { selector: "#q", text: "hi", verify: true } }] });
     try {
-        assert.deepEqual(toolCallsToPage(t.bg).map(sendKind), ["renderOnly", "precheck", "renderOnly", "stream,verifyInWorker", "geometry:target", "geometry:view"]);
+        assert.deepEqual(toolCallsToPage(t.bg).map(sendKind), ["precheck", "renderOnly", "stream,verifyInWorker", "geometry:target", "geometry:view"]);
         assert.deepEqual(pageSent(t.page), []);
         const seen = seenByDriver(t);
         assert.equal(seen.text, 'Typed into input#q. Value now: "hi".\n\n Here\'s the field input#q after you typed it. Read the result and continue — no need to look() first.');

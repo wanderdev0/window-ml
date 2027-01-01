@@ -12,7 +12,7 @@ import { VisibleText } from "../visible-text";
 import { localHostOf } from "../../local-address";
 import { asPerson } from "../../fetch-credentials";
 import type { PageWords, RenderDescriptor } from "../../contract/contract-render";
-import { WORKER_CARD_TOOLS, fetchNote, ownCard, pageWordsOf, statedAddress } from "./call-statement";
+import { WORKER_CARD_TOOLS, fetchNote, navigateStated, ownCard, pageWordsOf, statedAddress } from "./call-statement";
 import { NOTES_SCHEMA, notesMessages, parseNotes, type LineNote } from "../code/annotate";
 
 // Utility-model auto-summaries (card title, code/action approval summaries) are gated on BOTH the host being able
@@ -290,7 +290,7 @@ export function intentFor(st: AgentStep): Intent | null {
         return { verb: tool === "click" ? "Click" : "Type", element: true, selector: str(args.selector).trim(), index, page,
             ...(tool === "type" ? { input: str(args.text), submit: !!args.submit } : {}) };
     }
-    if (tool === "navigate") return { verb: "go to", target: statedAddress(tool, args, st.renderIn), link: true, page };
+    if (tool === "navigate") return { ...navigateStated(args, st.renderIn), target: statedAddress(tool, args, st.renderIn), link: true, page };
     if (tool === "fetch_url") {
         const url = str(args.url);
         return { verb: "fetch", target: statedAddress(tool, args, st.renderIn), link: true, note: fetchNote(args), page,
@@ -318,7 +318,7 @@ export function waitingIn(st: AgentStep): RenderDescriptor | undefined {
         type: "action", verb: intent.verb, page: intent.page,
         ...(intent.element
             ? { ...(focused ? { kind: "focused element" } : { selector: intent.selector }), index: intent.index, input: intent.input }
-            : { target: intent.target, note: intent.note,
+            : { target: intent.target, ...(tool === "fetch_url" ? { note: intent.note } : {}),   // a navigate's note stands by the answers
                 ...(tool === "fetch_url" && typeof args.ask === "string" && args.ask.trim() ? { ask: args.ask.trim() } : {}),
                 ...(tool === "fetch_url" && typeof args.pipe === "string" && args.pipe.trim() ? { pipe: args.pipe.trim() } : {}) }),
     };

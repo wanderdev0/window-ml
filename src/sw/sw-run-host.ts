@@ -888,7 +888,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
     // Privacy mode (gate 6): a covered tab has no URL here, so nothing resolved against it reaches a result or a fetch.
     const tabUrlNow = (): string => pageUrlShown(tabId, p.pageUrl);
     /** Whether a call's In is drawn by the worker's own copy of the tool, or there is no page to ask. */
-    const drawnHere = (name: string): boolean => byWorker() && runsInWorker(p, name);
+    const drawnHere = (name: string): boolean => (byWorker() && runsInWorker(p, name)) || (name === "navigate" && isNoTab(tabId));   // a navigate from no tab opens one: no-tab-nav.ts draws it
     /** The In of a call the page runs, from the call's own arguments (call-card.ts). */
     const cardOf = (name: string, args: Record<string, unknown>): import("../contract").RenderDescriptor =>
         callCard(name, args, { tabUrl: tabUrlNow() || undefined, server: p.tools.find((t) => t.name === name)?.remote?.toolId });

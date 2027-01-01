@@ -581,7 +581,7 @@ What the page says about a call is asked for once the card is up (`addPageWords`
 emitted again with it in the render's `page` field, if the gate still waits. The page is asked only
 for `click`, `type` and a tool of its own (`asksPageWords`), once, and a second reply is not read. `pageWords` reads three strings of an `action` reply and nothing else: `kind` (the element's
 noun), `target` (its name) and `crossOrigin` (the embedded frame it lands in), each one line of at most 120 characters
-with no control or direction characters. When the cleaned words are only the kind "point" or "region", they are dropped
+with no control or direction characters; registered secrets in them are masked before the cut and again after it. When the cleaned words are only the kind "point" or "region", they are dropped
 and no second step is emitted. The panel draws the words as plain text in one line named as the page's word. A card never waits for the page. A line that
 moves the card's buttons starts their hold again (`docs/spec/ASYNC_CALLS.md`, "The hold").
 
@@ -595,12 +595,14 @@ Who says each warning line of a card:
 | "This runs as you" | the worker | `fetch_url`'s `credentials` and the host of its `url` |
 | "This reaches your machine or local network" | the panel | the host of `fetch_url`'s `url` |
 | a `navigate` to a local address | nobody | no such line: the card states the address |
+| a `navigate` that opens its own tab, and a site the browser keeps the extension off | the worker | the run has no tab, and the browser's answer for the `url`'s site; the panel draws only the worker's two fixed texts (`no-tab-words.ts`) |
 | "These arguments leave this machine" | the worker | the run's tool list: a tool of the configured server |
 | a spreadsheet or host the call would be granted | the worker | the call's code and its `url` |
+| the browser asks for this site on approval ("First-time access to…") | the panel | the host of the call's `url`; not drawn on the chat page or the phone, which cannot ask the browser for a site: an approval from there grants none, and a fetch the browser then refuses fails with its own sentence |
 | why the call asked | the worker | `askWhy` |
 | the embedded frame a click lands in | the page | its reply, named as the page's word; no line means the page said nothing |
 
-Tests: `tests/call-card.test.mjs`.
+Tests: `tests/call-card.test.mjs`, `tests/warning-lines.test.mjs`.
 
 ## A call's own title
 

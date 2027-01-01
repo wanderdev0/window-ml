@@ -7,6 +7,7 @@ import type { PageWords, RenderDescriptor } from "../../contract/contract-render
 import type { AgentStep } from "../store";
 import { asPerson } from "../../fetch-credentials";
 import { fetchKey } from "../../fetch-canon";
+import { noAccessText, OPEN_TAB_VERB } from "../../no-tab-words";
 import { truncate } from "../format";
 
 /** The tools whose card the worker draws whole from its own facts: their render is what the card says. */
@@ -64,6 +65,19 @@ export function statedAddress(tool: "navigate" | "fetch_url", args: Record<strin
     const url = text(args.url);
     if (tool === "fetch_url" && isAbsolute(url)) return fetchKey(url);
     return sameAddress(url, d?.type === "action" ? d.target : undefined) ?? url;
+}
+
+/**
+ * What a navigate says beside its address: that it opens a new tab, and that this browser keeps the extension off the
+ * site. Each is one of the worker's fixed texts (no-tab-words.ts), the second for the call's own address, or is left out.
+ * @param args the call's arguments
+ * @param d the step's render
+ * @returns the verb and the note to draw
+ */
+export function navigateStated(args: Record<string, unknown>, d: RenderDescriptor | undefined): { verb: string; note?: string } {
+    const ri = d?.type === "action" ? d : undefined;
+    const verb = ri?.verb === OPEN_TAB_VERB ? OPEN_TAB_VERB : "go to";
+    try { const note = noAccessText(new URL(text(args.url).trim()).origin); return ri?.note === note ? { verb, note } : { verb }; } catch { return { verb }; }
 }
 
 /** `fetch_url`'s note, from the arguments alone, as the worker words it (sw/call-card.ts). */

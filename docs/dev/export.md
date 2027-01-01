@@ -285,6 +285,10 @@ model)", then a sentence that the result was not waited for, then the model's te
 accepts more, so `x-schemaVersion` stays 1. Where output was skipped because it came too fast, the 6,144 characters after
 the gap are not kept, as in a task's output, and the gap line counts them. `tests/stopped-call-step.test.mjs`.
 
+**Schema widening, 2027-01-01 (no version bump).** `ExportStep.renderInFrom` (`"page"`) is new and optional: the step's `renderIn` holds what the page said about the call in the fields used before `page`.
+
+**A step's render and its arguments.** An export prints a step's render as stored, with the call's raw arguments beside it.
+
 **A code card's note.** The Markdown/PDF export writes it after the code as a `Note:` block of plain text, never markdown, since it can hold text from outside; a proposal of several rules writes each rule's code with its own note under it. The reason on a `change_setting` card and on a `propose_files_rule` card is written the same way, with the card's other sentences and paths.
 
 **A resume is in every surface, and it is not a step.** A session picked up again on a different page

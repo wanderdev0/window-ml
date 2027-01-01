@@ -1229,6 +1229,8 @@ test("the page's line arriving on a shown card does not let a press land where a
         return { left: 10, top, x: 10, y: top, right: 90, bottom: top + 20, width: 80, height: 20 };
     };
     await actInCard(c.w.window);
+    const at = c.w.window.Date.now();
+    c.w.window.Date.now = () => at;   // the press comes at once, however long the drawing takes here
     await c.again({ type: "action", verb: "Click", selector: "#go", page: { name: "Go" } });
     assert.match(c.q(".action-page").textContent, /The page calls it: “Go”\./, "setup: the line arrived");
     c.q(".appr-btn.yes").click();
