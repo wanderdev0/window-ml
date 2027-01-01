@@ -797,6 +797,7 @@ const GENRES = {
         "python-sleep.test.mjs",
         "python-spend-queue.test.mjs",
         "python-table-charge.test.mjs",
+        "python-tzdata.test.mjs",
         "python-traceback-cut.test.mjs",
         "python-worker-bridges.test.mjs",
         "python.test.mjs",
