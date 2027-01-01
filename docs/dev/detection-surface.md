@@ -82,7 +82,8 @@ names are the spec's.
 
 Not measured: `FETCH_SHEET` (hard-locked to `docs.google.com/…/export?`, unreachable locally), the TLS/HTTP2 fingerprint
 (every request here is the browser's own network stack), typing cadence, an `@pt` canvas click with `cdp` off (the
-`clickAt` path: synthetic pointerdown/mousedown/pointerup/mouseup/click, read from `builtin-tools.ts` only).
+`clickAt` path: synthetic pointerdown/mousedown/pointerup/mouseup/click, read from `builtin-tools.ts` only). Measured by a probe and by no test here, 2027-01-01, one build: row 28's tab that is
+not showing (no event and no observer fired in the page, only its animation frames).
 
 ## Public detectors
 

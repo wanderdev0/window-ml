@@ -172,7 +172,10 @@ test("a shot is not asked for again once its turn is stopped, its tab is covered
     const hidden = covered.wv.workerShot(3);
     await until(covered, 2);
     await covered.bg.context.chrome.storage.local.set({ privacyModeSalt: "a".repeat(64), privacyMode: { all: true, tabs: [], urls: {}, pending: [] } });
+    await pause(0);
+    const atCover = covered.asks();
     await assert.rejects(hidden, (e) => e.message === PRIVACY_REFUSAL);
+    assert.equal(covered.asks(), atCover, "no ask once the tab is covered");
 
     const bound = askedAgain([], { gap: 40 });
     await assert.rejects(bound.wv.captureRunTab(3, { cdpTimeoutMs: 60 }), /did not finish in time/);
