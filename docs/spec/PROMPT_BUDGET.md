@@ -1045,3 +1045,9 @@ with one of two reasons in it, paid once by the call it answers. Characters, cou
 | "compares now inside .some or .every" | 35 |
 
 Not measured against a bench.
+
+## 2027-01-01: a cell that waits for a restart after a library was removed (`src/sw/sw-python.ts`)
+
+Nothing is added to a request. When the sandboxes could not be restarted after a library was removed, a cell that is not
+sent for it answers "Not run: the Python sandbox could not be restarted after a library was removed. The next cell tries
+again." (106 characters), paid only by that call. Nothing standing. Not measured against a bench.

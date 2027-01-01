@@ -19,13 +19,13 @@ const config = { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test",
 
 /**
  * A worker-built run whose driver calls python_exec with `code` (one cell, or an array of them, one per turn), then answers. `pyInside(msg)` answers the inside
- * runs (absent: the stock core); `args(n)` adds to the nth call's arguments; `onFull(msg, bg)` answers a full-path run; `pyHeld` as in tests/helpers.js; `before(bg)` runs before the start; `local` presets chrome.storage.local. Every gate is approved. Returns the sandbox's runs, the step events and the model's view.
+ * runs (absent: the stock core); `args(n)` adds to the nth call's arguments; `onFull(msg, bg)` answers a full-path run; `pyHeld` as in tests/helpers.js; `onPyDrop(msg)` answers a library removal's restart; `before(bg)` runs before the start; `local` presets chrome.storage.local. Every gate is approved. Returns the sandbox's runs, the step events and the model's view.
  */
-async function run(code, { pyInside, cfg = {}, local = {}, external = false, args, onFull, pyHeld, before } = {}) {
+async function run(code, { pyInside, cfg = {}, local = {}, external = false, args, onFull, onPyDrop, pyHeld, before } = {}) {
     let turns = 0, last = null;
     const full = [];
     const bg = loadBackground({
-        config: { ...config, ...cfg }, local, siteGate: true, openTabs: [SITE], pyInside, ...(pyHeld ? { pyHeld } : {}),
+        config: { ...config, ...cfg }, local, siteGate: true, openTabs: [SITE], pyInside, ...(onPyDrop ? { onPyDrop, pyHeld: () => null } : {}), ...(pyHeld ? { pyHeld } : {}),
         onFetch: (c) => {
             if (!c.url.includes("/chat/completions")) return jsonResponse({});
             last = c.body.messages;
@@ -158,6 +158,29 @@ test("a library removed while a cell is on its way is not in what the cell is se
         assert.ok(cells.length >= 1);
         assert.deepEqual(cells.at(-1).libraries ?? [], [], `${where}: the send after the removal names no library`);
     }
+});
+
+test("while a removed library's restart is owed, neither an inside cell nor an approved one is sent until the sandboxes answer", T, async () => {
+    let answered = false, sentEarly = 0, drops = 0;
+    const noteCell = (msg) => { if (!answered) sentEarly++; return msg; };
+    const r = await run("import os\nreturn 1", {
+        local: { ml_libraries_restart_owed: "lib-x" },
+        onPyDrop: async () => {
+            drops++;
+            await new Promise((res) => setTimeout(res, 30));
+            if (drops < 3) return undefined;   // the start's restart and the first cell's fail; a later one is answered
+            answered = true;
+            return { ok: true, restarted: 1 };
+        },
+        pyInside: (msg) => { noteCell(msg); return msg.code === "pass" ? { ok: true, value: null, stdout: "" } : { ok: false, stdout: "", notInDialect: "not in dialect: import 'os' (line 1)" }; },
+        onFull: (msg) => { noteCell(msg); return { ok: true, value: "FULL PATH", stdout: "" }; },
+    });
+    assert.ok(drops >= 3, `the restart was sent again: ${drops}`);
+    assert.equal(sentEarly, 0, "no cell was sent before the answer");
+    assert.ok(r.inside.length + r.full.length > 0, "control: cells ran after it");
+    const never = await run("import os\nreturn 1", { local: { ml_libraries_restart_owed: "lib-x" }, onPyDrop: () => undefined });
+    assert.deepEqual([never.inside.length, never.full.length], [0, 0], "never answered: neither was sent");
+    assert.match(never.result, /Not run: the Python sandbox could not be restarted after a library was removed\. The next cell tries again\./);
 });
 
 test("with no library stored, an inside run carries an empty list", T, async () => {
