@@ -16,6 +16,7 @@ import { resolveOutputCap } from "../../contract/contract-pointers";
 import { jsBridgeLine } from "../../python/bridge-names";
 import { runStats, fmtTokPerSec, runStatsProvenance } from "../../contract/contract-chat";
 import { externalSheetIds } from "../../dom/dom";
+import { didNotRun, isNo } from "../../agent/approval-outcome";
 import { NoticeSayLine } from "./notice-line";
 import { TaskResultLine } from "./task-line";
 import { surface, view, rev, sessionMap, turnsRun, atBottom, showStatsTokens, showStatsTps, laneLitSeqs, focusMode, groupAllTools, notTaken } from "../store";
@@ -242,6 +243,7 @@ export const APPROVAL = {
     "self-source": { label: "auto-approved", tip: "An uncredentialed read of the agent's OWN repo source (code / structural API, not issues or other user-generated prose) — free via the Self-source setting." },
     user: { label: "approved", tip: "Approved by you." },
     denied: { label: "denied", tip: "Denied by you." },
+    refused: { label: "refused", tip: "Refused, not by you: the result says by what." },
     skipped: { label: "skipped", tip: "No prompt needed — the target didn't resolve (no element / stale @pt / bad selector), so the action could only fail. It never ran." },
     cancelled: { label: "cancelled", tip: "You cancelled the run while this call was awaiting approval — it never ran." },
 } as const;
@@ -255,7 +257,7 @@ export const ApprovalBadge = ({ approval }: { approval: keyof typeof APPROVAL })
     const a = APPROVAL[approval] ?? { label: String(approval), tip: "This client does not know this approval kind — it came from a newer runtime." };
     return (
         <span class={`tt appr-badge appr-${approval}`}>
-            <span class={`appr ${approval === "denied" ? "no" : (approval === "skipped" || approval === "cancelled") ? "skip" : "yes"}`}>{a.label}</span>
+            <span class={`appr ${isNo(approval) ? "no" : (approval === "skipped" || approval === "cancelled") ? "skip" : "yes"}`}>{a.label}</span>
             <span class="tt-pop left" role="tooltip">{a.tip}</span>
         </span>
     );
@@ -665,7 +667,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
         // each row's entrance delay on the custom property below (not `animationDelay`, which would also delay
         // a pending step's own `busy-fade` pulse).
         <div ref={rootRef} data-astep-seq={st.seq} data-rev={stepRev}
-            class={`astep tool${headTools ? " tooled" : ""}${fresh ? " fresh" : ""}${dimmed ? " away" : ""}${open ? " open" : ""}${closing ? " closing" : ""}${handoff != null ? " handoff" : handed && open ? " handed" : ""}${inFlight ? " pending" : ""}${(awaiting || askWaiting) && !cut ? " awaiting" : ""}${st.approval ? (st.approval === "denied" ? " appr-no" : (st.approval === "skipped" || st.approval === "cancelled") ? " appr-skip" : " appr-yes") : ""}`}
+            class={`astep tool${headTools ? " tooled" : ""}${fresh ? " fresh" : ""}${dimmed ? " away" : ""}${open ? " open" : ""}${closing ? " closing" : ""}${handoff != null ? " handoff" : handed && open ? " handed" : ""}${inFlight ? " pending" : ""}${(awaiting || askWaiting) && !cut ? " awaiting" : ""}${st.approval ? (isNo(st.approval) ? " appr-no" : (st.approval === "skipped" || st.approval === "cancelled") ? " appr-skip" : " appr-yes") : ""}`}
             style={handoff ? { "--handoff-h": `${handoff}px` } : fresh && slot ? { "--in-delay": `${Math.min(slot, 5) * 45}ms` } : undefined}>
             <button class="astep-head" onClick={toggle}>
                 <span class={`tri${open ? " open" : ""}`} aria-hidden="true"><IconChevron /></span>
@@ -1286,9 +1288,9 @@ export function AgentRunView({ s }: { s: Session }) {
         // vanishing when the turn settles. It weighs nothing in the window: it is gone in half a second.
         ...quiet.hidden.filter(t => thoughtJustLeft(s.hash, t.step) && !(s.liveStream?.step === t.step && s.liveStream.reasoning))
             .map(t => ({ pos: t.step - 0.01, ts: 0, weight: 0, el: <ThoughtAway key={`ta${t.step}`} joined={turns.some(d => d.step === t.step)}><ThoughtBlock thought={t.reasoning!} tokens={t.reasoningTokens} /></ThoughtAway> })),
-        // A page-transition divider right after each SUCCESSFUL navigate turn (skip a denied/errored one — the
+        // A page-transition divider right after each SUCCESSFUL navigate turn (skip one that did not run or errored — the
         // page didn't actually change). Sits at step+0.3: after the navigate group, before its next turn/answer.
-        ...(s.steps || []).filter(st => st.tool === "navigate" && st.approval !== "denied" && !!st.result && !st.result.startsWith("Error") && !!navTargetOf(st))
+        ...(s.steps || []).filter(st => st.tool === "navigate" && !didNotRun(st.approval) && !!st.result && !st.result.startsWith("Error") && !!navTargetOf(st))
             .map((st, i) => ({ pos: (st.step || 0) + 0.3, ts: 0, el: <NavDivider key={`nav${i}-${st.seq ?? st.step}`} url={navTargetOf(st)} /> })),
         // A RESUME lands after the last turn that had already happened when it did — a step has no timestamp of
         // its own here, so the position is the newest step at or before the resume, and +0.6 puts it past that

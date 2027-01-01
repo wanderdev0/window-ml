@@ -689,6 +689,16 @@ test("agent run: a DENIED navigate does NOT render a transition divider (the pag
     assert.ok(!w.shadow.querySelector(".nav-divider"), "no divider for a nav that didn't happen");
 });
 
+test("agent run: a REFUSED navigate does NOT render a transition divider", async () => {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart("nav3", "try to leave"));
+    await w.dispatch(agentStep("nav3", 1, { seq: 1, tool: "navigate", approval: "refused", arguments: { url: "https://evil.example/" }, result: "Refused by the policy." }));
+    await w.dispatch(agentResult("nav3", "Stayed put.", 1));
+    w.shadow.querySelector(".row").click();
+    await w.tick();
+    assert.ok(!w.shadow.querySelector(".nav-divider"), "no divider for a nav that didn't happen");
+});
+
 // --- what a run says about itself: the options block and the run-stats bar -------------------------------
 
 test("stream:true: live reasoning fills a live thinking block (ticking count); a real step then clears it", async () => {

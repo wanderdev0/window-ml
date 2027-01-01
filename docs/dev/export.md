@@ -293,6 +293,12 @@ model)", then a sentence that the result was not waited for, then the model's te
 accepts more, so `x-schemaVersion` stays 1. Where output was skipped because it came too fast, the 6,144 characters after
 the gap are not kept, as in a task's output, and the gap line counts them. `tests/stopped-call-step.test.mjs`.
 
+**Schema widening, 2027-01-01 (no version bump).** `ExportStep.approval` takes a new value, `refused`: the call did not
+run and no person's Deny decided it (a policy, an unattended run, or the extension itself); `denied` is a person's or the
+approvals channel's answer. The Markdown/PDF export writes `refused (not by the user)`. In a run stored before, a refusal
+reads `denied` and cannot be told apart from a person's Deny. It only accepts more, so `x-schemaVersion` stays 1.
+`tests/refused-approval.test.mjs`.
+
 **A code card's note.** The Markdown/PDF export writes it after the code as a `Note:` block of plain text, never markdown, since it can hold text from outside; a proposal of several rules writes each rule's code with its own note under it. The reason on a `change_setting` card and on a `propose_files_rule` card is written the same way, with the card's other sentences and paths.
 
 **A resume is in every surface, and it is not a step.** A session picked up again on a different page

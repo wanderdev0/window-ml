@@ -613,6 +613,23 @@ test("agent tool steps carry an approval provenance badge (auto/user green, deni
     sameNodeLoose(steps[3].querySelector(".appr.yes, .appr.no"), null, "skipped is neither approved nor denied");
 });
 
+test("a refused step's badge says refused, not by you; a stored `denied` one still says Denied by you", async () => {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart("apr", "run"));
+    await w.dispatch(agentStep("apr", 1, { tool: "exec", arguments: { js: "1" }, result: "Denied by the user.", approval: "denied" }));
+    await w.dispatch(agentStep("apr", 2, { tool: "exec", arguments: { js: "2" }, result: "Refused by the policy.", approval: "refused" }));
+    await w.dispatch(agentResult("apr", "done", 2));
+    w.shadow.querySelector(".row").click();
+    await w.tick();
+
+    const [denied, refused] = [...w.shadow.querySelectorAll(".astep.tool")];
+    assert.equal(denied.querySelector(".appr.no").textContent, "denied");
+    assert.equal(denied.querySelector(".appr-denied .tt-pop").textContent, "Denied by you.");
+    assert.equal(refused.querySelector(".appr.no").textContent, "refused");
+    assert.equal(refused.querySelector(".appr-refused .tt-pop").textContent, "Refused, not by you: the result says by what.");
+    assert.ok(refused.classList.contains("appr-no"), "the row is marked as a denied one is");
+});
+
 test("agent content is plain prose (no status dot); a failed tool call shows an err dot", async () => {
     const w = await loadSidebarWorld();
     await w.dispatch(agentStart("agd", "thing"));
