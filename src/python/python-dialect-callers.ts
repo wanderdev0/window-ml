@@ -275,6 +275,36 @@ def _ml_callers_before(_restricted, restricted):
             if _name != "map" or type(_n) is not str or _n != "na_action" or not (_v is None or type(_v) is str and _v == "ignore"):
                 return False
         return True
+    # Every defaultdict the cell now judged can reach, filled by _held. Reading a missing key writes it, in a library too.
+    _defaults = restricted._ml_defaults = []
+    _default = collections.defaultdict
+    def _own_defaults(_name, _args):
+        # A library's method handed a defaultdict the cell does not own, or anything that holds one, asks.
+        _todo, _seen = list(_args), {}
+        while _todo:
+            _x = _todo.pop()
+            if id(_x) in _seen:
+                continue
+            _seen[id(_x)] = _x
+            _t = type(_x)
+            if issubclass(_t, _default) and not _restricted.owned(_x):
+                raise restricted.NotInDialect("not in dialect: " + _name + "() is handed a defaultdict the cell does not own")
+            if callable(_x):
+                continue    # judged on its own, and the cell's own function runs under the gate
+            try:
+                _held = _parts(_x)
+            except LookupError:
+                _held = None
+            if _held is None:
+                if id(_t) in _known and not hasattr(_t, "__iter__") and not hasattr(_t, "__getitem__"):
+                    continue
+                raise restricted.NotInDialect("not in dialect: " + _name + "() is handed a value the dialect cannot look into (" + _ml_fact(_t, "__name__") + ")")
+            _restricted.charge(len(_held))
+            _todo.extend(_held)
+    def _handed(_name, _args):
+        if _defaults and not all(map(_restricted.owned, _defaults)):
+            _own_defaults(_name, _args)
+    restricted._ml_handed = _handed
     # A zone or a dtype among a call's arguments (python-dialect-zone.ts).
     restricted._ml_zone, restricted._ml_zone_args, restricted._ml_zone_params = _ml_zone_judge(restricted)
     _own_check = restricted.entry_check
@@ -289,6 +319,13 @@ def _ml_callers_before(_restricted, restricted):
             _having = (getattr(_c, name, None) for _c in (_lib.DataFrame, _lib.Series, _lib.Index))
             _zones = restricted._ml_zone_args(name, [_f for _f in _having if callable(_f)], True)
         def check(func, self, args, kwargs):
+            if method:
+                try:
+                    _handed(name, [*(args if self is not None else args[1:]), *(kwargs or {}).values()])
+                except restricted.NotInDialect:
+                    if _zones is not None:
+                        _zones(args if self is not None else args[1:], kwargs)     # a dtype or a zone asks for its own reason
+                    raise
             if _on and _one_value_call(_on, name, args if self is None else (self, *args), kwargs):
                 return
             # Before the fork's own check, which tests its arguments with isinstance, truth and a set's hash.

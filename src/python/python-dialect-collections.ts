@@ -139,7 +139,7 @@ def _ml_collections(_restricted, restricted, _pay, _sized, _index):
     _Counter.__repr__ = __repr__
     # A missing key read from a defaultdict is written to it, with no check of whose it is. So a cell that can reach one
     # it does not own may read no item of any, and what a refused cell added to its own is taken out again.
-    _met = restricted._ml_defaults = []
+    _met = restricted._ml_defaults
     def _owned():
         return all(map(_restricted.owned, _met))
     def _kept():

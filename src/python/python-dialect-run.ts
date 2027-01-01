@@ -491,7 +491,7 @@ def _ml_dialect_setup(_files):
     return (_ml_stdlib(_restricted, restricted, json.loads(_files["manifest-stdlib.json"]))
             or _ml_lifted_reads(_restricted, restricted, _done["kinds"], json.loads(_files["manifest-pandas.json"]))
             or _ml_buffer_args(_restricted, restricted)
-            or _ml_out_args(_restricted, restricted)
+            or _ml_out_args(_restricted, restricted, _done["modules"].get("numpy", []))
             or _ml_zone_functions(_restricted, restricted, _done["modules"].get("pandas", []))
             or _ml_read_csv_inside(_restricted, restricted, _done)
             or _ml_os_reads(_restricted, restricted, _done["modules"])
@@ -711,12 +711,15 @@ def _ml_read_csv_inside(_restricted, restricted, _done):
     restricted._ml_read_csv_check = _check      # for the rows that call it on its own
     return ""
 
-def _ml_out_args(_restricted, restricted):
+def _ml_out_args(_restricted, restricted, _names):
     # Each function in DIALECT_OUT_ARGS writes into the array its out parameter is given, from C, where the ownership
     # check never sees it. So it is re-registered, lifted as load_manifests registered it, with a check that refuses out
     # bound to anything but None, by keyword or by position, before the fork's own entry check; the call asks. A
     # parameter the signature lacks is a reason, so every cell asks.
     import importlib, inspect, json
+    _handed = restricted._ml_handed
+    def _typed(args, kwargs, _at):
+        return [*(() if _at is None else args[_at:_at + 1]), *([kwargs["dtype"]] if "dtype" in (kwargs or {}) else ())]
     for _mod, _name, _p in json.loads(${JSON.stringify(JSON.stringify(DIALECT_OUT_ARGS))}):
         try:
             _f = getattr(importlib.import_module(_mod), _name, None)
@@ -732,12 +735,40 @@ def _ml_out_args(_restricted, restricted):
             return f"{_mod}.{_name} has no parameter {_p} in this numpy, so its out check cannot be placed"
         _at = list(_sig).index(_p) if _sig[_p].kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD) else None
         _own = restricted.entry_check(_name, False) if _name in restricted._ENTRY_CHECKED else None
-        def _check(func, self, args, kwargs, _name=_name, _p=_p, _at=_at, _own=_own):
+        _type = list(_sig).index("dtype") if "dtype" in _sig and _sig["dtype"].kind is not inspect.Parameter.KEYWORD_ONLY else None
+        def _check(func, self, args, kwargs, _name=_name, _p=_p, _at=_at, _own=_own, _type=_type):
             if (kwargs or {}).get(_p) is not None or (_at is not None and len(args) > _at and args[_at] is not None):
                 raise restricted.NotInDialect(f"not in dialect: {_name}({_p}=…) writes into the array it is given")
+            # numpy reads a mapping given as a dtype by keys of its own.
+            _handed(_name, _typed(args, kwargs, _type))
             if _own is not None:
                 _own(func, self, args, kwargs)
         _restricted.allow_call(_f, True, _check)
+    # The other numpy functions the dialect lists that take a dtype. Where the signature cannot be read (array), every
+    # argument after the first is looked at.
+    import sys
+    _np, _done = sys.modules.get("numpy"), [_n for _m, _n, _p in json.loads(${JSON.stringify(JSON.stringify(DIALECT_OUT_ARGS))}) if _m == "numpy"]
+    for _name in _names if _np is not None else ():
+        _f = getattr(_np, _name, None)
+        if not callable(_f) or _name in _done:
+            continue
+        try:
+            _sig = inspect.signature(_f).parameters
+        except (TypeError, ValueError):
+            if isinstance(_f, type):
+                continue
+            _sig = None
+        if _sig is not None and "dtype" not in _sig:
+            continue
+        _type = None if _sig is None else list(_sig).index("dtype") if _sig["dtype"].kind is not inspect.Parameter.KEYWORD_ONLY else None
+        _own = restricted.entry_check(_name, False) if _name in restricted._ENTRY_CHECKED else None
+        def _check(func, self, args, kwargs, _name=_name, _own=_own, _type=_type, _rest=_sig is None):
+            _handed(_name, [*(args[1:] if _rest else ()), *_typed(args, kwargs, _type)])
+            if _own is not None:
+                _own(func, self, args, kwargs)
+        _restricted.allow_call(_f, True, _check)
+        if _name in restricted._FRESH["numpy"]:
+            _restricted.allow_fresh(_f)
     return ""
 
 def _ml_os_reads(_restricted, restricted, _admitted):

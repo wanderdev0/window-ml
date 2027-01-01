@@ -93,16 +93,18 @@ export const STDLIB_STEPS = {
  */
 export const MEMBERS_SETUP = /* python */ `
 def _ml_members(_restricted, restricted, _admitted):
-    import collections, importlib, json, math, re, sys
+    import collections, importlib, json, math, operator, re, sys
     _gcd_f, _comb_f, _encoding = math.gcd, math.comb, json.detect_encoding
     _maps = (dict, collections.OrderedDict, collections.Counter, collections.defaultdict)
     from json.encoder import encode_basestring, encode_basestring_ascii
     _charge, _data, _NotIn = _restricted.charge, restricted._ml_data, restricted.NotInDialect
     _whole, _plain = (int, bool), (int, float, bool)
-    _holders = (list, tuple, set, frozenset, dict, range, *map(type, ({}.keys(), {}.values())))
+    _holders = (list, tuple, set, frozenset, range, collections.deque, *_maps, *map(type, ({}.keys(), {}.values())))
     _text = (str, bytes, bytearray)
     _np = sys.modules.get("numpy")
     _np_numbers = () if _np is None else tuple({_t for _t in _np.sctypeDict.values() if issubclass(_t, (_np.number, _np.bool_))})
+    _frame = None if "pandas" not in sys.modules else sys.modules["pandas"].DataFrame
+    _strings = None if _frame is None else sys.modules["pandas"].StringDtype
     _np_float = None if _np is None else _np.float64
     def _in(_t, _types):
         return any(_t is _k for _k in _types)
@@ -172,7 +174,14 @@ def _ml_members(_restricted, restricted, _admitted):
                 _no(_what + " of an array of objects")
             _pay(_x.size * ${STDLIB_STEPS.item})
         elif hasattr(_t, "__len__"):
-            _pay(len(_x) * ${STDLIB_STEPS.item})
+            # Going through a frame gives its column names; anything else of pandas gives its items.
+            _own = _x.columns if _t is _frame else _x
+            _kind = getattr(_own, "dtype", None)
+            _pay((len(_x) + len(_own)) * ${STDLIB_STEPS.item})
+            if _kind is not None and (id(type(_kind)) not in restricted._ml_known or _kind.kind == "O"):
+                # A column of text gets plain Python's error for text.
+                if type(_kind) is not _strings or not all(type(_v) is str or type(_v) is float for _v in _own):
+                    _no(_what + " of a pandas value that holds objects")
         return None
     def _most_limbs(_xs):
         # Of its whole numbers, the longest one's limbs.
@@ -227,8 +236,12 @@ def _ml_members(_restricted, restricted, _admitted):
         # factorial, comb and perm: priced by the numbers the call multiplies, as many as the smaller count says.
         for _x in args:
             _number("math." + func.__name__ + "()", _x)
-        if args and all(_in(type(_x), _whole) for _x in args):
-            _n, _k = args[0], args[1] if len(args) > 1 else args[0]
+        try:
+            _ns = [operator.index(_x) for _x in args if _x is not None]
+        except (TypeError, ValueError):
+            return      # plain Python's own error
+        if _ns and args[0] is not None:
+            _n, _k = _ns[0], _ns[-1]
             if func is _comb_f:
                 _k = min(_k, _n - _k)
             if _n > 0 and _k > 0:

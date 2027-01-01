@@ -379,7 +379,9 @@ worker drives with `autoApprovePython` on:
      name) asks, with "wrap it in list(...)".
    - **`defaultdict`.** Its factory is `bool`, `dict`, `float`, `int`, `list`, `set`, `str`, `tuple`, `Decimal` or None; a
      function of the cell's own asks. Reading a missing key writes it, so a cell that can reach a defaultdict it does not
-     own asks at an item read of any, and a refused cell's added keys are taken out again.
+     own asks at an item read of any, and a refused cell's added keys are taken out again. A library method handed a
+     defaultdict the cell does not own, or a container holding one, asks. So does a numpy function given one as its
+     dtype.
    - **Counter** compares, adds and subtracts as Python code under the gate, so the result is the cell's own.
      `Counter.elements()` and `del c[k]` ask, and so does `c -= d` where it would drop a key; `c = c - d` runs.
    - **What `+`, `*` and `|` make of a `deque`, a `defaultdict` or an `OrderedDict` is read and not written**: a write to the

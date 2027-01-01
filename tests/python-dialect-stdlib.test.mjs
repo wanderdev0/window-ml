@@ -38,6 +38,8 @@ async function cell(code, ns = fresh(), inside = true) {
 }
 /** What `v` is after the cell, as its repr, or the last line of its error. */
 const shown = (ns, r) => r.error ? String(r.error).trim().split("\n").at(-1) : String(py.globals.get("repr")(ns.get("v")));
+/** The repr of an expression over what a run holds. */
+const held = (ns, code) => String(py.runPython(`repr(${code})`, { globals: ns }));
 /** The cell runs inside and gives what plain Python gives. */
 async function same(code) {
     const [a, b] = [fresh(), fresh()];
@@ -96,12 +98,40 @@ test("math: text, lists, objects and iterators among the numbers ask", T, async 
 test("math: a call is charged by the size of what it makes, before it runs", T, async (t) => {
     if (skip) return t.skip(skip);
     for (const code of ["math.factorial(200000)", "math.factorial(10**9)", "math.comb(10**6, 500000)", "math.perm(10**6)", "math.isqrt(10**2000000)", "math.prod(range(1, 100000))", "math.prod([10**1000] * 1000)",
-        "math.lcm(*range(1, 200000))"]) {
+        "math.lcm(*range(1, 200000))", "math.factorial(np.int64(200000))", "math.factorial(np.array(200000))", "math.perm(200000, None)", "math.perm(np.int64(200000))", "math.comb(np.int64(10**6), np.int64(500000))",
+        "math.comb(10**6, np.uint32(500000))", "math.prod(collections.deque([10**1000] * 1000))", "math.sumprod(collections.deque([10**9000] * 9000), [10**9000] * 9000)", "math.prod({10**1000 + i: 1 for i in range(1000)})",
+        "math.prod(collections.OrderedDict((10**1000 + i, 1) for i in range(1000)))", "math.prod(collections.Counter([10**1000 + i for i in range(1000)]))"]) {
         const at = performance.now();
-        await asks(`import math\nv = ${code}`, "the step budget");
+        await asks(`import collections, math, numpy as np\nv = ${code}`, "the step budget");
         assert.ok(performance.now() - at < 5000, code);
     }
     await same("import math\nv = [math.factorial(5000) % 1000007, math.comb(5000, 2500) % 1000007, math.prod(range(1, 2000)) % 1000007]");
+});
+
+test("math: a pandas value that holds objects asks where the numbers are gone through, and one of plain numbers runs", T, async (t) => {
+    if (skip) return t.skip(skip);
+    const ns = () => fresh();
+    const setup = `from decimal import Decimal
+import pandas as pd
+b = [Decimal(1), Decimal(2)]
+held = {"object": pd.Series(b, dtype=object), "index": pd.Index(b, dtype=object), "category": pd.Series(b, dtype="category"), "multi": pd.MultiIndex.from_tuples([(1, 2)]), "frame": pd.DataFrame([[1, 2]], columns=pd.Index(b, dtype=object))}
+fine = [pd.Series([1, 2]), pd.Series([1.5, 2]), pd.Series([1, 2], dtype="Int64"), pd.Series([1, 2], dtype="category").astype(int), pd.Index([3, 4]), pd.RangeIndex(1, 4), pd.Series([True, False])]`;
+    for (const call of ["math.fsum(x)", "math.prod(x)", "math.sumprod(x, x)", "math.dist(x, x)"]) {
+        for (const k of ["object", "index", "category", "multi", "frame"]) {
+            const g = ns();
+            assert.equal((await cell(setup, g, false)).error, null);
+            const r = await cell(`import math\nx = held['${k}']\nv = ${call}`, g);
+            assert.ok(r.refused.includes("of a pandas value that holds objects"), `${call} ${k}: ${r.refused || shown(g, r)}`);
+        }
+        const g = ns();
+        assert.equal((await cell(setup, g, false)).error, null);
+        const all = `import math\nv = [${call} for x in fine]`;
+        const inside = await cell(all, g), a = shown(g, inside);
+        assert.equal(inside.refused, "");
+        assert.equal(a, shown(g, await cell(all, g, false)));
+    }
+    // A frame is gone through by its column names, and text there is plain Python's own error.
+    for (const call of ["math.fsum(x)", "math.prod(x)"]) await same(`import math, pandas as pd\nx = pd.DataFrame({"a": [1], "b": [2]})\nv = ${call}`);
 });
 
 // --- json ------------------------------------------------------------------------------------------------------------------
@@ -382,6 +412,72 @@ test("collections: a refused cell leaves each as it was, a key read into a defau
     const r = await cell("x['c'].update('b')\ny = x['d']['new']\nx['d']['a'].append(2)\nx['q'].extend([3, 4])\nx['o'].move_to_end('a')\nx['o'].pop('b')\nos.system('x')", ns);
     assert.ok(r.refused);
     assert.equal(String(py.globals.get("repr")(ns.get("x"))), was);
+});
+
+test("collections: no library function writes a defaultdict the cell does not own, in any parameter, and one that is not handed it runs", T, async (t) => {
+    if (skip) return t.skip(skip);
+    const listed = ["numpy", "pandas"].flatMap((m) => JSON.parse(FILES[`manifest-${m}.json`]).functions.map((n) => `${m}.${n}`));
+    const params = JSON.parse(py.runPython(`
+import inspect, json, operator, numpy, pandas
+def _params(name):
+    mod, _, rest = name.partition(".")
+    try:
+        f = operator.attrgetter(rest)({"numpy": numpy, "pandas": pandas}[mod])
+    except AttributeError:
+        return None     # not in this version
+    try:
+        return [p.name for p in inspect.signature(f).parameters.values() if p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)]
+    except (TypeError, ValueError):
+        return []
+json.dumps({n: _params(n) for n in ${JSON.stringify(listed)}})`)), names = listed.filter((n) => params[n]);
+    const setup = `import collections, numpy, pandas
+ran = []
+def made():
+    ran.append(1)
+    return 0
+d = collections.defaultdict(made, {"a": 1})
+e = collections.defaultdict(made, {"a": [1]})
+held = [d]
+array = numpy.array([1, 2])
+kind = array.dtype
+series = pandas.Series([1, 2])`;
+    const first = (n) => n === "pandas.read_csv" ? "io.StringIO('a,b\\n1,2')" : n === "pandas.read_html" ? "io.StringIO('<table><tr><th>a</th><th>b</th></tr><tr><td>1</td><td>2</td></tr></table>')"
+        : n === "pandas.concat" ? "[pandas.DataFrame({'a': [1], 'b': [2]})]" : "{'a': [1], 'b': [2]}";
+    let ran = 0, asked = 0;
+    const wrote = [];
+    for (const n of names) {
+        const calls = [..."de"].flatMap((d) => [`${n}(${d})`, `${n}([${d}])`, `${n}({'a': ${d}, 'b': ${d}})`, `${n}([1, 2], ${d})`, ...params[n].map((p, i) => i ? `${n}(${first(n)}, ${p}=${d})` : `${n}(${p}=${d})`)]);
+        calls.push(`${n}(held)`);
+        const ns = fresh();
+        assert.equal((await cell(setup, ns, false)).error, null);
+        for (const call of calls) {
+            const r = await cell(`import io, numpy, pandas\nv = ${call}`, ns);
+            if (r.refused) asked++; else ran++;
+            const now = held(ns, "[dict(d), dict(e), ran]");
+            if (now !== "[{'a': 1}, {'a': [1]}, []]") { wrote.push(call); await cell(setup, ns, false); }
+        }
+    }
+    assert.deepEqual(wrote, []);
+    assert.ok(names.length >= 25 && ran > 30 && asked > 30, `${names.length} functions, ${ran} ran, ${asked} asked`);
+    for (const v of ["dict(d)", "len(d)", "pandas.DataFrame(e).shape", "numpy.array([1, 2], dtype='f4')", "numpy.array([1, 2], dtype=kind)", "numpy.sum([1, 2], dtype=float)", "series.astype(kind)", "series.astype({'a': int}['a'])", "series.map({1: 2})", "series.map(lambda x: dict(d).get(x))"]) {
+        const ns = fresh();
+        await cell(setup, ns, false);
+        assert.equal((await cell(`import numpy, pandas\nv = ${v}, len(d)`, ns)).refused, "", v);
+    }
+});
+
+test("collections: no way of reading a defaultdict the cell does not own writes it", T, async (t) => {
+    if (skip) return t.skip(skip);
+    // pin: each of these runs or asks, and the dict and its factory stay as they were.
+    const runs = ["{**$}", "dict($)", "$.get('zz')", "'zz' in $", "$ == {}", "sorted($)", "(lambda **k: k)(**$)", "max($, key=lambda k: k)", "len($ | {1: 2})", "len({1: 2} | $)"];
+    const ask = ["'%(zz)s' % $", "b'%(zz)s' % $", "[x % $ for x in ['%(q)s']]", "'%(zz)s' % h[0]", "'{0[zz]}'.format($)", "'{zz}'.format(**$)", "'{zz}'.format_map($)", "'ab'.translate($)", "str.translate('ab', $)", "str.maketrans($)", "f'{$[\"zz\"]}'", "$['zz']", "h[0]['zz']"];
+    const ns = fresh();
+    assert.equal((await cell(`import collections\nran = []\ndef made():\n    ran.append(1)\n    return 0\nd = collections.defaultdict(made, {"a": 1})\ni = collections.defaultdict(int, {"a": 1})\nh = [d]`, ns, false)).error, null);
+    for (const e of [...runs, ...ask]) for (const d of ["d", "i"]) {
+        const r = await cell(`v = ${e.replaceAll("$", () => d)}`, ns);
+        assert.equal(Boolean(r.refused), ask.includes(e), `${e} of ${d}: ${r.refused}`);
+        assert.equal(held(ns, "[dict(d), dict(i), ran]"), "[{'a': 1}, {'a': 1}, []]", e);
+    }
 });
 
 test("collections: a call is charged by the items it goes through", T, async (t) => {
