@@ -197,7 +197,7 @@ export function ThoughtBlock({ thought, live, tokens }: { thought: string; live?
     const tokLabel = tokens != null ? `${tokens.toLocaleString("en-US")} tokens` : `~${Math.max(1, Math.round(thought.length / 4)).toLocaleString("en-US")} tokens`;
     return (
         <div class={`athought athinking${live ? " live" : ""}`}>
-            <button class="astep-head" onClick={toggleThought}>
+            <button class="astep-head" aria-expanded={open && !closing} onClick={toggleThought}>
                 <span class={`tri${open ? " open" : ""}`} aria-hidden="true"><IconChevron /></span>
                 <span class="who">thinking</span>
                 {/* The ~token estimate is a debug detail — hidden in the user-facing HUD card, EXCEPT while live,
@@ -668,7 +668,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
         <div ref={rootRef} data-astep-seq={st.seq} data-rev={stepRev}
             class={`astep tool${headTools ? " tooled" : ""}${fresh ? " fresh" : ""}${dimmed ? " away" : ""}${open ? " open" : ""}${closing ? " closing" : ""}${handoff != null ? " handoff" : handed && open ? " handed" : ""}${inFlight ? " pending" : ""}${(awaiting || askWaiting) && !cut ? " awaiting" : ""}${st.approval ? (st.approval === "denied" ? " appr-no" : (st.approval === "skipped" || st.approval === "cancelled") ? " appr-skip" : " appr-yes") : ""}`}
             style={handoff ? { "--handoff-h": `${handoff}px` } : fresh && slot ? { "--in-delay": `${Math.min(slot, 5) * 45}ms` } : undefined}>
-            <button class="astep-head" onClick={toggle}>
+            <button class="astep-head" aria-expanded={open && !closing} onClick={toggle}>
                 <span class={`tri${open ? " open" : ""}`} aria-hidden="true"><IconChevron /></span>
                 {/* WHEN and HOW LONG ride the dot's tip: both facts already existed on the step — the stamp in the
                     gutter, the duration in the Out block — which is to say behind a scroll and behind a disclosure,
@@ -830,11 +830,11 @@ export function TurnProse({ text, ts }: { text: string; ts?: number }) {
     if (!p.more) return <div class="aturn-prose no-toggle"><div class="md" dangerouslySetInnerHTML={{ __html: markdown(text, { math: true }) }} />{meta}</div>;
     return (
         <div class={`aturn-prose${collapsed ? " collapsed" : ""}`}>
-            <button class="who-toggle prose-tri" title={collapsed ? "expand" : "collapse"} onClick={() => setCollapsed(v => !v)}>
+            <button class="who-toggle prose-tri" title={collapsed ? "expand" : "collapse"} aria-expanded={!collapsed} onClick={() => setCollapsed(v => !v)}>
                 <span class={`tri${collapsed ? "" : " open"}`} aria-hidden="true"><IconChevron /></span>
             </button>
             {collapsed
-                ? <span class="asst-collapsed" onClick={() => setCollapsed(false)}>{p.text}{p.more ? " …" : ""}</span>
+                ? <span class="asst-collapsed" data-discloses onClick={() => setCollapsed(false)}>{p.text}{p.more ? " …" : ""}</span>
                 : <div class="md" dangerouslySetInnerHTML={{ __html: markdown(text, { math: true }) }} />}
             {meta}
         </div>
@@ -895,7 +895,7 @@ export function ToolDefCard({ t }: { t: DebugAgentConfig["tools"][number] }) {
     const [open, setOpen] = useState(false);   // collapsed → just the tool name + badges
     const hasBody = !!(t.description || t.parameters);
     return <div class="tooldef">
-        <div class={`tooldef-head${hasBody ? " clickable" : ""}`} role={hasBody ? "button" : undefined} onClick={hasBody ? () => setOpen(v => !v) : undefined}>
+        <div class={`tooldef-head${hasBody ? " clickable" : ""}`} role={hasBody ? "button" : undefined} aria-expanded={hasBody ? open : undefined} onClick={hasBody ? () => setOpen(v => !v) : undefined}>
             {hasBody ? <span class={`tri${open ? " open" : ""}`} aria-hidden="true"><IconChevron /></span> : null}
             <b class="tooldef-name"><VisibleText text={t.name} line /></b>
             {t.requiresApproval ? <span class="tt tooldef-warn"><IconWarn /><span class="tt-pop wrap left" role="tooltip">Calling this tool requires your approval.</span></span> : null}
@@ -954,7 +954,7 @@ export function AgentOptionsBlock({ s }: { s: Session }) {
     const noVision = c.vision !== false && !c.tools.some(t => t.vision);
     return (
         <div class="block agent-opts">
-            <div class="block-head" role="button" onClick={() => setOpen(v => !v)}>
+            <div class="block-head" role="button" aria-expanded={open} onClick={() => setOpen(v => !v)}>
                 <span class={`tri${open ? " open" : ""}`} aria-hidden="true"><IconChevron /></span>
                 <span class="block-label">agent options</span>
                 {noVision ? <span class="tt arg-warn"><IconWarn />no vision<span class="tt-pop wrap left" role="tooltip">No vision-capable model resolved (agent model → OCR model). The look and locate tools aren't available this run; set an OCR/vision model in Settings → Models.</span></span> : null}

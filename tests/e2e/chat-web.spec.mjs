@@ -4096,11 +4096,12 @@ test("wheeling back to the bottom keeps the page following output streamed strai
 
 // --- a press holds the follow ---
 
-/** A session that scrolls, with a settled answer holding a link, a finished step (with `tree`, one whose
- *  value is a JSON tree), and (with `running`) a step still running. `stream(ms)` then grows it by a line every `ms` and `hush()` stops that. */
-async function followed(page, hash, { running = false, tree = false } = {}) {
+/** A session that scrolls, with a settled answer holding a link, a finished step (with `tree`, one whose value is a
+ *  JSON tree; with `result`, one returning that value), and (with `running`) a step still running. `stream(ms)` then
+ *  grows it by a line every `ms` and `hush()` stops that. */
+async function followed(page, hash, { running = false, tree = false, result = "1" } = {}) {
     const key = `laptop:${hash}`;
-    await page.evaluate(([k, h, running, tree]) => {
+    await page.evaluate(([k, h, running, tree, result]) => {
         const f = globalThis.__chatFake;
         const emit = (turn, ev) => f.emit(k, { id: h, ts: Date.now(), save: ev.kind !== "agent-stream", session: { hash: h, turn }, ...ev });
         f.addSession({ id: { runtime: "laptop", hash: h }, kind: "agent", status: "running", createdTs: Date.now(), lastTs: Date.now(), pendingApprovals: 0, saved: true, task: "Compare fares" });
@@ -4111,7 +4112,7 @@ async function followed(page, hash, { running = false, tree = false } = {}) {
         if (tree) {
             const value = JSON.stringify({ stops: [1, 2, 3, 4, 5, 6] });
             emit(1, { kind: "agent-step", step: 1, seq: 1, tool: "python_exec", arguments: { code: "1" }, result: value, renderOut: { type: "python-out", value }, toolMs: 90 });
-        } else emit(1, { kind: "agent-step", step: 1, seq: 1, tool: "exec", arguments: { js: "1" }, result: "1", toolMs: 90 });
+        } else emit(1, { kind: "agent-step", step: 1, seq: 1, tool: "exec", arguments: { js: "1" }, result, toolMs: 90, ...(result === "1" ? {} : { renderOut: { type: "python-out", value: result } }) });
         if (running) emit(1, { kind: "agent-step", step: 2, seq: 2, pending: true, tool: "python_exec", arguments: { code: "1" }, renderIn: { type: "python-in", mode: "script", code: "1" } });
         let n = 0, text = "";
         globalThis.__more = () => {
@@ -4121,7 +4122,7 @@ async function followed(page, hash, { running = false, tree = false } = {}) {
         };
         globalThis.__clicked = [];
         window.addEventListener("click", (e) => { const a = e.target.closest?.("a"); if (a) { globalThis.__clicked.push(a.textContent); e.preventDefault(); } }, true);
-    }, [key, hash, running, tree]);
+    }, [key, hash, running, tree, result]);
     await page.goto(`${server.url}#/s/${encodeURIComponent(key)}`);
     await page.locator(`main[data-session="${key}"] .astep.tool`).first().waitFor();
     const scroller = page.locator(".chat-transcript");
@@ -4230,14 +4231,12 @@ for (const streams of [false, true]) {
         const { page, errors } = await open(DESKTOP, "", ORDINARY_FOLD);
         const w = await followed(page, streams ? "f0110509" : "f0110508", { tree: true });
         await w.head(1).click();
-        // A branch still closed: its control carries no `aria-expanded`, so only the page's height says it opened.
         const branch = page.locator(".chat-transcript .jt-clickable", { hasText: "stops" }).last();
         await branch.waitFor();
         await page.waitForTimeout(1300);   // past the tap's window (USER_SCROLL_MS) of the click that opened the step
         await page.locator(".chat-transcript").evaluate((el) => { el.scrollTop = el.scrollHeight; });
         await expect.poll(w.gap).toBeLessThan(2);
         await page.waitForTimeout(300);
-        expect(await branch.getAttribute("aria-expanded")).toBe(null);
         const p = await lineMiddle(branch), rows = await page.locator(".chat-transcript .jt-row").count();
         await page.mouse.move(p.x, p.y);
         await page.mouse.down();
@@ -4407,6 +4406,259 @@ test("touch: a finger held on a link while an answer streams reaches it, and a f
     await w.hush();
     expect(errors, "no page errors").toEqual([]);
     await page.context().close();
+});
+
+// Which tap stops the follow: one that OPENED something, asked of the pressed control itself. Each with both pointers.
+for (const pointer of ["mouse", "touch"]) {
+    /** A page for `pointer` with a followed session, and that pointer's `down(locator)`, `up()` and `tap(locator)`. */
+    const tapped = async (hash, options) => {
+        const touch = pointer === "touch";
+        const { page, errors } = await open(touch ? PHONE : DESKTOP, "", ORDINARY_FOLD, touch);
+        const w = await followed(page, hash, options);
+        const cdp = touch ? await page.context().newCDPSession(page) : null;
+        const down = async (locator) => {
+            const p = await lineMiddle(locator);
+            if (cdp) await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [p] });
+            else { await page.mouse.move(p.x, p.y); await page.mouse.down(); }
+        };
+        const up = () => (cdp ? cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }) : page.mouse.up());
+        const done = async () => { expect(errors, "no page errors").toEqual([]); await (touch ? page.context().close() : page.close()); };
+        return { page, w, cdp, down, up, done, tap: async (locator) => { await down(locator); await up(); } };
+    };
+    const tag = pointer === "touch" ? " @mobile" : "";
+    /** Press `locator` while text streams, release, and let more lines arrive before the stream stops. */
+    const pressWhileStreaming = async ({ w, down, up }, locator) => {
+        await down(locator);
+        await w.stream();
+        await w.grew(await w.height(), 20);
+        await up();
+        await w.grew(await w.height());
+        await w.hush();
+    };
+
+    test(`${pointer}: a link tapped while text streams leaves the follow on${tag}`, async () => {
+        const t = await tapped("f0110511");
+        await pressWhileStreaming(t, t.w.link);
+        expect(await t.w.clicked()).toEqual(["fare table"]);
+        await expect.poll(t.w.gap).toBeLessThan(2);
+        await t.done();
+    });
+
+    test(`${pointer}: a finished step opened while text streams stops the follow, and its head stays where it was${tag}`, async () => {
+        const t = await tapped("f0110512");
+        const head = t.w.head(1), at = (await head.boundingBox()).y;
+        await pressWhileStreaming(t, head);
+        await expect(head).toHaveAttribute("aria-expanded", "true");
+        await t.page.waitForTimeout(400);
+        expect(Math.abs((await head.boundingBox()).y - at)).toBeLessThan(2);
+        expect(await t.w.gap()).toBeGreaterThan(40);
+        await t.done();
+    });
+
+    test(`${pointer}: a JSON tree branch opened while text streams stops the follow, and its row stays where it was${tag}`, async () => {
+        const t = await tapped("f0110519", { result: JSON.stringify({ fares: Array.from({ length: 6 }, (_, i) => ({ leg: i, price: 100 + i })) }) });
+        // Open the step (the reading view draws its value as a tree) with no tap of the reader's, then back to the bottom.
+        const step = t.page.locator('.chat-transcript .astep.tool[data-astep-seq="1"]');
+        await t.w.head(1).evaluate((b) => b.click());
+        const row = step.locator(".jt-row.jt-clickable", { hasText: "fares" }).last();
+        await row.waitFor();
+        await t.page.waitForTimeout(600);
+        await t.page.locator(".chat-transcript").evaluate((el) => { el.scrollTop = el.scrollHeight; });
+        await expect.poll(t.w.gap).toBeLessThan(2);
+        await t.page.waitForTimeout(200);
+        const at = (await row.boundingBox()).y, rows = await step.locator(".jt-row").count();
+        await pressWhileStreaming(t, row);
+        await expect.poll(() => step.locator(".jt-row").count()).toBeGreaterThan(rows);
+        await t.page.waitForTimeout(400);
+        expect(Math.abs((await row.boundingBox()).y - at)).toBeLessThan(2);
+        expect(await t.w.gap()).toBeGreaterThan(40);
+        await expect(row).toHaveAttribute("aria-expanded", "true");
+        await t.done();
+    });
+
+    test(`${pointer}: a step closed while text streams leaves the follow on${tag}`, async () => {
+        const t = await tapped("f0110513");
+        const head = t.w.head(1);
+        await t.tap(head);
+        await expect(head).toHaveAttribute("aria-expanded", "true");
+        await t.page.waitForTimeout(1300);   // past the opening tap's window
+        // Opening it left the bottom; back there, the follow is on again.
+        await t.page.locator(".chat-transcript").evaluate((el) => { el.scrollTop = el.scrollHeight; });
+        await expect.poll(t.w.gap).toBeLessThan(2);
+        await t.page.waitForTimeout(200);
+        await pressWhileStreaming(t, head);
+        await expect(head).toHaveAttribute("aria-expanded", "false");
+        await expect.poll(t.w.gap).toBeLessThan(2);
+        await t.done();
+    });
+
+    test(`${pointer}: a step opened in one session says nothing about the session opened just after${tag}`, async () => {
+        const t = await tapped("f0110514");
+        await t.page.evaluate(() => { globalThis.__moreThere = globalThis.__more; });
+        await followed(t.page, "f0110515");
+        await t.tap(t.w.head(1));
+        await expect(t.w.head(1)).toHaveAttribute("aria-expanded", "true");
+        await t.page.evaluate(() => { location.hash = "#/s/" + encodeURIComponent("laptop:f0110514"); });
+        await t.page.locator('main[data-session="laptop:f0110514"] .astep.tool').first().waitFor();
+        await expect.poll(t.w.gap).toBeLessThan(2);
+        const from = await t.w.height();
+        for (let i = 0; i < 4; i++) { await t.page.evaluate(() => globalThis.__moreThere()); await t.page.waitForTimeout(100); }
+        expect(await t.w.height()).toBeGreaterThan(from + 60);
+        await expect.poll(t.w.gap).toBeLessThan(2);
+        await t.done();
+    });
+
+    test(`${pointer}: a scroll up just after a tap still stops the follow${tag}`, async () => {
+        const t = await tapped("f0110516");
+        await t.tap(t.w.link);
+        await t.w.stream();
+        if (t.cdp) {
+            await t.cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 200, y: 300 }] });
+            for (let i = 1; i <= 8; i++) { await t.cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 200, y: 300 + i * 30 }] }); await t.page.waitForTimeout(16); }
+            await t.cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        } else await t.page.mouse.wheel(0, -300);
+        await t.page.waitForTimeout(600);
+        const there = await t.w.top();
+        expect(await t.w.gap()).toBeGreaterThan(100);
+        await t.w.grew(await t.w.height());
+        await t.w.hush();
+        expect(Math.abs(await t.w.top() - there)).toBeLessThan(2);
+        await t.done();
+    });
+}
+
+test("Enter on a step's head opens it and stops the follow; Enter on a link leaves it on", async () => {
+    const { page, errors } = await open(DESKTOP, "", ORDINARY_FOLD);
+    const w = await followed(page, "f0110517");
+    await w.link.focus();
+    await page.keyboard.press("Enter");
+    await w.stream();
+    await w.grew(await w.height());
+    await w.hush();
+    await expect.poll(w.gap).toBeLessThan(2);
+    await w.head(1).focus();
+    await page.keyboard.press("Enter");
+    await expect(w.head(1)).toHaveAttribute("aria-expanded", "true");
+    await w.stream();
+    await w.grew(await w.height());
+    await w.hush();
+    expect(await w.gap()).toBeGreaterThan(40);
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
+// The reply's two ways open: its preview, which says no state, and its chevron, whose fold swaps only after an
+// animation. Lines arrive during the hold, so a release that read the old state would jump over them.
+for (const by of [".asst-collapsed", ".who-toggle"]) test(`a folded reply opened by its ${by.slice(1)} while text streams stops the follow, and its fold stays where it was`, async () => {
+    const { page, errors } = await open(DESKTOP, "", ORDINARY_FOLD);
+    const w = await followed(page, by === ".who-toggle" ? "f011051c" : "f0110518");
+    // The first reply's own fold; the reply streaming below it has one of its own.
+    const msg = page.locator(".chat-transcript .msg.asst").first(), fold = msg.locator(".who-toggle");
+    await expect(fold).toHaveAttribute("aria-expanded", "true");
+    await fold.evaluate((b) => b.click());   // folded with no tap of the reader's, and back to the bottom
+    await expect(msg.locator(".asst-collapsed")).toBeVisible();
+    await page.waitForTimeout(600);
+    await page.locator(".chat-transcript").evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await expect.poll(w.gap).toBeLessThan(2);
+    await page.waitForTimeout(200);
+    const p = await lineMiddle(msg.locator(by)), at = (await fold.boundingBox()).y;
+    await page.mouse.move(p.x, p.y);
+    await page.mouse.down();
+    await w.stream();
+    await w.grew(await w.height(), 20);
+    await page.mouse.up();
+    await expect(fold).toHaveAttribute("aria-expanded", "true");
+    await w.grew(await w.height());
+    await w.hush();
+    await page.waitForTimeout(600);
+    expect(Math.abs((await fold.boundingBox()).y - at)).toBeLessThan(2);
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
+// A press made in the page, so it reaches a control the reading view draws quietly, with lines arriving during it.
+test("a reply switched to raw while text streams stops the follow", async () => {
+    const { page, errors } = await open(DESKTOP, "", ORDINARY_FOLD);
+    const w = await followed(page, "f011051d");
+    const seen = await page.evaluate(async () => {
+        const el = document.querySelector(".chat-transcript"), raw = el.querySelector(".msg.asst .raw-btn");
+        const frame = () => new Promise((r) => requestAnimationFrame(r));
+        const from = el.scrollHeight;
+        raw.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, buttons: 1 }));
+        for (let i = 0; i < 4; i++) globalThis.__more();
+        while (el.scrollHeight < from + 60) await frame();
+        raw.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+        raw.click();
+        await new Promise((r) => setTimeout(r, 400));
+        // The switch changes the height above the view, so what is asked is whether the lines after it are followed.
+        const at = el.scrollTop, then = el.scrollHeight;
+        for (let i = 0; i < 4; i++) globalThis.__more();
+        while (el.scrollHeight < then + 60) await frame();
+        await new Promise((r) => setTimeout(r, 400));
+        return { label: raw.textContent, moved: Math.abs(el.scrollTop - at) };
+    });
+    expect(seen.label, "the reply is drawn raw").toBe("nice");
+    expect(seen.moved).toBeLessThan(2);
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
+test("a folded output says it is open at its click, before its row has left", async () => {
+    const { page, errors } = await open(DESKTOP, "#s=laptop%3A5e6f7a80");
+    const answer = page.locator(".answer-rendered").first();
+    const embed = answer.locator(".tok-block").filter({ has: page.locator(".r-df-table") });
+    await embed.scrollIntoViewIfNeeded();
+    await embed.locator(".fold-rail").click();
+    const folded = answer.locator(".tok-folded");
+    await expect(folded).toHaveAttribute("aria-expanded", "false");
+    await page.waitForTimeout(600);
+    expect(await folded.evaluate(async (row) => { row.click(); await Promise.resolve(); await new Promise((r) => setTimeout(r)); return row.getAttribute("aria-expanded"); })).toBe("true");
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
+// With reduced motion a step opens in one frame and the follow jumps, so only the observer's rule stands between a key's
+// activation, which has no release, and a head carried off.
+test("Enter on a tall step's head leaves it where it is, with reduced motion", async () => {
+    const { page, errors } = await open(DESKTOP, "", ORDINARY_FOLD);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const w = await followed(page, "f011051a", { result: JSON.stringify(Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`leg${i}`, i]))) });
+    const head = w.head(1), at = (await head.boundingBox()).y;
+    await head.evaluate((b) => b.focus({ preventScroll: true }));
+    await page.keyboard.press("Enter");
+    await expect(head).toHaveAttribute("aria-expanded", "true");
+    await page.waitForTimeout(600);
+    expect(Math.abs((await head.boundingBox()).y - at)).toBeLessThan(2);
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
+test("\"show more\" in a JSON tree pressed while text streams stops the follow", async () => {
+    const { page, errors } = await open(DESKTOP, "", ORDINARY_FOLD);
+    const w = await followed(page, "f011051b", { result: JSON.stringify(Array.from({ length: 250 }, (_, i) => i)) });
+    const step = page.locator('.chat-transcript .astep.tool[data-astep-seq="1"]');
+    await w.head(1).evaluate((b) => b.click());
+    const more = step.locator("button.jt-more").last();
+    await more.waitFor({ state: "attached" });
+    await page.waitForTimeout(600);
+    await more.evaluate((b) => b.scrollIntoView({ block: "nearest" }));   // the value's own cell scrolls inside
+    await page.locator(".chat-transcript").evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await expect.poll(w.gap).toBeLessThan(2);
+    await page.waitForTimeout(200);
+    const p = await lineMiddle(more), rows = await step.locator(".jt-row").count();
+    await page.mouse.move(p.x, p.y);
+    await page.mouse.down();
+    const at = await w.top();
+    await w.stream();
+    await w.grew(await w.height(), 20);
+    await page.mouse.up();
+    await expect.poll(() => step.locator(".jt-row").count()).toBeGreaterThan(rows);
+    await w.grew(await w.height());
+    await w.hush();
+    await page.waitForTimeout(400);
+    expect(Math.abs(await w.top() - at)).toBeLessThan(2);
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
 });
 
 // --- what a remote client is not offered ---

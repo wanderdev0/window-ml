@@ -3,7 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-const { pinGlide, glides, easeOut, GLIDE_MS, keepsFollow } = await import("../src/chat/pin-glide.ts");
+const { pinGlide, glides, easeOut, GLIDE_MS, keepsFollow, watchOpen } = await import("../src/chat/pin-glide.ts");
+const { JSDOM } = await import("jsdom");
 
 /** A scroller of `height` px whose content is `content` px, with a frame clock the test advances by hand. */
 function world({ content = 1000, height = 400, reduced = false, still = false } = {}) {
@@ -104,4 +105,43 @@ test("the answer is read at the gesture: it names what the target WAS, which a n
     card.parent = null; button.parent = null;                    // answering took the card out of the page
     assert.equal(atGesture, true);
     assert.equal(keepsFollow(button), false, "asked afterwards, the detached button is inside nothing: this is what stopped the follow");
+});
+
+// --- did a press open something ---
+
+/** Press `#t` in `html`, apply `activate`, and say whether the press opened something (null: nothing to ask). */
+function pressed(html, activate = () => {}) {
+    const doc = new JSDOM(html).window.document;
+    const target = doc.querySelector("#t"), ask = watchOpen(target);
+    activate(doc, target);
+    return ask ? ask() : null;
+}
+const flip = (to) => (doc) => doc.querySelector("[aria-expanded]").setAttribute("aria-expanded", to);
+
+test("a control that says closed before and open after opened something; closing, or not changing, did not", () => {
+    const head = (was) => `<button aria-expanded="${was}"><span id="t">exec</span></button>`;
+    assert.equal(pressed(head(false), flip("true")), true);
+    assert.equal(pressed(head(true), flip("false")), false);
+    assert.equal(pressed(head(false)), false);
+});
+
+test("a summary is asked of its details; a folded control replaced by what it opened counts as opened", () => {
+    const details = (open) => `<details${open}><summary id="t">sources</summary>x</details>`;
+    assert.equal(pressed(details(""), (d) => { d.querySelector("details").open = true; }), true);
+    assert.equal(pressed(details(" open"), (d) => { d.querySelector("details").open = false; }), false);
+    assert.equal(pressed('<span id="t" aria-expanded="false">@tool</span>', (_, t) => t.remove()), true);
+    assert.equal(pressed('<button id="t" aria-expanded="true">fold</button>', (_, t) => t.remove()), false);
+    assert.equal(pressed('<div id="t" data-discloses>a folded reply</div>'), true);
+    // The two in a JSON tree: "show N more" rows, which says no state, and a long text's "show all N chars", which does.
+    assert.equal(pressed('<button id="t" class="jt-more" data-discloses>show 100 more of 150</button>'), true);
+    const all = (was) => `<button id="t" class="jt-more" aria-expanded="${was}">show all 900 chars</button>`;
+    assert.equal(pressed(all(false), flip("true")), true);
+    assert.equal(pressed(all(true), flip("false")), false);
+});
+
+test("a link, plain text and a control of a popup open nothing", () => {
+    assert.equal(pressed('<p><a id="t" href="#">fares</a></p>'), null);
+    assert.equal(pressed('<p id="t">fares</p>'), null);
+    assert.equal(pressed('<button id="t" aria-haspopup="dialog" aria-expanded="false">more</button>', flip("true")), null);
+    assert.equal(watchOpen(null), null);
 });
