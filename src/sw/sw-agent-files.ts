@@ -88,7 +88,7 @@ export type SweepSkip = "no-store" | "not-hydrated" | "archive-unavailable" | "a
 /** What one pass asks, each as the worker answers it; injected so the rules run without a worker. */
 export interface SweepDeps {
     /** The store of run-made files. */
-    files: Pick<AgentFiles, "sessions" | "all" | "lost" | "forgetSessionSized">;
+    files: Pick<AgentFiles, "sessions" | "all" | "lost" | "system" | "forgetSessionSized">;
     now: () => number;
     /** When the last pass started; undefined when none has. A rejection starts no pass. */
     lastAt: () => Promise<number | undefined>;
@@ -166,9 +166,9 @@ export async function sweepAgentFiles(d: SweepDeps): Promise<"not-due" | "done" 
         const aged: string[] = [];
         for (const s of candidates) {
             if (first.has(s)) continue;
-            const [nodes, lost] = await Promise.all([d.files.all(s), d.files.lost(s)]);
-            if (!nodes.length && !lost.length) continue;   // emptied since the list: nothing to sweep, nothing to record
-            const newest = Math.max(...nodes.map((n) => n.mtimeMs), ...lost.map((l) => l.at));
+            const [nodes, lost, system] = await Promise.all([d.files.all(s), d.files.lost(s), d.files.system(s)]);
+            if (!nodes.length && !lost.length && !system.length) continue;   // emptied since the list: nothing to sweep, nothing to record
+            const newest = Math.max(...nodes.map((n) => n.mtimeMs), ...lost.map((l) => l.at), ...system.map((n) => n.mtimeMs));
             if (now - newest >= SWEEP_MIN_AGE_MS) aged.push(s);
         }
         const second = aged.length ? await readArchive() : new Set<string>();
@@ -186,9 +186,9 @@ export async function sweepAgentFiles(d: SweepDeps): Promise<"not-due" | "done" 
             if (typeof fresh === "string") return skip(fresh);
             if (fresh(s)) continue;
             try {
-                const { nodes, bytes } = await d.files.forgetSessionSized(s);
+                const { nodes, bytes, system } = await d.files.forgetSessionSized(s);
                 swept++;
-                d.record({ subsystem: "files", kind: "swept", key: s, bytes, detail: { nodes } });
+                d.record({ subsystem: "files", kind: "swept", key: s, bytes, detail: { nodes, ...(system ? { stateBytes: system } : {}) } });
             } catch { failed++; }
         }
     }

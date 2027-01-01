@@ -33,25 +33,36 @@ for _d, _, _f in _o.walk(${JSON.stringify(dir)}):
         if _n.endswith('.so'): _r.append(_o.path.relpath(_o.path.join(_d, _n), ${JSON.stringify(dir)}))
 _j.dumps(sorted(_r))`));
 const moduleOf = (p) => p.replace(/\.cpython-[^/]*\.so$|\.so$/, "").replaceAll("/", ".");
-/** Import each name; what raised is counted, since a private module may refuse to be imported alone. */
-const importAll = (names) => JSON.parse(py.runPython(`import importlib as _i, json as _j, warnings as _w
+/** Import each name. What raised is kept, since a private module may refuse to be imported alone; an import that ends the
+ *  interpreter is named, and the libraries can still be counted after it, from the JS side. */
+function importAll(names) {
+    const failed = {};
+    for (const [i, name] of names.entries()) {
+        try {
+            const bad = py.runPython(`import importlib as _i, warnings as _w
 _w.simplefilter('ignore')
-_bad = {}
-for _n in _j.loads(${JSON.stringify(JSON.stringify(names))}):
-    try: _i.import_module(_n)
-    except BaseException as _e: _bad[_n] = type(_e).__name__ + ': ' + str(_e)[:120]
-_j.dumps(_bad)`));
+_bad = ''
+try: _i.import_module(${JSON.stringify(name)})
+except BaseException as _e: _bad = type(_e).__name__ + ': ' + str(_e)[:120]
+_bad`);
+            if (bad) failed[name] = bad;
+        } catch (e) { return { imported: i, failed, died: `${name}: ${String(e?.message ?? e).split("\n")[0].slice(0, 200)}` }; }
+    }
+    return { imported: names.length, failed };
+}
 
 if (job.role === "shipped") {
     // Every compiled module of the start-up set (and the lazy one), imported: does any library load at the import?
     await loadInOrder(py, [...PY_PACKAGE_LOADS, ...PY_LAZY_LOADS]);
     const before = layout();
-    const files = onDisk(site), failed = importAll(files.map(moduleOf));
+    // A package's own test modules are left out: no cell imports them, and some exist to misuse the C API.
+    const all = onDisk(site), files = all.filter((f) => !/(^|[/_])tests?([/_.]|$)/.test(f));
+    const got = importAll(files.map(moduleOf));
     const after = layout();
-    out.shipped = { soOnDisk: files.length, libsBefore: before.libs.length, libsAfter: after.libs.length, newLibs: after.libs.slice(before.libs.length).map((l) => l.name), tableBefore: before.table, tableAfter: after.table, importsFailed: failed };
+    out.shipped = { soOnDisk: all.length, asked: files.length, ...got, libsBefore: before.libs.length, libsAfter: after.libs.length, newLibs: after.libs.slice(before.libs.length).map((l) => l.name), tableBefore: before.table, tableAfter: after.table };
 } else {
-    const shared = sharePackages(py, site, true);
     await loadInOrder(py, ["numpy"]);
+    const shared = sharePackages(py, site, true);
     if (job.cellsBefore) py.runPython("keep = [bytearray(1000 + i) for i in range(5000)]\nbig = list(range(300_000))");
     for (const w of job.wheels) {
         const u = await unpackWheel(new Uint8Array(fs.readFileSync(job.core + "/" + w)));

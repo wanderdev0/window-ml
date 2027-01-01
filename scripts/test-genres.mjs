@@ -180,6 +180,7 @@ const GENRES = {
         files: [
             "agent-files-cell.test.mjs",
             "agent-files-hide.test.mjs",
+            "agent-files-system.test.mjs",
             "agent-files.test.mjs",
             "cell-edits-line.test.mjs",
             "cell-edits-run.test.mjs",
