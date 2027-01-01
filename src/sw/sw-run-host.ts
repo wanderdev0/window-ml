@@ -159,6 +159,7 @@ import { inTabOrder, WORKER_RUN_REFUSED } from "./page-session-map";
 import { tabNow, topFrame } from "./top-frame";
 import { fetchKey } from "../fetch-canon";
 import { cellCodeOf } from "../ask-site";
+import { asPerson, credentialsRefusal } from "../fetch-credentials";
 
 /** How long a page's START_RUN or RESUME_RUN waits for the worker to restore its runs before it is refused. */
 export const RESTORE_WAIT_MS = 10_000;
@@ -2896,6 +2897,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                         return outputCapPrecheck("exec", args);
                     }
                     if (name === "exec") { const refused = pageWorldRefusal(args.world); if (refused) return refused; }
+                    if (name === "fetch_url" && byWorker() && runsInWorker(p, "fetch_url")) { const no = credentialsRefusal(args.credentials); return no && `Error: ${no}`; }
                     if (!p.tools.some((t) => t.name === name && t.precheck)) return null;
                     // A click or a type was just prechecked by `actPolicy` (the loop asks it first): that answer is used once.
                     const key = actKey(name, args);
@@ -3094,7 +3096,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                                     if (ok && tool === "fetch_url") {
                                         // Keyed by the URL the fetch will be judged as, so a relative one's grant is the one the worker looks up.
                                         const u = fetchJudgedAs(String((args as { url?: unknown }).url ?? ""));
-                                        const cred = !!(args as { credentials?: unknown }).credentials;
+                                        const cred = asPerson((args as { credentials?: unknown }).credentials);
                                         // A worker-built run's fetch_url runs in the worker: its approval is the RUN's, so no
                                         // script on the tab can use it (worker-tools.ts `grantRunFetch`), and it is NEVER minted
                                         // on the tab, even when this worker lost the run's state (an eviction): then nothing is
@@ -3153,7 +3155,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             descriptor: ((base) =>
                                 // An uncredentialed fetch_url the worker runs is a call a policy may decide, so the card
                                 // is judged again when one changes (`rejudgePending`): its facts, resolved here.
-                                tool === "fetch_url" && !(args as { credentials?: unknown }).credentials && byWorker() && runsInWorker(p, "fetch_url")
+                                tool === "fetch_url" && !asPerson((args as { credentials?: unknown }).credentials) && byWorker() && runsInWorker(p, "fetch_url")
                                     ? { ...base, consumer: "fetch" as const, facts: fetchJudgedFacts(String((args as { url?: unknown }).url ?? ""), { rendered: !!(args as { rendered?: unknown }).rendered }) }
                                     // An ordinary setting's card too; a guarded one's is the person's alone (no facts, never judged again).
                                     : setting?.class === "ordinary" ? { ...base, consumer: "setting" as const, facts: settingFacts(setting) }
@@ -3216,17 +3218,17 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                         return j?.decision === "ask" ? askWhyOf(j) : undefined;
                     }
                     if (name !== "fetch_url") return undefined;
-                    const j = judgeCall(runId, "fetch", fetchJudgedFacts(String(a.url ?? ""), { credentials: !!a.credentials, rendered: !!a.rendered }));
+                    const j = judgeCall(runId, "fetch", fetchJudgedFacts(String(a.url ?? ""), { credentials: asPerson(a.credentials), rendered: !!a.rendered }));
                     // An `ask` policy is named for any fetch_url the loop gates; a policy that is GONE only for an uncredentialed
                     // fetch the worker runs, the only kind an `allow` ever covered.
                     if (j.decision === "ask") return askWhyOf(j);
-                    const lapsed = a.credentials || !byWorker() || !runsInWorker(p, "fetch_url") ? undefined : askWhyOf(j);
+                    const lapsed = asPerson(a.credentials) || !byWorker() || !runsInWorker(p, "fetch_url") ? undefined : askWhyOf(j);
                     if (lapsed) return lapsed;
                     // An origin an `allow` row let the run go to, and no further: the read is a separate permission.
                     const o = originOf(String(a.url ?? ""));
                     if (o && navOnlyOrigins.has(o) && !consentedOrigins.has(o)) return navOnlyWhy(o);
                     // The origin the run started on, once the tab has left it: the gate no longer counts it (fetchSameOrigin).
-                    return o && !a.credentials && o === p.pageOrigin && !startOriginRead(String(a.url ?? "")) ? startLeftWhy(o) : undefined;
+                    return o && !asPerson(a.credentials) && o === p.pageOrigin && !startOriginRead(String(a.url ?? "")) ? startLeftWhy(o) : undefined;
                 },
                 fetchPolicy: (spelled, o) => {
                     const url = fetchJudgedAs(spelled);
