@@ -82,7 +82,8 @@ alike (`table_frame`, `py-result.ts`). Only the default index is left out, and i
 `RangeIndex` from 0 by 1. The same numbers held as a plain integer index are kept. A column has its level's name; an
 unnamed index is `index`, and unnamed levels are `level_0`, `level_1`. When the name is already a column's, the unnamed
 form is used instead (a level `k` beside a column `k` becomes `index`), and when that is taken too it gets a number (an
-unnamed index beside a column `index` becomes `index_1`).
+unnamed index beside a column `index` becomes `index_1`). Labels of more than one kind in one level (numbers and
+a last `Total`) are written as text, since Arrow holds one kind a column; a missing label stays missing.
 
 **A returned Series is a table too.** The model reads its printed text, as for a frame. Its table is one column of values
 (named by the Series, else `value`), after its index. Past 200 rows the whole is stored as a frame's is. A numpy array, an Index or a Series INSIDE a result

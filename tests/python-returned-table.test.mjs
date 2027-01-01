@@ -189,6 +189,28 @@ test("a whole stored before indexes were kept still reads, with the columns it h
     assert.deepEqual(r.value, [["n"], 300, 44850], r.error);
 });
 
+for (const [name, code, columns, first, last] of [
+    ["a totals row added to numbered rows", "d = pd.DataFrame({'n': range(300)})\nd.loc['Total'] = d.sum()\nd", ["index", "n"], ["0", 0], ["Total", 44850]],
+    ["a pivot table's margins under number keys", "pd.DataFrame({'k': range(300), 'c': ['x'] * 300, 'v': [1] * 300}).pivot_table(index='k', columns='c', values='v', aggfunc='sum', margins=True)", ["k", "x", "All"], ["0", 1, 1], ["All", 300, 300]],
+]) {
+    test(`labels of more than one kind are text, and the frame is stored whole: ${name}`, T, async () => {
+        const r = await cell(PD + code);
+        assert.deepEqual([r.table?.columns, r.table?.rowCount, r.table?.rows[0]], [columns, 301, first], r.error);
+        assert.ok(r.ipc, "the whole is stored");
+        const all = whole(r);
+        assert.deepEqual([all.columns, all.rows.length, all.rows[0], all.rows[300]], [columns, 301, first, last]);
+    });
+}
+
+test("a missing label beside two kinds stays missing, in the preview and the stored whole; labels of one kind keep it", T, async () => {
+    const r = await cell(PD + "pd.DataFrame({'n': range(300)}, index=pd.Index([1, None, 'x'] * 100, dtype=object))");
+    assert.deepEqual(r.table.rows.slice(0, 3), [["1", 0], [null, 1], ["x", 2]]);
+    assert.deepEqual(whole(r).rows.slice(0, 3), [["1", 0], [null, 1], ["x", 2]]);
+    const numbers = await cell(PD + "pd.DataFrame({'n': range(300)}, index=pd.Index([1, 2.5, None] * 100, dtype=object))");
+    assert.deepEqual(numbers.table.rows.slice(0, 3), [[1, 0], [2.5, 1], [null, 2]]);
+    assert.deepEqual(whole(numbers).rows.slice(0, 3), [[1, 0], [2.5, 1], [null, 2]]);
+});
+
 test("returning a frame does not change the cell's own", T, async () => {
     await cell(PD + "g = pd.DataFrame({'n': [1]}, index=pd.Index(['a'], name='k'))\ng", false, null, "own");
     const r = await cell("[list(g.columns), g.index.name, g.index.tolist()]", false, null, "own");

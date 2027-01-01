@@ -36,6 +36,15 @@ def _flat(x):
     _kind = str(getattr(getattr(x.dtype, "categories", x), "dtype", x.dtype))
     return x.astype(str) if "interval" in _kind or "period" in _kind else x
 
+def _labels(x):
+    # An index level as its column. Labels of more than one kind (the numbers of the rows and a last one "Total") are
+    # written as text: Arrow holds one kind a column, and would refuse the whole frame. A missing label stays missing.
+    from pandas.api.types import infer_dtype
+    _kind = infer_dtype(x, skipna=True) if x.dtype == object else ""
+    if not _kind.startswith("mixed") or _kind == "mixed-integer-float":
+        return _flat(x)
+    return [None if _gone else str(_v) for _v, _gone in zip(x, x.isna())]
+
 def _indexed(df, ix):
     # A frame with its index before its columns when the index holds data: a column per level, each under its own name.
     # Names must differ for Arrow and for ml.table, so an index column that would repeat one is renamed. The names become
@@ -51,7 +60,7 @@ def _indexed(df, ix):
         while _name in _seen:
             _name, _j = _alt if not _j else f"{_alt}_{_j}", _j + 1
         _seen.add(_name)
-        _df.insert(_i, _name, _flat(ix.get_level_values(_i)))
+        _df.insert(_i, _name, _labels(ix.get_level_values(_i)))
     return _df
 
 def table_frame(result):
