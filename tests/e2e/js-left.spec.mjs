@@ -88,13 +88,32 @@ async function noTabRun(script) {
         };
         const calls = (n, message) => expect.poll(() => fake.calls().length, { timeout: 60_000, message }).toBeGreaterThanOrEqual(n);
         const row = (id) => tasksPage.locator(`.task-row[data-task="${id}"]`);
-        /** Say yes on the cell's own card, as the person. */
-        const approveCell = async () => {
-            const yes = chat.locator(".appr-btn.yes:not(.held)").first();
-            await expect(yes, "the cell asked for approval").toBeVisible({ timeout: 30_000 });
-            await yes.click();
+        /**
+         * Say yes on `card` as the person, who presses again when it still stands there: a card takes no press for a moment
+         * after it moved (answer-hold.ts). Each press that was not taken is printed with what stood at the button.
+         */
+        const approve = async (card) => {
+            await expect(async () => {
+                if (!(await card.count())) return;   // the press before was taken after all
+                await card.locator(".appr-btn.yes:not(.held)").click({ timeout: 5_000 });
+                try { await expect(card).toHaveCount(0, { timeout: 2_000 }); } catch (e) {
+                    console.log("a press was not taken: " + await chat.evaluate(() => JSON.stringify([...document.querySelectorAll(".appr-btn.yes")].map((b) => {
+                        const r = b.getBoundingClientRect(), at = document.elementsFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+                        return { step: b.closest("[data-astep-seq]")?.getAttribute("data-astep-seq"), button: b.className, card: b.closest(".astep-approve")?.className, y: r.y, at: at.slice(0, 4).map((x) => x.className) };
+                    }))));
+                    throw e;
+                }
+            }).toPass({ timeout: 30_000, intervals: [100] });
         };
-        return { fake, errors, chat, tasksPage, say, calls, row, has, pipe, approveCell, end };
+        /** Say yes on the card of the cell that asks now. An answered card still draws its buttons while it folds away. */
+        const approveCell = async () => {
+            const waits = ".astep-approve:not(.task-ask-card):not(.closing)";
+            const asking = chat.locator(waits);
+            await expect(asking, "the cell asked for approval").toHaveCount(1, { timeout: 30_000 });
+            const step = await asking.evaluate((c) => c.closest("[data-astep-seq]").getAttribute("data-astep-seq"));
+            await approve(chat.locator(`[data-astep-seq="${step}"] ${waits}`));
+        };
+        return { fake, errors, chat, tasksPage, say, calls, row, has, pipe, approve, approveCell, end };
     } catch (e) {
         await end();
         throw e;
@@ -189,7 +208,7 @@ test("a left ml.sh call that needs approval is asked on the chat page after the 
         (body) => ({ tool: "task", args: { op: "await", id: STILL.exec(String(body.messages.filter((m) => m.role === "tool").at(-1)?.content ?? ""))?.[1] ?? "", timeout_ms: 60_000 } }),
         { content: "Read it." },
     ]);
-    const { fake, errors, chat, tasksPage, row, calls, has, approveCell } = run;
+    const { fake, errors, chat, tasksPage, row, calls, has, approve, approveCell } = run;
     try {
         await approveCell();
 
@@ -204,7 +223,7 @@ test("a left ml.sh call that needs approval is asked on the chat page after the 
         await expect(row(id)).toHaveClass(/st-running/);
         expect(has("started.txt"), "nothing of it ran before the answer").toBe(false);
 
-        await card.locator(".appr-btn.yes:not(.held)").click();
+        await approve(card);
         await expect.poll(() => has("started.txt"), { timeout: 30_000, message: "the approved program ran" }).toBe(true);
         await expect(row(id), "and the task ends done").toHaveClass(/st-done/, { timeout: 30_000 });
         await expect(chat.locator(".task-ask-deck")).toHaveCount(0);
