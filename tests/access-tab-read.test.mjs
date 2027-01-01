@@ -144,7 +144,9 @@ test("an id that is another session's shows that it no longer exists, with the w
     await w.asks[0].answer([policy("of-a"), policy("g", "global")]);
     assert.deepEqual([drawn(), said()], [[], ["This policy no longer exists."]]);
     assert.deepEqual(w.asks.map((x) => x.key), ["local:a"]);
-    const back = [...root.querySelectorAll(".sum-access button")].find((b) => b.textContent === "Show all policies");
+    const back = [...root.querySelectorAll(".sum-access button")].find((b) => b.getAttribute("aria-label") === "Show all policies");
+    assert.equal(back.textContent, "Show all");
+    assert.equal(root.querySelector(".sum-access-count").textContent, "0 of 2 policiesShow all");
     act(() => back.click());
     assert.equal(all, 1);
 });

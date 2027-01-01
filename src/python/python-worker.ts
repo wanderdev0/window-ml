@@ -15,17 +15,20 @@
 // locked — that is why `self.name` is "readonly" or "full", set by the host when it spawns us.
 
 import { benchVarsScript } from "./bench-vars";
-import { startPackages, PY_PACKAGE_LOADS, PY_LAZY_LOADS, PY_BENCH_BASE_NAMES, pyodideLoadOptions, pinEnvironment } from "./python-env";
+import { loadInOrder, startPackages, PY_PACKAGE_LOADS, PY_LAZY_LOADS, PY_BENCH_BASE_NAMES, pyodideLoadOptions, pinEnvironment, type EachLoad } from "./python-env";
 import { DIALECT_FILES, DIALECT_MODULES, DIALECT_NODES } from "./dialect-data";
-import { cellParts, LOADERS_INSTALL, COMPLETE_HELPER, completeIn, RESET, injectInputs, stdoutWriter, bindTableBytes, takeIpc, releaseNamespace, hostRunScript, type PyCompletion } from "./python-runtime";
+import { cellParts, LOADERS_INSTALL, COMPLETE_HELPER, completeIn, RESET, injectInputs, stdoutWriter, bindTableBytes, bytesOut, takeIpc, releaseNamespace, hostRunScript, type PyCompletion } from "./python-runtime";
 import { cellNames, runNames, ODD_BUILTIN, ODD_KEY, type CellNames } from "./python-cell-names";
+import { nameRecorder, type NameRecord, type NameRecorder } from "./name-record";
 import { dialectSetup, libraryLoad, libraryShape, listingSteps, type DialectLibrary } from "./python-dialect-run";
+import { loadRecord, trackLibraries, trackWheel } from "./load-record";
 import { lockdownReadonly } from "./lockdown";
 import { makeFilesMount, FILES_OPEN_WORDS } from "./files-mount";
 import { restrictedCharge, chargeMemfsListings } from "./listing-charge";
 import { SLEEP_INSTALL } from "./sleep";
 import { makeRequester, type FilesShared } from "./files-wire";
 import { cellBoundary, cellDropped, onSpending } from "./cell-gate";
+import { OTHER_TEXT, repiece } from "./py-traceback";
 import { cutText, shownText } from "./pkg-card";
 import { unpackWheel } from "./pkg-archive";
 import { sharePackages, type SharedPackages } from "./shared-packages";
@@ -50,6 +53,10 @@ let cellSeq = 0;   // state: plumbing — counts cells of this worker's one prin
 // The wheels this worker has unpacked, by sha256: a run's installs reach its worker at each cell, and only the missing ones
 // are unpacked. Dies with the worker, whose site-packages dies with it; the next worker is given them again.
 const installedWheels = new Set<string>();   // state: plumbing — the sha256s unpacked into this worker's site-packages
+/** Every load into this worker's interpreter, in order: what a saved image is bound to (load-record.ts). */
+const loads = loadRecord();   // state: plumbing — describes this worker's interpreter and dies with it
+/** Loads one package and records it ({@link loadInOrder}). */
+const recorded: EachLoad = (pkg, load) => loads.track({ kind: "package", ...pkg }, load);
 /** `/shared/packages` and its one writer, made once at boot before the lockdown (shared-packages.ts). */
 let packages: SharedPackages | null = null;   // state: plumbing — made once at boot, before the lockdown
 // The interrupt channel the offscreen document sent (a bench Stop writes 2 into its first slot), installed at boot. A
@@ -87,7 +94,7 @@ type WheelBytes = { filename: string; sha256: string; bytes: ArrayBuffer };
 // two never have to be inferred from one another.
 // `prewarm` is on the first run after a pre-warm started the runtime: whether that run found it `warm` or still
 // `starting`.
-type RunResult = { ok: boolean; value?: unknown; stdout: string; stdoutDropped?: number; error?: string; ipc?: ArrayBuffer; table?: PythonTable; tableCuts?: PythonTableCut[]; render?: "latex" | "img" | "figure"; points?: unknown; bootMs?: number; runMs?: number; bench?: BenchSession; prewarm?: "warm" | "starting"; notInDialect?: string; installFailed?: boolean; dropped?: { count: number; afterCell: number }; fatal?: boolean };
+type RunResult = { ok: boolean; value?: unknown; stdout: string; stdoutDropped?: number; error?: string; errorPieces?: [number, number][]; ipc?: ArrayBuffer; table?: PythonTable; tableCuts?: PythonTableCut[]; render?: "latex" | "img" | "figure"; points?: unknown; bootMs?: number; runMs?: number; bench?: BenchSession; prewarm?: "warm" | "starting"; notInDialect?: string; installFailed?: boolean; dropped?: { count: number; afterCell: number }; fatal?: boolean; names?: NameRecord };
 /** A kept-state bench namespace after a run: which one it is (`id`, new whenever it is created afresh — a
  *  reset, or the worker restarting under it) and the variables the USER has in it, prelude names excluded. */
 type BenchSession = { id: string; vars: { name: string; type: string; repr?: string }[] };
@@ -106,8 +113,8 @@ const pendingWire = new Map<number, { resolve: (answerJson: string) => void; bin
  * @param bind binds a stored table's bytes, which an `ml.table` answer carries beside its JSON, into the cell's namespace
  * @returns `send(request_json) -> answer_json`, awaiting through a per-call ask
  */
-function makeWireSend(id: number, bind: (buffer: ArrayBuffer, name: string) => void): (requestJson: string) => Promise<string> {
-    return (requestJson: string) => new Promise((resolve) => {
+function makeWireSend(id: number, bind: (buffer: ArrayBuffer, name: string) => void): (requestJson: string, bytes?: any) => Promise<string> {
+    return (requestJson: string, bytes?: any) => new Promise((resolve) => {
         let seq: number;
         try { seq = Number(JSON.parse(requestJson)?.seq); } catch { resolve(JSON.stringify({ seq: -1, error: { code: "Failed", message: "the request was not readable" } })); return; }
         if (!Number.isFinite(seq)) { resolve(JSON.stringify({ seq: -1, error: { code: "Failed", message: "the request carried no seq" } })); return; }
@@ -116,7 +123,9 @@ function makeWireSend(id: number, bind: (buffer: ArrayBuffer, name: string) => v
         // client and run it is for is stamped outside.
         try {
             const { call, args, site } = JSON.parse(requestJson) as { call: string; args: unknown[]; site?: unknown };
-            post({ id, mlCall: { seq, call, args: args ?? [], ...(site !== undefined ? { site } : {}) } });
+            // An `ml.vars.set` of a DataFrame carries its Arrow bytes beside the request: copied out of the interpreter's memory, then moved.
+            const table = bytes === undefined || bytes === null ? undefined : bytesOut(bytes);
+            post({ id, mlCall: { seq, call, args: args ?? [], ...(site !== undefined ? { site } : {}), ...(table ? { table } : {}) } }, { transfer: table ? [table] : [] });
         } catch (e) {
             pendingWire.delete(seq);
             resolve(JSON.stringify({ seq, error: { code: "Failed", message: String((e as Error)?.message || e) } }));
@@ -126,6 +135,7 @@ function makeWireSend(id: number, bind: (buffer: ArrayBuffer, name: string) => v
 
 let pyodideReady: Promise<any> | null = null;
 let names: CellNames | null = null;   // state: plumbing — takes our names out of a namespace for an inside cell; built at boot
+let recorder: NameRecorder | null = null;   // state: plumbing — which names each cell set, for the panel; built at boot
 let interpreter: any = null;   // state: plumbing — the started interpreter, for the kernel-death probe; dies with the worker
 let fatalCause: string | null = null;   // state: plumbing — what Pyodide's own fatal-error handler caught; dies with the worker
 // Whether the runtime has finished starting. A run that finds it false WAITED for the start, and that wait is
@@ -186,13 +196,14 @@ function getPyodide(by: "prewarm" | "run" = "run"): Promise<any> {
             // Lazy tooling (jedi) loads BEFORE the lockdown too: `complete()` calls `py.loadPackage(PY_LAZY_LOADS)`
             // after the strip has removed `fetch`, and Pyodide's loader needs it to fetch the wheel. Only readonly
             // workers pay this at boot — a full worker still has `fetch` and can load it on demand.
-            if (READONLY && PY_LAZY_LOADS.length) await py.loadPackage(PY_LAZY_LOADS);
+            if (READONLY && PY_LAZY_LOADS.length) await loadInOrder(py, PY_LAZY_LOADS, recorded);
             // The installed packages move to `/shared/packages` before anything imports from them, so every module names
             // that path; in the readonly worker the tree is read-only to cells from here on (shared-packages.ts).
             packages = sharePackages(py, String(py.runPython("import site\nsite.getsitepackages()[0]")), READONLY);
-        });
+        }, recorded);
         // Before any cell can run, and before the lockdown: it keeps the builtins as they are now.
         names = cellNames(py);
+        recorder = nameRecorder(py);
         if (READONLY) {
             // The readonly worker's security model: ses `lockdown()` + the allow-list strip + the harness's
             // captured refs, once at boot, never undone. `harden()`/`unharden()` no longer gate anything —
@@ -271,6 +282,7 @@ function runNamespace(py: any, runId: string): { ns: any; id: string } {
 function deleteRunNamespace(runId: string): void {
     const entry = runs.get(runId);
     if (!entry) return;
+    recorder?.forget(entry.ns);
     releaseNamespace(entry.ns);
     runs.delete(runId);
 }
@@ -313,6 +325,15 @@ function libraryReserved(py: any): string[] {
 }
 
 /**
+ * Load approved tier 3 libraries and record the ones that loaded.
+ * @param py the interpreter, its dialect loaded
+ * @param libs the libraries, each pinned
+ * @returns why each was refused, "" when loaded
+ */
+const loadLibraries = (py: any, libs: DialectLibrary[]): Promise<{ name: string; why: string }[]> =>
+    trackLibraries(loads, libs, (given) => ownRun(py, libraryLoad(given, DIALECT_NODES, libraryReserved(py))));
+
+/**
  * A library op on the dialect (READONLY_LIBRARY_MANIFEST.md, tier 3): `shape`, the card's verdict with nothing run;
  * `load`, the load after approval, whose check is the enforce layer.
  * @param op which
@@ -323,10 +344,8 @@ async function library(op: "shape" | "load", lib: DialectLibrary): Promise<{ why
     const py = await getPyodide();
     const unready = await dialectReason(py);
     if (unready) return { why: unready };
-    const text = op === "shape" ? libraryShape(lib.name, lib.source, DIALECT_NODES, libraryReserved(py))
-        : libraryLoad([lib], DIALECT_NODES, libraryReserved(py));
-    const out = JSON.parse(String(await ownRun(py, text)));
-    return op === "shape" ? out : out[0];
+    if (op === "load") return (await loadLibraries(py, [lib]))[0];
+    return JSON.parse(String(await ownRun(py, libraryShape(lib.name, lib.source, DIALECT_NODES, libraryReserved(py)))));
 }
 
 async function run(code: string, image: string | null, hardened: boolean, onStdout?: (chunk: string) => void, persist = false, onStarted?: () => void, wire = false, runId: string | null = null, msgId = 0, inside = false, libraries: DialectLibrary[] = [], bridges = false): Promise<RunResult> {
@@ -346,7 +365,7 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
     if (unready) return { ok: false, stdout: "", notInDialect: unready };
     // The person's approved libraries, each loaded once per pin: one this load refuses is simply not importable, so a
     // cell that imports it is outside the dialect and asks.
-    if (inside && libraries.length) await ownRun(py, libraryLoad(libraries, DIALECT_NODES, libraryReserved(py)));
+    if (inside && libraries.length) await loadLibraries(py, libraries);
     const prewarm = prewarmUnused ? (wasLive ? "warm" : "starting") : undefined;
     prewarmUnused = false;
     // `started` / `t0` fire when the USER'S CELL is about to run — after the namespace, the injected inputs,
@@ -354,7 +373,7 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
     // the queue ahead of it, or the imports in front of it (see runInWorker in offscreen.ts and the
     // "queued behind another" e2e). A setup that hangs is still the START bound's to clear.
     let t0 = Date.now();
-    let cancelled: { out: string; refusal: string; error: string } | null = null;   // the host's script-and-cancel answer
+    let cancelled: { out: string; refusal: string; error: string; pieces?: string } | null = null;   // the host's script-and-cancel answer
     // Callables an earlier cell handed to JavaScript that fired after its result, revoked and so running nothing
     // (cell-gate.ts). They fire between cells, so this cell reports them, against the cell before it: every cell of
     // this worker is the same principal's. The bench path sets no inputs, so the boundary is closed here too.
@@ -375,10 +394,13 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
     // The names a table answer's bytes were bound under (`bindTableBytes`), dropped after the cell if the frame builder
     // did not take them (a cell that ended between the answer and the build).
     const tableBufs: string[] = [];
+    // WHAT THE CELL DID TO THE RUN'S NAMES (name-record.ts), for the panel alone: compared around a run's kept namespace,
+    // before the host writes into it, and outside everything the cell can reach.
+    const watch = keptRun ? recorder!.open(ns) : null;
     // An inside cell's setup and script read none of our names as an earlier cell left them: taken out here, before the host
     // binds its own, and put back right after the script, or in the `finally` when it never ran.
     let was: any = inside ? names!.aside(ns) : null;
-    if (inside && !was) { endInterrupt(); return timed({ ok: false, stdout: "", notInDialect: ODD_KEY }); }
+    if (inside && !was) { endInterrupt(); watch?.close(); return timed({ ok: false, stdout: "", notInDialect: ODD_KEY }); }
     let at = ns;   // where the script's results are read
     const putBack = () => { if (!was) return; const w = was; was = null; at = names!.back(ns, w); w.destroy(); };
     try {
@@ -412,6 +434,7 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         await py.runPythonAsync(setup, { globals: ns });
         // Again, last before the script: the setup, or a library's load, can run what an approved cell left (a __del__).
         if (inside && names!.changed()) return timed({ ok: false, stdout: "", notInDialect: ODD_BUILTIN });
+        watch?.start();
         // THE USER'S CELL IS ABOUT TO RUN. Said out loud so the offscreen watchdog swaps the generous START
         // bound for the script's own 15s at the only moment that 15s is meant to measure.
         onStarted?.();
@@ -434,16 +457,27 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         // namespace is as it was. The host asks the person, saying where the cell left the dialect.
         const refused = inside ? at.get("_ml_not_in_dialect") : undefined;
         if (refused) return timed({ ok: false, stdout: "", notInDialect: String(refused) });
+        const named = watch?.end(code);
         const stdout = String(at.get("_stdout") ?? "") + (cancelled?.out ?? "");
         // Characters printed past the ceiling and not kept (python-runtime.ts _MlTee); rides every result below.
         const dropped = Number(at.get("_ml_stdout_dropped") ?? 0) || 0;
-        const over = dropped ? { stdoutDropped: dropped } : {};
+        const over = { ...(dropped ? { stdoutDropped: dropped } : {}), ...(named ? { names: named } : {}) };
         // A refusal from the cancel (a task that would not stop) refuses the result, as the wrapper's own did.
         const err = cancelled?.refusal ? `${String(at.get("_err") ?? "")}${cancelled.refusal}` : at.get("_err");
+        // Which parts of a traceback are frames (py-traceback.ts). A refusal appended after it is one more piece of text.
+        let errorPieces: [number, number][] | undefined;
+        const jsonPieces = err ? cancelled?.pieces : undefined;
+        if (jsonPieces !== undefined) {
+            try {
+                errorPieces = JSON.parse(jsonPieces) as [number, number][];
+                const rest = String(err).length - errorPieces.reduce((n, p) => n + p[0], 0);
+                if (rest > 0) errorPieces.push([rest, OTHER_TEXT]);
+            } catch { errorPieces = undefined; }
+        }
         // A kept-state run reports its namespace either way — what you defined before the line that failed
         // is still there, and the bench says so.
         const keptResult = bench ? { bench: { id: bench.id, vars: benchVars(py, ns, true) } } : keptRun ? { bench: { id: keptRun.id, vars: benchVars(py, ns) } } : {};
-        if (err) return timed({ ok: false, stdout, error: String(err), ...over, ...keptResult });
+        if (err) return timed({ ok: false, stdout, error: String(err), ...(errorPieces ? { errorPieces } : {}), ...over, ...keptResult });
         // A DataFrame/Series result also arrives structurally ({columns, rows}) so the UI can draw a real table.
         const tableJson = at.get("_json_table");
         let table: RunResult["table"];
@@ -481,6 +515,7 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
     } finally {
         endInterrupt();
         putBack();
+        watch?.close();
         if (at !== ns) at.destroy();
         if (!kept) injectInputs(ns, null, harness);
         if (wire) { try { ns.delete("_ml_send"); } catch { /* the wrapper dropped it */ } }
@@ -529,7 +564,11 @@ json.dumps({ "python": sys.version.split()[0], "packages": { n: _v(n) for n in $
 let completerReady: Promise<void> | null = null;
 async function complete(code: string, line: number, column: number, bench?: "readonly" | "full"): Promise<PyCompletion[]> {
     const py = await getPyodide();
-    completerReady ??= (async () => { await py.loadPackage(PY_LAZY_LOADS); py.runPython(COMPLETE_HELPER); })()
+    completerReady ??= (async () => {
+        // A readonly worker loaded them at its start, and has neither the lock file nor `fetch` since its lockdown.
+        if (!READONLY) await loadInOrder(py, PY_LAZY_LOADS, recorded);
+        py.runPython(COMPLETE_HELPER);
+    })()
         .catch((err: unknown) => { completerReady = null; throw err; });
     await completerReady;
     // The bench's kept namespace for the mode it is in, when there is one: Jedi then completes the LIVE objects
@@ -557,8 +596,8 @@ async function installWheels(wheels: WheelBytes[]): Promise<{ text: string; clas
         if (installedWheels.has(w.sha256)) continue;
         const unpacked = await unpackWheel(new Uint8Array(w.bytes));
         if (!unpacked.ok) return { text: shownText(`${w.filename} could not be unpacked (${unpacked.why})`).text, clash: false };
-        try { packages!.put(unpacked.files); }
-        catch (e) { return { text: `${cutText(shownText(w.filename).text)}: ${String((e as Error)?.message ?? e)}`, clash: (e as { clash?: unknown })?.clash === true }; }
+        const failed = await trackWheel(loads, w, () => packages!.put(unpacked.files));
+        if (failed) return { text: `${cutText(shownText(w.filename).text)}: ${String((failed.error as Error)?.message ?? failed.error)}`, clash: failed.clash };
         installedWheels.add(w.sha256);
     }
     return null;
@@ -605,8 +644,10 @@ function onMessage(e: MessageEvent): void {
             // An `ml.table` answer over a STORED table carries its bytes beside the JSON (offscreen.ts `tableAnswerBytes`):
             // copied once into a bytearray named for this call, which the frame builder takes from the namespace.
             const buffer = msg.mlAnswer.buffer;
-            const data = (msg.mlAnswer.answer as { value?: { data?: { kind?: unknown; buf?: unknown } } } | null)?.value?.data;
-            if (buffer instanceof ArrayBuffer && data && data.kind === "value") {
+            const answer = msg.mlAnswer.answer as { value?: { data?: { kind?: unknown; buf?: unknown } }; table?: { buf?: unknown } } | null;
+            // `table`: a stored `ml.vars` table (ml-facade.ts `_Stored`).
+            const data = answer?.table ?? (answer?.value?.data?.kind === "value" ? answer.value.data : undefined);
+            if (buffer instanceof ArrayBuffer && data) {
                 const name = `_ml_wbuf_${msg.mlAnswer.seq}`;
                 try { pending.bind(buffer, name); data.buf = name; }
                 catch { pending.resolve(JSON.stringify({ seq: msg.mlAnswer.seq, error: { code: "Failed", message: "the table's bytes could not be handed to the sandbox" } })); return; }
@@ -721,7 +762,11 @@ function onMessage(e: MessageEvent): void {
                 if (fatal !== null) return;   // already answered as the kernel's death
                 // A fatal error the cell's own answer carried (a wasm trap): the interpreter is gone though the cell answered.
                 if (!result.ok && interpreterDead()) { fatal = fatalCause ?? String(result.error ?? "Pyodide fatal error"); post({ id: msg.id, ...result, error: fatal, fatal: true }); return; }
-                if (!result.ok && typeof result.error === "string" && filesMount) result.error = filesMount.inWords(result.error);
+                if (!result.ok && typeof result.error === "string" && filesMount) {
+                    const said = filesMount.inWords(result.error);
+                    if (result.errorPieces) result.errorPieces = repiece(result.error, said, result.errorPieces) ?? undefined;
+                    result.error = said;
+                }
                 post({ id: msg.id, ...result }, { transfer: result.ipc ? [result.ipc] : [] });
             },
             (err: unknown) => {

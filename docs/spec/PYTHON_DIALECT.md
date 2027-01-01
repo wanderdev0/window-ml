@@ -100,7 +100,10 @@ list of CVEs look the way they do:
    walks plain containers for both rules, and a gate-restoring shim is rejected). `df.eval` and `df.query` are OUT: a string that is a program is a second language, and the dialect
    never compiles a string, in Python as in JavaScript. If the corpus shows `query` common enough to matter, the
    later answer is a parser of our own over a closed grammar of comparisons on column names, as `ml.pipe` has, never
-   pandas' engine. (b) An unlifted builtin that looks a method up by name (`sorted` reaching `list.sort` on the list it
+   pandas' engine.
+   A dtype text may name a zone as a fixed offset or an `Area/Name` text, with a further `/Name` only where the zone data has one; any other asks.
+   `EST` and `Japan` ask; write `America/New_York` or `+09:00`.
+   (b) An unlifted builtin that looks a method up by name (`sorted` reaching `list.sort` on the list it
    just built) is judged by the SAME kind tables as user code, no separate list of internal names: the list is owned,
    `sort` is an owned-only write in the table, the call passes; a builtin that needs a method the tables lack gets the
    table entry, with its ownership condition. (c) A module's C function is callable only if its module's table lists
@@ -189,6 +192,45 @@ what the count surfaced:
 `shape`, with hard caps, since there is no charge hook inside a C loop); `re` backtracking (`sre` is C, so the
 `riskyRegex` pre-check is ported and applied before the call); and a long numpy operation does not visit the eval
 breaker, so the wall-clock kill stays as the backstop behind the budget.
+
+**A method of a built-in type is admitted unless it does one of three things** (Plan A, 2026-12-26): it reaches past its
+arguments (reads attributes by names held in a string, or looks a name up in a registry), it builds a result nothing bounds
+before it is built, or it writes a value the cell does not own. This holds for `str`, `bytes`, `list`, `tuple`, `dict`, `set`,
+`frozenset`, `range`, `int`, `float`, `complex` and `bool`. Those three things are how a name is sorted, not what the gate
+evaluates: it reads two lists, `SCAN_METHODS` and `FIXED_METHODS` (`src/python/python-dialect-scan.ts`), and a name on
+neither asks. (`list.sort` is on neither: the core admits it, with a check of its own.) `tests/python-dialect-methods.test.mjs` reads every public name off the shipped core,
+so a method a later Python adds fails there until someone sorts it.
+
+- Left out: `str.format` and `format_map` (names inside a string); `maketrans` and `translate` (a table whose values may be of
+  any length); what is called on the class (`bytes.fromhex`, `int.from_bytes`, `dict.fromkeys`, `float.fromhex`,
+  `from_number`), since a class gives a cell no attributes; `bytearray`, all of it, since a buffer can be resized under a reader;
+  `slice`, since a cell can make none as a value.
+- A method that writes needs a receiver the cell owns, as before.
+- `encode` and `decode` take the encodings the core converts itself (UTF-8, UTF-16, UTF-32, ASCII, Latin-1) and six error
+  names (`strict`, `ignore`, `replace`, `backslashreplace`, `xmlcharrefreplace`, `surrogateescape`). The accepted spellings
+  are one table (`CODECS`), compared as written: `utf-8`, `UTF-8`, `utf8` and `utf_8` run, `Utf-8` asks. Every other name goes
+  through Python's codec registry, which imports a module by that name and calls what an approved cell registered, so it asks.
+  An error name asks too once its handler is no longer the one Python started with. Both names must be plain `str`.
+  Four encodings a cell may want are not among them: `cp1252`, `utf-8-sig`, `utf-16-le` and `utf-16-be`. Plan B's
+  `open(path, encoding=...)` takes those.
+
+**A scan is charged by the length it reads, before it runs** (Plan A, 2026-12-26). A method of a built-in
+type that reads its whole receiver or argument (`find`, `split`, `replace`, `join`, `lower`, `list.index`,
+`set.update`, …) spends steps in proportion to that length, and one whose result is as long as an argument says (`center`,
+`zfill`, `int.to_bytes`, …) in proportion to that. Such a size may be an `int`, a numpy integer or a zero-dimensional numpy
+array holding an integer; a value of any other type that converts to a whole number asks. `range.index` and `range.count` are charged only for a value that is no
+int, which Python looks for number by number. How many characters or items one step pays for is measured
+per method (`SCAN_ITEMS_PER_STEP`, `src/python/python-dialect-scan.ts`). A search is also charged for the characters of
+the needle CPython compares at each place, and `replace` for the text it writes. Only a direct call can be charged, so the same
+method read any other way (`f = s.find`, `s.find(*a)`) asks.
+A file's read is charged too, so (measured 2026-12-27) a cell reads a file and makes the dearest single scan of it up to
+10 MB, or one `find` up to about 24 MB; past that it asks.
+
+Not charged by length, because the gate judges a call before it runs and an operator never reaches it: a built-in or a
+method that goes through an iterator (`",".join(map(str, xs))`, `list(...)`, `sum(...)`), how deep a comparison goes into
+nested containers, and the operators (`in`, `==`, `<`, `+`, `*`, `%`, `|`, `&`, `-`, `^`, a slice, unpacking, an f-string).
+Such a cell still ends: at the 256 MiB cap, or at the 15 s clock. The fork closes this
+with a charge after the call and one in the operators.
 
 **RULED 2026-10-24 (Shane's question: can the regex check live in one place, imported by both?): one DEFINITION
 and one CORPUS, two parsers, no shared code.** The two checks judge two languages: Python's `re` has `{,n}`,

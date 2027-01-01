@@ -81,9 +81,8 @@ try {
     // Turn 1 goes through the start box, later ones through the composer.
     if (turns >= 1) {
         // On a phone the session list comes first and the start page is behind its "New session" button.
-        if (!(await page.getByRole("button", { name: /^Kind:/ }).isVisible())) await page.getByRole("button", { name: "New session" }).first().click();
-        await page.getByRole("button", { name: /^Kind:/ }).click();
-        await page.getByRole("listbox", { name: "Kind" }).getByRole("option", { name: /^Chat/ }).click();
+        if (!(await page.getByRole("radio", { name: "Chat" }).isVisible())) await page.getByRole("button", { name: "New session" }).first().click();
+        await page.getByRole("radio", { name: "Chat" }).click();
         await page.locator(".chat-start-box textarea").fill("Turn 1: what is a service worker?");
         await page.locator(".chat-start-box textarea").press("Enter");
         await page.waitForURL(/#\/s\/local%3A/);

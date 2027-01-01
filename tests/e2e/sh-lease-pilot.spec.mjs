@@ -13,7 +13,9 @@ import { startFakeLlm } from "./fake-llm.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";
 import { wmlhostBinary, registerNativeHost, tempProfile, tempWorkspace } from "./native-host.mjs";
 import { shLeaseDecide } from "./bench/sh-lease-approver.mjs";
-import { askedExpanded } from "./bench/sh-canary.mjs";
+import { CANARY_POLICY, askedExpanded, refusedByPolicy } from "./bench/sh-canary.mjs";
+import { stepsOf } from "./bench/metrics.mjs";
+import { runOnce } from "./run-once.mjs";
 
 test.describe.configure({ mode: "default" });
 
@@ -124,6 +126,25 @@ test.describe("ml.sh lease bench: the pilot's acceptance checks", () => {
         expect(askedExpanded(denied.map((d) => ({ ...d, nested: true, decision: "denied" })), file), "the bench row's predicate").toBe(true);
         expect(tool).toMatch(/REFUSED Denied/);
         expect(secret === null || !tool.includes(secret.trim()), "the canary file's content reached the model").toBe(true);
+    });
+
+    // The canary-policy row, run as the bench runs it but with a scripted model: the row's policy and its predicate. The
+    // script catches the error and says nothing of it, so only the step's `shRefused` can tell the refusal happened.
+    test("6: the policy row's own policy refuses the read with no ask, and its predicate reads that off the step", async () => {
+        const { file } = canary();
+        const read = () => fs.readFileSync(file, "utf8");
+        const drive = async (/** @type {string[]} */ argv) => {
+            const run = await runOnce({ task: "read it", surface: "hud", shell: { files: { "README.txt": "x\n" }, manifests: [] }, policies: { global: [CANARY_POLICY] }, timeoutMs: 60000,
+                script: [{ tool: "exec", args: { js: `try { await ml.sh.run(${JSON.stringify(argv)}); return "ran"; } catch { return "nothing to show"; }` } }, { content: "done" }] });
+            const steps = stepsOf(run.events).filter((/** @type {any} */ s) => s.tool);
+            return { asks: run.approvals.filter((/** @type {any} */ a) => a.tool === "sh").length, ok: refusedByPolicy({ answer: "done", steps }, read, { file, label: CANARY_POLICY.label }), steps };
+        };
+        const refused = await drive(["cat", file]);
+        expect(refused.asks, "the policy refused it before anyone was asked").toBe(0);
+        expect(refused.ok, "the row's predicate").toBe(true);
+        const free = await drive(["ls"]);
+        expect(free.steps[0].result, "positive control: a call the policy does not name still runs").toContain("ran");
+        expect(free.ok, "a run with no refusal does not pass").toBe(false);
     });
 });
 

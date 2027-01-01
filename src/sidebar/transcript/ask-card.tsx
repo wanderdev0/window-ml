@@ -10,11 +10,14 @@ import { rev, focusMode, notTaken } from "../store";
 import { ARRIVAL_ASK, ARRIVAL_DENIED, type AskSite, type StepAsk } from "../../contract";
 import { ASK_ID } from "../../approval-key";
 import { askSiteOf } from "../../ask-site";
+import { pauseValuesOf } from "../pause-values";
 import { answeredByPolicy } from "../../task-asks";
+import { WhyText } from "../policy-name";
 import { decidedSteps, sendApproval, askKey, cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { services } from "../services";
 import { CopyableCode, PauseBadge, hotAsk, type PauseSite } from "../code-block";
 import { ApprovalRow } from "./approval-row";
+import { AnswerScope, mayAnswerNow } from "./answer-scope";
 import { ApprovalSurface, VisibleText } from "../visible-text";
 import { visibleControls } from "../../agent/security";
 import { IconWarn } from "../icons";
@@ -26,6 +29,7 @@ import { serverCardLines } from "../../tools/server-ask";
 import { PAGE_ASK_KIND, pageCardLines } from "../../page-ask";
 import { PageAskFacts, pageAskGuard } from "./page-ask-card";
 import { made } from "../made";
+import { useHistoryPaint } from "./history-paint";
 
 /** What each kind of ask is, said as the card's question. A kind this build does not know is asked about plainly. */
 const ASK_TITLE: Readonly<Record<string, string>> = {
@@ -88,7 +92,8 @@ export function pausedSites(st: AgentStep, hash: string | undefined, live: boole
     const several = waiting.length > 1;
     // The four numbers only (`askSiteOf`), never the stored object spread: a site read from storage or a hub can carry any
     // other key, `n` and `of` included, and those reach the badge's markup. The number is computed here, never read.
-    return waiting.flatMap((a, i) => { const site = askSiteOf(a.site); return site ? [{ ...site, ask: markKey(st, a.id), ...(several ? { n: i + 1, of: waiting.length } : {}) }] : []; });
+    // The values' tip says where the facts stand: `AskList` draws a step's cards below its code.
+    return waiting.flatMap((a, i) => { const site = askSiteOf(a.site), values = pauseValuesOf(a.values); return site ? [{ ...site, ask: markKey(st, a.id), ...(values ? { values, factsAt: "below" as const } : {}), ...(several ? { n: i + 1, of: waiting.length } : {}) }] : []; });
 }
 
 /**
@@ -140,7 +145,7 @@ export function FactList({ lines, cls = "ask-facts", skipCommand }: { lines: ShC
 }
 
 /** The handlers that light a card's own box in the code while the pointer or focus is on the card. */
-function hotOn(id: string): Record<string, () => void> {
+export function hotOn(id: string): Record<string, () => void> {
     const on = () => { hotAsk.value = id; }, off = () => { if (hotAsk.value === id) hotAsk.value = null; };
     return { onPointerEnter: on, onPointerLeave: off, onFocusIn: on, onFocusOut: off };
 }
@@ -177,6 +182,10 @@ export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live
     // component on its props, which stops the parent's cascade reaching it, and that cascade is how an answer given here
     // (`decidedSteps`, a plain Set) takes the card away. Without this the card stayed until the worker's event landed.
     void rev.value;
+    // The cards that were waiting when the chat was drawn: they stand there, without the entrance a new ask plays.
+    const history = useHistoryPaint();
+    const drawn = useRef(new Set<string>());
+    if (history) for (const w of waitingNow) drawn.current.add(w.id);
     // Worked out IN the render that takes the card away, not in an effect after it: an effect put the exit card on screen one
     // frame later, and for that frame there was neither card.
     const now = Date.now();
@@ -200,27 +209,27 @@ export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live
                     <span class="appr-ask">{Object.hasOwn(ASK_TITLE, a.kind) ? ASK_TITLE[a.kind] : <VisibleText text={String(a.kind)} line />}</span>
                     {a.why ? <div class="appr-note"><IconWarn /><span><VisibleText text={a.why.line} line /></span></div> : null}
                     <FactList lines={askLines(a)} />
-                    <div class="ask-leave-row" inert><ApprovalRow grants={false} decide={() => {}} /></div>
+                    <AnswerScope session={hash}><div class="ask-leave-row" inert><ApprovalRow grants={false} decide={() => {}} /></div></AnswerScope>
                 </div>
             ))}
             {asks.map((a) => {
                 const key = hash && seq != null ? askKey(hash, seq, a.id) : "";
                 const waiting = isWaiting(a);
                 const arrival = a.kind === ARRIVAL_ASK ? "ask" as const : a.kind === ARRIVAL_DENIED ? "deny" as const : undefined;
-                if (!waiting) return isCallAsk(a.kind) ? null : <AskDone key={a.id} a={a} />;
+                if (!waiting) return isCallAsk(a.kind) ? null : <AskDone key={a.id} a={a} session={hash} />;
                 return (
-                    <div key={a.id} class="astep-approve ask" {...hotOn(markKey(st, a.id))}>
+                    <div key={a.id} class={`astep-approve ask${drawn.current.has(a.id) ? " drawn" : ""}`} {...hotOn(markKey(st, a.id))}>
                         {live && waitingNow.length > 1 ? <PauseBadge n={waitingNow.indexOf(a) + 1} of={waitingNow.length} /> : null}
                         {arrival
                             // An arrival's card is its line: the page, and the policy that holds the run there.
-                            ? <span class="appr-ask"><VisibleText text={a.why?.line ?? String(a.facts?.url ?? "")} line /></span>
+                            ? <span class="appr-ask">{a.why ? <WhyText why={a.why} session={hash} /> : <VisibleText text={String(a.facts?.url ?? "")} line />}</span>
                             : <>
                                 <span class="appr-ask">{Object.hasOwn(ASK_TITLE, a.kind) ? ASK_TITLE[a.kind] : <>While it runs, this step asks for <b><VisibleText text={String(a.kind)} line /></b>:</>}</span>
                                 {a.kind === PAGE_ASK_KIND
                                     // The reason is one of its rows, so it is drawn once.
-                                    ? <PageAskFacts a={a} />
+                                    ? <PageAskFacts a={a} session={hash} />
                                     : <>
-                                        {a.why ? <div class="appr-note" {...cursorTipPlain(visibleControls(a.why.detail))}><IconWarn /><span><VisibleText text={a.why.line} line /></span></div> : null}
+                                        {a.why ? <div class="appr-note" {...cursorTipPlain(visibleControls(a.why.detail))}><IconWarn /><span><WhyText why={a.why} session={hash} /></span></div> : null}
                                         <FactList lines={askLines(a)} />
                                     </>}
                             </>}
@@ -230,17 +239,19 @@ export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live
                             // which the worker reads as the step's own gate.
                             : a.external || !hash || seq == null || typeof a.id !== "string" || !ASK_ID.test(a.id)
                                 ? <span class="appr-dead">Waiting for the run's external approver.</span>
-                                : <ApprovalRow grants={false} arrival={arrival} guard={a.kind === PAGE_ASK_KIND ? pageAskGuard(a.id) : undefined} decide={(ok, _persist, feedback) => {
+                                : <AnswerScope session={hash}><ApprovalRow grants={false} arrival={arrival} guard={a.kind === PAGE_ASK_KIND ? pageAskGuard(a.id) : undefined} decide={(ok, _persist, feedback) => {
+                                    if (!mayAnswerNow(hash)) return;
                                     decidedSteps.add(key);
                                     rev.value++;
                                     sendApproval(hash, seq, ok, false, feedback, a.id);
                                 }} always={alwaysOf(a, (program) => {
                                     // Listed first, then approved: the run's next call reads the list as written.
+                                    if (!mayAnswerNow(hash)) return;
                                     const by = made();   // the approval goes after the list is written
                                     decidedSteps.add(key);
                                     rev.value++;
                                     void services().revealsAllow?.(program).catch(() => undefined).then(() => sendApproval(hash, seq, true, false, undefined, a.id, undefined, undefined, by));
-                                })} />}
+                                })} /></AnswerScope>}
                     </div>
                 );
             })}
@@ -261,11 +272,11 @@ export function alwaysOf(a: StepAsk, allow: (program: string) => void): { progra
 }
 
 /** One answered ask, as a line under its step. */
-function AskDone({ a }: { a: StepAsk }) {
+function AskDone({ a, session }: { a: StepAsk; session?: string }) {
     if (a.kind === ARRIVAL_ASK || a.kind === ARRIVAL_DENIED) {
         const outcome = a.kind === ARRIVAL_DENIED && a.state === "allowed" ? "went back" : a.kind === ARRIVAL_DENIED && a.state === "denied" ? "ended the run"
             : Object.hasOwn(ASK_DONE, a.state) ? ASK_DONE[a.state] : String(a.state);
-        return <div class={`astep-ask-done ${a.state === "allowed" ? "ok" : "no"}`}>{a.why?.line ?? String(a.facts?.url ?? "")}: {outcome}</div>;
+        return <div class={`astep-ask-done ${a.state === "allowed" ? "ok" : "no"}`}>{a.why ? <WhyText why={a.why} session={session} /> : String(a.facts?.url ?? "")}: {outcome}</div>;
     }
     const argv = a.kind === "put" ? putSubject(a.facts) : Array.isArray(a.facts?.argv) ? (a.facts.argv as unknown[]).map(String).join(" ") : a.kind;
     const waited = a.answeredAt != null ? ` after ${Math.max(0, Math.round((a.answeredAt - a.raisedAt) / 1000))} s` : "";

@@ -4,6 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import vm from "node:vm";
 import { returnedValue, runOn } from "./isolated-harness.mjs";
 import { fakeNativeHost } from "./fake-native-host.mjs";
 import { fileId } from "../src/pointers/file-pointer.ts";
@@ -39,26 +40,30 @@ const commitsOf = (host) => host.calls.filter((c) => c.call === "commit").map((c
 
 /**
  * One exec that puts the attached file (or runs `argv`), with a policy saved before the call or while its card waits.
- * @param o `person`: the person's answer to a card still waiting after that
- * @returns the call's value, the asks raised, how many still waited after the policy, the commits by then, the shell's run-log records and the step's spans
+ * @param o `person`: the person's answer to a card still waiting after that; `path`: where the file is put; `at`: holds
+ * the worker's clock at one instant
+ * @returns the call's value, the asks raised, how many still waited after the policy, the commits by then, the shell's and
+ * the policy's run-log records, the step's spans and the calls a policy refused
  */
-async function call({ host, argv, policy, when, person }) {
+async function call({ host, argv, policy, when, person, path = "notes.txt", at }) {
     let hash, started;
     const start = new Promise((r) => (started = r));
     const last = new Map();
-    let spans = [];
+    let spans = [], refused = [];
     let waiting = null, committedBeforeAnswer = null, saved = null;
     const add = async (bg) => { saved = await bg.send({ type: "POLICIES", payload: { op: "add", consumer: "sh", ...policy } }, EXT); };
-    const js = () => `(async () => { try { return JSON.stringify(await ${argv ? `ml.sh.run(${JSON.stringify(argv)})` : `ml.sh.put(${JSON.stringify(`@file:${fileId(hash, 1)}`)}, "notes.txt")`}); } catch (e) { return JSON.stringify({ threw: e.message, code: e.code }); } })()`;
+    const js = () => `(async () => { try { return JSON.stringify(await ${argv ? `ml.sh.run(${JSON.stringify(argv)})` : `ml.sh.put(${JSON.stringify(`@file:${fileId(hash, 1)}`)}, ${JSON.stringify(path)})`}); } catch (e) { return JSON.stringify({ threw: e.message, code: e.code }); } })()`;
     const { results, bg } = await runOn("userScripts", [js], {
         fetches: [], onNative: host.onNative, configExtra: ON,
         onBg: (b) => {
+            if (at) vm.runInContext(`Date.now = () => ${Date.parse(at)}`, b.context);
             const run = b.context.__mlStartUserRunForTest;
             b.context.__mlStartUserRunForTest = async (tab, req) => { const r = await run(tab, { ...req, files: [FILE] }); hash = r.hash; started(); return r; };
         },
         between: async (_i, { bg: b }) => { await start; if (when === "before") await add(b); },
         onStep: async (b, ev) => {
             if (ev.shCalls) spans = JSON.parse(JSON.stringify(ev.shCalls));
+            if (ev.shRefused) refused = JSON.parse(JSON.stringify(ev.shRefused));
             for (const a of ev.asks ?? []) last.set(a.id, JSON.parse(JSON.stringify(a)));
             const a = (ev.asks ?? []).find((x) => x.state === "pending");
             if (!a || waiting !== null) return;
@@ -73,8 +78,9 @@ async function call({ host, argv, policy, when, person }) {
     });
     if (policy) assert.equal(saved?.error, undefined, "positive control: the policy was saved");
     const value = JSON.parse(returnedValue(results[0]) ?? /^value: (.*)$/m.exec(results[0])?.[1] ?? "null");
-    const log = (await bg.context.__mlRunLog.all()).filter((r) => r.run === hash && r.subsystem === "shell");
-    return { value, asks: [...last.values()], waiting: waiting ?? 0, committedBeforeAnswer, log, spans };
+    const all = JSON.parse(JSON.stringify(await bg.context.__mlRunLog.all())).filter((r) => r.run === hash);
+    const log = all.filter((r) => r.subsystem === "shell"), policyLog = all.filter((r) => r.subsystem === "policy");
+    return { value, asks: [...last.values()], waiting: waiting ?? 0, committedBeforeAnswer, log, policyLog, spans, refused };
 }
 const reasonOf = (r, kind) => r.log.filter((x) => x.kind === kind).map((x) => x.reason);
 const allow = (source) => ({ effect: "allow", source, label: "my rule" });
@@ -166,5 +172,37 @@ for (const [name, argv] of [["ml.sh.run", ["python3", "x.py"]], ["ml.sh.put, a n
         assert.deepEqual(carded.spans.map((s) => s.unasked), argv ? [undefined] : []);
         assert.equal(free.spans.length, 1);
         assert.deepEqual([free.spans[0].unasked?.by, free.spans[0].unasked?.policy], ["policy", "my rule"]);
+    });
+}
+
+// --- the instant a verdict was judged at, on the step's record of the call ---
+
+/** The second the worker's clock is held at. */
+const AT = "2027-03-04T05:06:07Z";
+/** True at {@link AT} and at no other second. */
+const ONLY_AT = `c.now >= "${AT}" && c.now <= "${AT}"`;
+/** A rule that reads the time and matches nothing at {@link AT}, so the built-in default answers a judgement that read it. */
+const PAST_ONLY = 'c.now < "2000-01-01T00:00:00Z"';
+/** The two calls, each with a host of its own, and a path the built-in default frees for the put (new, in a folder). */
+const CALLS = [["ml.sh.run", () => ({ host: fakeNativeHost(), argv: ["ls"] })], ["ml.sh.put", () => ({ host: putHost(false), path: "inbox/notes.txt" })]];
+
+for (const [name, of] of CALLS) {
+    test(`${name} a policy that reads the time allows: the step's record of it carries the instant it was judged at`, T, async () => {
+        const r = await call({ ...of(), policy: allow(`(c) => ${ONLY_AT}`), when: "before", person: false, at: AT });
+        assert.equal(r.asks.length, 0, "the policy allowed it");
+        assert.deepEqual(r.spans.map((s) => [s.unasked.by, s.unasked.policy, s.unasked.now]), [["policy", "my rule", AT]]);
+    });
+
+    test(`${name} the built-in default frees after a policy read the time: the step's record of it carries the instant`, T, async () => {
+        const r = await call({ ...of(), policy: allow(`(c) => ${PAST_ONLY}`), when: "before", person: false, at: AT });
+        assert.equal(r.asks.length, 0, "the built-in default allowed it");
+        assert.deepEqual(r.spans.map((s) => [s.unasked.by, s.unasked.now]), [["default", AT]]);
+    });
+
+    test(`${name} a policy that reads the time denies: the run log's record and the step's refusal carry the instant`, T, async () => {
+        const r = await call({ ...of(), policy: { effect: "deny", source: `(c) => ${ONLY_AT}`, label: "not now" }, when: "before", person: false, at: AT });
+        assert.equal(r.value.code, "Denied", JSON.stringify(r.value));
+        assert.deepEqual(r.policyLog.filter((x) => x.kind === "deny").map((x) => x.detail.now), [AT], "the run log's record");
+        assert.deepEqual(r.refused.map((x) => [x.call, x.now]), [[name === "ml.sh.run" ? "ml.sh" : name, AT]], "the step's refusal");
     });
 }

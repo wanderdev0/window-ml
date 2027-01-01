@@ -3,7 +3,12 @@
 
 import { isTable } from "../table/table-brand";   // a table facade is recognised by BRAND, and the brand module is itself dependency-free
 import { isEmbedding } from "../ml/embedding";   // an embedding is recognised by BRAND too; embedding.ts imports nothing
-import { Denied, ResourceStop, riskyRegex, PIPE_CHARS_PER_STEP, MAX_STRING, NotInDialect, NeedsPage, EMBED_SURVEY_CHARS, EMBED_SURVEY_CALLS, EMBED_CALL_INPUTS, HOST_SCAN_CHARS_PER_STEP, TASK_TAIL_STEPS } from "./limits";
+import { VARS_CALLS, varToWire, type VarsCallName } from "../ml/ml-vars";
+import type { PipeLimits } from "../pointers/text-pipe";
+import { Denied, ResourceStop, riskyRegex, PIPE_CHARS_PER_STEP, MAX_STRING, NotInDialect, NeedsPage, EMBED_SURVEY_CHARS, EMBED_SURVEY_CALLS, EMBED_CALL_INPUTS, HOST_SCAN_CHARS_PER_STEP, TASK_TAIL_STEPS, HOST_CHARS_PER_STEP, VIEW_STEPS_PER_TEMPLATE_CHAR, VIEW_COMPILE_STEPS, VIEW_SURVEY_CALLS, VARS_CALL_STEPS } from "./limits";
+import { viewCallArgs, type ViewCall } from "../view/view-call";
+import { VIEW_MAX_CHARS } from "../view/view-node";
+import { asPerson } from "../fetch-credentials";
 
 // Property names that can walk back to the realm (window/Function/…). Denied on
 // every read, static or computed. `constructor`/`__proto__` kill the
@@ -360,33 +365,65 @@ export function kindOf(obj: unknown, isTokenList: (o: unknown) => boolean = isTo
     return null;
 }
 
-/** Is this a real Set / Map? Asked by BORROWING the prototype's own accessor: it throws on anything that is
- *  not one, which no amount of shape-copying by a page object can fake, and it works across realms where
- *  `instanceof` does not. */
-const brandCheck = (proto: object, prop: string) => {
-    const get = Object.getOwnPropertyDescriptor(proto, prop)?.get;
-    return (o: unknown): boolean => { try { get?.call(o); return !!get; } catch { return false; } };
-};
-
-/** A real Set, of any realm. */
-export const isSet = brandCheck(Set.prototype, "size");
-
-/** A real Map, of any realm. */
-export const isMap = brandCheck(Map.prototype, "size");
-
-/** Is this a real Date, from any realm? Its own getter cannot be faked: `Date.prototype.getTime` throws on anything
- *  else, whatever it claims to be. */
-const isDate = (o: object): boolean => { try { Date.prototype.getTime.call(o); return true; } catch { return false; } };
-
-/** Is this a real String object, from any realm? Asked by BORROWING `String.prototype.valueOf`, which throws on anything
- *  without a String's internal slot and never runs the object's own `valueOf`, `toString` or `Symbol.toStringTag`. */
-export const isStringObject = (o: object): boolean => { try { String.prototype.valueOf.call(o); return true; } catch { return false; } };
-
 const regexpGlobal = Object.getOwnPropertyDescriptor(RegExp.prototype, "global")?.get;
 
-/** Is this a real RegExp, from any realm? Asked by BORROWING the `global` accessor: it throws on anything without a
- *  RegExp's internal slot, and answers `undefined` only for this realm's `RegExp.prototype`, which is no regexp. */
-export const isRegExpObject = (o: object): boolean => { try { return typeof regexpGlobal?.call(o) === "boolean"; } catch { return false; } };
+/** The built-in classes a receiver is told by, each with the intrinsic that only its real instances answer. Asked by
+ *  BORROWING it: it throws on anything without that class's internal slot, which no shape-copying by a page object can fake,
+ *  it runs none of the object's own code (`valueOf`, `Symbol.toStringTag`), and it works across realms, where `instanceof`
+ *  does not. `global` answers `undefined` for this realm's `RegExp.prototype`, which is no regexp. */
+const BRANDS: readonly (readonly [Brand, (o: object) => boolean])[] = [
+    ["string", (o) => { String.prototype.valueOf.call(o); return true; }],
+    ["set", slotGetter(Set.prototype, "size")],
+    ["map", slotGetter(Map.prototype, "size")],
+    ["date", (o) => { Date.prototype.getTime.call(o); return true; }],
+    ["regexp", (o) => typeof regexpGlobal?.call(o) === "boolean"],
+    ["boxed", (o) => { Number.prototype.valueOf.call(o); return true; }],
+    ["boxed", (o) => { Boolean.prototype.valueOf.call(o); return true; }],
+    ["boxed", (o) => { BigInt.prototype.valueOf.call(o); return true; }],
+];
+type Brand = "string" | "set" | "map" | "date" | "regexp" | "boxed";
+
+/** The test "does this accessor answer for it", for a class told by an accessor on its prototype. */
+function slotGetter(proto: object, prop: string): (o: object) => boolean {
+    const get = Object.getOwnPropertyDescriptor(proto, prop)?.get;
+    return (o) => { get?.call(o); return !!get; };
+}
+
+// state: cache — an object's brand, which never changes: the slots are given when it is made. One failed test costs a thrown
+// error, and a method call asks up to eight of them several times, so a call on a Map cost ten times one on a string.
+const brands = new WeakMap<object, Brand | "none">();
+
+/** Which built-in class an object really is, or null for none of {@link BRANDS}. Remembered per object, except when a test
+ *  ended by anything but the intrinsic's own TypeError (the stack ran out): that says nothing about the object. */
+function brandOf(o: unknown): Brand | null {
+    if (o === null || typeof o !== "object") return null;
+    const known = brands.get(o);
+    if (known !== undefined) return known === "none" ? null : known;
+    let sure = true;
+    for (const [brand, has] of BRANDS) {
+        try { if (has(o)) { brands.set(o, brand); return brand; } } catch (e) { sure &&= e instanceof TypeError; }
+    }
+    if (sure) brands.set(o, "none");
+    return null;
+}
+
+/** A real Set, of any realm. */
+export const isSet = (o: unknown): boolean => brandOf(o) === "set";
+
+/** A real Map, of any realm. */
+export const isMap = (o: unknown): boolean => brandOf(o) === "map";
+
+/** Is this a real Date, from any realm? */
+const isDate = (o: object): boolean => brandOf(o) === "date";
+
+/** Is this a real String object, from any realm? */
+export const isStringObject = (o: object): boolean => brandOf(o) === "string";
+
+/** Is this a real Number, Boolean or BigInt object, from any realm? `JSON.stringify` writes one as its primitive, never its names. */
+export const isBoxedPrimitive = (o: object): boolean => brandOf(o) === "boxed";
+
+/** Is this a real RegExp, from any realm? */
+export const isRegExpObject = (o: object): boolean => brandOf(o) === "regexp";
 
 const regexpSticky = Object.getOwnPropertyDescriptor(RegExp.prototype, "sticky")?.get;
 
@@ -527,9 +564,43 @@ export const TASKS_READONLY_METHODS: ReadonlySet<string> = new Set(["tail"]);
  *  off it first (`const { wait } = ml.tasks`) is put to the person too, and never told the member does not exist. */
 const TASKS_ASKING = ["wait", "cancel"];
 
+/** The `ml.vars` members a survey may call: all four. Its changes wait in a buffer the worker keeps, and reach the run only when the
+ *  script has ended for good (sw-vars-door.ts `surveyVars`), so a script put to the person has changed nothing. The worker's survey
+ *  has them, and no other realm does. */
+export const VARS_READONLY_METHODS: ReadonlySet<string> = new Set(VARS_CALLS);
+
 /** The refusal of an `ml.tasks` member outside {@link TASKS_READONLY_METHODS}. */
 export function tasksAsks(key: string): NotInDialect {
     return new NotInDialect(`ml.tasks.${key} is not in the read-only dialect: it is put to the person`, { name: `ml.tasks.${key}` });
+}
+
+/** The one `ml.view` member a survey may call: compile a template against an output the run already holds, which answers the
+ *  shape, an outline and errors and no value. The worker's survey has it, in a run the worker built, and no other realm does. */
+export const VIEW_READONLY_METHODS: ReadonlySet<string> = new Set(["compile"]);
+
+/** The worker's side of `ml.view` for one survey, as the host hands it in: only what {@link viewCallArgs} read crosses to it. */
+export interface SurveyViewHost {
+    /** Compile, or note a call refused before it got here; rejects with the worker's own sentence. */
+    compile(call: ViewCall): Promise<unknown>;
+    /** How many characters of value a handle binds, for the charge; 0 for one the run does not hold. */
+    size(handle: string): number;
+    /** The sentence of each refusal made before the worker is asked. */
+    refusals: Readonly<Record<"viewTemplate" | "viewOneHandle", string>>;
+    /** What a compile nobody awaited prints as. */
+    notAwaited: string;
+}
+
+/**
+ * What one `ml.view.compile` call costs in evaluation steps, known before anything is compiled: a survey's and a Python
+ * cell's (sw-ml-view.ts) price. A call refused as it was read pays the flat part.
+ * @param call the call as read
+ * @param host the step's host, which knows how much value the handle binds
+ * @returns the steps
+ */
+export function viewCallSteps(call: ViewCall, host: Pick<SurveyViewHost, "size">): number {
+    if ("refused" in call) return VIEW_COMPILE_STEPS;
+    const size = call.args[1] === null ? 0 : host.size(call.args[1]);
+    return VIEW_COMPILE_STEPS + Math.min(call.args[0].length, VIEW_MAX_CHARS) * VIEW_STEPS_PER_TEMPLATE_CHAR + Math.ceil(size / HOST_CHARS_PER_STEP);
 }
 
 /**
@@ -611,7 +682,7 @@ export function mlFacade(ml: unknown, reused?: string[], answerFacade?: unknown,
             // different document under the name of the one asked for. Handed over as a fresh copy of the four
             // fields the host reads, never the script's own object.
             const o = opts && typeof opts === "object" ? opts as Record<string, unknown> : {};
-            const mode = { fresh: !!o.fresh, credentials: !!o.credentials, rendered: !!o.rendered, format: o.format === "html" ? "html" as const : "markdown" as const };
+            const mode = { fresh: !!o.fresh, credentials: asPerson(o.credentials), rendered: !!o.rendered, format: o.format === "html" ? "html" as const : "markdown" as const };
             // `fresh` skips the cache by definition: always egress, so never here.
             if (mode.fresh) throw new Denied("fetch({ fresh }) is a live fetch — it needs approval");
             let r = (cachedFetch as (u: unknown, m: typeof mode) => unknown).call(ml, url, mode);
@@ -658,6 +729,16 @@ export function mlFacade(ml: unknown, reused?: string[], answerFacade?: unknown,
     // The SOURCE is unwrapped HERE, from own data properties only: handing the host an arbitrary object would let
     // it read a getter, and on the page a getter is the page's code. A third argument from the script is never
     // forwarded, so a script cannot pass its own (absent) limits.
+    const pipeLimits = (of: string): PipeLimits => ({
+        onPattern: (src: string) => {
+            const why = riskyRegex(src);
+            if (why) throw new Denied(`${of}: the pattern ${JSON.stringify(src)} has ${why}, which can run for hours on one line — it needs approval`);
+        },
+        charge: (chars: number) => meter?.charge(Math.ceil(chars / PIPE_CHARS_PER_STEP)),
+        ...(meter ? { steps: (n: number) => meter.charge(n) } : {}),
+        maxChars: MAX_STRING,
+        tooLarge: (_msg: string, stage: string): never => { throw new ResourceStop("string", { stage }); },
+    });
     const hostPipe = (ml as Record<string, unknown>)["pipe"];
     if (typeof hostPipe === "function") {
         const own = (o: object, k: string): unknown => Object.getOwnPropertyDescriptor(o, k)?.value;
@@ -673,16 +754,7 @@ export function mlFacade(ml: unknown, reused?: string[], answerFacade?: unknown,
             }
             if (stages != null && typeof stages !== "string" && !(Array.isArray(stages) && stages.every(x => typeof x === "string")))
                 throw new Error("ml.pipe's stages are a string (\"grep x | head 5\") or an array of strings, one stage each.");
-            return (hostPipe as (...a: unknown[]) => unknown).call(ml, text, Array.isArray(stages) ? [...stages] : stages, {
-                onPattern: (src: string) => {
-                    const why = riskyRegex(src);
-                    if (why) throw new Denied(`ml.pipe: the pattern ${JSON.stringify(src)} has ${why}, which can run for hours on one line — it needs approval`);
-                },
-                charge: (chars: number) => meter?.charge(Math.ceil(chars / PIPE_CHARS_PER_STEP)),
-                ...(meter ? { steps: (n: number) => meter.charge(n) } : {}),
-                maxChars: MAX_STRING,
-                tooLarge: (_msg: string, stage: string): never => { throw new ResourceStop("string", { stage }); },
-            });
+            return (hostPipe as (...a: unknown[]) => unknown).call(ml, text, Array.isArray(stages) ? [...stages] : stages, pipeLimits("ml.pipe"));
         };
     }
     // `ml.jsonPath(value, expr, { paths })` — RFC 9535 JSONPath over JSON data (json-path.ts): no eval, its own parser.
@@ -781,6 +853,41 @@ export function mlFacade(ml: unknown, reused?: string[], answerFacade?: unknown,
         };
         for (const name of TASKS_ASKING) tasks[name] = (): never => { throw tasksAsks(name); };
         out.tasks = Object.freeze(tasks);
+    }
+    // `ml.vars` — the run's kept values, over the worker's buffer for this script (sw-vars-door.ts `surveyVars`). The host gets a
+    // plain copy in the ml wire's form, never the script's own objects, with the size charged as it is copied and the call's own
+    // price before anything is read. A pipe meets the same limits as `ml.pipe`. Dispatched by IDENTITY (`onVars` in evaluator.ts).
+    const hostVars = (ml as Record<string, unknown>)["vars"];
+    if (worker && typeof hostVars === "function") {
+        const vars: Record<string, unknown> = Object.create(null);
+        for (const name of VARS_CALLS) vars[name] = (...args: unknown[]): unknown => {
+            meter?.charge(VARS_CALL_STEPS);
+            const plain = args.slice(0, name === "set" ? 1 : 2).map((x) => x === undefined ? null : plainCopy(x, 0, "ml.vars"));
+            if (name === "set" && args.length > 1) plain.push(varToWire(args[1], (chars) => meter?.charge(Math.ceil(chars / HOST_CHARS_PER_STEP))));
+            return (hostVars as (call: VarsCallName, a: unknown[], l: PipeLimits) => unknown)(name, plain, pipeLimits("ml.vars.get"));
+        };
+        out.vars = Object.freeze(vars);
+    }
+    // `ml.view.compile` — compile a view against an output of this run (sw-view-exec.ts). It gives a survey nothing it could
+    // not read itself, and leaves nothing: a view is recorded on the step only when the survey is answered. The call is
+    // read by the function an approved exec's world reads it with, so the host gets strings alone. Counted and charged
+    // before it runs. Dispatched by IDENTITY (`onView` in evaluator.ts), like `ml.sh`.
+    const hostView = (ml as Record<string, unknown>)["view"] as SurveyViewHost | undefined;
+    if (worker && hostView && typeof hostView === "object" && typeof hostView.compile === "function") {
+        let calls = 0;
+        const view: Record<string, unknown> = Object.create(null);
+        view.compile = (template: unknown, data?: unknown, opts?: unknown): unknown => {
+            if (++calls > VIEW_SURVEY_CALLS) throw new NotInDialect(`more than ${VIEW_SURVEY_CALLS} ml.view.compile calls in one script, which is too many to run without asking`, { name: "ml.view.compile" });
+            const call = viewCallArgs(template, data, opts);
+            meter?.charge(viewCallSteps(call, hostView));
+            const asked = hostView.compile(call);
+            // A refusal is told to the host too, so the exec's result can say it when the script never awaits the call.
+            asked.catch(() => {});
+            const r = "refused" in call ? Promise.reject(new TypeError(hostView.refusals[call.refused])) : asked;
+            r.catch(() => {});
+            return Object.defineProperty(r, "toJSON", { value: () => hostView.notAwaited });
+        };
+        out.view = Object.freeze(view);
     }
     // `ml.answer` — the run's curated answer set (a curate-only facade: add/remove/clear/dump/length, built by
     // the CALLER via makeAnswerFacade so this interpreter stays dependency-free + DOM-free). Mutating your OWN

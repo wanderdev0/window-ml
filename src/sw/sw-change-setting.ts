@@ -10,9 +10,11 @@ import { DEFAULT_CONFIG, SETTING_PLACES, modelFilterAllows, publicConfig, type M
 import { configTypeOk, domainAllows, modelWritable, settingDecl, settingTakes, settingWidens, type SettingClass } from "../setting-class";
 import { SETTING_TEXT } from "../setting-text";
 import { defineState } from "../state-registry";
-import { judgeCall, navigateFacts, settingFacts } from "./sw-policies";
+import { judgeCall, judgedNow, navigateFacts, saidLabel, settingFacts } from "./sw-policies";
 import { getConfig, listAvailableModels } from "./sw-llm";
 import { recordRunLog } from "./sw-run-log";
+import { forPerson } from "./sw-scrub";
+import type { SaidLabel } from "../log/run-log";
 
 /** The longest string a setting takes from the model: a URL, a path, a model name. */
 export const SETTING_STRING_MAX = 2048;
@@ -40,6 +42,8 @@ export interface SettingCheckDeps {
 const sameValue = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 /** A value as the model reads it in a result: JSON, so a list and a string are told apart. */
 const shown = (v: unknown): string => JSON.stringify(v);
+/** A setting's value as the run log keeps it: its strings masked before they are quoted. */
+const logged = (v: unknown): string => JSON.stringify(v, (_k, x) => (typeof x === "string" ? forPerson(x) : x));
 const settingLink = (key: string): string => `[${SETTING_TEXT[key as keyof MlConfig]?.name ?? key}](window-ml:setting/${key})`;
 const NON_NEGATIVE_INT = new Set(["sessionRetentionDays", "sessionStoreBudgetMB", "valueStoreBudgetMB"]);
 
@@ -220,7 +224,7 @@ export const surveySettings = async (): Promise<Record<string, SettingEntry>> =>
 // --- judging, before a card ---
 
 /** What judging a checked change decided: refused (the model reads why), freed by a policy, or a card. */
-export type SettingVerdict = { refused: string } | { allow: string } | null;
+export type SettingVerdict = { refused: string } | { allow: SaidLabel; now?: string } | null;
 
 /**
  * Judge a checked change as the `setting` consumer. A `deny` refuses, whatever the class. An `allow` frees an ordinary
@@ -236,11 +240,11 @@ export async function judgeSettingChange(runId: string, c: SettingChange): Promi
     if (c.key === "agentStartPage" && typeof c.to === "string" && c.to) {
         const nav = judgeCall(runId, "fetch", navigateFacts(c.to));
         if (nav.decision === "deny" && nav.by && nav.by !== "builtin")
-            return { refused: `Refused by the policy "${nav.by.label}", without asking: every blank run would open that page. Do not retry it; the person set this rule.` };
+            return { refused: `Refused by the policy "${saidLabel(nav.by.label)}", without asking: every blank run would open that page. Do not retry it; the person set this rule.` };
     }
     const j = judgeCall(runId, "setting", settingFacts(c));
-    if (j.decision === "deny" && j.by && j.by !== "builtin") return { refused: `Refused by the policy "${j.by.label}", without asking: ${c.key} was not changed. Do not retry it; the person set this rule.` };
-    if (j.decision === "allow" && j.by && j.by !== "builtin" && c.class === "ordinary") return { allow: j.by.label };
+    if (j.decision === "deny" && j.by && j.by !== "builtin") return { refused: `Refused by the policy "${saidLabel(j.by.label)}", without asking: ${c.key} was not changed. Do not retry it; the person set this rule.` };
+    if (j.decision === "allow" && j.by && j.by !== "builtin" && c.class === "ordinary") return { allow: saidLabel(j.by.label), ...judgedNow(j) };
     return null;
 }
 
@@ -263,13 +267,13 @@ export async function settingMeasureDeps(): Promise<{ config: MlConfig; modelIds
  * @param args the model's arguments
  * @returns refused (the model reads why), allowed by the named policy, or undefined for a card
  */
-export async function settingBeforeCard(runId: string, args: Record<string, unknown>): Promise<{ refused: string } | { allow: string } | undefined> {
+export async function settingBeforeCard(runId: string, args: Record<string, unknown>): Promise<{ refused: string } | { allow: string; now?: string } | undefined> {
     const c = await checkSettingChange(args, await settingDeps());
     if ("error" in c) return { refused: c.error };
     const v = await judgeSettingChange(runId, c.change);
     if (v && "allow" in v) {
         holdSettingChange(runId, c.change, "policy");
-        recordRunLog(runId, { subsystem: "policy", kind: "allow", reason: v.allow, detail: { tool: "change_setting", key: c.change.key } });
+        recordRunLog(runId, { subsystem: "policy", kind: "allow", reason: v.allow, detail: { tool: "change_setting", key: c.change.key, ...(v.now ? { now: v.now } : {}) } });
     }
     return v ?? undefined;
 }
@@ -375,8 +379,8 @@ export function settingWriteText(w: SettingWrite): string {
  */
 export async function changeSettingApproved(runId: string, args: Record<string, unknown>): Promise<string> {
     const w = await writeSettingChange(runId, args).catch((): SettingWrite => ({ ok: false, text: "Not changed: the setting could not be written." }));
-    if (w.ok) recordRunLog(runId, { subsystem: "setting", kind: "changed", reason: w.by, detail: { key: w.key, from: shown(w.from), to: shown(w.to) } });
-    else recordRunLog(runId, { level: "warn", subsystem: "setting", kind: "not-changed", detail: { key: typeof args.key === "string" ? args.key.slice(0, 64) : "" } });
+    if (w.ok) recordRunLog(runId, { subsystem: "setting", kind: "changed", reason: w.by, detail: { key: w.key, from: logged(w.from), to: logged(w.to) } });
+    else recordRunLog(runId, { level: "warn", subsystem: "setting", kind: "not-changed", detail: { key: typeof args.key === "string" ? args.key : "" } });
     return settingWriteText(w);
 }
 

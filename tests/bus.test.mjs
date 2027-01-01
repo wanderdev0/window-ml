@@ -14,16 +14,18 @@ import helpers from "./helpers.js";
 globalThis.window = { addEventListener() {}, postMessage() {}, dispatchEvent() { return true; } };
 globalThis.MessageChannel = helpers.FakeMessageChannel;
 globalThis.MessageEvent = helpers.FakeMessageEvent;
-const { emitDebug, enterAgentRun, exitAgentRun, resetSubcallUsage, subcallUsage } = await import("../src/bus.ts");
+const { emitDebug, enterAgentRun, exitAgentRun, resetSubcallUsage, subcallUsage, takeSubcallUsage } = await import("../src/bus.ts");
 
 const chatResult = (prompt, completion) => ({ kind: "chat-result", id: "x", ts: 0, save: false, session: { hash: "h", turn: 0 }, content: "", sources: null, structured: false, model: "m", extend: null, reasoning: null, usage: { promptTokens: prompt, completionTokens: completion, totalTokens: prompt + completion } });
+/** One whole chat: its start, then its result. */
+const whole = (result) => { emitDebug({ ...result, kind: "chat" }); emitDebug(result); };
 
 test("suppressed sub-call chat-results DURING a run are metered (prompt + completion, per call)", () => {
     resetSubcallUsage();
     enterAgentRun();
     try {
-        emitDebug(chatResult(1000, 50));   // a delegated look
-        emitDebug(chatResult(800, 30));    // a locate sub-call
+        whole(chatResult(1000, 50));   // a delegated look
+        whole(chatResult(800, 30));    // a locate sub-call
         const u = subcallUsage();
         assert.equal(u.prompt, 1800);
         assert.equal(u.completion, 80);
@@ -35,9 +37,9 @@ test("resetSubcallUsage clears the tally (per-turn lifecycle)", () => {
     resetSubcallUsage();
     enterAgentRun();
     try {
-        emitDebug(chatResult(500, 10));
+        whole(chatResult(500, 10));
         resetSubcallUsage();
-        emitDebug(chatResult(200, 5));
+        whole(chatResult(200, 5));
         const u = subcallUsage();
         assert.equal(u.prompt, 200, "only the post-reset call is counted");
         assert.equal(u.calls, 1);
@@ -47,7 +49,7 @@ test("resetSubcallUsage clears the tally (per-turn lifecycle)", () => {
 test("a chat-result OUTSIDE a run is never metered (it's a real session, not a sub-call)", () => {
     resetSubcallUsage();
     // no enterAgentRun → inAgentRun is 0
-    emitDebug(chatResult(999, 99));
+    whole(chatResult(999, 99));
     assert.equal(subcallUsage().calls, 0, "outside a run, a chat isn't a suppressed sub-call");
 });
 
@@ -57,7 +59,7 @@ test("the tally is CUMULATIVE across turns — a turn boundary (exit→enter) do
     // boundary — must leave the tally intact; only resetSubcallUsage (a new session) clears it.
     resetSubcallUsage();
     enterAgentRun();
-    emitDebug(chatResult(1000, 40));   // turn 1 did a locate sub-call
+    whole(chatResult(1000, 40));   // turn 1 did a locate sub-call
     exitAgentRun();                    // ← turn 1 ends
     enterAgentRun();                   // ← turn 2 begins (no reset)
     const u = subcallUsage();
@@ -70,7 +72,7 @@ test("a chat-result with NO usage still suppresses but contributes nothing", () 
     resetSubcallUsage();
     enterAgentRun();
     try {
-        emitDebug({ kind: "chat-result", id: "x", ts: 0, save: false, session: { hash: "h", turn: 0 }, content: "", sources: null, structured: false, model: "m", extend: null, reasoning: null, usage: null });
+        whole({ kind: "chat-result", id: "x", ts: 0, save: false, session: { hash: "h", turn: 0 }, content: "", sources: null, structured: false, model: "m", extend: null, reasoning: null, usage: null });
         assert.equal(subcallUsage().calls, 0, "no usage → nothing to add");
     } finally { exitAgentRun(); }
 });
@@ -82,9 +84,9 @@ test("a metered sub-call keeps what spend reads from its usage: raw numbers, pri
     enterAgentRun();
     try {
         const prices = { fetchedAt: "2026-10-10T09:07:00Z", sources: { openrouter: "a".repeat(64) } };
-        emitDebug({ kind: "chat-result", ts: 5, model: "reader", usage: { promptTokens: 10, completionTokens: 2, genMs: 40,
+        whole({ kind: "chat-result", ts: 5, model: "reader", usage: { promptTokens: 10, completionTokens: 2, genMs: 40,
             raw: { prompt_tokens: 10, completion_tokens: 2, cost: 0.0001 }, prices, electricity: { perKwh: 0.3, currency: "EUR" } } });
-        emitDebug(chatResult(5, 1));
+        whole(chatResult(5, 1));
         const [withSpend, plain] = subcallUsage().calls_;
         assert.deepStrictEqual(withSpend, { model: "reader", ts: 5, ms: 40, prompt: 10, completion: 2,
             raw: { prompt_tokens: 10, completion_tokens: 2, cost: 0.0001 }, prices, electricity: { perKwh: 0.3, currency: "EUR" } });
@@ -92,10 +94,15 @@ test("a metered sub-call keeps what spend reads from its usage: raw numbers, pri
     } finally { exitAgentRun(); }
 });
 
-test("a worker tool's spend delta carries the calls made between the two reads, not the earlier ones", async () => {
-    const { spendDelta } = await import("../src/sw/worker-tools.ts");
-    const call = (ts) => ({ model: "m", ts, ms: 1, prompt: 1, completion: 1, prices: { fetchedAt: "t", sources: {} } });
-    const before = { prompt: 1, completion: 1, calls: 1, byModel: [{ model: "m", prompt: 1, completion: 1, calls: 1 }], calls_: [call(1)] };
-    const after = { prompt: 3, completion: 3, calls: 3, byModel: [{ model: "m", prompt: 3, completion: 3, calls: 3 }], calls_: [call(1), call(2), call(3)] };
-    assert.deepStrictEqual(spendDelta(before, after).calls_.map((c) => c.ts), [2, 3]);
+test("what the meter counted is read once, by the report that comes next, and never as calls of its own", async () => {
+    resetSubcallUsage(); enterAgentRun();
+    const chat = (model, promptTokens, completionTokens) => whole({ kind: "chat-result", id: "c", ts: 1, model, usage: { promptTokens, completionTokens } });
+    try {
+        assert.equal(takeSubcallUsage(), undefined);
+        chat("a", 700, 30); chat("b", 500, 20);
+        assert.deepEqual(takeSubcallUsage(), { prompt: 1200, completion: 50, calls: 2, byModel: [{ model: "a", prompt: 700, completion: 30, calls: 1 }, { model: "b", prompt: 500, completion: 20, calls: 1 }] });
+        assert.equal(takeSubcallUsage(), undefined);
+        chat("a", 1, 1); resetSubcallUsage();
+        assert.equal(takeSubcallUsage(), undefined, "a session that starts begins at nothing");
+    } finally { exitAgentRun(); }
 });

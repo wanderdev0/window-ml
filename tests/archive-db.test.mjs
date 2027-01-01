@@ -132,12 +132,31 @@ test("bytes that are not an archive file are refused, and leave nothing attached
     assert.deepEqual(db.selectValues("SELECT name FROM pragma_database_list").sort(), ["main"]);
 });
 
+// --- a search's snippet: the match marked, and each end that was cut ---
+
 test("a search row carries a plain-text snippet with the match marked", async () => {
     const db = fresh();
     await put(db, "aaaa0009", 100);
     const [row] = listArchived(db, { query: "40 euros" });
     assert.match(row.snippet, /«40» «euros»|«40 euros»/);
     assert.equal(listArchived(db)[0].snippet, undefined, "no query, no snippet");
+});
+
+test("UPGRADE: a snippet that reaches the end of a text kept at its cap is marked as cut there, whichever build kept it; one that reaches a whole text's end is not", async () => {
+    const db = fresh();
+    await put(db, "aaaa0010", 100);
+    // The row as an older build wrote it: the text sliced at 8,000 characters, with nothing that says so.
+    const kept = (text) => db.exec({ sql: "UPDATE event_text SET text = ? WHERE hash = 'aaaa0010' AND pos = 0", bind: [text] });
+    const snippet = () => listArchived(db, { query: "needle" })[0].snippet;
+    const end = " needle key is hunter2cor", at = (n, fill = "ab ") => fill.repeat(n).slice(0, n - end.length) + end;
+    kept(at(8000));
+    assert.ok(snippet().endsWith("«needle» key is hunter2cor…"), snippet());
+    kept(at(8000, "\u00e9\u{1F511} "));
+    assert.ok(snippet().endsWith("hunter2cor…"), `characters of several bytes: ${snippet()}`);
+    kept(`${at(8000).slice(0, -1)}…`);
+    assert.ok(snippet().endsWith("hunter2co…"), `one mark, not two: ${snippet()}`);
+    kept(at(7999));
+    assert.ok(snippet().endsWith("hunter2cor"), `not at the cap: ${snippet()}`);
 });
 
 // --- a live session: appended as it goes, and held as a window of a long history ---

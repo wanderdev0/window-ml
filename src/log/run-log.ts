@@ -55,6 +55,8 @@ export function flatDetail(e: { detail?: RunLogDetail }): Record<string, string 
 // The subsystems and kinds in use today. Both are open by intent, so this is a map rather than a contract:
 //   page  held (reason: navigating) · discarded · reloaded (reason: gone) · recovered · unreachable (reason: asleep|gone|crashed|busy|silent|unadopted) · no-commit (reason: navigate)
 //         answer-capped (reason: rows|columns|cell|cell-type|text|image|result): a page's answer cut to pageRead's caps
+//   python  what the sandbox did under the run: keep · reap · detached · orphaned · queued · queue-started · queue-ended · dropped · outside-mark · library-added · library-disagreed · pkg-index · pkg-card · pkg-card-mismatch · pkg-install
+//         table-capped (reason: rows|columns|cell|cell-type): a table a cell returned cut to its limits (table-fit.ts)
 //   cdp   attached (reason: already) · refused (reason: permission|busy) · detached
 //   tab   pinned (reason: hosting) · released · replaced
 //   hub   frame-dropped (reason: too-large): a session event that could not be fitted to the hub's limit (fit-event.ts) did not reach a remote reader
@@ -68,6 +70,14 @@ export type RunLogReport = Omit<HousekeepingReport, "detail"> & { run: string; d
 
 /** What a worker-side emitter may say: {@link RunLogReport} without the `run`, which the log is given beside it. */
 export type RunLogBody = Omit<RunLogReport, "run">;
+
+declare const said: unique symbol;
+/** A policy's label as `saidLabel` (sw-policies.ts) gives it: masked, then made speakable. */
+export type SaidLabel = string & { readonly [said]: true };
+
+/** What an emitter hands the worker's log: {@link RunLogBody} whose `reason` is a fixed word of ours (a literal, or a union
+ *  of them) or a {@link SaidLabel}. A plain `string` does not compile: it may be text from outside. */
+export type RunLogEmit<R extends string> = Omit<RunLogBody, "reason"> & { reason?: R } & (string extends R ? { reason?: never } : unknown);
 
 /** The one `chrome.storage.session` key the whole log lives under — every run's records in one ring, so a run
  *  that has ended is still readable and a run's key cannot be guessed at from outside. */

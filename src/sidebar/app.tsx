@@ -5,21 +5,25 @@
 // render a list ⇄ detail UI. Bundled (Preact + signals) into dist/sidebar.js only
 // — the core primitive stays dependency-free.
 import "./input-mark";   // first: a frame that is never hosted answers the worker's mark too
+import { answerWaits } from "./transcript/answer-hold";
+import { coverOutside } from "./transcript/answer-covers";
 import { render } from "preact";
-import { useState, useEffect, useRef } from "preact/hooks";
+import { useState, useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import type { ElementContext } from "../contract/contract-run";
 import type { MlConfig } from "../contract/contract-config";
 import type { InvocationInfo } from "../contract/contract-server";
 import type { MlDebugEvent } from "../contract/contract-debug";
 import { DEFAULT_CONFIG } from "../contract/contract-config";
 import {
-    VISION_KEY, FONT_KEY, WRAP_KEY, LINES_KEY, CODE_THEME_KEY, CODE_THEME_VSCODE_KEY, CODE_THEME_UI_KEY, codeTheme, codeThemeCustom, codeThemeUi, STATS_TOKENS_KEY, STATS_TPS_KEY, OUTMAX_KEY, OUTMAX_DEFAULT, OUTTS_KEY, RESWIN_KEY, RESWIN_PREF_KEY, RESWIN_DEFAULT, VRAMH_KEY, LANE_HIDDEN_KEY, LANE_SCOPE_KEY, SECTIONS_KEY, LANEH_KEY, LANE_H_DEFAULT, SNAPDOT_KEY, PREDICT_KEY, TIMEGRID_KEY, FOCUS_KEY, focusMode,
-    benchOpen, benchDock, viewReturn, markReturn, openBench, BENCH_OPEN_KEY, BENCH_DOCK_KEY, BENCH_H_KEY, BENCH_SPLIT_KEY,
-    prefsSnapshot, restorePrefs,
-    sessionMap, rev, view, config,
-    vramOpen, sidebarOpen, backendError, backendLoading, surface, atBottom, hostTabId } from "./store";
+    CODE_THEME_KEY, CODE_THEME_VSCODE_KEY, CODE_THEME_UI_KEY, codeTheme, codeThemeCustom, codeThemeUi,
+    RESWIN_KEY, FOCUS_KEY, focusMode, benchOpen, benchDock, viewReturn, markReturn, openBench, BENCH_OPEN_KEY,
+    BENCH_DOCK_KEY, prefsRecord, prefsSnapshot, restorePrefs, sessionMap, rev, view, config, vramOpen,
+    sidebarOpen, backendError, backendLoading, surface, atBottom, hostTabId,
+} from "./store";
 import { installTooltipLayer } from "./tooltip-layer";
 import { trackPointer, pointerGone } from "./pointer-gone";
+import { holdWhilePressed, type PressHold } from "./press-hold";
+import { ToastSlot } from "./toast";
 import { ContextMenu, CursorTipLayer, highlightPos, answerNotTaken } from "./ui-kit";
 import { Hash } from "./copy-hash";
 import { expireStartAsk, forgetSessionReduced, onDebug, maybeGenerateTitles, titleTried } from "./debug-reducer";
@@ -30,11 +34,12 @@ import { Composer } from "./transcript/composer";
 import { VramPanel } from "./resource/vram";
 import { chartKey } from "./resource/resource-chart";
 import { keyRelay, VRAM_POLL_MS } from "./resource/panel-state";
-import { VRAM_PALETTE_KEY } from "./palette";
 import { ModelStatusDot } from "./resource/model-status";
 import { fetchModels, pollPs, connectResourceStream, pollBackendHealth, BACKEND_HEALTH_MS } from "./resource/resource-feed";
 import { PythonBench, BenchDrawer, BenchVer } from "./vram-bench";
 import { CardApp, endActiveCardDrag } from "./card/hud-card";
+import { cardInputHeld, forgetActed } from "./card/card-acted";
+import { cardKeyTaken } from "./card/card-answers";
 import { releaseAxisHold, panelStorage } from "./resource/chart-interaction";
 import {
     composerOpen, composerElement, composerTarget, selectedRun, cardSteerHash, cardFocusFree, setCardCollapsed,
@@ -45,8 +50,8 @@ import { exportSession, exportSessionJson, printSession } from "./export/export"
 import { applyTheme, applyFont, applyCodePrefs, applyFocus, initThemeStyle } from "./prefs";
 import { installMermaid } from "../mermaid/mermaid-client";
 import { DEFAULT_CODE_THEME } from "../code-themes";
-import { DetailSessionMenu, DetailTasksPill } from "./session-menu";
-import { IconWarn, IconTimer, IconGear, IconExport, IconVram, IconBench, IconTools, IconBrain, IconClose, IconCollapse, IconMore } from "./icons";
+import { DetailSessionMenu, DetailTasksPill, HeaderMenu, useListedSessions } from "./session-menu";
+import { IconWarn, IconTimer, IconGear, IconExport, IconVram, IconBench, IconTools, IconBrain, IconClose, IconCollapse } from "./icons";
 import { HousekeepingView } from "./housekeeping-log";
 import { Settings, openSettingsAt } from "./settings/settings";
 import { DetailView } from "./transcript/session-detail";
@@ -64,9 +69,9 @@ function ListView() {
     // here (reads config) keeps that signal read out of SessionRow. Retained in
     // data-rev so the subscription survives minification.
     const r = rev.value;
-    const list = [...sessionMap.values()].sort((a, b) => b.lastTs - a.lastTs);
+    const list = useListedSessions([...sessionMap.values()].sort((a, b) => b.lastTs - a.lastTs), sidebarOpen.value);
     if (!list.length) return <EmptySessions rev={r} />;
-    return <div class="list" data-rev={r}>{list.map(s => <SessionRow key={s.hash} s={s} profile={sessionProfile(s)} />)}</div>;
+    return <div class="list" data-rev={r}>{list.map(({ s, title, pinned }) => <SessionRow key={s.hash} s={s} profile={sessionProfile(s)} given={title} pinned={pinned} />)}</div>;
 }
 
 /** The shortcut that opens the HUD composer on THIS install, or "" when the user cleared it. Read live from
@@ -112,7 +117,8 @@ function EmptySessions({ rev }: { rev: number }) {
 function ExportMenu({ hash }: { hash: string }) {
     const [open, setOpen] = useState(false);
     const wrap = useRef<HTMLSpanElement>(null);
-    useEffect(() => {
+    // A layout effect: it listens in the step that draws the menu.
+    useLayoutEffect(() => {
         if (!open) return;
         // A pointerdown inside the wrapper is the trigger's own (its onClick
         // toggles) or an item's (its onClick closes) — closing here too would
@@ -141,42 +147,6 @@ function ExportMenu({ hash }: { hash: string }) {
                     </button>
                     <button class="menu-item" role="menuitem" onClick={() => pick(exportSessionJson)}>
                         JSON<span class="menu-hint">for other programs</span>
-                    </button>
-                </div>
-            ) : null}
-        </span>
-    );
-}
-
-
-/** THE HEADER'S "MORE PANELS" MENU (⋮). The header row is what you navigate the panel with, so a panel you
- *  open rarely does not get an icon of its own there (see the note where the server-tool shortcut was
- *  removed) — it gets a line in this menu instead, which costs the row one button however many panels it
- *  lists. Each item REPLACES the view, like Settings, and `‹` returns to where you were. Shares the export
- *  picker's `.menu` and dismissal. */
-function MoreMenu() {
-    const [open, setOpen] = useState(false);
-    const wrap = useRef<HTMLSpanElement>(null);
-    useEffect(() => {
-        if (!open) return;
-        const onDown = (e: Event) => { if (!wrap.current?.contains(e.target as Node)) setOpen(false); };
-        const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
-        document.addEventListener("pointerdown", onDown);
-        document.addEventListener("keydown", onKey);
-        return () => { document.removeEventListener("pointerdown", onDown); document.removeEventListener("keydown", onKey); };
-    }, [open]);
-    const go = (to: { name: "housekeeping" }) => { setOpen(false); markReturn(); view.value = to; };
-    return (
-        <span class="menuwrap" ref={wrap}>
-            <button class={`tt hbtn${open ? " on" : ""}`} aria-label="More panels" aria-haspopup="menu" aria-expanded={open}
-                onClick={() => setOpen(o => !o)}>
-                <IconMore />
-                {open ? null : <span class="tt-pop" role="tooltip">More panels</span>}
-            </button>
-            {open ? (
-                <div class="menu" role="menu">
-                    <button class="menu-item" role="menuitem" onClick={() => go({ name: "housekeeping" })}>
-                        Housekeeping log<span class="menu-hint">what the extension decided on its own</span>
                     </button>
                 </div>
             ) : null}
@@ -296,10 +266,18 @@ function App() {
     // the flag once we've actually reached the bottom. A real user gesture (wheel/touch) clears it too,
     // so they can always break away from the follow.
     const pinning = useRef(false);
+    // While a pointer is down in the view the follow does not scroll (press-hold.ts), and a scroll turns the follow off
+    // only if it went UP from where the press found it: stopping a smooth pin short of the bottom is not the reader leaving.
+    const hold = useRef<PressHold | null>(null);
     const onViewScroll = () => {
         const el = viewRef.current;
         if (!el) return;
         const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+        const pressedAt = hold.current?.at() ?? null;
+        if (pressedAt !== null) {
+            if (dist < 40) atBottom.v = true; else if (el.scrollTop < pressedAt) atBottom.v = false;
+            return;
+        }
         if (pinning.current) { if (dist < 4) { pinning.current = false; atBottom.v = true; } return; }
         atBottom.v = dist < 40;
     };
@@ -337,12 +315,23 @@ function App() {
     const pinBottom = (smooth: boolean) => {
         const el = viewRef.current;
         if (!el) return;
-        if (smooth && el.scrollTo) { pinning.current = true; atBottom.v = true; el.scrollTo({ top: el.scrollHeight, behavior: "smooth" }); }
+        // While an approval card waits the follow lands in this same frame, so the card keeps its place.
+        if (smooth && el.scrollTo && !answerWaits(el)) { pinning.current = true; atBottom.v = true; el.scrollTo({ top: el.scrollHeight, behavior: "smooth" }); }
         else { pinning.current = false; el.scrollTop = el.scrollHeight; }   // instant (open jump / jsdom)
     };
     const detailKey = v.name === "detail" ? v.hash : "";
     // Open/switch a detail → jump straight to the latest and re-stick.
     useEffect(() => { if (detailKey) { pinBottom(false); atBottom.v = true; } }, [detailKey]);
+    // A press holds the follow; the release pins what arrived meanwhile.
+    useEffect(() => {
+        const el = viewRef.current;
+        if (!detailKey || !el) return;
+        const h = hold.current = holdWhilePressed(el, () => {
+            pinning.current = false;
+            if (atBottom.v && el.scrollHeight - el.scrollTop - el.clientHeight >= 1) pinBottom(true);
+        }, (t) => t instanceof Element && !!t.closest(".astep-approve") && answerWaits(el));   // the follow keeps a waiting card in its place
+        return () => { h.off(); hold.current = null; };
+    }, [detailKey]);
     // Re-pin (smoothly) whenever the content's HEIGHT changes while stuck — this is the key: a new
     // event, an approval prompt or its revealed Out, a screenshot finishing loading, or streaming all
     // grow the content AFTER the render commits, which a render-keyed effect would miss (it scrolled to
@@ -350,7 +339,7 @@ function App() {
     useEffect(() => {
         const content = contentRef.current;
         if (!detailKey || !content || typeof ResizeObserver === "undefined") return;
-        const ro = new ResizeObserver(() => { if (atBottom.v) pinBottom(true); });
+        const ro = new ResizeObserver(() => { if (atBottom.v && (hold.current?.at() ?? null) === null) pinBottom(true); });
         ro.observe(content);
         return () => ro.disconnect();
     }, [detailKey]);
@@ -358,7 +347,7 @@ function App() {
         <div class="app" onWheel={wheelThroughPanel}>
             <ContextMenu />
             <CursorTipLayer />{/* the cursor-following tip (a marked failing line, and anything else too wide to anchor) */}
-            <div class="head">
+            <div class="head panel-head">
                 {v.name !== "list" && !inBench ? <button class="tt nav" aria-label={backTo ? "Back" : "Back to sessions"} onClick={() => {
                     // Back is a RETURN — to the exact place you left, from ANY view that replaced it
                     // (settings, the server-tool list, the full-page bench). Landing on the sessions list is
@@ -377,10 +366,10 @@ function App() {
                 {/* Same fact in both shapes: the bench is one thing, and which sandbox it is over does not
                     depend on whether it is docked. */}
                 {inBench ? <BenchVer /> : null}
-                <span class="sp" />
+                {/* One group, so a panel too narrow for the row moves ALL the controls to the second line. */}
+                <span class="head-controls">
                 {v.name === "detail" ? <Hash hash={v.hash} /> : null}
                 {v.name === "detail" ? <ExportMenu hash={v.hash} /> : null}
-                {v.name === "detail" ? <DetailSessionMenu key={v.hash} hash={v.hash} /> : null}
                 {/* Focus mode: read the transcript as a conversation. Only offered on a DETAIL view, because
                     it quiets things that only exist there. Nothing is removed from the session — every
                     disclosure still opens, the export is unchanged, and turning it off brings it all back. */}
@@ -424,8 +413,11 @@ function App() {
                     time you scan the row — for a trip you make rarely, and which Settings → Advanced already
                     serves. `openSettingsAt("advanced", "servertools")` is intact, so bringing it back (or
                     linking it from somewhere better) is one line. */}
-                {!replaced ? <MoreMenu /> : null}
                 {!replaced ? <button class="tt hbtn" aria-label="Settings" onClick={() => { fetchModels(); markReturn(); view.value = { name: "settings" }; }}><IconGear /><span class="tt-pop" role="tooltip">Settings</span></button> : null}
+                {/* The one ⋮, and the LAST control on every view that draws it, so it holds its place. On a detail view
+                    it also mounts the session's dialogs (a detail view is never `replaced`). */}
+                {v.name === "detail" ? <DetailSessionMenu key={v.hash} hash={v.hash} /> : !replaced ? <HeaderMenu /> : null}
+                </span>
             </div>
             <BackendOfflineBanner />
             {vramOpen.value && !replaced ? <VramPanel /> : null}
@@ -452,6 +444,8 @@ function App() {
             {/* The run-stats readout lives in the composer's own footer, opposite the context gauge — the two
                 are the same kind of fact (what this session has spent, how full it is) and were split across
                 the composer, which made the spend line read as part of the transcript above it. */}
+            {/* Keyed by the view: a note is about something clicked in this one, and goes with it. */}
+            <ToastSlot key={v.name === "detail" ? `detail ${v.hash}` : v.name} />
             {detailSession ? <Composer s={detailSession} tools={<DetailTasksPill hash={detailSession.hash} />} /> : null}
         </div>
     );
@@ -507,7 +501,8 @@ function onMessage(d: any): void {
         sidebarOpen.value = d.__mlSidebarOpen;
         if (d.__mlSidebarOpen && !wasOpen) titleTried.clear();   // fresh open → backfill missing titles
     }
-    else if (typeof d.__mlSidebarComposer === "string") { composerOpen.value = d.__mlSidebarComposer === "open"; if (d.__mlSidebarComposer !== "open") composerElement.value = null; }   // Spotlight bar
+    else if (d.__mlSidebarComposer === "key" && cardKeyTaken()) { /* the command shortcut brought the person to a waiting approval */ }
+    else if (typeof d.__mlSidebarComposer === "string") { const open = d.__mlSidebarComposer === "open" || d.__mlSidebarComposer === "key"; composerOpen.value = open; if (!open) composerElement.value = null; }   // Spotlight bar
     else if (d.__mlComposerElement) composerElement.value = d.__mlComposerElement as ElementContext;   // right-click "ask about this" → element pill
     else if (d.__mlAddToCurrentRun) {
         // Right-click "Add to current run": open the composer targeting the OPEN run (append) instead of a
@@ -518,6 +513,7 @@ function onMessage(d: any): void {
         composerTarget.value = cur ? { mode: "append", hash: cur.hash } : { mode: "new" };
         composerOpen.value = true;
     }
+    else if (typeof d.__mlCardInputHeld === "boolean") { cardInputHeld.value = d.__mlCardInputHeld; if (d.__mlCardInputHeld) forgetActed(); }
     else if (d.__mlCardFocusFree) cardFocusFree.value++;   // the agent's typing is over: a waiting approval may ask for the focus
     else if (d.__mlSidebarCardEndDrag) endActiveCardDrag?.();   // shell's safety net force-ended a stuck drag → clean up our listeners
     else if (d.__mlShowRun && typeof d.__mlShowRun.hash === "string") {
@@ -529,6 +525,8 @@ function onMessage(d: any): void {
         setCardCollapsed(h, false);
         // No focus: a start card never takes it (the page's Enter must not land on Allow), and Show needs none.
     }
+    else if (typeof d.__mlCornerMenuOpen === "boolean") coverOutside("menu", d.__mlCornerMenuOpen);
+    else if (typeof d.__mlLightboxOpen === "boolean") coverOutside("viewer", d.__mlLightboxOpen);
     else if (d.__mlSteerRun && typeof d.__mlSteerRun.hash === "string") {
         // Orb right-click → "Steer this run…": open the inline steer box on this run's card. Uncollapse it
         // (a collapsed toast can't hold the input) and ask the shell to focus the frame so typing lands.
@@ -559,7 +557,7 @@ function mount(): void {
     // The snapshot goes out WITH the read: the callback can land after a click, and the restore must not
     // yank that click back (store.ts, the init restore).
     const prefsSnap = prefsSnapshot();
-    chrome.storage.local.get({ [VISION_KEY]: {}, [FONT_KEY]: 1, [WRAP_KEY]: true, [LINES_KEY]: false, [STATS_TOKENS_KEY]: true, [STATS_TPS_KEY]: false, [OUTMAX_KEY]: OUTMAX_DEFAULT, [OUTTS_KEY]: true, [RESWIN_KEY]: 0, [RESWIN_PREF_KEY]: RESWIN_DEFAULT, [VRAMH_KEY]: 0, [LANE_HIDDEN_KEY]: [], [LANE_SCOPE_KEY]: true, [SECTIONS_KEY]: null, [LANEH_KEY]: LANE_H_DEFAULT, [SNAPDOT_KEY]: false, [PREDICT_KEY]: false, [TIMEGRID_KEY]: false, [VRAM_PALETTE_KEY]: "", [FOCUS_KEY]: false, [BENCH_OPEN_KEY]: false, [BENCH_DOCK_KEY]: "drawer", [BENCH_H_KEY]: 280, [BENCH_SPLIT_KEY]: 0, [CODE_THEME_KEY]: DEFAULT_CODE_THEME, [CODE_THEME_VSCODE_KEY]: null, [CODE_THEME_UI_KEY]: true }, (d: any) => {
+    chrome.storage.local.get(prefsRecord(), (d: any) => {
         restorePrefs(d, prefsSnap);
         // The DOM renders whatever value won — the restore's, or the person's mid-read change the restore
         // skipped — so every apply* runs either way and nothing a signal holds goes undrawn.

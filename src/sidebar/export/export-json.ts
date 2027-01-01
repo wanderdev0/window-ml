@@ -12,6 +12,7 @@
 import { pythonResumeText } from "../../python/ns-reset";
 import type { Session, Turn, AgentStep } from "../store";
 import { turnsRun } from "../store";
+import { citedCalls, citedNames } from "../../pointers/answer-tokens";
 import type { TokenUsage } from "../../contract/contract-chat";
 import type {
     ExportDocument, ExportDeletedFile, ExportSession, ExportBuild, ExportPage, ExportResume, ExportNote, ExportStep, ExportMessage,
@@ -40,6 +41,7 @@ export function exportedAsks(asks: readonly StepAsk[]): ExportedAsk[] {
 import { eventsFrom } from "../resource/model-stats";
 import type { ResourceEvent } from "../../resource/resource-timeline";
 import { isTurn } from "../../session/deleted-slot";
+import { count, subTallies } from "../../session/sub-tallies";
 
 /** Epoch ms → ISO 8601. Invalid/absent stamps are dropped rather than exported as an
  *  epoch-zero date, which would read as a real 1970 timestamp to a consumer. */
@@ -98,6 +100,7 @@ function stepToJson(st: AgentStep): ExportStep {
         modelResult: st.modelResult && st.modelResult !== st.result ? st.modelResult : undefined,
         streamOutput: st.streamOutput,
         streamMarks: st.streamMarks,
+        stoppedMidCall: st.stoppedMidCall,
         redactions: st.redactions?.length ? st.redactions : undefined,
         strippedInside: st.strippedInside && Object.keys(st.strippedInside).length ? st.strippedInside : undefined,
         edits: st.edits?.files.length ? st.edits : undefined,
@@ -107,6 +110,7 @@ function stepToJson(st: AgentStep): ExportStep {
         approval: st.approval,
         grants: st.grants?.length ? st.grants : undefined,
         askWhy: st.askWhy,
+        usesNames: st.usesNames,
         reused: st.reused?.length ? st.reused : undefined,
         resumeResult: st.resumeResult ? true : undefined,
         neverStarted: st.neverStarted?.length ? st.neverStarted : undefined,
@@ -115,11 +119,13 @@ function stepToJson(st: AgentStep): ExportStep {
         shRefused: st.shRefused?.length ? st.shRefused : undefined,
         shRefusedMore: st.shRefusedMore || undefined,
         cell: st.cell,
+        names: st.names,
 
         elements: st.elements,
         renderIn: st.renderIn,
         renderOut: st.renderOut,
         feedback: st.feedback,
+        imageRefused: st.imageRefused,
 
         usage: st.usage ?? undefined,
         subUsage: st.subUsage,
@@ -195,6 +201,7 @@ function turnToMessages(t: Turn): ExportMessage[] {
         at: iso(t.ts) || new Date(0).toISOString(),
         images: t.images?.length ? t.images : undefined,
         display: t.display,
+        omitted: t.omitted,
     })];
 
     // A turn with no reply yet (in flight, or it errored before answering) contributes
@@ -216,6 +223,12 @@ function turnToMessages(t: Turn): ExportMessage[] {
     return out;
 }
 
+/** An answer's `cites`: the call each tool name in it means, by the rule the panel draws it with. Undefined when it cites no name. */
+function citesOf(text: string, s: Session, atStep?: number): ExportMessage["cites"] {
+    const cites = citedNames(text || "", citedCalls<AgentStep>(s.steps || [], atStep));
+    return cites.length ? cites : undefined;
+}
+
 /**
  * An agent session's conversation: the initial task, follow-up `say`s, and each turn's
  * answer, in the order they happened.
@@ -229,14 +242,14 @@ function agentMessages(s: Session): ExportMessage[] {
         pos: x.atStep || 0, ts: x.ts, isSay: true,
         msg: compact<ExportMessage>({
             role: "user" as const, text: x.text, at: iso(x.ts) || new Date(0).toISOString(),
-            atStep: x.atStep, images: x.images?.length ? x.images : undefined, display: x.display, task: x.task, notice: x.notice,
+            atStep: x.atStep, images: x.images?.length ? x.images : undefined, display: x.display, task: x.task, imageRefused: x.imageRefused, notice: x.notice,
         }),
     }));
     const answers = (s.answers || []).map(a => ({
         pos: a.atStep || 0, ts: a.ts, isSay: false,
         msg: compact<ExportMessage>({
             role: "assistant" as const, text: a.text, at: iso(a.ts) || new Date(0).toISOString(),
-            atStep: a.atStep, status: a.status as ExportStatus, error: a.error,
+            atStep: a.atStep, cites: citesOf(a.text, s, a.atStep), status: a.status as ExportStatus, error: a.error,
         }),
     }));
 
@@ -257,7 +270,7 @@ function agentMessages(s: Session): ExportMessage[] {
     const msgs = inter.map(x => x.msg);
     if (!answers.length && (s.summary || s.answer)) {
         msgs.push(compact<ExportMessage>({
-            role: "assistant", text: s.answer || s.summary || "",
+            role: "assistant", text: s.answer || s.summary || "", cites: citesOf(s.answer || s.summary || "", s),
             at: iso(s.lastTs) || new Date(0).toISOString(),
             status: s.status as ExportStatus, error: s.error,
         }));
@@ -271,12 +284,10 @@ function totals(s: Session, steps: ExportStep[], msgs: ExportMessage[]): ExportT
     const byModel = new Map<string, ExportModelUsage>();
     let tokensIn = 0, tokensOut = 0, subcallTokens = 0;
 
-    // Every figure here is read from stored data (a restore, the archive), so it is read defensively: a count is a
-    // finite number >= 0 or 0 (never a string concatenated in), capped at MAX_SAFE_INTEGER, and every sum is clamped
-    // there too (`plus`), so no total is Infinity (which serialises as null) or an inexact integer. A model that is
+    // Every figure here is read from stored data (a restore, the archive), so it is read defensively (`count`), and every
+    // sum is clamped at MAX_SAFE_INTEGER too (`plus`), so no total is Infinity (which serialises as null) or an inexact integer. A model that is
     // not a non-empty string is "(unknown)" (the sort's localeCompare needs strings), and a row whose calls and tokens
     // would all be zero is not made.
-    const count = (x: unknown): number => (typeof x === "number" && Number.isFinite(x) && x > 0 ? Math.min(x, Number.MAX_SAFE_INTEGER) : 0);
     const plus = (a: number, b: number): number => Math.min(a + b, Number.MAX_SAFE_INTEGER);
     const tally = (model: unknown, calls: number, inTok: number, outTok: number) => {
         const key = typeof model === "string" && model ? model : "(unknown)";
@@ -295,7 +306,7 @@ function totals(s: Session, steps: ExportStep[], msgs: ExportMessage[]): ExportT
         tokensOut = plus(tokensOut, c);
         tally(model, 1, p, c);
     };
-    // A step's sub-calls by the model each went to; what its byModel does not name (a record from before it
+    // A tally's sub-calls by the model each went to; what its byModel does not name (a record from before it
     // existed) goes to "(unknown)", so the rows still sum to tokensIn + tokensOut + subcallTokens. A byModel that is
     // not an array is absent, an entry that is not an object with a string model is skipped, and entries that name
     // more than the aggregate are not believed: the whole sub-call goes to "(unknown)".
@@ -314,10 +325,9 @@ function totals(s: Session, steps: ExportStep[], msgs: ExportMessage[]): ExportT
         if (p - sumP > 0 || c - sumC > 0) tally(undefined, n - sumN, p - sumP, c - sumC);
     };
 
-    for (const st of steps) {
-        add(s.model ?? undefined, st.usage);
-        if (st.subUsage) addSub(st.subUsage);
-    }
+    for (const st of steps) add(s.model ?? undefined, st.usage);
+    const at = (st: ExportStep): number => { const t = Date.parse(st.at ?? ""); return Number.isFinite(t) ? t : 0; };
+    for (const sub of subTallies(steps, at)) addSub(sub);
     // A chat session has no steps; its usage rides the assistant messages.
     if (!steps.length) for (const m of msgs) if (m.role === "assistant") add(m.model, m.usage);
 
@@ -453,6 +463,7 @@ export function sessionToJson(s: Session, prov?: ExportProvenance | string, dele
                 at: iso(r.ts) || new Date(0).toISOString(), afterMs: r.afterMs, dropped: [...r.dropped],
                 kept: r.kept?.length ? [...r.kept] : undefined,
                 python: r.python ? pythonResumeText(r.python) : undefined,
+                tabMoved: r.tabMoved || undefined,
             }))
             : undefined,
         notes: s.notes?.length

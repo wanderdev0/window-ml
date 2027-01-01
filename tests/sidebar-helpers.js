@@ -6,6 +6,7 @@
 // more than one of them needs, so that a builder's shape is defined once and every file agrees on it.
 
 const assert = require("node:assert");
+const jsdomUtils = require("jsdom/lib/generated/idl/utils.js");
 
 // Build __mlDebug events like injected.js emits them (see contract.ts).
 const chatStart = (hash, turn, user, opts = {}) => ({
@@ -102,4 +103,33 @@ function cssRule(selector) {
     return css.slice(at, css.indexOf("}", at));
 }
 
-module.exports = { chatStart, chatResult, agentStart, agentStep, agentResult, openSettings, hoverTip, agentSay, agentSaySeen, streamConfig, locateRender, openRun, STACKED_LAYOUT, INFO_2CARD, sidebarCss, cssRule };
+/** Dispatch `ev` on `el` as the browser dispatches a person's input (`isTrusted`), which jsdom's own dispatch never is. */
+function fire(el, ev) {
+    const e = jsdomUtils.implForWrapper(ev);
+    e.isTrusted = true;
+    jsdomUtils.implForWrapper(el)._dispatch(e);
+    return ev;
+}
+
+/** Wait until the answers of the cards under `root` are open. */
+const untilUnheld = async (root, what = "the card's answers") => {
+    const held = () => !!root.querySelector(".appr-row .appr-btn.no.held, .card-app .appr-btn.hold");
+    for (let i = 0; i < 400 && held(); i++) await new Promise((r) => setTimeout(r, 10));
+    assert.ok(!held(), `${what} never opened`);
+};
+
+/**
+ * The person's step before a key or a press on the corner card: its answers are open, then their pointer goes down on
+ * `on`, by default the card's own text.
+ */
+const actInCard = async (win, on) => {
+    const doc = win.document;
+    for (let i = 0; i < 400 && !doc.querySelector(".card-app .appr-btn"); i++) await new Promise((r) => setTimeout(r, 10));
+    assert.ok(doc.querySelector(".card-app .appr-btn"), "the card's answers are drawn");
+    await untilUnheld(doc);
+    const el = on ?? doc.querySelector(".card-app .card-body");
+    assert.ok(el, "the card has its own text to press on");
+    fire(el, new win.MouseEvent("pointerdown", { bubbles: true, cancelable: true, detail: 1 }));
+};
+
+module.exports = { fire, actInCard, chatStart, chatResult, agentStart, agentStep, agentResult, openSettings, hoverTip, agentSay, agentSaySeen, streamConfig, locateRender, openRun, STACKED_LAYOUT, INFO_2CARD, sidebarCss, cssRule, untilUnheld };

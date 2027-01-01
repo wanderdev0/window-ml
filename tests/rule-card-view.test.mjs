@@ -8,7 +8,7 @@ import helpers from "./helpers.js";
 import sidebar from "./sidebar-helpers.js";
 
 const { closeSidebarWorlds, loadSidebarWorld } = helpers;
-const { agentStart, agentStep } = sidebar;
+const { agentStart, agentStep, untilUnheld, actInCard, fire } = sidebar;
 after(closeSidebarWorlds);
 
 const MARKUP = "<img src=x onerror=alert(1)> [a](javascript:alert(1)) **b**";
@@ -32,6 +32,7 @@ async function shown(hash, st) {
     await w.dispatch(st);
     w.shadow.querySelector(".row").click();
     await w.flush();
+    await untilUnheld(w.shadow);
     return w;
 }
 const EVERY = ["Run matching ml.sh calls", "does not describe still asks", "Program", "git", "also secret files", "This also allows", "Runs a program", "--ext-diff", "--textconv", "Writes a file", "--output", "frob", "no manifest describes this program", "a secret file", "Matches 1 of", "The model calls this rule"];
@@ -473,7 +474,8 @@ async function corner(hash, renderIn, args = { rules: [] }) {
     await w.flush();
     const posted = [];
     w.window.postMessage = (d) => posted.push(d);
-    const key = async (k, over = {}, at = w.window) => { at.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: k, bubbles: true, composed: true, cancelable: true, ...over })); await w.flush(); };
+    await actInCard(w.window);
+    const key = async (k, over = {}, at = w.window.document.body) => { await actInCard(w.window); fire(at, new w.window.KeyboardEvent("keydown", { key: k, bubbles: true, composed: true, cancelable: true, ...over })); await w.flush(); };
     return { w, key, foot: () => w.shadow.querySelector(".card-foot"), answers: () => posted.filter((m) => m.__mlSidebarApp === "approval").map((m) => m.decision), next: () => w.shadow.querySelector(".rule-deck-next") };
 }
 
@@ -583,7 +585,8 @@ test("the corner card asks the same, and Enter still accepts", async () => {
     assert.ok(w.shadow.querySelector(".card-body .rulec"), "the card's body is the rule card");
     const posted = [];
     w.window.postMessage = (d) => posted.push(d);
-    w.window.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await actInCard(w.window);
+    fire(w.window.document.body, new w.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     assert.equal(posted.find((m) => m.__mlSidebarApp === "approval")?.decision, true);
 });
 

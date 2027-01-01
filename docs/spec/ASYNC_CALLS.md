@@ -246,11 +246,18 @@ inbox at the next turn boundary, as a steer does, labelled with the id.
      only on a browser restart). `state.md` is read first, so the parked result is the run inbox persisted, never a
      second copy of it: `runInboxes` still means "a turn is live", and `openTasks` queues the stored parked rows. A row is
      `{ v: 1, id, tool, startedMs, leaseMs, expectMs, status, result, text, delivered, endedMs, code, value, chars, image,
-     ref }`, where `ref` is `{ kind: "py", cell, capMs }` or `{ kind: "sh" }`; never the executor, a waiter or the ending
+     imageKey, ref }`, where `ref` is `{ kind: "py", cell, capMs }` or `{ kind: "sh" }`; never the executor, a waiter or the ending
      flag. It is
      written after a call detaches, after its end is recorded, when `delivered` flips (the loop drains it, an await
-     answers it) and after a page change's cancel; `endTasks` removes the key; a write that fails (the quota) is caught,
-     memory still holds the table, and it is a `task`/`persist-failed` record. `hydrateTasks(runId)` reads it back when
+     answers it) and after a page change's cancel; `endTasks` removes the key; a write that is refused (the quota)
+     leaves memory's table whole, and a smaller copy is stored in its place, so a later worker reads true statuses. The copies
+     are tried in turn (`lighterTables`, src/sw/lighter-tasks.ts), each unless a later write of the run has begun: without the
+     running cells' code; also without images and without the text of results the model has read; also without the text of
+     those it has not. A row's text then says what was not kept, and its status, times, `delivered`, `result` and `value`
+     never change. The copy that holds is a `task`/`persist-failed` record (`quota-cells-dropped`, `quota-images-dropped`,
+     `quota-results-dropped`), and the next write starts with the whole table again. When none is accepted, the last good
+     copy stays (`persist-failed`/`write`): a running cell is still found through it, and a result read since then may be
+     offered once more. `hydrateTasks(runId)` reads it back when
      memory holds no table, before `openTasks`, `taskAction` and `withTasks`: a row of an unknown `v` is dropped and
      logged; an ended row comes back as it was (a parked result stays parked, a delivered one delivered); a running
      `python_exec` row is attached to its cell again by id (cancel, tail, the kernel lock) unless it is past its own
@@ -277,6 +284,28 @@ inbox at the next turn boundary, as a steer does, labelled with the id.
      replaces the mode 1 ruling that `PY_DONE` by cell id is not built. `ml.sh` has no such path: the host sends no end
      message after its port closed, so a live call keeps the worker alive through its open native port, and a worker
      that crashes orphans the call (its row says so).
+   - **A large image is stored outside the row.** A task's image whose data URL is longer than 65,536 characters goes to
+     the value store, held by the run, and the row keeps its key (`imageKey`) in place of `image`; one of 65,536 or
+     fewer stays in the row. Memory keeps the image either way, so a wake, an await and the inbox carry it as before,
+     and `hydrateTasks` reads it back by its key. Jupyter keeps an output's image inline in the notebook file; here the
+     row's storage is 10 MB for the whole extension (`chrome.storage.session`), and one image could fill most of it.
+
+     The image counts against `valueStoreBudgetMB`. To make room the store evicts as it does for any write: idle values,
+     then the least recently read. To make room for an image the store never evicts a value this run holds or one a task
+     row of this run names; when only those are left, it refuses the image and evicts nothing. A refused image, or one
+     with no store to go to, stays in the row, and the smaller copies above apply.
+
+     A stored image can be evicted later, for another write or after 24 hours unread. When the read-back cannot get it,
+     for whatever reason, the row's text ends with "Its image is no longer kept." and the row drops its key. It goes
+     with the run's other values at release, archive and delete.
+
+     Storing an image outside the row adds no check and removes none: the secret scrub reads text, and an image goes
+     unchanged (SECRET_HANDLES.md). A task that ends in a run privacy mode covers is stored as any other, and the task
+     list withholds its summary and output.
+
+     `run.values` lists it, with the source `image of task <id>`, since that list accounts for what holds the run's
+     budget. No read takes a key from that list: `dereference`, `ml.table`, `ml.view.compile` and `python_exec`'s tables
+     take a pointer, and no pointer names this row, so its data URL never comes back as text.
    - **A finished task starts a turn, by default.** CORRECTED 2026-11-12 (Shane: that is how they use and like
      Claude Code). A completion arriving while a turn runs parks in the inbox for that turn, as today. One arriving
      with no turn running starts a turn whose first step reads the inbox, through the same checks as any inbox item
@@ -365,6 +394,27 @@ inbox at the next turn boundary, as a steer does, labelled with the id.
    inspects more with `tail(id, { lines })` on the handle, and the full capped output is a value it can point at, as
    a tool's large result is today.
 
+### What a call's sub-calls cost
+
+A call that asks a model of its own counts what it spends in a counter of its own, beside the run's. Its report
+(`subUsage`) is that counter, so it never holds what another call spent, and the run's total is the sum of the reports.
+A call that detaches reports what it had spent when it detached; what it spends after that is reported as it is spent.
+On the page, where a sub-call cannot be matched to a call, a report is what the page has counted since its last one: the
+total is right, and the figure is not that call's own. Two runs that delegate to one document at the same time share
+that count: the first of them to report carries what both have spent since the last report, so the sum over both runs is
+right and each run's own total may not be. The page counts a model call for the run when it started before the turn
+ended, also when its answer comes after. A model call that starts after the last turn in the page has ended is not
+counted, also when a delegated call that is still out made it: it is a chat of its own. An answer that comes when its
+call has already reported, or belongs to a call that never answers, is in the next report a delegated call of that
+document makes; when none comes before the document goes, or before a new session starts in it with no call out, that
+count is lost. During a turn the page cannot tell its own chat from a sub-call, and counts both. A document the run
+moved to knows of the turn only through the calls delegated to it, so there the turn is live while such a call is out
+and the run has not ended. A run hosted in the page is counted in its own steps, whose total is all that the document
+has counted since its session began, a delegated call's spend included; only the model calls it starts while a delegated
+call is out are also in that call's report. The line in which a finished `fetch_url` names its reader and its tokens is
+the person's: the worker takes both from the call's own counter, and the page shows them only when it counted exactly
+one model call during the read, else both are left out.
+
 ### Mode 1 on `exec` (built 2026-12-03)
 
 Designed by the async lane (2026-12-02), ruled by the coordinator, from measurements in headless Chrome for Testing (the
@@ -398,13 +448,26 @@ lane's FINDINGS F1 to F6 and M1 to M7, quoted where a rule rests on one). Code: 
   enable keeps the debugger attached until the task ends, so settle drops it at the run's end whether or not it answered
   (M7).
 - **The cancel** refuses the script's further served calls (`ml.sh`, `ml.fs`, a pointer read), then, armed: pause
-  (`EXEC_PAUSE_WAIT_MS` 200 ms); the paused stack's OUTERMOST frame is the task's own (its wrapper's sourceURL
-  `wml-exec-<tag>`, or its CDP world's context) → `Runtime.terminateExecution`, resume, then a fresh evaluate within
-  `EXEC_TERMINATE_MS` confirms it (F3: a paused thread answers the terminate only after it resumes); anyone else's frame
-  → resume, never terminate (M4, M5: 0 of 68 page handlers killed); no pause → our script was idle at an await, and the
-  pending pause is taken back by a disable (M3). A real result that arrives within the verify window wins over the
-  verdict (M5); an error then is the terminate's. Verdicts and their texts: terminated, idle, not-confirmed, orphaned
-  (`execCancelText`).
+  (`EXEC_PAUSE_WAIT_MS` 200 ms), then the step window below. At each pause the stack's OUTERMOST frame is read: a script of
+  the call's own → `Runtime.terminateExecution`, resume (F3: a paused thread answers the terminate only after it resumes);
+  anyone else's → resume, never terminate (M4, M5: 0 of 68 page handlers killed), also when the page's call entered a
+  function of ours. After the window a fresh evaluate within `EXEC_TERMINATE_MS` confirms a terminate. A real result that
+  arrives before the verdict wins over it (M5); an error then is the terminate's. Verdicts and their texts: terminated,
+  idle, not-confirmed, orphaned (`execCancelText`).
+- **The step window** (`EXEC_STEP_WINDOW_MS`, 2 s, provisional). A script that waits at an await runs nothing the pause can
+  land in, so breakpoints are set in the call's own scripts, and in no other, at every possible place from where the
+  script's own code begins (past the wrapper's helpers; at most 10,000), and breakpoints are made active. The window ends after 2 s, or when the call ends by itself. It is kept whole after a terminate, which ends
+  one branch of a script and not the others (measured: a script with two loops needed two terminates in 20 of 20 runs).
+  At its end the breakpoints are gone on every path: the domain is disabled, or, while another exec of the tab is armed,
+  this window's are removed and breakpoints made inactive again; a pause still pending is taken back by a disable (M3). If
+  nothing of ours ran in the window, the verdict is idle. A script that waits longer than the window for its next step is
+  not ended. A callback of `setInterval` that runs inside the window is ended; the interval itself stays and calls again
+  after it.
+- **A Stop or a cancel ends only the call's own script.** A script is the call's own when its URL is the call's
+  `wml-exec-<tag>` (96 random bits a call) AND the browser reports it in the call's world: the CDP world's context id, or, in
+  the userScripts world, whose context the worker is not told, a world the browser reports as isolated
+  (`executionContextAuxData`). A page can write the URL and not the world. Stated limit: on the userScripts route another
+  extension's isolated-world script that names itself with the call's tag is not told apart.
 - **The tail** is a worker ring of the call's console, `EXEC_TAIL_BYTES` (64 KiB, a placeholder), fed from the call's
   live stream ONLY while the run streams tool output; scrubbed on read like every tail. The design note fed it always;
   built narrower because `tests/redteam-isolated.test.mjs` pins that the userScripts world is configured for messaging
@@ -412,8 +475,13 @@ lane's FINDINGS F1 to F6 and M1 to M7, quoted where a rule rests on one). Code: 
   not. With streaming off, `task tail` answers `EXEC_TAIL_ABSENT` and the console arrives with the result (`await`).
 - **A cancel the debugger does not confirm** (not-confirmed, orphaned) leaves the task `orphaned`, through `task cancel`
   as through a page change or the turn's end; `TaskOutcome` gained the status for it.
-- **A Stop while it runs attached** never makes it a task, and refuses its served calls from then on; nothing is sent to
-  the page, which is armed only at a detach (row: "a Stop while an exec runs attached", `tests/exec-lease.test.mjs`).
+- **A Stop while it runs attached** never makes it a task, refuses its served calls from then on, and ends its script as a
+  cancel does: the domain is enabled at the Stop, bounded by `EXEC_ARM_MS`, then the pause and the step window. The turn
+  does not wait for it: the model reads `STOPPED_RUNNING`, and the verdict is a run-log record. The turn's release of the
+  debugger waits on it (`releaseDebuggerAfter`). The Stop records the names the script had set and logs one `cancelled`
+  record; the stopped call adds nothing after it, whenever its script ends. A script that never yields is not ended by a Stop; it runs until its page
+  closes or its own limit. A Stop before the script was sent sends nothing, since the script then never is. On the userScripts route with CDP off or its permission not held, and in the page's own world,
+  nothing is sent to the page.
 - **The release after the turn's end** waits on the cancels, and acts only if nothing used the debugger in the
   meantime (`releaseDebuggerAfter`, sw-cdp.ts): a new turn that started inside the wait keeps its attachment (row: "a
   new turn that uses the debugger inside the release's wait keeps it", `tests/cdp-exec-hold.test.mjs`).
@@ -533,16 +601,16 @@ fails there.
 ## Sign-in prompts
 Some programs print a link and a code and wait for the person to approve (gh auth login, huggingface-cli login).
 1. Give the call a time limit long enough to approve in, e.g. ml.sh.run(["gh","auth","login","--web"], {timeoutMs: 900000}). It detaches.
-2. task({op: "tail", id: "t1a2b3c"}). The answer names a pointer to that output, e.g. @tool:a1b2.
-3. Optional: dereference({token: "@tool:a1b2", pipe: "grep -i -E 'https|code'"}) for only those lines; it names a new pointer.
+2. task({op: "tail", id: "t1a2b3c"}). The answer names a pointer to that output, e.g. @tool:a1b2c3f.
+3. Optional: dereference({token: "@tool:a1b2c3f", pipe: "grep -i -E 'https|code'"}) for only those lines; it names a new pointer.
 4. Answer the person with the pointer, never the link or code retyped, e.g.:
 To sign in, open this link and enter the code:
-![sign-in prompt](@tool:a1b2:out)
+![sign-in prompt](@tool:a1b2c3f:out)
 Tell me when you have approved it.
 5. Do not open the link yourself, and do not await the task before answering: the person cannot see your answer until you finish. Its result arrives as a [task <id> …] message.
 ```
 
-Measured: 864 characters, about 216 tokens at four characters a token, paid only when the model reads that section.
+Measured: 873 characters, about 218 tokens at four characters a token, paid only when the model reads that section.
 Two fixes from the proposed text, both caught by running it: step 1 named `ml.sh(...)`, which is not callable (every
 call is `ml.sh.run(`, and `timeoutMs` is a run option, `RUN_OPTIONS` in `sh-call.ts`); step 3's pipe was
 `grep -A1 -i 'https\|code'`, and the dialect is JavaScript's regex, where `\|` is a literal bar, so it returned nothing.
@@ -1230,10 +1298,9 @@ the coordinator first:
      names that were lost, end it `failed`, "Not run".
    - An approved cell may start between turns. The longest time between an approval and the start is the running cell's
      cap plus the wait's few steps: `detachedTaskMaxMin`, 60 min at most (Shane, 2026-12-22).
-   - At its start, before anything is sent: a run privacy mode covers is not run; a cell no one approved (a setting or a
-     policy let it run with no card) is not run when it needs an approval now. The policy itself is not read again: a
-     cell that only a policy let run outside the dialect, on a site that does not approve its own actions, is not run
-     once it has become a task. A cancel or a lost agent level is read in the step that sends it.
+   - At its start, before anything is sent: a run privacy mode covers is not run; a cell no one approved is not run when
+     it needs an approval now, read from the setting (`autoApprovePython`) and the site's trust at that moment. A cancel
+     or a lost agent level is read in the step that sends it.
    - An approval given by the external channel (`__mlApprovals`) is kept across the wait as a person's is, and stands in
      for no person's click: what only a person may grant stays refused.
    - An inside try that would wait in a sandbox already marked by an outside cell asks the person before the wait. One
@@ -1241,7 +1308,8 @@ the coordinator first:
    - A worker restart ends a waiting cell `failed`, "Not run": its approval was in memory and is not stored.
    - A cell's approval is the cell's own. It covers exactly what its card showed (that code, those Sheets), and it ends
      when the cell ends, is cancelled, or its turn's Stop reaches it. No other cell of the run is judged on it. The
-     level, policy and privacy checks are still repeated at the cell's start.
+     level and privacy checks are still repeated at the cell's start. No policy decides a Python cell today; one that
+     does is read again there.
    - The wait has no limit of its own. Past `PY_LEASE_MS` it goes on as a task, until the running cell ends or one of the
      endings below; the running cell's own cap bounds it.
    - What the model reads. `<reason>` stands in `Not run: <reason>. Nothing of it ran; send it again if you still need
@@ -1254,7 +1322,7 @@ the coordinator first:
      | The running cell failed | `<reason>`: `task <front> failed` |
      | It was cancelled and its names were lost | `<reason>`: `task <front> was cancelled and this run's names were lost with it` |
      | It ended in a way that is not known | `<reason>`: `how task <front> ended is not known` |
-     | The waiting cell needed no approval when queued, and needs one at its start (a setting, a policy or the site's trust let it run) | `<reason>`: `it needed no approval when it was queued, and now needs the person's approval` |
+     | The waiting cell needed no approval when queued, and needs one at its start (a setting or the site's trust let it run) | `<reason>`: `it needed no approval when it was queued, and now needs the person's approval` |
      | Its approval does not cover its code when it is sent (another cell's approval, or none) | `<reason>` starts `Refused: Python outside the read-only dialect needs approval on this page.` |
      | It is found outside the dialect after the wait | `<reason>`: `it is outside the read-only dialect (<what>), so it needs the person's approval` |
      | The worker restarted | `<reason>`: `the extension's service worker restarted while it was queued` |
@@ -1834,7 +1902,7 @@ the model reads changes for it.
   The code is stored only while the task runs, and only when the registry has been read and finds no registered value in
   it; a cell it withholds stays in memory, and its asks show no site at all (the offsets are the raw cell's, the copy a
   card boxes them in may differ in length), nor does an ask raised while the registry is cold. When storage refuses the
-  table with its cells, the write is retried once without them (logged `persist-failed` / `quota-cells-dropped`), and an
+  table with its cells, the copy stored in its place has none (logged `persist-failed` / `quota-cells-dropped`), and an
   ask raised from a table read back after that shows no site. An ask already waiting keeps the `site` its stored record
   holds.
   The card draws the cell's code around the call, two lines either side of the span, through the step's own code block,
@@ -1955,10 +2023,26 @@ A run's waiting task asks are ONE container at the bottom of the run, not a list
   3. only when the shown card leaves (answered, settled by the worker, its task ended) does the least `expiresAt` pick
      the next shown card; ties go by raise order (`raisedAt`, then id).
   A reloaded panel has no shown card and starts from rule 3. The deck keeps no state the worker's events cannot rebuild.
-- The hold: when the shown card changes by anything but the person's own move, its answers ignore input for
-  DECK_INPUT_HOLD_MS (400 ms) and look it (`aria-disabled`). A press answers only the card it began on (the ask id at
-  pointerdown); a keyboard press is on the card it belongs to. The person's own move (previous, next, the arrow keys, a
-  swipe) starts no hold.
+- The hold: an approval card's answers ignore input for DECK_INPUT_HOLD_MS (400 ms) after the card appears or is moved by
+  anything but the person's own move, and look it (`aria-disabled`, dimmed). A press answers only the card it began on.
+  - It holds for the deck's cards, its first one included, a step's own approval card and an ask inside a running step:
+    every button of the shared answer row (`ApprovalRow`). The submit of the "Deny, and say why" dialog is outside it: it
+    only denies, and the dialog opens from a held button.
+  - A move is any of the card's buttons standing more than HOLD_TOLERANCE_PX (1 px) from where it stood when the hold last
+    started or, once that hold is over, from where it stood at its end, however slowly it got there. The hold then starts
+    again. A pointer press is also refused when its button no
+    longer stands where the hold last found it. The person's own scroll (a wheel, a finger and the momentum it leaves, a
+    scroll key) is no move, unless the content changed height in the DECK_INPUT_HOLD_MS before it: that scroll may be the
+    view following.
+  - An approval card's answers ignore a press for a moment after anything that covered them is gone. What covers them is one
+    list (`src/sidebar/transcript/answer-covers.ts`); they take no press while covered either.
+  - A pointer press must begin and end on the same button, both while the answers are open. A keyboard press is on the
+    button it belongs to and waits for the same hold.
+  - The person's own move (previous, next, the arrow keys, a swipe) starts no hold.
+  - The corner card's own answer row and its keys are under the same hold. A card that takes the focus answers a key only
+    after the person has acted in it. A card does not take the focus from a field the person is typing in.
+  - While a card waits and the view follows its bottom, the follow lands in the frame that grew instead of gliding, so the
+    card keeps its place and its answers stay open while an answer streams.
 - Each card shows its time left from its own `expiresAt`, with one timer per deck; never negative, never "0 s left"
   while its answers are live. Past `expiresAt` the answers and the time left go and the expiry line ("If no one
   answers by {HH:MM}, this call does not run.", with the date when the day differs) stays until the worker's event
@@ -1973,6 +2057,9 @@ A run's waiting task asks are ONE container at the bottom of the run, not a list
   panel draw it; the chat page, in the extension or on the web, draws Approve and Deny alone until slice 2c gives
   `approval.answer` a `rest` field.
 - Asks from a step still running stay drawn inside that step (the attached ask card), never in the deck.
+- While a task ask reads `waiting` and has not been answered here, its call is marked in the detaching step's In code
+  (`taskPauseSites`), as an attached ask's is, and the card's hover and focus light it. Its number is the deck's "{i} of
+  {m}" (none for one card, or for an ask with no card), on an outline badge read as "Waiting call of an earlier cell".
 - With the chat page (2c), not here: the touch swipe on the phone, and the calm view's arrival animation in `mobile/`.
 
 Strings (accepted by the coordinator 2026-12-19):

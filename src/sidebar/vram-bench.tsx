@@ -11,7 +11,7 @@
 
 import { signal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
-import { useState, useEffect, useRef, useMemo } from "preact/hooks";
+import { useState, useEffect, useLayoutEffect, useRef, useMemo } from "preact/hooks";
 import type { RenderDescriptor } from "../contract/contract-render";
 import { mapLine } from "../diff";
 import { deepestUserLine } from "../python/py-format";
@@ -223,7 +223,8 @@ function BenchEnv() {
     // A panel that opens over the editor has to close the way every other one does: click off it, or Escape.
     // Without this it could only be dismissed by finding the button again — and since it covers the code you
     // opened it to compare against, "click off it" is the FIRST thing anyone tries.
-    useEffect(() => {
+    // A layout effect: it listens in the step that draws the panel.
+    useLayoutEffect(() => {
         if (!open) return;
         const off = (e: Event) => {
             const t = e.target as HTMLElement | null;
@@ -310,7 +311,8 @@ export function PythonBench({ drag, shape }: { drag?: (e: PointerEvent) => void;
         setRunning(true); setResult(null); setLive(null); benchLost.value = false; benchStopping.value = false;
         // Each chunk carries the instant the WORKER produced it — Pyodide stamps it there, because anything
         // downstream would be measuring the message bus. `marks` is [offset in the accumulated text, epoch].
-        const onChunk = (msg: { type?: string; requestId?: string; chunk?: string; ts?: number }) => {
+        const onChunk = (msg: { type?: string; requestId?: string; chunk?: string; ts?: number }, sender: chrome.runtime.MessageSender) => {
+            if (sender.id !== chrome.runtime.id || sender.tab) return;   // the service worker's word only
             if (msg?.type !== "PYTHON_STREAM" || msg.requestId !== requestId) return;
             const text = String(msg.chunk ?? "");
             if (!text) return;

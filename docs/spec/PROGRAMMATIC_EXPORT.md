@@ -94,14 +94,14 @@ Fields are the `AgentStep` (`sidebar/store.ts:37`) with transient UI state dropp
   "modelResult": "…",           // what the model actually received; omitted when identical
   "streamOutput": "…",          // live output, when the tool streamed
   "streamMarks": [[0, 1756890058220]],   // [offset, epochMs] per line
-  "token": "@tool:9f2a",        // tool-token id, when one was minted
+  "token": "@tool:a1b2c3f",     // tool-token id, when one was minted
   "approval": "user",           // provenance: readonly | sandbox | same-origin | … | denied
   "elements": 12,               // count only; DOM nodes cannot cross the bus
   "renderIn":  { … },           // RenderDescriptor, verbatim
   "renderOut": { … },
   "feedback":  { … },           // what was fed back to the model, and why
   "usage":    { … },            // TokenUsage for the model call
-  "subUsage": { … },            // delegated sub-calls (look / locate / verify)
+  "subUsage": { … },            // delegated sub-calls (look / locate / verify), the run's tally so far
   "grants": [ … ], "reused": [ … ]
 }
 ```

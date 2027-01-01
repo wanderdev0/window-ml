@@ -630,7 +630,7 @@ per device, in bytes.
 **The event lane (§4.5 of the spec).** Under the tracks, on the SAME axis: what happened, against
 what memory was doing while it did. Nothing new is collected — `src/sidebar/resource/model-stats.ts` derives it from what
 sessions already record. `usageByModel` is the per-model ledger (attributed to the model that RAN, with
-delegated sub-calls charged to the READER); `eventsFrom` builds the timeline. **The bars are `LaneBars`
+delegated sub-calls charged to the READER; a step's `subUsage` is the run's tally so far, so `sub-tallies.ts` picks what to add, and the lane draws each call once); `eventsFrom` builds the timeline. **The bars are `LaneBars`
 (`lane-bars.tsx`), painted by `barShape` (`lane-paint.ts`)**, and the bench draws its runs with the same two
 (its sweep timeline and each run's page, `tests/e2e/bench/page/`), styled by the lane's own rules lifted out of
 sidebar.css (`laneCss`). A change to how a bar looks is made there, once; `EventLane` only adds the panel's wiring
@@ -837,9 +837,11 @@ sidebar.css (`laneCss`). A change to how a bar looks is made there, once; `Event
   arrives when you scrub, the view picker only once capacity is known — and a row that reflows when one
   appears shifts every surface below it, the scrub strip included. Adding one control to that row made the
   chip's arrival push the strip 12px down mid-drag, so every later drag landed above the track and did
-  nothing at all, which reads as the scrubber being broken rather than as the row growing. It never wraps,
-  carries a `min-height`, and the total gives up width first (it is the longest item and still legible at
-  half length).
+  nothing at all, which reads as the scrubber being broken rather than as the row growing. So the
+  header is laid out the same live and scrubbed back: the room of what a scrub adds (the time stamp, the zoom
+  chip) is always held, and the header has a `min-height`. The total gives up width first ("in use" goes, whole;
+  the figure is never cut), then the time goes under the figure, and only a panel too narrow for the figure and
+  the controls wraps the row. In a dock's tab bar it stays one line.
 - **ONE switch decides what the panel is about** (`ScopeSwitch`, in the panel header): `session` or `full`.
   It drives the time window (`sessionWindow` — the session's own stretch, floored so a short run is not a
   slit), which model rows are listed, and which events the lane draws. These were three separate controls

@@ -11,7 +11,7 @@ session whose tab closed is part of it (§Resuming with no page, 2026-11-17).
 
 ## Why
 
-The chat page's start form offers "New tab" first: a run that does not need a page yet is given one anyway, because a
+The chat page's start form offered "New tab" first: a run that does not need a page yet is given one anyway, because a
 run must have a tab. That one choice is most of `blank-start.ts`, a state machine for when the browser will not let
 the extension run on the page it just opened, so the start form can raise a permission dialog for a page nobody
 asked for.
@@ -257,11 +257,12 @@ Shane asked for it by name (2026-11-23, through the coordinator), ahead of steps
 - **The runtime**: `agent.start` calls `startDetached`, which is `startUserRun` on `NO_TAB`. No tab is opened and no
   page is adopted. The run carries no `pageOrigin`, `pageUrl` or `pageTitle`, and its page context is one line
   saying it has no page. Its session row has no `page`, and `background.noTab` is set from the start.
-- **The form**: the start page's tab picker offers "No tab" after "New tab" where the runtime has the capability. The
-  resume dialog does not offer it (step 4). A line under the row says what the run can and cannot do, and that
-  `ml.sh` works only from a Python cell, which asks on every call. The pick is remembered per runtime like any other.
-  A remembered "No tab" on a runtime that no longer offers it falls back to the usual first guess. The phone's
-  start sheet does not offer it yet.
+- **The form**: the start page's tab picker offers "No tab" first and no "New tab", where the runtime has the capability
+  and its runs can open a page themselves (`capabilities.detachedResume`). With the first alone it lists "No tab" after
+  "New tab". The resume dialog does not offer it (step 4). The row's tooltip, and an info button once it is picked, say what the run
+  can and cannot do (CHAT_PAGE.md §The start page). The pick is remembered per runtime like any other. A remembered "No
+  tab" on a runtime that no longer offers it falls back to the usual first guess. The phone's start sheet does not offer
+  it yet.
 - **Three gaps e3's red team found on #2106, closed here**: `chat_metadata` is answered by the loop, so it no
   longer reads as needing a page. A highlight or a screenshot of a session held with no tab is refused before
   anything is sent to the sentinel. `senderOwnsRun` takes a sender with no tab only when its URL is this
@@ -455,9 +456,11 @@ same thing with the tab left open.
 - **The divider's line.** A `session-resumed` event carries `python` (`DebugSessionResumed`, contract-debug.ts), on a
   resume with no tab and onto a tab alike: `kept` (with the count of names the run's last cell reported, offscreen.ts
   `PY_HAS_RUN`), `reset` (not held, with the session's stored drop record, `nsDropped`), or `gone` (not held, no
-  record). A held namespace wins over a record, which is kept for good and older than the names held now. Absent when
-  the run does not offer `python_exec`, and on every event older code wrote: never "nothing kept". The worker builds it
-  (`pythonState`, sw-sessions.ts), asked once per resume for the divider and the model's note alike, and passes the
+  record, and the run called `python_exec` at least once: `calledPython` reads the saved messages and the held
+  snapshot's). A held namespace wins over a record, which is kept for good and older than the names held now. Absent
+  when the run does not offer `python_exec` or never called it (then the model's note says nothing of names either),
+  and on every event older code wrote: never "nothing kept". The worker builds it (`pythonState`, sw-sessions.ts),
+  asked once per resume for the divider and the model's note alike, and passes the
   record's names and reason through `forStored` there, since `ingestSessionEvent` applies no scrub of its own. The
   session index refuses a note whose `python` is malformed (`isResumePython`), whoever sent it.
 - **The words** (ns-reset.ts `nsResetWords`, one table for both readers). The model's are those offscreen.ts printed
@@ -519,6 +522,33 @@ same thing with the tab left open.
   with the setting off nothing runs before the card: no survey, no `ml.sh` program, no sandbox. Row:
   tests/js-sandbox-p3.test.mjs, "no tab, autoApproveReadonly off: a script that needs a page, its card unanswered, is
   surveyed by nothing and starts nothing; cancelled, it never ran".
+
+## As built, part 8 (2026-12-26): a run whose tab is still open after an eviction
+
+- **What it repairs.** An eviction drops a settled run, and the next worker restores its row with the tab it names
+  (`page.tabId`, kept only when this browser session gave it) and no binding to it. A send, a Continue, a highlight and a
+  screenshot answered that the tab was closed.
+- **`session.send` and `session.continue` put the run back first** (`backOnTab`, `session-commands.ts`), in this order:
+  privacy mode is asked about the tab, before anything of it is read; the document is read, then the address; the address
+  is compared with the site the run was last on (the index's own record, `recordedUrls`). On that site, `adoptSession`
+  places it with the checks of a resume, for that document only, and the message is its next turn there. The divider says
+  the resume.
+- **On another site, or a page the extension cannot run on**, nothing of the run is sent to the tab. The row stops naming
+  it and the run is held with no tab (part 4). The divider and both exports say "resumed with no tab: its tab is now on
+  another page" (`tabMoved`), and the model's note says the tab "is now on another page" where it otherwise says "is not
+  open". No text names that page.
+- **Refused, with nothing sent:** a tab privacy mode covers (its own sentence), and a page that did not answer ("that page
+  did not answer; it may still be loading"). Neither goes on with no tab.
+- **A second message during the placement** waits for it.
+- **A page's own session** is never placed: its message is relayed to the tab its row names, which `pageHashFor` limits
+  to the origin that made it.
+- **A highlight and a screenshot** by session go to the row's tab under the same privacy and site checks, for the checked
+  document; a screenshot during which the tab navigated is dropped. Otherwise they are refused: "the tab this session ran
+  on is now on another page", or, when the browser reports no document for the tab (one that is asleep, or between two
+  pages), "that page did not answer; it may still be loading".
+- Every surface takes this path, a hub client's command included: the rule is in the command, not in the client.
+- Tests: `tests/no-tab-send.test.mjs`, `tests/session-commands.test.mjs`, `tests/send-dedupe-sent.test.mjs`, and
+  `tests/resume-note-upgrade.test.mjs`, which holds the older event without `tabMoved`.
 
 ## A run live when the browser restarted (as built, 2026-12-09)
 

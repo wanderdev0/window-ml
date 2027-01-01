@@ -364,6 +364,47 @@ test("streamed output: a rule separates the timestamp gutter from the text", asy
     assert.match(row, /padding-right/, "spaced by padding so the rule sits inside the row gap");
 });
 
+test("a call that waits for approval says it has not started, with no clock; answered, it runs", async () => {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart("gated", "run code"));
+    const st = { seq: 1, pending: true, tool: "exec", arguments: { js: "loop()" } };
+    await w.dispatch(agentStep("gated", 1, { ...st, awaitingApproval: true }));
+    await openRun(w);
+    const out = () => [...w.shadow.querySelectorAll(".astep .io")].at(-1);
+    assert.match(out().textContent, /not started/);
+    assert.doesNotMatch(out().textContent, /running/);
+    assert.equal(w.shadow.querySelectorAll(".r-ranfor").length, 0);
+    await w.dispatch(agentStep("gated", 1, { ...st, awaitingApproval: false, approval: "user" }));
+    if (!out()) w.shadow.querySelector(".astep-head").click();   // the answered step has folded
+    await w.tick();
+    assert.match(out().textContent, /running…/);
+    assert.doesNotMatch(out().textContent, /not started/);
+});
+
+test("a call whose event was cut to the stub says it waits on the computer, not that it has or has not started, and shows what it printed", async () => {
+    const { fitEvent } = await import("../src/session/fit-event.ts");
+    const pad = "x".repeat(50_000);
+    const cases = [["cutgate", { awaitingApproval: true }], ["cutinner", { awaitingApproval: false, approval: "user", asks: [{ id: "a0123456789abcdef01234567", kind: "fetch", facts: { url: pad }, state: "pending", raisedAt: 1 }] }]];
+    for (const [hash, more] of cases) {
+        const w = await loadSidebarWorld();
+        await w.dispatch(agentStart(hash, "run code"));
+        const stub = fitEvent(agentStep(hash, 1, { seq: 1, pending: true, tool: "exec", arguments: { js: pad }, ...more }), 2_000);
+        assert.deepEqual([stub.omitted, stub.approvalOnComputer], ["all", true], hash);
+        await w.dispatch(stub);
+        await openRun(w);
+        const out = () => [...w.shadow.querySelectorAll(".astep .io")].at(-1);
+        if (!out()) w.shadow.querySelector(".astep-head").click();
+        await w.tick();
+        assert.match(out().textContent, /waiting for an answer on the computer/, hash);
+        assert.doesNotMatch(out().textContent, /not started|running/, hash);
+        assert.equal(w.shadow.querySelectorAll(".r-ranfor").length, 0, hash);
+        await w.dispatch(agentStep(hash, 1, { seq: 1, streamOutput: "tick 1\n" }));
+        await w.tick();
+        assert.match(out().querySelector(".astep-streaming").textContent, /tick 1/, hash);
+        assert.doesNotMatch(out().textContent, /not started/, hash);
+    }
+});
+
 // A COLLAPSED running step. "running…" says the thing is alive; it does not say whether it has been alive
 // for two seconds or two minutes, which is the difference between waiting and going to look.
 test("a collapsed running step counts up, and stays quiet for the first half second", async () => {
@@ -643,10 +684,9 @@ test("a pointer reads the same whether it is copied under a step or revised by o
 });
 
 // --- the toolbar and the revises chip on a call that revises another ---
-// The toolbar is absolutely positioned, so it sits over its nearest positioned ancestor: on a revising call that must be
-// the code (`.code-body`), not the block whose first row is the REVISES header. And the chip's inner `code` must paint
+// The toolbar is in the row above the code: the diff's header on a revising call, the rendered/raw row otherwise. And the chip's inner `code` must paint
 // no ground of its own, because in prose `.md code` gives inline code a grey and the same chip drew differently there.
-test("a revising exec call's toolbar sits over the code, not the revises header", async () => {
+test("a revising exec call's toolbar is in the diff header, not over the code", async () => {
     const w = await loadSidebarWorld();
     await w.dispatch(agentStart("tb", "retry it"));
     await w.dispatch(agentStep("tb", 1, {
@@ -658,13 +698,13 @@ test("a revising exec call's toolbar sits over the code, not the revises header"
     w.shadow.querySelector(".astep-head").click(); await w.tick();
     const tools = w.shadow.querySelector(".code-tools");
     assert.ok(tools, "the toolbar is drawn");
-    const body = tools.parentElement;
-    assert.ok(body.classList.contains("code-body"), "its box is the code part of the block");
-    assert.ok(!body.querySelector(".r-diff"), "the revises header is outside that box");
-    assert.ok(body.querySelector("pre.code"), "the code is inside it");
+    assert.ok(tools.parentElement.classList.contains("r-diff-tools"), "it is in the diff header's row");
+    const body = w.shadow.querySelector(".code-body");
+    assert.ok(!body.querySelector(".code-tools"), "and not in the code part of the block");
+    assert.ok(body.querySelector("pre.code"), "the code is there");
 });
 
-test("a call that revises nothing keeps its toolbar directly in the block", async () => {
+test("a call that revises nothing keeps its toolbar on the rendered/raw row", async () => {
     const w = await loadSidebarWorld();
     await w.dispatch(agentStart("tb0", "run it"));
     await w.dispatch(agentStep("tb0", 1, {
@@ -674,7 +714,7 @@ test("a call that revises nothing keeps its toolbar directly in the block", asyn
     w.shadow.querySelector(".row").click(); await w.tick();
     w.shadow.querySelector(".astep-head").click(); await w.tick();
     const tools = w.shadow.querySelector(".code-tools");
-    assert.ok(tools.parentElement.classList.contains("code-block"));
+    assert.ok(tools.parentElement.classList.contains("io-bar"));
     assert.ok(!w.shadow.querySelector(".code-body"), "no extra wrapper without a revision");
 });
 
@@ -1332,7 +1372,7 @@ test("python_exec render: In is a notebook cell (mode + input image + source); O
     await w.dispatch(agentStep("pyc", 1, {
         tool: "python_exec", arguments: { code: "return [10, 20]", cast: "pt" },
         result: "stdout:\nfound\n\n→ @pt:abcd1234 at (10, 20).",
-        renderIn: { type: "python-in", mode: "pt", code: "return [10, 20]", image: "data:image/png;base64,INIMG" },
+        renderIn: { type: "python-in", mode: "pt", code: "return [10, 20]", image: "data:image/png;base64,iVBORw0KGgoAAAANINIMG" },
         renderOut: { type: "python-out", stdout: "found\n", token: "@pt:abcd1234" },
     }));
     await w.dispatch(agentResult("pyc", "done", 1));
@@ -1347,7 +1387,7 @@ test("python_exec render: In is a notebook cell (mode + input image + source); O
     const inCell = toolStep.querySelector(".r-py-in");
     assert.ok(inCell, "In renders the python-in cell");
     assert.match(inCell.querySelector(".r-py-mode").textContent, /cast: pt/, "mode line reflects the cast");
-    assert.equal(inCell.querySelector(".r-py-img img").getAttribute("src"), "data:image/png;base64,INIMG", "input image shown");
+    assert.equal(inCell.querySelector(".r-py-img img").getAttribute("src"), "data:image/png;base64,iVBORw0KGgoAAAANINIMG", "input image shown");
     assert.match(inCell.querySelector(".code").textContent, /return \[10, 20\]/, "source highlighted");
 
     // Out slot = the python-out block: stdout + the minted token.
@@ -1501,7 +1541,7 @@ test("the tooltip's markdown renderer renders formatting and escapes markup", as
 // currently true by ACCIDENT of how the inline renderer works and would be easy to lose.
 test("inline markdown renders no images and no model-authored external links", async () => {
     const { mdInline } = await import("../src/sidebar/format.ts");
-    for (const src of ["![shot](data:image/png;base64,AAAA)", "![shot](https://example.com/x.png)"]) {
+    for (const src of ["![shot](data:image/png;base64,iVBORw0KGgoAAAANAAAA)", "![shot](https://example.com/x.png)"]) {
         const html = mdInline(src);
         assert.doesNotMatch(html, /<img/, `no image from ${src}`);
         assert.doesNotMatch(html, /src=/, "…and nothing that could become one");

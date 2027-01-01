@@ -35,8 +35,8 @@ runtime) and hash, and what the page offers for a session follows what its runti
   new-tab page or `about:blank` (2026-09-17). The agent runs as a
   background-hosted run (the loop in the service worker, DOM tools delegated to the bound tab). A third option,
   headless, is shown disabled as a placeholder: headless agents and subagents are deliberately deferred.
-  Proposed (2026-11-14): "No tab" replaces "New tab", a run with no page that gets one later
-  ([`TABLESS_RUN.md`](TABLESS_RUN.md)).
+  On the start page "No tab" replaces "New tab": a run with no page that gets one later
+  ([`TABLESS_RUN.md`](TABLESS_RUN.md), §The start page below).
 - **Plain chats live here too.** A conversation with no page tools needs no tab at all.
 - **One index across tabs.** The overlay and the DevTools panel show one tab's sessions; this page shows every session
   from every tab, plus saved ones. The background holds the index.
@@ -65,6 +65,27 @@ runtime) and hash, and what the page offers for a session follows what its runti
 - **The session list pane hides**, Gemini-style, on a wide layout only.
 - **Approvals are reused exactly.** Inline approval decisions are already accepted only from extension-origin senders,
   and this page is one. Nothing new to build.
+
+## The start page
+
+What the page shows with nothing open, and what the compose button opens. Implementation: `docs/dev/chat-page.md`
+§Starting a session from the page.
+
+- **Top to bottom: the kind, the box, where it runs.** An Agent | Chat switch, drawn when some runtime offers both, with
+  Agent the default. Under it the box: the text field, and a bottom row with `+` at the left and the model and send at
+  the right. Under the box a tray says where the run happens.
+- **The tray holds only what there is to choose.** The runtime, when more than one can start this kind; for an agent,
+  the page: "No tab" first, then the open tabs. A chat with one runtime has no tray.
+- **The form asks for no URL and opens no tab.** A run started with "No tab" opens the page it needs itself, with
+  `navigate` and its usual approval ([`TABLESS_RUN.md`](TABLESS_RUN.md)). A remembered "New tab" is read as "No tab".
+  Only a runtime whose runs cannot do that still lists "New tab", with its optional URL and the notice of a permission
+  it needs.
+- **The switch and the box do not move** when the kind changes or the tray comes, goes or grows.
+- **What a run with no tab can do is said on demand**, with no line under the row: in the "No tab" row's tooltip, and,
+  once "No tab" is picked, in an info button in the tray that opens on hover, on a key and on a tap. Choosing it is not
+  a warning state.
+- **One layout at every width.** At phone width the top bar holds the way back alone; the model stays in the box.
+- **The phone app's start screen is not this one yet**: it keeps its own layout until its own change.
 
 ## Resuming a saved session on a new page
 
@@ -458,6 +479,10 @@ reports background work the page says "Tasks on other runtimes are not listed he
 - A header per session, in the feed's order (by session, then newest start first): the session's title from the list, as
   a button that opens it. A session the list no longer holds (`owner.gone`) is headed by `owner.title` as text, or "A
   session that is gone" when it is null, with nothing to click, and its rows still draw: a task can outlive its session.
+- A row's summary opens the session at the step that started the task, marked as a followed `@tool:` pointer is
+  (`#/s/<runtime:hash>/step/<n>`); with no step in the record (`owner.step` null) it opens the session alone. It is text
+  where the session is gone. A step nothing holds any more shows the notice a dead pointer shows.
+  While the history loads the jump waits, at most 15 s, then is tried as it stands; scrolling first gives it up.
 - Filters: an All chip and one chip per status some row has, each with its count, on one line that scrolls sideways where
   it is narrow. A chip carries the dot its rows have, still even where a row's pulses; All has none. A queued row is
   counted under Waiting, not Running. A selected chip whose count drops to 0 stays until it
@@ -496,7 +521,8 @@ reports background work the page says "Tasks on other runtimes are not listed he
 - **Selecting rows.** Ctrl click (Cmd on a Mac) anywhere on a row, or a long press on a touch screen, selects a row that
   can be stopped, or takes it out again; a plain click never selects, and the row's own buttons keep their meaning. On a
   touch screen, while any row is selected, a plain tap on a row that can be stopped does the same as the long press;
-  with none selected a tap selects nothing. A tap on the row's own buttons or in its open detail never selects. With the
+  with none selected a tap selects nothing. A tap on the row's own buttons or in its open detail never selects, except on
+  the summary, which selects while a row is selected and opens its step otherwise. With the
   focus on a row's button, Ctrl+Enter (Cmd+Enter on a Mac) does the same, and presses no button. A row with nothing to
   stop is never selected. A selected row is highlighted, and says "Selected" to assistive technology. While any row is
   selected "Stop all" reads "Stop 3 selected" and stops those rows only. Its confirm names the same count ("Stop 3
@@ -538,7 +564,7 @@ over 12 sessions).
 
 ### The tasks pill and a task's detail (DECIDED 2026-12-20, built)
 
-**Status: built** (the pill, `TASK_TAIL`, `services().taskTail`, the detail on both lists; the extension's e2e over a real `ml.sh` task is not written, the web build's spec drives the same service from the fixture feed). Decided: Shane's idea and approval, ruled by the coordinator: a pill in the composer that says
+**Status: built** (the pill, `TASK_TAIL`, `services().taskTail`, the detail on both lists, its output box with line times, the "not shown" sentence, a find, a phone's output pane and the reader's place kept across reads (`task-output.tsx`, `keep-place.ts`); the extension's e2e over a real `ml.sh` task is not written, the web build's spec drives the same service from the fixture feed). Decided: Shane's idea and approval, ruled by the coordinator: a pill in the composer that says
 how many background tasks this session has, opening the session's information overlay on its Tasks tab, where a click
 on a task shows its state and its output as it streams. The async lane builds it; e4 writes the red-team rows for the
 new message, live before the build PR merges. No model-read text changes.
@@ -564,9 +590,16 @@ yet", the exit code once ended; then the output:
   arrive, the next ask waits ten times as long as it took, at most 5 s;
 - ended: the result as stored;
 - no output to show: the executor's own sentence for that (`tailAbsent`, `sw-tasks.ts`), never an empty box.
-Output is text, drawn as typed (the page's "What it must not do"). The 1 s ask runs only while the detail is open AND the
+Output is text, drawn as typed (the page's "What it must not do"), with two exceptions the transcript's output has too: an http(s) address is a link, its whole address visible as printed (an address whose host is not written in ASCII stays text), and a control, direction or invisible character shows as its marker. The 1 s ask runs only while the detail is open AND the
 document is visible; it stops when the detail closes, when the document is hidden, and when the task ends (one last
 read gives the stored result). Only one detail is open, which bounds it. A push feed replaces the poll later.
+
+**The box's controls, by layout** (narrow.ts `useLayout`). Wide and compact: the box stands in the detail, and its head has
+two icon buttons of one size, line times (a clock, struck through when they are off; only where the output has times) and
+find. Phone: the detail shows the output's last 4 lines, without times, and one button, "Open output", which opens the box in
+a pane over the page (the file viewer's overlay), titled with the task's summary. The find and the times switch are there
+only. Esc, Back and Close leave the pane and focus returns to the button; the pane follows the newest line and keeps the
+reader's place as the box does, and stays open if the screen is turned to a wide layout.
 
 **The data: `TASK_TAIL`.** A new extension-page message beside `TASK_LIST` (`src/sw/sw-task-feed.ts`), as
 `services().taskTail(session, run, id, rev?)`, absent where `tasks` is: `{ session, run, id, rev? }` answers

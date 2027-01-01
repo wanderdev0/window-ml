@@ -140,7 +140,8 @@ const DIRECT = {
     "src/sw/sw-crash-reload.ts": 1,
     "src/sw/sw-exec-task.ts": 1,       // halting an exec
     "src/sw/sw-fetch.ts": 8,           // a rendered fetch's own tab, which the fetch's abort ends
-    "src/sw/sw-isolated-exec.ts": 7,   // the isolated world's evaluate (checked), its setup, its answers and its cleanup
+    "src/sw/sw-isolated-exec.ts": 8,   // the isolated world's evaluate (checked), its setup, its answers and its cleanup (a cancelled script's names ended)
+    "src/sw/sw-js-idle.ts": 1,         // our own code emptying a run's idle scope in its world: never while a call of the run is attached
     "src/sw/sw-open-chat.ts": 2,
     "src/sw/sw-page-restore.ts": 2,
     "src/sw/sw-presence.ts": 8,
@@ -148,7 +149,7 @@ const DIRECT = {
     "src/sw/sw-run-host.ts": 1,        // telling a survey to stop
     "src/sw/sw-run-state.ts": 1,
     "src/sw/sw-runs.ts": 2,            // whether the browser may discard the tab
-    "src/sw/sw-sessions.ts": 6,        // the person's session commands
+    "src/sw/sw-sessions.ts": 7,        // the person's session commands; the highlight is one send in two forms, to one document or to the tab
     "src/sw/sw-side-panel.ts": 1,
     "src/sw/trusted-window.ts": 2,     // the mark sent to our own documents and shell in the tab, which carries only its number
     "src/sw/worker-vision.ts": 2,      // a shot's watch: its start (checked) and its end

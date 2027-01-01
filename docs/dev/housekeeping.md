@@ -38,8 +38,8 @@ pre-warmed run's first `python_exec` finding the runtime warm. The Commander tri
 
 ## The panel view
 
-The first entry in the header's ⋮ "More panels" menu (`MoreMenu`, app.tsx) — the home for panels opened too rarely
-to earn a header icon of their own, which is why the row gained one menu button rather than one per panel. It
+The first panel entry in the header's one ⋮ menu (`HeaderMenu`, session-menu.tsx), under the open session's own
+rows where there are any. That menu is the home for panels opened too rarely to earn a header icon of their own. It
 REPLACES the view like Settings, and `‹` returns to the session or list you were reading (`viewReturn`). It rides
 the full bench's non-scrolling column (`view-bench`) with a `fill` output cell, so the log takes the panel's height.
 Nothing is read until it opens. Opening it asks the worker once (`DUMP_HOUSEKEEPING`, which flushes the buffer); after that
@@ -75,7 +75,7 @@ Declared today:
 | Screenshot compaction | `sw-image-compact.ts` `compactionJob` | `sessions/compact-pass` → `compact-pass-done` / `compact-images-failed` | running, sessions waiting, the quiet timer's due time |
 | Saved-session cleanup | `sw-sessions.ts` | none: each `sessions/evict` is a run, `archive-failed` a failure | none |
 | Saved-session upgrade | `sw-sessions.ts` (`SessionStore.migrate`) | none: each `sessions/migrate` is one session moved to the version-2 form, `migrate-failed` and `write-failed` failures | none |
-| Stored-value sweep | `sw-values.ts` | none: each `value-store/evict` | its alarm's next time |
+| Stored-value sweep | `sw-values.ts` | none: each `value-store/evict`; the `ml.vars` of a session nothing holds as `value-store/vars-dropped` (`sw-vars-life.ts`) | its alarm's next time |
 | Archive folder sync | `sw-archive.ts` `syncFolder` | `archive/folder-sync` → `folder-sync-done` / `folder-sync-failed`, only while a folder is connected | running, month files waiting, the debounce's due time, `blocked` when the grant lapsed |
 | Price snapshot refresh | `sw-prices.ts` `startRefresh` | `prices/refresh` → `refresh-done` / `refresh-failed` | running |
 | Archive screenshot compaction | `sw-image-compact.ts` `archiveImageCompactor` | `archive/image-compact` → `image-compact-done` / `image-compact-failed` | running, archived PNGs waiting (known once a pass has asked), the quiet timer's due time |

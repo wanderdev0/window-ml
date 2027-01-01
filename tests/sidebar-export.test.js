@@ -259,7 +259,7 @@ test("export: a grid hand-off locate step serialises both substeps + the raw ima
     const url = "data:image/png;base64," + PNG;
     const w = await loadSidebarWorld();
     await w.dispatch(agentStart("expg", "find the star", "gemma4:31b", 10));
-    const raw = "data:image/png;base64,QUJDRA==";   // a DIFFERENT but valid data-URL (so the raw sidecar is written)
+    const raw = "data:image/png;base64,iVBORw0KGgoAAAANQUJDRA==";   // a DIFFERENT but valid data-URL (so the raw sidecar is written)
     await w.dispatch(agentStep("expg", 1, { tool: "locate", arguments: { description: "star", strategy: "grid" }, elements: 1, renderOut:
         locateRender("grid", "gemma4:31b", [
             { label: "Cell pick · grid 4×4 · model chose cells 2,3", prompt: "This image is divided into a 4×4 …", output: "2,3", rawImage: raw, image: url },
@@ -329,11 +329,26 @@ test("export menu: Escape closes it without exporting", async () => {
     w.shadow.querySelector(".row").click();
     await w.tick();
     w.shadow.querySelector('[aria-label="Export log"]').click();
-    await w.flush();   // the key listener is registered in an effect (post-rAF)
+    await w.flush();
     assert.ok(w.shadow.querySelector(".menu"));
     w.window.document.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: "Escape" }));
     await w.tick();
     assert.ok(!w.shadow.querySelector(".menu"), "Escape dismisses the menu");
+});
+
+test("export menu: an Escape before the menu's first frame has passed closes it", async () => {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart("expf", "look around", "gemma4:31b"));
+    await w.dispatch(agentResult("expf", "done", 1));
+    w.shadow.querySelector(".row").click();
+    await w.flush();
+    w.shadow.querySelector('[aria-label="Export log"]').click();
+    // Preact draws the change in a microtask; its passive effects wait for a frame, which has not come yet.
+    await Promise.resolve(); await Promise.resolve();
+    assert.ok(w.shadow.querySelector(".menu"), "the menu is drawn");
+    w.window.document.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: "Escape" }));
+    await w.flush();
+    assert.ok(!w.shadow.querySelector(".menu"), "that Escape closed it");
 });
 
 test("export → PDF: builds a self-contained printable document routed to the background print tab", async () => {

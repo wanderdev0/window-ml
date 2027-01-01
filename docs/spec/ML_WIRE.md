@@ -21,7 +21,7 @@ pointer store, the run's `current` snapshot).
 
 ```jsonc
 // request, from any client
-{ "client": "mlw-<uuid>", "run": "<run id>", "seq": 12, "call": "dereference", "args": ["@tool:a1b2c3", { "pipe": ".rows" }] }
+{ "client": "mlw-<uuid>", "run": "<run id>", "seq": 12, "call": "dereference", "args": ["@tool:a1b2c3f", { "pipe": ".rows" }] }
 
 // answers
 { "seq": 12, "value": { … } }                                  // plain data
@@ -112,6 +112,31 @@ member that raises the ask (`sh.*`, `fetch`, `table`'s Sheet) puts it on the ask
 it on the cell's code while the ask waits: an arrow in the gutter, the rows tinted, the expression boxed. Nothing decides on
 it, no model reads it, and neither export carries it. The chat page draws it through the same shared step view; the phone ignores it for now. JavaScript cells send none.
 
+**What the call's variables held (`site.values`, display only).** Beside the span a Python cell may send name and text
+pairs, at most 400 UTF-16 units each, read at the call by exact type: `None`, booleans, numbers, strings, and lists, tuples
+and dicts to three items and one level. Any other value is its type's name, so nothing of the cell's runs to be read, and
+functions, modules and classes are left out. The worker reads the pairs with `sentSiteOf`, masks each in full, cuts it to 80
+characters with the cut live output uses, and keeps at most six as the ask's `values`, only for names the call's arguments
+use in its own copy of the code. A name that stands alone as a whole argument is never given a value, whether or not the card
+shows that argument as a fact. There are none without a kept `site`, for a run privacy mode covers, or when the secrets
+cannot be read. They are the cell's own claim: they are on the ask from its first event, no fact, gate or policy holds one,
+and the model reads none. Both exports label them "values the code reported at the call, not shown to the model". A page
+gets none: `ml.__events()` carries no ask's values, and an event a page adds loses them.
+
+A name followed by at most three simple subscripts (`urls[i]`, `row["url"]`, `m[0][-1]`) gives the element's value under the
+same rule, before the names, and the container's own value is left out. An index is a bare name, a whole number or a plain quoted
+key of at most 40 characters; the pair's name is the subscript exactly as the code spells it, without spaces, and the worker
+keeps one only when the call's arguments spell it in its own copy. A container is exactly a `list`, `tuple` or `dict` and an
+index exactly an `int` or a `str` (no `bool`, no subclass), so no `__getitem__`, `__missing__`, `__index__`, `__hash__` or `__eq__`
+of the cell's runs. A list or tuple is read by position after a range check. A dict is walked for the first key of the
+index's own type that equals it, never looked up, since a lookup would compare the cell's own keys. All the subscripts of one
+call share 10,000 entries of walking; a dict longer than what is left of them gives nothing. Names are read from the frame's names as
+plain text keys, and a namespace of any other kind gives no values. A key that Python finds by equality across types (`d[1]` on a key `True` or `1.0`) gives nothing here,
+since only a key of the index's exact type is matched. A missing key, a place out of range or any other index gives nothing for the subscript, and the names
+still show. The values are as they are when the call is made, after its arguments ran, not as the call received them: `f(a[i], a.clear())`
+gives nothing for `a[i]`. A debugger evaluates any expression it is asked to (VS Code, IntelliJ); here only lookups that run
+no code of the cell are made.
+
 ## One budget a cell
 
 Every call a client's code makes draws on ONE step budget, the dialect's `STEP_BUDGET` (built 2026-10-23), held by the
@@ -151,6 +176,8 @@ approved; the read-only realm's members have no Python caller yet.
 | `settings` | built | served to a client bound to a run the worker built; reachable as the row above | packages, step 1 |
 | `sh.run`, `sh.read`, `sh.put` | built | served to an approved client that a running step of its run opened; never inside the dialect | none |
 | `tasks.wait`, `tasks.cancel`, `tasks.tail` | built, isolated world and (`tail` only) the worker's read-only survey ([`ONE_EXECUTOR.md`](ONE_EXECUTOR.md)); not in the JS sandbox | built, synchronous, for a cell of a run the worker built; in the dialect `tail` is served, and `wait` and `cancel` ask | none |
+| `vars.get`, `vars.set`, `vars.keys`, `vars.delete` | built, isolated world, the worker's read-only survey and the JS sandbox (which cannot read a table) ([`ONE_EXECUTOR.md`](ONE_EXECUTOR.md), section 4) | built, synchronous, for a cell of a run the worker built; served in the dialect too, where changes are kept when the cell ends | none |
+| `view.compile` | built ([`PROVENANCE_TEMPLATES.md`](PROVENANCE_TEMPLATES.md), "Where it is reachable") | served, in both realms, for a cell of a run the worker built, and named in no list of members until the facade has it; rows: `tests/ml-view-wire.test.mjs` | packages, after the worker side |
 | `names` | no member (JS has `ml.state`) | NOT built; ruling 99; not the store (`ml.vars`, [`ONE_EXECUTOR.md`](ONE_EXECUTOR.md), section 4), which is a separate member | packages, step 2 |
 | `table` | built (#2043) | built, synchronous (2026-11-24; [`ML_TABLE.md`](ML_TABLE.md), "Page callers"); red-team rows: `tests/redteam-python-table.test.mjs`, `tests/redteam-ml-table.test.mjs` | packages, step 3 |
 | `fetch` | built | built for an approved cell of a run the worker built, synchronous (PF-1; [`ML_TABLE.md`](ML_TABLE.md), "The member"); a dialect cell reaches the run's fetch cache only once PF-2 admits it; a page-started cell has none | packages, step 3 |

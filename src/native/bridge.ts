@@ -27,6 +27,9 @@ export interface BridgeTheme {
     /** The size code is set at in the transcript, in px (`src/native/text-size.ts`). The APP owns it — it is a setting on
      *  its Settings screen — and the page applies it, like the scheme above. Absent keeps the page's default. */
     codeSize?: number;
+    /** "Show thinking in finished replies", the app's own switch. The page keeps finished thinking only for `true`; absent
+     *  (an older app) or anything else is off. While a reply is being written its thinking shows either way. */
+    showThinking?: boolean;
 }
 
 /** Where `resumeRun` picks a saved run back up: an open tab, a new one, or no tab (`fromTab`: off the tab it is on). */
@@ -166,7 +169,7 @@ export type ToNative =
     /** an offer this device made was answered (paired) or failed; `offer` is the token `beginOffer` returned */
     | { type: "pairingDone"; offer: string; ok: boolean; error?: string }
     /** A page of search results: rows to ADD to what this `id` has already answered, newest first. */
-    | { type: "searchResult"; id: string; rows: ListedSession[]; more: boolean; error?: string }
+    | { type: "searchResult"; id: string; rows: ListedSession[]; more: boolean; error?: string; notes?: string[]; empty?: string }
     /** What the app keeps for the page that is NOT secret (store-bridge.ts): a read, a write or a removal by name. */
     | { type: "store"; id: string; op: "get" | "set" | "delete"; name: string; value?: string }
     /** The keyring's secrets, kept in the phone's keystore (vault-bridge.ts): a read, a write or a removal by name. */
@@ -253,7 +256,7 @@ const TO_NATIVE: Record<ToNative["type"], Shape> = {
     pairingInfo: { info: "object" },
     pairingResult: { id: "string", ok: "boolean", error: "string?" },
     pairingDone: { offer: "string", ok: "boolean", error: "string?" },
-    searchResult: { id: "string", rows: "array", more: "boolean", error: "string?" },
+    searchResult: { id: "string", rows: "array", more: "boolean", error: "string?", notes: "array?", empty: "string?" },
     store: { id: "string", op: "string", name: "string", value: "string?" },
     vault: { id: "string", op: "string", name: "string", value: "string?" },
     archive: { id: "string", op: "string", key: "string?", session: "object?" },
