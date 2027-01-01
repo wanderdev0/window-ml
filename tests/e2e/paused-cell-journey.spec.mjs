@@ -1,6 +1,6 @@
 // paused-cell-journey.spec.mjs — whole journeys of a python_exec cell that waits for approval, in the BUILT extension with
 // real Pyodide, the real service worker and a real `ml.sh` host: the marks in the cell's code (box, arrow, numbers, the
-// variables' values), answering from the chat page and the sidebar, and what the model receives afterwards.
+// variables' values), answering from the chat page, the deck and the sidebar, and what the model receives afterwards.
 //
 // The asking call is `ml.sh.run`: it is awaitable, so two can wait at once under `asyncio.gather`, which the synchronous
 // `ml.fetch` cannot. Every row needs a built `wmlhost` and the bundled Pyodide, and skips without one.
@@ -31,6 +31,10 @@ const TWO_CALLS = [...SETUP,
     'b = ml.sh.run(["echo", second])',
     "r = await asyncio.gather(a, b, return_exceptions=True)",
     'print("CELL-ENDED", ["refused" if isinstance(x, BaseException) else "ran" for x in r])',
+].join("\n");
+const ONE_CALL = [...SETUP,
+    'r = await ml.sh.run(["echo", first])',
+    'print("CELL-ENDED", "fares" in str(r))',
 ].join("\n");
 
 test.skip(!HAS_PYODIDE, "needs the bundled Pyodide (npm run fetch-pyodide)");
@@ -192,6 +196,46 @@ test("chat page: a denied call that the cell catches lets the cell go on to the 
         await expectNoMarks(run.chat);
         expect(toolResults(run.fake)).toContain("CELL-ENDED ['refused', 'ran']");
         await run.chat.screenshot({ path: testInfo.outputPath("chat-one-denied-cell-went-on.png"), fullPage: true });
+        expect(run.errors).toEqual([]);
+    } finally { await run.stop(); }
+});
+
+// --- a detached cell's question, after its turn ended ---
+
+test("a detached cell's question is answered from the sidebar, and its result reaches the model", async ({}, testInfo) => {
+    test.setTimeout(240_000);
+    // The lease outlasts Pyodide's start, so the call is raised first and moves to the task's asks at the detach: raised
+    // after the turn, `ml.sh` is absent. The extra replies cover the turn the finished task may start itself.
+    const run = await setUp([{ tool: "python_exec", args: { code: ONE_CALL, expect_ms: 15_000 } }, { content: "The cell is running." }, { content: "Noted." }, { content: "Noted again." }]);
+    try {
+        await send(run.chat);
+        await approveCell(run.chat);
+        await expect(run.chat.locator(".chat-transcript")).toContainText("The cell is running.", { timeout: 90_000 });
+        await showStep(run.chat);
+        const line = run.chat.locator(".astep.tool .task-ask-line");
+        await expect(line).toHaveText("Still waiting for approval. Answer it in the browser that runs this session.");
+        await run.chat.screenshot({ path: testInfo.outputPath("chat-detached-waiting.png"), fullPage: true });
+        await run.page.bringToFront();
+        const sidebar = await openRunInSidebar(run.page, { task: TASK });
+        const card = sidebar.locator(".task-ask-deck .task-ask-card[data-ask-id]");
+        await expect(card).toHaveCount(1);
+        await expect(card).toContainText("Detached from step 1");
+        await showStep(sidebar);
+        const code = cellCode(sidebar);
+        await expect(code.locator(".site-box-first")).toHaveCount(1);
+        await expect(code.locator(".cline-pause-arrow")).toHaveCount(1);
+        await expect(code.locator(".pause-values")).toContainText(NORTH);
+        await run.page.screenshot({ path: testInfo.outputPath("sidebar-detached-waiting.png") });
+        await pressOpen(card.locator(".appr-btn.yes"));
+        await expect(sidebar.locator(".task-ask-card .appr-btn")).toHaveCount(0, { timeout: 30_000 });
+        await expectNoMarks(sidebar);
+        await run.chat.bringToFront();
+        await expect(line).not.toContainText("Still waiting");
+        await run.chat.locator(".composer .cinput").fill("what came back?");
+        await run.chat.locator(".composer .cinput").press("Enter");
+        await expect.poll(() => lastRequest(run.fake), { timeout: 90_000, message: "the task's result reached the model" }).toContain("CELL-ENDED True");
+        expect(lastRequest(run.fake), "nothing drawn beside the code went to the model").not.toContain(NORTH);
+        expect(lastRequest(run.fake)).not.toContain(SOUTH);
         expect(run.errors).toEqual([]);
     } finally { await run.stop(); }
 });
