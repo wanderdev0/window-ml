@@ -10,7 +10,7 @@ import "./stub-css.mjs";
 const require = createRequire(import.meta.url);
 const dom = new JSDOM("<!doctype html><body><div id='root'></div></body>", { pretendToBeVisual: true, url: "https://extension.test/" });
 const win = dom.window;
-Object.assign(globalThis, { window: win, document: win.document, Node: win.Node, HTMLElement: win.HTMLElement, getComputedStyle: win.getComputedStyle, Event: win.Event, localStorage: win.localStorage });
+Object.assign(globalThis, { window: win, document: win.document, Node: win.Node, HTMLElement: win.HTMLElement, FileReader: win.FileReader, getComputedStyle: win.getComputedStyle, Event: win.Event, localStorage: win.localStorage });
 // What the whole chat page reads of its window.
 Object.assign(globalThis, { location: win.location, history: win.history, innerWidth: win.innerWidth, innerHeight: win.innerHeight });
 for (const name of ["addEventListener", "removeEventListener", "dispatchEvent"]) globalThis[name] = win[name].bind(win);
@@ -75,6 +75,122 @@ test("a send refused because the run changed tabs puts the text, the image and t
     await press();
     assert.deepEqual(sends[1], sends[0], "the second Send sends the same text, image and files");
     render(null, root);
+});
+
+// --- a picture an older build stored, put back into a box that is open ---
+
+test("UPGRADE: a stored SVG put back by a refused send is shown and kept as a PNG", async () => {
+    const DRAWN = "data:image/png;base64,iVBORw0KGgoDRAWN";
+    const svg = `data:image/svg+xml;base64,${Buffer.from("<svg/>").toString("base64")}`;
+    const proto = win.HTMLCanvasElement.prototype, { getContext, toDataURL } = proto, Real = globalThis.Image;
+    proto.getContext = () => ({ drawImage() {} });
+    proto.toDataURL = () => DRAWN;
+    globalThis.Image = class { naturalWidth = 4; naturalHeight = 3; set src(_url) { setTimeout(() => this.onload(), 0); } };
+    const root = document.getElementById("root");
+    try {
+        services.installServices({ ...ext, stillLive: () => false });
+        const key = "local:aaaa0009";
+        render(h(Composer, { s: { hash: key, kind: "agent", status: "done", model: "m", tag: "session", createdTs: 0, lastTs: 0, config: {}, turns: [] } }), root);
+        // The box hears of a put-back draft from an effect, which runs after its first draw.
+        await settle();
+        await settle();
+        drafts.putBackDraft(key, "", [PIXEL, svg], []);
+        for (let i = 0; i < 20 && !drafts.loadDraftImages(key).includes(DRAWN); i++) await settle();
+        assert.deepEqual([...root.querySelectorAll(".cthumb img")].map((i) => i.getAttribute("src")), [PIXEL, DRAWN]);
+        assert.deepEqual(drafts.loadDraftImages(key), [PIXEL, DRAWN]);
+    } finally {
+        render(null, root);
+        Object.assign(proto, { getContext, toDataURL });
+        globalThis.Image = Real;
+    }
+});
+
+test("UPGRADE: a box draws a stored picture on its first draw and on a session switch, and one restored over adds nothing", async () => {
+    const DRAWN = "data:image/png;base64,iVBORw0KGgoDRAWN";
+    const svg = (body) => `data:image/svg+xml;base64,${Buffer.from(`<svg>${body}</svg>`).toString("base64")}`;
+    const [first, left, next] = [svg("first"), svg("broken"), svg("next")];
+    const proto = win.HTMLCanvasElement.prototype, { getContext, toDataURL } = proto, Real = globalThis.Image;
+    proto.getContext = () => ({ drawImage() {} });
+    proto.toDataURL = () => DRAWN;
+    // Each drawing ends when the row says so.
+    const drawing = new Map();
+    globalThis.Image = class {
+        naturalWidth = 4;
+        naturalHeight = 3;
+        set src(url) { drawing.set(url, () => (url === left ? this.onerror() : this.onload())); }
+    };
+    const root = document.getElementById("root");
+    const shown = () => [...root.querySelectorAll(".cthumb img")].map((i) => i.getAttribute("src"));
+    const show = async (key) => {
+        render(h(Composer, { s: { hash: key, kind: "agent", status: "done", model: "m", tag: "session", createdTs: 0, lastTs: 0, config: {}, turns: [] } }), root);
+        await settle();
+        await settle();
+    };
+    const finish = async (url) => { drawing.get(url)(); await settle(); await settle(); };
+    try {
+        services.installServices({ ...ext, stillLive: () => false });
+        const [a, b, c] = ["local:aaaa0011", "local:aaaa0012", "local:aaaa0013"];
+        drafts.saveDraftImages(a, [PIXEL, first]);
+        drafts.saveDraftImages(b, [PIXEL, left]);
+        drafts.saveDraftImages(c, [next]);
+        await show(a);
+        assert.deepEqual(shown(), [PIXEL]);
+        assert.deepEqual(drafts.loadDraftImages(a), [PIXEL, first], "kept as stored while it is drawn");
+        await finish(first);
+        assert.deepEqual(shown(), [PIXEL, DRAWN]);
+        assert.deepEqual(drafts.loadDraftImages(a), [PIXEL, DRAWN]);
+        await show(b);
+        assert.deepEqual(shown(), [PIXEL]);
+        await show(c);
+        assert.deepEqual(shown(), []);
+        await finish(left);
+        assert.equal(root.querySelectorAll(".file-pill").length, 0, "the picture of the session left behind says nothing here");
+        await finish(next);
+        assert.deepEqual(shown(), [DRAWN]);
+        assert.deepEqual(drafts.loadDraftImages(c), [DRAWN]);
+        assert.deepEqual(drafts.loadDraftImages(b), [PIXEL, left]);
+    } finally {
+        render(null, root);
+        Object.assign(proto, { getContext, toDataURL });
+        globalThis.Image = Real;
+    }
+});
+
+// --- a picture that is left out ---
+
+test("the session composer says what was left out and why, for an attached picture by its name and for a stored one without", async () => {
+    const PNG = "data:image/png;base64,iVBORw0KGgo", stored = (body) => `data:image/svg+xml;base64,${Buffer.from(body).toString("base64")}`;
+    const [broken, huge] = [stored("<svg>broken</svg>"), stored("<svg>huge</svg>")];
+    const proto = win.HTMLCanvasElement.prototype, { getContext, toDataURL } = proto, Real = globalThis.Image;
+    proto.getContext = () => ({ drawImage() {} });
+    proto.toDataURL = () => PNG + "A".repeat(16_000_000);
+    globalThis.Image = class { naturalWidth = 4; naturalHeight = 3; set src(url) { setTimeout(() => (url === broken ? this.onerror() : this.onload()), 0); } };
+    const root = document.getElementById("root"), key = "local:aaaa0014";
+    const pills = () => [...root.querySelectorAll(".file-pill.refused .el-pill-txt")].map((e) => e.textContent).sort();
+    const s = { hash: key, kind: "agent", status: "done", model: "m", tag: "session", createdTs: 0, lastTs: 0, config: {}, turns: [] };
+    try {
+        services.installServices({ ...ext, stillLive: () => false });
+        drafts.saveDraftImages(key, [broken, huge]);
+        render(h(Composer, { s }), root);
+        for (let i = 0; i < 20 && pills().length < 2; i++) await settle();
+        assert.deepEqual(pills(), ["A picture was left out: it is too large as a picture.", "A picture was left out: this browser cannot draw it."]);
+        // The draft is written in an effect, after the draw that shows the pills.
+        for (let i = 0; i < 20 && drafts.loadDraftImages(key).length; i++) await settle();
+        assert.deepEqual(drafts.loadDraftImages(key), [], "and neither is kept");
+        for (let i = 0; i < 2; i++) { root.querySelector(".file-pill.refused button").click(); await settle(); }
+        assert.deepEqual(pills(), [], "control: dismissed");
+        const input = root.querySelector('input[type="file"]');
+        const file = (body, name) => new win.File([body], name, { type: "image/svg+xml" });
+        Object.defineProperty(input, "files", { configurable: true, value: [file("<svg>broken</svg>", "no.svg"), file("<svg>huge</svg>", "big.svg")] });
+        input.dispatchEvent(new win.Event("change", { bubbles: true }));
+        for (let i = 0; i < 20 && pills().length < 2; i++) await settle();
+        assert.deepEqual(pills(), ["big.svg was left out: it is too large as a picture.", "no.svg was left out: this browser cannot draw it."]);
+        assert.equal(root.querySelectorAll(".cthumb").length, 0);
+    } finally {
+        render(null, root);
+        Object.assign(proto, { getContext, toDataURL });
+        globalThis.Image = Real;
+    }
 });
 
 // --- a Stop that takes back a message on its way ---

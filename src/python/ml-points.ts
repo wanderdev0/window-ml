@@ -179,7 +179,7 @@ def admit(rx):
  * - `found(value, dumps)`: `{"points": [[path, numbers], …], "total": n, "cut": bool}` as JSON text, or None. It compares
  *   types by identity, enters only an exact `list`, `tuple` or `dict`, and calls nothing the cell could have defined.
  * - `plain(o)`: a point or box as the dict its place in the result holds, else None.
- * - `writable`, `shown`, `series_frame`: how a pandas or numpy result is written (py-result.ts).
+ * - `writable`, `shown`, `table_frame`: how a pandas or numpy result is written (py-result.ts).
  * - `admit(rx)`: lets a cell inside the read-only dialect call the two and read their fields, and nothing else. Reading them
  *   off `ml` is the facade's one entry (python-runtime.ts, `_ml_table_inside`).
  */

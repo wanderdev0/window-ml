@@ -7,8 +7,7 @@
 // that goes wrong is no opinion: a broken policy fails closed, and the caller stores the reason against it.
 
 import { NotInDialect, Denied, ResourceStop } from "./limits";
-import { tokenize } from "./tokenizer";
-import { Parser, Node } from "./parser";
+import { readPolicy, type Node } from "./read-script";
 import { Evaluator, runSync } from "./evaluator";
 import { policyDateRoot } from "./policy-date";
 import { effectSet, EffectsData } from "../effects";
@@ -39,7 +38,7 @@ function parse(source: string): Node {
     if (hit) { parsed.delete(source); parsed.set(source, hit); }   // most recently used last
     else {
         try {
-            const ast = new Parser(tokenize(source)).parseProgram();
+            const ast = readPolicy(source);
             // Refused when PARSED, not only when reached: a `==` on a branch most calls skip would otherwise leave the
             // policy looking sound until the one call that takes it. (The evaluator refuses it too, keyed on the realm.)
             const loose = findNode(ast, (n) => n.type === "Binary" && (n.op === "==" || n.op === "!="));

@@ -8,6 +8,7 @@ import type { Session } from "../store";
 import { shownModel, normModel, seenContext } from "../model";
 import { IconUsage } from "../icons";
 import { Ticking } from "../ui-kit";
+import { useDrawnWithHistory } from "./history-paint";
 
 // Current context OCCUPANCY for a session = the LATEST turn's / step's usage
 // (prompt + completion), NOT a sum: every call re-sends the whole history, so the
@@ -94,9 +95,10 @@ export function usageHue(frac: number): string {
 export function SubcallChip({ s }: { s: Session }) {
     void rev.value;   // see UsageBar: `s` is mutated in place, so a props-memoized component never sees a new step
     const sub = sessionSubcall(s);
+    const drawn = useDrawnWithHistory(!!sub);
     if (!sub) return null;
     return (
-        <span class="tt usage-sub">
+        <span class={`tt usage-sub${drawn ? " drawn" : ""}`}>
             +<Ticking text={fmtCtx(sub.tokens)} /> sub
             <span class="tt-pop wrap above" role="tooltip">
                 {sub.tokens.toLocaleString()} tokens over {sub.calls} delegated vision sub-call{sub.calls === 1 ? "" : "s"} this turn
@@ -115,6 +117,7 @@ export function UsageBar({ s }: { s: Session }) {
     // the first sample it drew whenever the parent did not happen to re-render it (the chat page's open session).
     void rev.value;
     const occupancy = sessionOccupancy(s);
+    const drawn = useDrawnWithHistory(occupancy != null);
     if (occupancy == null) return null;   // nothing to show until the server reports counts
     // Use the RESOLVED model (what the header shows), not s.model — a "default"
     // session has s.model === null (the caller named no model), but the reply
@@ -128,7 +131,7 @@ export function UsageBar({ s }: { s: Session }) {
         const pct = Math.round(frac * 100);
         return (
             <>
-            <span class="tt usage-gauge">
+            <span class={`tt usage-gauge${drawn ? " drawn" : ""}`}>
                 <span class="usage-ic" aria-hidden="true"><IconUsage /></span>
                 <span class="usage-track"><span class="usage-fill" style={{ width: `${Math.min(100, frac * 100).toFixed(1)}%`, background: usageHue(frac) }} /></span>
                 <span class="usage-pct"><Ticking text={`${pct}%`} /></span>
@@ -145,7 +148,7 @@ export function UsageBar({ s }: { s: Session }) {
     // raw occupancy, no %/bar. Same number as above, just no denominator to divide by.
     return (
         <>
-        <span class="tt usage-gauge">
+        <span class={`tt usage-gauge${drawn ? " drawn" : ""}`}>
             <span class="usage-ic" aria-hidden="true"><IconUsage /></span>
             <span class="usage-total"><Ticking text={`${fmtCtx(occupancy)} tok`} /></span>
             <span class="tt-pop wrap above" role="tooltip">

@@ -2447,7 +2447,7 @@ test("navigate({ verify: true }) folds a screenshot of the destination page into
                 return { result: "Navigating to /x … wait for the new page, then continue." };
             }
             if (msg.payload.verifyViewport) {   // the background's post-re-adopt verify capture
-                return { result: "\n\nThe page settled — here's the current viewport.", image: "data:image/png;base64,SHOTPNG", imageLabel: "after wait", feedback: { reason: "after wait", via: "image", image: "data:image/png;base64,SHOTPNG" } };
+                return { result: "\n\nThe page settled — here's the current viewport.", image: "data:image/png;base64,iVBORw0KGgoAAAANSHOTPNG", imageLabel: "after wait", feedback: { reason: "after wait", via: "image", image: "data:image/png;base64,iVBORw0KGgoAAAANSHOTPNG" } };
             }
             return undefined;
         },
@@ -3871,6 +3871,13 @@ test("OLLAMA_INFO returns the machine's capacity, and null when the route isn't 
     const miss = await html.send({ type: "OLLAMA_INFO", payload: {} }, { tab: { id: 1 } });
     assert.equal(miss.data, null, "unknown, never zero");
     assert.equal(miss.error, undefined, "…and not an error the page has to handle");
+
+    // So are a 200 with an empty body and a server error.
+    for (const answer of [() => new Response("", { status: 200 }), () => new Response("", { status: 500 })]) {
+        const none = await loadBackground({ config: baseConfig(), onFetch: answer }).send({ type: "OLLAMA_INFO", payload: {} }, { tab: { id: 1 } });
+        assert.equal(none.data, null);
+        assert.equal(none.error, undefined);
+    }
 
     // A JSON body of the wrong shape is equally not capacity.
     const wrong = loadBackground({ config: baseConfig(), onFetch: () => jsonResponse({ hello: 1 }) });

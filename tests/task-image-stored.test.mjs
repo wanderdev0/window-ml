@@ -45,7 +45,7 @@ _setRegistryForTest([]);
 
 const GONE = "Its image is no longer kept.";
 const NOT_KEPT = "Its image was not kept: the browser's storage was full.";
-const HEAD = "data:image/png;base64,";
+const HEAD = "data:image/png;base64,iVBORw0KGgo";   // a PNG's first bytes: an image that is no picture is not kept at all
 /** An image whose data URL is `n` characters long. */
 const image = (n, fill = "A") => HEAD + fill.repeat(n - HEAD.length);
 
@@ -201,6 +201,17 @@ test("a row never has both sentences: one whose image a smaller copy left out ha
     const said = { ...row, imageKey: undefined, text: `its output was not kept: the browser's storage was full. ${GONE}` };
     assert.deepEqual(lighterTables([said]), []);
 });
+
+for (const why of ["type", "size"]) {
+    test(`a short text that ends with the sentence about a left-out image (${why}) gives no smaller copy, and a long one keeps the sentence`, () => {
+        const row = { v: 1, id: "t000003", tool: "python_exec", startedMs: 1, leaseMs: 1, expectMs: null, status: "done", result: null, text: `drew it ${leftOut(why)}`, delivered: false, code: null, imageRefused: why };
+        assert.deepEqual(lighterTables([row]), []);
+        const texts = (r) => lighterTables([r]).map((c) => c.rows[0].text);
+        const lost = "its output was not kept: the browser's storage was full.";
+        assert.deepEqual(texts({ ...row, text: `${"x".repeat(6_000)} ${leftOut(why)}` }), [`${lost} ${leftOut(why)}`]);
+        assert.deepEqual(texts({ ...row, text: "x".repeat(6_000), imageRefused: undefined }), [lost], "positive control: a long text is left out");
+    });
+}
 
 test("a table whose only removable part is a running cell's code gives one smaller copy", () => {
     const row = { v: 1, id: "t000002", tool: "python_exec", startedMs: 1, leaseMs: 1, expectMs: null, status: "running", result: null, text: null, delivered: false, code: null, cell: "x = 1" };
@@ -383,7 +394,7 @@ function pictures(runId) {
 }
 
 test("a released task's result hands the surfaces no picture, and neither does one whose stored image is gone", T, async () => {
-    const released = newRun(), gone = newRun(), kept = newRun();
+    const released = newRun(), gone = newRun(), kept = newRun(), refused = newRun();
     try {
         const small = image(100), large = image(100_000);
         const k = await ended(kept, { image: small });
@@ -391,9 +402,118 @@ test("a released task's result hands the surfaces no picture, and neither does o
         const a = await ended(released, { image: small });
         await endTasks(released, "released:tab-closed", { keepUndelivered: true });
         assert.deepEqual(pictures(released), [[a, undefined]]);
+        // The sentence in its text stays; the field beside it goes with the picture's.
+        const c = await ended(refused, { image: SVG() });
+        assert.equal(storedRow(refused, c).imageRefused, "type", "positive control");
+        await endTasks(refused, "released:tab-closed", { keepUndelivered: true });
+        await until(() => storedRow(refused, c)?.releasedAt, "the kept row is stored");
+        assert.equal("imageRefused" in storedRow(refused, c), false);
+        assert.equal(storedRow(refused, c).text, `drew it ${leftOut("type")}`);
         const b = await ended(gone, { image: large });
         await releaseFileKeys(gone, [storedRow(gone, b).imageKey]);
         await restart(gone);
         assert.deepEqual(pictures(gone), [[b, undefined]]);
-    } finally { await over(kept); await over(released); await over(gone); }
+    } finally { await over(kept); await over(released); await over(gone); await over(refused); }
+});
+
+// --- a picture the check refuses ---
+
+const CAP = 16_000_000;
+const WHY = { type: "it is not a PNG, JPEG, GIF or WebP", size: "it is too large" };
+const leftOut = (why) => `An image came with this result. You were not given it: ${WHY[why]}.`;
+const SVG = (n = 0) => `data:image/svg+xml;base64,${Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg">${"<g/>".repeat(n)}</svg>`).toString("base64")}`;
+const REFUSED = {
+    "an SVG": [() => SVG(), "type"],
+    "an SVG long enough for the store": [() => SVG(20_000), "type"],
+    "markup labelled as a PNG": [() => `data:image/png;base64,${Buffer.from("<svg/>").toString("base64")}`, "type"],
+    "a PNG one character past the cap": [() => image(CAP + 1), "size"],
+};
+/** What the run's surfaces are handed beside each parked result as its next turn reads it: the picture, and why there is none. */
+function handed(runId) {
+    runInboxes.set(runId, { tabId: 7, queue: [] });
+    const got = [];
+    openTasks(runId, (text, _id, _end, picture, why) => got.push([text, picture, why]));
+    for (const m of [...runInboxes.get(runId).queue]) { assert.equal("images" in m, !!m.images); taskDrained(runId, m.task, m.text, m.images?.[0]); }
+    runInboxes.delete(runId);
+    return got;
+}
+
+for (const [what, [make, why]] of Object.entries(REFUSED)) {
+    test(`${what} is in neither the row, the store nor the inbox, and the text says so once`, T, async () => {
+        const runId = newRun();
+        try {
+            const id = await ended(runId, { image: make() });
+            const row = storedRow(runId, id);
+            assert.deepEqual([row.image, row.imageKey, row.imageRefused, row.text], [undefined, undefined, why, `drew it ${leftOut(why)}`]);
+            assert.deepEqual(await valuesOf(runId), []);
+            await restart(runId);
+            assert.equal(storedRow(runId, id).text, `drew it ${leftOut(why)}`, "read back, it is not said again");
+            assert.deepEqual(handed(runId).map(([t, p, w]) => [t.endsWith(`: drew it ${leftOut(why)}]`), p, w]), [[true, undefined, why]]);
+        } finally { await over(runId); }
+    });
+
+    test(`an await is answered without ${what}, whether it waited or came later`, T, async () => {
+        const runId = newRun();
+        try {
+            const t = task(runId);
+            const waiting = taskAction(runId, { op: "await", id: t.id, timeout_ms: 5_000 });
+            await new Promise((r) => setTimeout(r, 20));
+            t.end({ status: "done", text: "drew it", result: null, image: make() });
+            const later = await ended(runId, { image: make() });
+            for (const a of [await waiting, await taskAction(runId, { op: "await", id: later, timeout_ms: 1_000 })]) {
+                assert.equal(typeof a === "string" ? undefined : a.image, undefined);
+                assert.ok((typeof a === "string" ? a : a.content).includes(`drew it ${leftOut(why)}`), JSON.stringify(a).slice(0, 300));
+            }
+        } finally { await over(runId); }
+    });
+
+    test(`UPGRADE: ${what} an older build stored is not handed over, and the text says so once`, T, async () => {
+        const runId = newRun();
+        try {
+            // The older build's row: made from one of today's, with the image put where that build kept it.
+            const id = await ended(runId, {}), picture = make();
+            const key = picture.length > IMAGE_IN_ROW_MAX && why === "type" ? await storeText(picture, `image of task ${id}`) : undefined;
+            if (key) { await claimValue(key, runId); assert.equal((await valuesOf(runId)).length, 1, "the store holds the old image"); }
+            Object.assign(storedRow(runId, id), key ? { imageKey: key } : { image: picture });
+            await restart(runId);
+            const row = storedRow(runId, id);
+            assert.deepEqual([row.image, row.imageKey, row.imageRefused, row.text], [undefined, undefined, why, `drew it ${leftOut(why)}`]);
+            if (key) await until(async () => !(await valuesOf(runId)).length, "the stored image is released");
+            await restart(runId);
+            assert.deepEqual(handed(runId).map(([t, p, w]) => [t.endsWith(`: drew it ${leftOut(why)}]`), p, w]), [[true, undefined, why]]);
+        } finally { await over(runId); }
+    });
+}
+
+test("control: a PNG of exactly the cap is handed over whole, awaited or read by the next turn, and nothing is said", T, async () => {
+    const runId = newRun();
+    try {
+        const png = image(CAP);
+        const a = await ended(runId, { image: png });
+        const got = await taskAction(runId, { op: "await", id: a, timeout_ms: 1_000 });
+        assert.ok(got.image === png); assert.equal(got.content.includes("You were not given it"), false);
+        await ended(runId, { image: png });
+        const [[text, picture, why]] = handed(runId);
+        assert.ok(picture === png); assert.deepEqual([text.includes("You were not given it"), why], [false, undefined]);
+    } finally { await over(runId); }
+});
+
+test("a live turn reads the sentence and never the picture, and its event says why; control: a PNG goes to both", T, async () => {
+    const said = [], ids = [];
+    const pictures = [SVG(), image(200)];
+    const { bg } = await runOn("userScripts", pictures.concat("end").map((_, i) => ({ name: "exec", script: () => `${i} + 1`, world: "isolated" })), {
+        fetches: [], ticks: 8000,
+        onEvent: (e) => { if (e.kind === "agent-task-say") said.push(JSON.parse(JSON.stringify(e))); },
+        between: async (i, { bg }) => {
+            if (i >= pictures.length) return;
+            const hash = bg.context.__mlRunStateForTest().controllers[0];
+            const t = bg.context.__mlDetachTaskForTest(hash, "ml.sh");
+            ids.push(t.id);
+            t.finish({ text: "drew it", image: pictures[i] });
+            await until(() => bg.sessionStore[`ml_tasks:${hash}`]?.find((r) => r.id === t.id)?.status === "done", "the task ended");
+        },
+    });
+    const sent = JSON.stringify(bg.calls.filter((c) => c.url.includes("/chat/completions")).at(-1).body.messages);
+    assert.deepEqual([sent.includes(leftOut("type")), sent.includes(pictures[0]), sent.includes(pictures[1])], [true, false, true]);
+    assert.deepEqual(said.map((e) => [e.task, e.image, e.imageRefused]), [[ids[0], undefined, "type"], [ids[1], pictures[1], undefined]]);
 });

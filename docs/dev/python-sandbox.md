@@ -62,7 +62,7 @@ charge) are [`docs/spec/ML_TABLE.md`](../spec/ML_TABLE.md); this is where they l
 **A returned DataFrame larger than its 200-row preview becomes a stored table** (slice 6):
 
 - The wrapper adds the frame's real `rowCount` to `_json_table`, and writes the whole frame as Arrow IPC to `_ipc_result`
-  (`pa.Table.from_pandas(preserve_index=False)`, dropping the index as the preview does). A frame Arrow cannot hold,
+  (`pa.Table.from_pandas(preserve_index=False)`; an index that holds data is already a column). A frame Arrow cannot hold,
   such as mixed object cells, is not stored, and its preview still says how big it is.
 - The worker copies the bytes out (`takeIpc`, python-runtime.ts) and transfers them to the offscreen document. Bench
   runs never store.
@@ -77,13 +77,18 @@ charge) are [`docs/spec/ML_TABLE.md`](../spec/ML_TABLE.md); this is where they l
   and a cut is a `python`/`table-capped` record in the run's execution log. A run a page built has no execution log;
   there a cut shows only as a `rowCount` above the rows, and its table also passes the page's own limits on the way back.
 
+**An index that holds data is kept as columns** before the others, a column per level, in the preview and the stored whole
+alike (`table_frame`, `py-result.ts`). Only the default index is left out, and its TYPE decides that: an unnamed
+`RangeIndex` from 0 by 1. The same numbers held as a plain integer index are kept. A column has its level's name; an
+unnamed index is `index`, and unnamed levels are `level_0`, `level_1`. When the name is already a column's, the unnamed
+form is used instead (a level `k` beside a column `k` becomes `index`), and when that is taken too it gets a number (an
+unnamed index beside a column `index` becomes `index_1`). Labels of more than one kind in one level (numbers and
+a last `Total`) are written as text, since Arrow holds one kind a column; a missing label stays missing.
+
 **A returned Series is a table too.** The model reads its printed text, as for a frame. Its table is one column of values
-(named by the Series, else `value`), after a column per index level when the index holds data (anything but the default
-0, 1, 2, …): named by the level, else `index`, or `level_0`, `level_1` for several, and renamed `index`, `index_1` when it
-would repeat a name. Past 200 rows the whole is stored as a frame's is. A numpy array, an Index or a Series INSIDE a result
+(named by the Series, else `value`), after its index. Past 200 rows the whole is stored as a frame's is. A numpy array, an Index or a Series INSIDE a result
 is a JSON list of its values, and a Series whose index holds data a list of `[label, value]` pairs. The Python for
-this is in `py-result.ts` and runs in the points module, so a name the cell binds does not reach it. A frame's own index
-is still dropped, from the preview and the stored whole alike.
+this is in `py-result.ts` and runs in the points module, so a name the cell binds does not reach it.
 
 **A Google Sheets URL** or **`'current'`** (the sheet you're on) is fetched as CSV. Numeric columns are **auto-cast**
 (`castTableColumns`: a column ≥90%-numeric after stripping currency/commas/%/accounting-parens → `number|null`, else
@@ -309,6 +314,8 @@ worker drives with `autoApprovePython` on:
    argument that can write is not listed at all (`UNLISTED` in make-corpus-count.py): `ndarray.any`, `max`, `sum` and
    `mean` are out of the listed kinds, as `round` is, because a checker on a C method does not survive a `*` or `**`
    call, which reaches the gate as the bound builtin rather than the descriptor its tables key on. These calls ask. `tests/python-dialect-out-args.test.mjs` enumerates both.
+   A dtype text may name a zone as a fixed offset or an `Area/Name` text, with a further `/Name` only where the zone data has one; any other asks (`python-dialect-zone.ts`).
+   `EST` and `Japan` ask; write `America/New_York` or `+09:00`.
    **A builtin that calls its argument takes only the cell's own functions and a fixed list; a refused builtin asks at
    the name** (`python-dialect-callers.ts`). It covers `map`, `filter`, `sorted`, `min`, `max`
    and `list.sort` (`DIALECT_CALLERS`), the pandas methods that call an argument (`DIALECT_PANDAS_CALLERS`, classes
@@ -408,6 +415,10 @@ worker drives with `autoApprovePython` on:
    function under a new name), at any depth, makes the try a refusal: `it leaves 'f' holding …`. Nothing passes by
    identity: a value the namespace already held, under a NEW name (`a = ml`, `h = helper`), would hide from the card
    what it is (#896). The try writes nothing to the live stdout stream; its print reaches the call only when it finished.
+   The collector does not run during an inside cell: it is off for the run, then as it was, so a cell's own reference
+   cycles are freed after the cell and count toward its memory cap until then. An inside cell is not refused for the
+   clean-up of an earlier cell's leftovers. Jupyter leaves the collector on during a cell; ours differs because an
+   inside cell runs under a gate and a cap. `tests/python-inside-collector.test.mjs`
 5. If it is refused (`NotInDialect`, including the step budget and the memory cap, or a `SystemError` from an undo
    log that did not replay), the namespace is left as it was and the output and value are discarded. The worker
    answers `notInDialect`, with the fork's own line for a check-time refusal and the cell's frame's for a run-time one
@@ -448,7 +459,8 @@ retries PY_RUN once if the offscreen doc was torn down (SW slept → "Receiving 
 exist"). The sandbox's third-party packages are a **single source of truth** in
 `python-env.ts` (`PY_PACKAGES`) — the offscreen `loadPackage`, the prelude imports, and the
 tool description's "in scope" list all derive from it, so adding a package (e.g. pandas) is
-one edit. When `python_exec` is in an `ml.agent` toolset, `PYTHON_CLAUSE` is appended to the
+one edit. `tzdata` is loaded at start and not named to the model: the sandbox has no system zone
+files, so a zone by name (`ZoneInfo("US/Pacific")`, pandas' `tz=`) reads it or fails. When `python_exec` is in an `ml.agent` toolset, `PYTHON_CLAUSE` is appended to the
 system prompt telling the model to **delegate** arithmetic/matrix/probability/precise
 computation to it (it predicts tokens, it doesn't calculate) instead of guessing; when
 `python_exec` is absent but `exec` is present, `EXEC_COMPUTE_CLAUSE` is the fallback
@@ -787,6 +799,12 @@ library lands in memory then differs from start to start; a saved image needs th
 wheel that fails is reported by Pyodide and the rest still load, as before; a missing dependency is tried again by each
 package that needs it.
 
+The worker keeps the list of what it loaded, in order (`loadRecord`, load-record.ts): the start-up and lazy packages, each
+installed wheel and each approved tier 3 library, with their hashes. A saved image will be bound to it
+(docs/spec/PYTHON_SNAPSHOT.md, Conditions 2). A load added anywhere goes through it: `loadInOrder(py, names, recorded)` for a
+package, `loads.track` or `loadLibraries` for the rest. A name or a hash in it comes from the lock file or from what the
+worker was handed, never from the interpreter's answer, which an approved cell can choose.
+
 `PyPackage.prepare` runs once, before the lockdown, right after the start-up packages load (`PY_STARTUP_PREPARE`, in
 `getPyodide`, then `lockdownReadonly`). pyarrow needs it: its `unix_timezones` dependency does `import js` at import time, and a locked-down
 run has no `js` — while its prelude's `import pandas` imports pyarrow. Importing it first, where `js` exists, puts
@@ -899,6 +917,35 @@ after an approved one. The product never posts one: the wrapped `postMessage` ma
   what covers it: after an approved cell every later cell asks until the worker is replaced, and the mark belongs to the
   worker, as everything a cell leaves in memory does. An approved cell can also break its own sandbox, so that every later
   cell fails with an error; a new worker is whole again. `tests/e2e/python-outside-leftover.spec.mjs` holds both.
+
+## Where an import looks (`python-import-path.ts`)
+
+**An inside cell imports from the library folders only, and so does the worker's start-up.** The library folders are the
+standard library's and `/shared/packages`. `sys.path` holds no entry for the working directory from the moment the
+interpreter exists. The worker notes the list once its packages are in place, and adds the working directory's entry
+(`""`, first, as Python has it) right before it runs the script of a cell OUTSIDE the dialect, after its own setup. So a
+person's approved cell imports a module it wrote in `/files/agent/`, and that module runs with what the cell has.
+
+- **Plain Python and Jupyter look in the script's or the notebook's folder first, for every cell.** An approved cell here
+  does the same. An inside cell gets the library's module whatever files the folder holds, because nobody is asked about
+  it: a name it imports means the one module the dialect was written for.
+- **What the worker imports for itself comes from the library folders**, around an outside cell too: a module the
+  wrapper needs once the working directory is on the path is loaded at the start (`IMPORT_PATH`).
+- **The next cell sets the path, nothing puts it back.** Each cell's start sets what that cell needs, so a cell that is
+  stopped, times out or takes the worker with it leaves nothing half done.
+- **An inside cell asks when the path is not the noted list**: the same list object, with exactly the noted texts
+  (`ODD_PATH`). The outside mark ("The outside mark", above) already keeps inside cells out of a worker an outside cell
+  ran in. This check covers the list alone. What else an outside cell can change (a finder, a package's own path, a
+  library's function) is the outside mark's.
+- **The working directory is entered at the first cell, not at the start** (`remount(false)`, files-mount.ts). Until then
+  it is `/home/pyodide`, in the worker's own memory, where nothing has written.
+- **A settings file read by a relative name.** Of the shipped packages only matplotlib reads one when it is imported
+  (`matplotlibrc`), and importing matplotlib asks, as it does for every cell.
+- Cost: about 2 microseconds a cell for the check and the change together (2027-01-01, one build on one machine, the
+  shipped core in Node, median of 2,000).
+
+`tests/python-import-folders.test.mjs` boots the real worker for each rule, with a file of every loaded module's name in
+the folder; `tests/e2e/python-import-folders.spec.mjs` does it in the built extension.
 
 ## Installing a package (`python_install`, slices 2 to 4b of docs/plan/repl/PACKAGES_INSTALL.md)
 
@@ -1017,7 +1064,7 @@ disposes it when the worker dies, which aborts every write still open.
   first `open` drops the directory's listing, so the next lookup asks the reader, which has no such file: no phantom is
   left in the mount.
 - **The working directory is `/files/agent`**, the reader's `home`, posted with the channel's memory and entered at
-  every mount, so a relative `open()` lands where the run writes; `../attached/` reads, and never writes.
+  every cell's mount, so a relative `open()` lands where the run writes; `../attached/` reads, and never writes.
 - **A hidden file is refused in the reader's words**, since the model acts on the text and an errno carries none (the
   reader's hide rule is the resolved hide list since #2088: the offscreen document builds its `RangedReader` with
   `makeHideRule`, `src/session/files-hide-rule.ts`). The mount keeps this cell's EACCES messages by path; `open`,
@@ -1057,8 +1104,8 @@ alone.
   `mode`: a cell outside the dialect asks, whatever it does.
 - **After a cell runs outside the dialect in a worker, no later cell there is tried inside** (the outside mark): each
   asks until the worker is replaced. A new message to a Python worker marks unless `WORKER_POSTS` says it runs no cell code.
-- **The lock is not what ships.** `pyodide-lock.json` names 354 packages; the extension ships the 25 of the start-up
-  set's closure (`pkg-shipped.gen.ts`). Anything that treats a lock entry as present on disk is wrong for the other 329.
+- **The lock is not what ships.** `pyodide-lock.json` names 354 packages; the extension ships the 26 of the start-up
+  set's closure (`pkg-shipped.gen.ts`). Anything that treats a lock entry as present on disk is wrong for the other 328.
 - **A Python callable a cell gave JavaScript is REVOKED at the cell's cancel, never destroyed** (`cell-gate.ts`): a
   destroyed proxy throws when a timer fires it, and the throw kills the worker. Revoke after the spend, never before.
 - **The wheels (`pyodide-wheels/`) are gitignored, and a missing set fails only at run time**, as

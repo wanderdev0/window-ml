@@ -37,7 +37,7 @@ const NOT_KEPT = "its output was not kept: the browser's storage was full.";
 const AT_POINTER = "its output was not kept: the browser's storage was full. The whole result is still at its pointer.";
 const NO_IMAGE = "Its image was not kept: the browser's storage was full.";
 const LONG = "row of numbers ".repeat(400);   // 6,000 characters
-const IMAGE = "data:image/png;base64," + "A".repeat(20_000);
+const IMAGE = "data:image/png;base64,iVBORw0KGgo" + "A".repeat(19_989);   // a PNG's first bytes: an image that is no picture is not kept at all
 
 let n = 0;
 const newRun = () => `run-refused-${++n}`;

@@ -6,8 +6,7 @@
 // cannot says so. It fails toward "in another way": every form by which the evaluator could answer `now` is one or the other
 // (tests/policy-time.test.mjs pairs the two).
 
-import { Parser, type Node } from "./parser";
-import { tokenize } from "./tokenizer";
+import { readPolicy, type Node } from "./read-script";
 
 const ORDER = new Set(["<", "<=", ">", ">="]);   // state: fixed
 /** `<literal> < c.now` said from `c.now`'s side. */
@@ -75,7 +74,7 @@ const pureDateCall = (f: Node | undefined): boolean => f?.type === "Member" && f
  */
 export function clockScan(source: string): ClockScan {
     let ast: Node;
-    try { ast = new Parser(tokenize(source)).parseProgram(); } catch { return { atoms: [], other: false }; }
+    try { ast = readPolicy(source); } catch { return { atoms: [], other: false }; }
     const fn = policyFn(ast), name = callName(fn);
     // A function whose parameter is a pattern of names, or which has none, binds the call to nothing.
     let escapes = !fn || (name === undefined && fn.params.length > 0 && fn.params[0]?.type !== "ObjectPattern");
@@ -125,7 +124,7 @@ export function policyEnds(source: string): string | undefined {
         else if (n.type === "Unary" && n.op === "!") needs(n.arg, !holds);
     };
     try {
-        const fn = policyFn(new Parser(tokenize(source)).parseProgram());
+        const fn = policyFn(readPolicy(source));
         name = callName(fn);
         if (fn?.body.type === "ExprBody") needs(fn.body.expr, true);
     } catch { return undefined; }

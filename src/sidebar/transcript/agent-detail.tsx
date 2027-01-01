@@ -19,6 +19,7 @@ import { externalSheetIds } from "../../dom/dom";
 import { NoticeSayLine } from "./notice-line";
 import { TaskResultLine } from "./task-line";
 import { surface, view, rev, sessionMap, turnsRun, atBottom, showStatsTokens, showStatsTps, laneLitSeqs, focusMode, groupAllTools, notTaken } from "../store";
+import { noTabResumeText } from "../../contract/contract-debug";
 import type { Session, AgentStep, Status } from "../store";
 import { pretty, truncate, markdown, collapsedPreview, STOPPED_CALL_NOTE, STOPPED_CALL_PRINTED, toolFailed } from "../format";
 import { sessionProfile } from "../model";
@@ -42,6 +43,7 @@ import { FoldRail } from "./fold-rail";
 import { useToolsWrapped } from "./tools-wrapped";
 import { LiveThought, ThoughtAway, quietThinking, thinkingQuiet, thoughtJustLeft } from "./thinking-quiet";
 import type { PauseSite } from "../code-block";
+import { refusedPlaceOf } from "../../refused-at";
 import { AskList, pausedSites } from "./ask-card";
 import { TaskAskStepLines } from "./task-ask-card";
 import { TaskAskDeck, useTaskPauseSites } from "./task-ask-deck";
@@ -50,7 +52,7 @@ import { ShCalls } from "./sh-calls";
 import { WhyText } from "../policy-name";
 import { CALL_TITLE } from "../../tools/tool-params";
 import { justArrived, liveHandoff } from "./just-arrived";
-import { useHistoryPaint } from "./history-paint";
+import { useDrawnWithHistory, useHistoryPaint } from "./history-paint";
 import { deepestUserLine } from "../../python/py-format";
 import { STOPPED_SURVEY } from "../../agent/cut-call";
 import { StartAskCard, SiteWaitPrompt } from "../card/card-start";
@@ -78,6 +80,7 @@ import { unseenRules } from "../card/rule-seen";
 import { gateOnComputer, ownGateWaiting } from "../step-needs-person";
 import { GATE_ON_COMPUTER, OMITTED_NOTE } from "../../session/fit-event";
 import { imageRefusedNote } from "../../raster";
+import { stepImageNote } from "../../step-images";
 import { useRawView } from "../raw-view";
 import { useHeightEase } from "../ease-height";
 import { afterOwnAnimations } from "../after-animations";
@@ -97,7 +100,7 @@ const slotOf = (label: string): "in" | "out" | undefined =>
  *  rendered⇄raw toggle. The raw view is the model-facing text VERBATIM and is never optional: that is
  *  the raw-view rule, and this is where it is enforced. Both views carry the slot's `data-cite` anchor,
  *  so a citation lands on the half it named. */
-export function IoBlock({ label, tip, preview, render, drawn, raw, rawText, marks, reserve, failLine, live, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause, args, limit, toolsInHead }: { label: string; tip?: string; preview: ComponentChildren; render?: RenderDescriptor; /** a view with no descriptor, drawn as the rendered one */ drawn?: ComponentChildren; raw: ComponentChildren; rawText?: string; marks?: [number, number][]; reserve?: boolean; failLine?: number | null; live?: boolean; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[]; args?: unknown; limit?: StepLimit | null; /** the step's head draws the code toolbar (the reading view, which has no switch row) */ toolsInHead?: boolean }) {
+export function IoBlock({ label, tip, preview, render, drawn, raw, rawText, marks, reserve, failLine, live, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause, args, limit, toolsInHead, refusedAt }: { label: string; tip?: string; preview: ComponentChildren; render?: RenderDescriptor; /** a view with no descriptor, drawn as the rendered one */ drawn?: ComponentChildren; raw: ComponentChildren; rawText?: string; marks?: [number, number][]; reserve?: boolean; failLine?: number | null; live?: boolean; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[]; args?: unknown; limit?: StepLimit | null; /** the step's head draws the code toolbar (the reading view, which has no switch row) */ toolsInHead?: boolean; refusedAt?: import("../../contract/contract-debug").RefusedAt }) {
     const [showRaw, setShowRaw] = useRawView();   // rendered by default when a descriptor targets this block
     // The capped, scrollable, FINDABLE cell wraps the RAW view of either slot — which is the view you go to
     // in order to search for a token, and the one with no structure of its own to cap it. It is also where an
@@ -125,7 +128,7 @@ export function IoBlock({ label, tip, preview, render, drawn, raw, rawText, mark
                                 tips={render || drawn ? { rendered: "A debug visualisation for you — not shown to the model.", raw: "Exactly what the model sent/received. All it knows." } : { rendered: "Available once this step finishes.", raw: "Available once this step finishes." }} />
                             {render && ctx && !showRaw && !toolsInHead ? <StepCodeTools d={render} ctx={ctx} /> : null}
                         </div>
-                        {drawn && !showRaw ? <div data-cite={slotOf(label)}>{drawn}</div> : render && !showRaw ? <ApprovalSurface.Provider value={label === "In"}><RenderPanel d={render} marks={marks} failLine={failLine} live={live} ranMs={ranMs} ranSince={ranSince} ctx={ctx} lineMap={lineMap} remoteMs={remoteMs} failed={failed} pause={pause} args={args} toolsHosted={!!ctx && hostsCodeTools(render)} /></ApprovalSurface.Provider>
+                        {drawn && !showRaw ? <div data-cite={slotOf(label)}>{drawn}</div> : render && !showRaw ? <ApprovalSurface.Provider value={label === "In"}><RenderPanel d={render} marks={marks} failLine={failLine} live={live} ranMs={ranMs} ranSince={ranSince} ctx={ctx} lineMap={lineMap} remoteMs={remoteMs} failed={failed} pause={pause} args={args} toolsHosted={!!ctx && hostsCodeTools(render)} refusedAt={refusedAt} /></ApprovalSurface.Provider>
                             /* RAW is shared by every tool and has no renderer-specific structure, so it
                                carries the DEFAULT anchor for the slot. A rendered view may declare a finer
                                one (python-in's code, python-out's value) and wins by being the visible
@@ -511,6 +514,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     const holdsForAsk = askWaiting && !!codeOf(st);   // in every view: the code is the context the card's command came from
     const forcedOpen = (awaiting && !(intent && !codeOf(st) && focusMode.value)) || holdsForAsk;
     const open = expanded || forcedOpen;
+    const bodyDrawn = useDrawnWithHistory(open);   // open when the chat was: no grow (chat.css, `.drawn`)
     // CLOSING A STEP, on a surface that animates it shut. The body is unmounted the moment it closes, so there is
     // nothing left to animate — the way to give it a way out is to keep it mounted for exactly as long as the
     // surface says its own animation lasts, and the surface says so in CSS (`--astep-close-ms`) rather than here.
@@ -605,6 +609,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     // `gate`, not `awaiting`: everything the card SAYS has to stay put while it animates away, or its last beat
     // on screen is a different card — the intent sentence replaced by the generic question, the grant note gone.
     const gate = awaiting || fading;
+    const gateDrawn = useDrawnWithHistory(!!gate);
     // Whether the RUNTIME would still act on it — the other reducer over the same events. A run that died without a
     // terminal event leaves this client's step `awaitingApproval` for ever, so the card is drawn with live buttons
     // over a gate nothing holds.
@@ -702,7 +707,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
             {dotOpens ? dot : null}
             {headTools ? <div class="astep-tools">{headTools}</div> : null}
             {open
-                ? <div class={`astep-body${closing ? " closing" : ""}${railed ? " railed" : ""}`} ref={bodyRef}>
+                ? <div class={`astep-body${closing ? " closing" : ""}${railed ? " railed" : ""}${bodyDrawn ? " drawn" : ""}`} ref={bodyRef}>
                     {/* The reading view's fold rail, as an open group has: the line that says where this call ends
                         closes it. A gate held open wears it still: nothing closes it yet. */}
                     {railed ? <FoldRail onFold={forcedOpen ? () => {} : toggle} tip="Collapse this call" cls={forcedOpen ? "fold-rail-still" : undefined} /> : null}
@@ -723,6 +728,8 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                             /* WHERE THE CELL PAUSED, while its approval waits (ask-card.tsx `pausedSites`), or a task it detached asks
                                (task-ask-deck.tsx `taskPauseSites`): drawn on python_exec's code. */
                             pause={[...pausedSites(st, hash ?? undefined, live), ...taskPauses]}
+                            /* WHERE THE DIALECT REFUSED IT, while the step waits for its answer: drawn as a stopped line is, and a step that was answered is stopped nowhere. */
+                            refusedAt={awaiting ? refusedPlaceOf(st.askWhy) : undefined}
                             /* The names it takes from earlier scripts are not in its text, so they stand under it, in the raw view only. */
                             raw={<><RawArgs args={args || {}} schema={paramSchema} />{st.usesNames?.length ? <RawArgs args={{ usesNames: st.usesNames }} /> : null}</>} rawText={rawArgsText(args || {})} />
                         : null}
@@ -749,6 +756,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                     {inFlight ? null : <StrippedInside counts={st.strippedInside} />}
                     {inFlight ? null : <StepEditsRow edits={st.edits} hash={hash} viewKey={hash && st.seq != null ? stepKey(hash, st.seq) : undefined} />}
                     {st.feedback ? <FeedbackBlock fb={st.feedback} /> : null}
+                    {st.imageRefused ? <div class="dim">{stepImageNote(st.imageRefused)}</div> : null}
                     {/* The step's POINTER, when the run minted one — a first-class handle the model reads its
                         own outputs back through and can cite in an answer, which until now existed only in
                         the model's context. Click to copy: paste it into the composer to ask about this exact
@@ -770,7 +778,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
             {/* Approval bar at the BOTTOM — after In/Out — so you review the call (its rendered In)
                 before the approve/deny controls, and it reads as the last thing to act on. */}
             {gate
-                ? <div class={`astep-approve${fading ? " closing" : ""}`} ref={approveRef}>
+                ? <div class={`astep-approve${fading ? " closing" : ""}${gateDrawn ? " drawn" : ""}`} ref={approveRef}>
                     {sheetGrants.length
                         ? <ApprovalSurface.Provider value={true}><div class="appr-note"><IconWarn /><span>Approving grants this run access to {sheetGrants.map((id, i) => <SheetChip key={i} id={id} />)} for the rest of this session — later calls to {sheetGrants.length === 1 ? "it" : "them"} won't re-prompt.</span></div></ApprovalSurface.Provider>
                         : null}
@@ -803,7 +811,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                 the step, open or not, like the step's own gate: a card for each waiting; the answered ones are the footer below them. */}
             <AskList st={st} hash={hash ?? undefined} live={live} />
             {/* A DETACHED CELL'S ASKS once they no longer wait: their lines on the step that started the cell (task-ask-card.tsx). */}
-            {hash ? <TaskAskStepLines asks={(sessionMap.get(hash)?.taskAsks ?? []).filter((a) => a.task.step === st.step)} live={services().stillLive(hash)} /> : null}
+            {hash ? <TaskAskStepLines asks={(sessionMap.get(hash)?.taskAsks ?? []).filter((a) => a.task.step === st.step)} live={services().stillLive(hash)} tasksRun={services().tasksRun?.(hash)} /> : null}
         </div>
     );
 }
@@ -1140,7 +1148,7 @@ export function ResumeDivider({ r }: { r: NonNullable<Session["resumes"]>[number
                 )}
             >
                 <svg class="nav-ico" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 12a9 9 0 1 0 3-6.7M3 4v4h4" /></svg>
-                {r.url ? <>resumed on <b class="nav-url">{prettyUrl(r.url)}</b></> : "resumed with no tab"}{calm ? null : <> · after {fmtDur(r.afterMs)}</>}
+                {r.url ? <>resumed on <b class="nav-url">{prettyUrl(r.url)}</b></> : noTabResumeText(r)}{calm ? null : <> · after {fmtDur(r.afterMs)}</>}
             </span>
             <span class="nav-rule" aria-hidden="true" />
         </div> : null}
@@ -1169,9 +1177,10 @@ export function RunStatsBar({ s }: { s: Session }) {
     const tps = fmtTokPerSec(rs);
     const showTok = showStatsTokens.value && (rs.calls > 0 || live > 0);
     const showTps = showStatsTps.value && tps != null;
+    const drawn = useDrawnWithHistory(showTok || showTps);
     if (!showTok && !showTps) return <span data-rev={r} hidden />;
     return (
-        <div class="run-stats tt" role="status" aria-label="run token stats" data-rev={r}>
+        <div class={`run-stats tt${drawn ? " drawn" : ""}`} role="status" aria-label="run token stats" data-rev={r}>
             {/* Two figures, each with its own direction. One ↕ for the pair meant the arrow said "tokens"
                 and the WORDS carried the direction — which is backwards for something read in passing. */}
             {showTok ? <>

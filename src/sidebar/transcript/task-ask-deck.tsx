@@ -22,7 +22,7 @@ import { WhyText } from "../policy-name";
 import { visibleControls } from "../../agent/security";
 import { services } from "../services";
 import { afterOwnAnimations } from "../after-animations";
-import { FactList, askLines, hotOn } from "./ask-card";
+import { FactList, askLines, hotOn, stopOf } from "./ask-card";
 import { AnswerScope, mayAnswerNow } from "./answer-scope";
 import { IconWarn } from "../icons";
 import { scrollToStepSeq } from "./step-scroll";
@@ -31,6 +31,7 @@ import {
     type HeldTaskAsk,
 } from "../../task-asks";
 import { DECK_INPUT_HOLD_MS, deckAccepts, deckCards, deckDue, deckOpen, deckTimeLeft, deckWake, type DeckFront } from "../../task-ask-deck";
+import { useDrawnWithHistory } from "./history-paint";
 
 /** One run's deck, as the panel last drew it. Nothing here outlives a reload that the worker's events cannot rebuild:
  *  with no entry, the deck starts from `deckOrder(asks, undefined)`, and its first card is held like any other. */
@@ -98,7 +99,7 @@ export function taskPauseSites(asks: readonly HeldTaskAsk[], st: { step?: number
         if (due !== undefined && (until === undefined || due < until)) until = due;
         cards ??= deckCards(deckWaiting(asks, hash, live), ui);
         const i = cards.findIndex((c) => c.id === a.id);
-        return [{ ...site, ask: taskMarkKey(hash, a.id), task: true, ...(values ? { values, factsAt: "below" as const } : {}), ...(i >= 0 && cards.length > 1 ? { n: i + 1, of: cards.length } : {}) }];
+        return [{ ...site, ...stopOf(a), ask: taskMarkKey(hash, a.id), task: true, ...(values ? { values, factsAt: "below" as const } : {}), ...(i >= 0 && cards.length > 1 ? { n: i + 1, of: cards.length } : {}) }];
     });
     return { sites, until };
 }
@@ -280,6 +281,7 @@ function DeckView({ f, move, calm, leaving, onGone }: { f: DeckFrame; move: (to:
 
 /** The shown card: the deck's head ("i of m" with its arrows, at two or more cards; part of the card, so a copy of the card carries its own count), header, the subline with its link to the detaching step, the facts, time left, expiry, answers. */
 function DeckCard({ a, hash, now, held, own, swap, cardRef, i, count, move }: { a: HeldTaskAsk; hash: string; now: number; held: boolean; own: boolean; swap: boolean; cardRef: { current: HTMLDivElement | null }; i: number; count: number; move: (to: number) => void }) {
+    const drawn = useDrawnWithHistory(true);   // there when the chat was: no slide-in (chat.css, `.drawn`)
     const seq = taskSeqOf(a)!;
     const open = deckOpen(deckDue(a.expiresAt), now);
     const left = deckTimeLeft(a.expiresAt, now);
@@ -314,7 +316,7 @@ function DeckCard({ a, hash, now, held, own, swap, cardRef, i, count, move }: { 
     const markKey = taskMarkKey(hash, a.id);
     useEffect(() => () => { if (hotAsk.value === markKey) hotAsk.value = null; }, []);
     return (
-        <div ref={cardRef} class={`astep-approve ask task-ask-card${swap ? " swap" : ""}`} data-ask-id={a.id} {...hotOn(markKey)}>
+        <div ref={cardRef} class={`astep-approve ask task-ask-card${swap ? " swap" : ""}${drawn ? " drawn" : ""}`} data-ask-id={a.id} {...hotOn(markKey)}>
             {count > 1 ? <DeckHead index={i} count={count} go={(to) => { if (to >= 0 && to < count && to !== i) move(to); }} prevLabel="Previous call waiting" nextLabel="Next call waiting" cls="task-ask-deck" /> : null}
             <span class="appr-ask">{TASK_ASK_HEADER}</span>
             <span class="task-ask-sub">
@@ -348,7 +350,7 @@ function CellExcerpt({ a, hash }: { a: HeldTaskAsk; hash: string }) {
     if (!ex) return null;
     // The WHOLE cell is highlighted and each kept row cut to its window (`slice`), so the excerpt is coloured as the cell is.
     // The card's facts stand above this excerpt.
-    const mark = { line: ex.mark.line, col: ex.mark.col, endLine: ex.mark.endLine, endCol: ex.mark.endCol, values: pauseValuesOf(a.values), factsAt: "above" as const };
+    const mark = { line: ex.mark.line, col: ex.mark.col, endLine: ex.mark.endLine, endCol: ex.mark.endCol, ...stopOf(a), values: pauseValuesOf(a.values), factsAt: "above" as const };
     return (
         <div class="task-ask-excerpt">
             <Code text={code!} visible="prose" lang="python" slice={whole ? undefined : { first: ex.first, cuts: ex.cuts }} pause={mark} />
