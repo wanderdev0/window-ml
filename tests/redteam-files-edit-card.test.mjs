@@ -415,7 +415,7 @@ test("RED TEAM (files-edit R12): rules flipping between allow and none at each j
             n++;
             active = h.P.addRunPolicy(w.hash, { consumer: "files-edit", effect: "allow", source: "(c) => true", label: `flip ${n}`, origin: "person" });
             await until(() => !w.keys().includes(k), "the card answered by the fresh allow");
-            await h.tick(5);
+            await until(() => result !== undefined || w.keys().length > 0, "the next card or the end of the call");
         }
         assert.ok(result, "the call ends");
         assert.equal(n, MAX_ASKS_PER_STEP);
