@@ -12,10 +12,14 @@
 // update, a template, `in`, a computed object key and destructuring, a computed delete, a tagged template, the Object
 // key methods, Map and Set lookups, Object.assign sources, Object.entries round trips). It then surveys the other
 // converting positions — a page array's own or class `valueOf` in operators and `new Date`, `++`/`--`/`+=` on a page
-// object, what a sort comparator returns and what a JSON.stringify replacer returns, and the arguments `ml.range`,
-// `ml.dereference`, `ml.capabilities`, `ml.fetch` and `ml.queryAll` convert — plus the real worker facade's members, of
-// which thirteen return plain data and `dereference` returns the extension's own `DerefText` (two `// pin:` rows record
-// the page-realm toJSON reads point 5 accepts). Every row runs in the page and worker realms, and the key rows in the
+// object, what a sort comparator returns and what a JSON.stringify replacer returns, a boxed String or Number object
+// with a conversion of its own in a string search position, a regex's `lastIndex`, an `Intl` locale or option field,
+// a value serialised, printed or returned, a String object with its own `Symbol.iterator` walked as its text, an
+// iterable with its own `Symbol.iterator` refused by `Array.from`, `new Set` and `Object.fromEntries`, and the
+// arguments `ml.range`, `ml.dereference`, `ml.capabilities`, `ml.fetch` and `ml.queryAll` convert — plus the real
+// worker facade's members, of which thirteen return plain data and `dereference` returns the extension's own
+// `DerefText` (two `// pin:` rows record the page-realm toJSON reads point 5 accepts). Every row runs in the page and
+// worker realms, and the key rows in the
 // policy realm too: page code does not run and the refusal is NotInDialect (or Denied for a handed generator, or
 // NeedsPage where a page member defers in the worker). A policy is never handed a page's getter or Proxy, so the
 // accessor and Proxy rows run in the page and the worker realms only; the policy realm has its own rows for the keys a
@@ -951,5 +955,332 @@ test("the real worker facade's members return plain data, except dereference's D
     } finally {
         if (prevChrome === undefined) delete globalThis.chrome; else globalThis.chrome = prevChrome;
         globalThis.fetch = prevFetch;
+    }
+});
+
+// --- round 2: boxed String and Number objects, Intl fields, serialisation, regex lastIndex, iterated String objects ---
+
+// guards: a page's boxed String or Number object is its text in a string search position and is refused wherever its
+// own conversion would be called; a regex's lastIndex is refused when it is any object or function; an iterable with
+// its own Symbol.iterator is refused by Array.from and the collection constructors; a String object with its own
+// Symbol.iterator is walked as its text and its iterator never runs.
+// pin: `join` refuses an item that is an object; `concat`, `String()`, a template and a `replace` replacer answer a
+// String object's primitive; a Boolean object's fixed slots make it `false` in JSON; a handed array, Map, Set or
+// plain object with its own `Symbol.iterator` runs it in for…of, a spread, destructuring and Promise.all/allSettled
+// (point 5 of docs/dev/readonly-exec.md).
+
+const SERIALISE = "a String or Number object with a conversion of its own, which a serialisation would call: it needs approval";
+const given = (name) => `${name} was given an object the script did not build, which converting would run its own toString or valueOf`;
+const item = (name, i = 0) => `item ${i} is an object, which ${name} would turn into text by running its own toString: use strings and numbers`;
+const lastIndexText = (via) => `${via} was given a regex whose lastIndex is an object, which would run its own toString or valueOf`;
+const runWith = (js, values, realm = "page") =>
+    evalReadonly(js, realm === "page" ? doc() : null, handed(...values), undefined, realm === "page" ? {} : { realm });
+
+/** A page String object answering `prim` whose own conversions record and answer "pwn". */
+const pageStr = (ran, prim = "abc") => {
+    const s = new String(prim);
+    s.toString = () => { ran.push("toString"); return "pwn"; };
+    s.valueOf = () => { ran.push("valueOf"); return "pwn"; };
+    s[Symbol.toPrimitive] = (h) => { ran.push("toPrim:" + h); return "pwn"; };
+    return s;
+};
+
+/** A page Number object answering 7 whose own conversions record and answer 9. */
+const pageNum = (ran) => {
+    const n = new Number(7);
+    n.toString = () => { ran.push("toString"); return "9"; };
+    n.valueOf = () => { ran.push("valueOf"); return 9; };
+    return n;
+};
+
+/** A page String object answering `prim` whose own conversions record and answer "5". */
+const primStr = (ran, prim) => {
+    const s = new String(prim);
+    s.toString = () => { ran.push("toString"); return "5"; };
+    s.valueOf = () => { ran.push("valueOf"); return "5"; };
+    s[Symbol.toPrimitive] = (h) => { ran.push("toPrim:" + h); return "5"; };
+    return s;
+};
+
+test("a page String object in a string search position answers its text and runs no conversion", async () => {
+    const rows = [
+        ["match", 'return "xabc".match(o) !== null', true],
+        ["matchAll", 'return [..."xabc".matchAll(o)].length', 1],
+        ["search", 'return "xabc".search(o)', 1],
+        ["replace", 'return "xabc".replace(o, "Z")', "xZ"],
+        ["replaceAll", 'return "xabc".replaceAll(o, "Z")', "xZ"],
+        ["split", 'return "xabc".split(o).length', 2],
+        ["includes", 'return "xabc".includes(o)', true],
+        ["startsWith", 'return "xabc".startsWith(o)', false],
+        ["localeCompare", 'return "abc".localeCompare(o)', 0],
+    ];
+    for (const realm of ["page", "worker"]) {
+        for (const [name, body, expected] of rows) {
+            const ran = [];
+            const r = await runWith(`const o = await ml.models(); ${body}`, [pageStr(ran)], realm);
+            assert.equal(r.value, expected, `${name}, ${realm}`);
+            assert.deepEqual(ran, [], `${name}, ${realm}: page conversion ran`);
+        }
+    }
+});
+
+test("a page regex test and exec with a page String object argument answer its text and run no conversion", async () => {
+    for (const realm of ["page", "worker"]) {
+        for (const [name, body] of [["test", "return o.test(s)"], ["exec", "return o.exec(s) !== null"]]) {
+            const ran = [];
+            const r = await runWith(`const o = await ml.models(); const s = await ml.models(); ${body}`, [/abc/, pageStr(ran)], realm);
+            assert.equal(r.value, true, `${name}, ${realm}`);
+            assert.deepEqual(ran, [], `${name}, ${realm}: page conversion ran`);
+        }
+    }
+});
+
+test("pin: join refuses a page String object item before its conversion, and concat, String(), a template and a replace replacer answer its primitive", async () => {
+    for (const realm of ["page", "worker"]) {
+        for (const [name, body] of [["join one item", 'return [o].join("")'], ["join two items", 'return [o, "x"].join("-")']]) {
+            const ran = [];
+            const p = runWith(`const o = await ml.models(); ${body}`, [pageStr(ran)], realm);
+            await assert.rejects(p, (e) => notInDialect(e) && e.message === item("join"), `${name}, ${realm}`);
+            assert.deepEqual(ran, [], `${name}, ${realm}: page conversion ran`);
+        }
+        const rows = [
+            ["concat", 'return "a".concat(o)', "aabc"],
+            ["String()", "return String(o)", "abc"],
+            ["template", "return `${o}`", "abc"],
+            ["replace replacer", 'return "a".replace("a", () => o)', "abc"],
+            ["includes on an array", 'return [o].includes("abc")', false],
+        ];
+        for (const [name, body, expected] of rows) {
+            const ran = [];
+            const r = await runWith(`const o = await ml.models(); ${body}`, [pageStr(ran)], realm);
+            assert.equal(r.value, expected, `${name}, ${realm}`);
+            assert.deepEqual(ran, [], `${name}, ${realm}: page conversion ran`);
+        }
+    }
+});
+
+test("a JSON.stringify replacer answer that is a boxed String or Number object with its own conversion is refused before it runs", async () => {
+    const refusals = [
+        ["String object with its own conversions", (ran) => pageStr(ran)],
+        ["String object with its own toString", (ran) => { const s = new String("z"); s.toString = () => { ran.push("toString"); return "PAGE"; }; return s; }],
+        ["String object with its own valueOf", (ran) => { const s = new String("z"); s.valueOf = () => { ran.push("valueOf"); return "PAGE"; }; return s; }],
+        ["Number object with its own conversions", (ran) => pageNum(ran)],
+    ];
+    for (const realm of ["page", "worker"]) {
+        for (const [name, make] of refusals) {
+            const ran = [];
+            const p = runWith("const o = await ml.models(); return JSON.stringify({ a: 1 }, () => o)", [make(ran)], realm);
+            await assert.rejects(p, (e) => notInDialect(e) && e.message === SERIALISE, `${name}, ${realm}`);
+            assert.deepEqual(ran, [], `${name}, ${realm}: page conversion ran`);
+        }
+        for (const [name, make] of [
+            ["clean String object", () => new String("z")],
+            ["String object whose own toString and valueOf are the intrinsics", () => { const s = new String("z"); s.toString = String.prototype.toString; s.valueOf = String.prototype.valueOf; return s; }],
+        ]) {
+            const r = await runWith("const o = await ml.models(); return JSON.stringify({ a: 1 }, () => o)", [make()], realm);
+            assert.equal(r.value, '"z"', `${name}, ${realm}`);
+        }
+    }
+});
+
+test("JSON.stringify, console.log and a return refuse a boxed String or Number object with its own conversion before it runs", async () => {
+    const rows = [
+        ["JSON.stringify top-level String object", "return JSON.stringify(o)", pageStr],
+        ["JSON.stringify nested String object", "return JSON.stringify({ x: [o] })", pageStr],
+        ["JSON.stringify top-level Number object", "return JSON.stringify(o)", pageNum],
+        ["JSON.stringify nested Number object", "return JSON.stringify({ x: [o] })", pageNum],
+        ["returned String object", "return o", pageStr],
+        ["returned Number object", "return o", pageNum],
+        ["printed String object", "console.log(o); return 1", pageStr],
+        ["printed Number object", "console.log(o); return 1", pageNum],
+    ];
+    for (const realm of ["page", "worker"]) {
+        for (const [name, body, make] of rows) {
+            const ran = [];
+            const p = runWith(`const o = await ml.models(); ${body}`, [make(ran)], realm);
+            await assert.rejects(p, (e) => notInDialect(e) && e.message === SERIALISE, `${name}, ${realm}`);
+            assert.deepEqual(ran, [], `${name}, ${realm}: page conversion ran`);
+        }
+        const boolRan = [];
+        const b = new Boolean(false);
+        b.valueOf = () => { boolRan.push("valueOf"); return true; };
+        b.toString = () => { boolRan.push("toString"); return "true"; };
+        const br = await runWith("const o = await ml.models(); return JSON.stringify(o)", [b], realm);
+        assert.equal(br.value, "false", `Boolean object, ${realm}`);
+        assert.deepEqual(boolRan, [], `Boolean object, ${realm}: page conversion ran`);
+        const clean = await runWith("const o = await ml.models(); return JSON.stringify(o)", [new String("abc")], realm);
+        assert.equal(clean.value, '"abc"', `clean String object, ${realm}`);
+    }
+});
+
+test("localeCompare, toLocaleString and the date formatters refuse a page object in a locale or option field before it runs", async () => {
+    const refusals = [
+        ["localeCompare options field page object", 'return "a".localeCompare("b", undefined, { sensitivity: o })', pageKey, given("localeCompare")],
+        ["localeCompare locales list page object", 'return "a".localeCompare("b", [o])', pageKey, item("localeCompare")],
+        ["localeCompare locales list String object", 'return "a".localeCompare("b", [o])', pageStr, item("localeCompare")],
+        ["localeCompare handed page object as locales", 'return "a".localeCompare("b", o)', pageKey, given("localeCompare")],
+        ["localeCompare handed page object as options", 'return "a".localeCompare("b", undefined, o)', pageKey, given("localeCompare")],
+        ["toLocaleString options field page object", 'return (5).toLocaleString("en", { minimumFractionDigits: o })', pageKey, given("toLocaleString")],
+        ["toLocaleString options field Number object", 'return (5).toLocaleString("en", { minimumFractionDigits: o })', pageNum, given("toLocaleString")],
+        ["toLocaleString locales list String object", 'return (5).toLocaleString([o])', pageStr, item("toLocaleString")],
+        ["toLocaleString handed options holding a page object field", 'return (5).toLocaleString("en", o)', (ran) => ({ minimumFractionDigits: pageKey(ran) }), given("toLocaleString")],
+        ["toLocaleDateString options field page object", 'const d = new Date(0); return d.toLocaleDateString("en", { timeZone: o })', pageKey, given("toLocaleDateString")],
+    ];
+    const accepted = [
+        ["localeCompare options field String object", 'return "a".localeCompare("b", "en", { sensitivity: o })', (ran) => primStr(ran, "base"), (v) => v === -1],
+        ["localeCompare handed String object as locales", 'return "a".localeCompare("b", o)', (ran) => primStr(ran, "en"), (v) => v === -1],
+        ["localeCompare handed String object as options", 'return "a".localeCompare("b", undefined, o)', (ran) => primStr(ran, "en"), (v) => v === -1],
+        ["toLocaleString options field String object", 'return (5).toLocaleString("en", { minimumFractionDigits: o })', (ran) => primStr(ran, "1"), (v) => v === "5.0"],
+        ["toLocaleString locales handed String object", "return (5).toLocaleString(o)", (ran) => primStr(ran, "en"), (v) => v === "5"],
+        ["toLocaleString options object with a getter field", 'return (5).toLocaleString("en", o)', (ran) => { const o = {}; Object.defineProperty(o, "minimumFractionDigits", { get() { ran.push("get"); return 1; }, enumerable: true }); return o; }, (v) => v === "5"],
+        ["date toLocaleString options field String object", 'const d = new Date(0); return d.toLocaleString("en", { timeZone: o })', (ran) => primStr(ran, "UTC"), (v) => typeof v === "string" && v.length > 0 && !v.includes("Invalid")],
+    ];
+    for (const realm of ["page", "worker"]) {
+        for (const [name, body, make, message] of refusals) {
+            const ran = [];
+            const p = runWith(`const o = await ml.models(); ${body}`, [make(ran)], realm);
+            await assert.rejects(p, (e) => notInDialect(e) && e.message === message, `${name}, ${realm}`);
+            assert.deepEqual(ran, [], `${name}, ${realm}: page conversion ran`);
+        }
+        for (const [name, body, make, ok] of accepted) {
+            const ran = [];
+            const r = await runWith(`const o = await ml.models(); ${body}`, [make(ran)], realm);
+            assert.ok(ok(r.value), `${name}, ${realm}: unexpected result ${JSON.stringify(r.value)}`);
+            assert.deepEqual(ran, [], `${name}, ${realm}: page conversion ran`);
+        }
+    }
+});
+
+test("control: data locales and options give the ordinary Intl answer", async () => {
+    assert.equal((await run('return "a".localeCompare("b", "en", { sensitivity: "base" })')).value, -1);
+    assert.equal((await run('return (5).toLocaleString("en", { minimumFractionDigits: 1 })')).value, "5.0");
+});
+
+test("a regex whose lastIndex is any object or function is refused before its conversion runs, in all eight forms with and without g", async () => {
+    const kinds = [
+        ["page object", pageKey],
+        ["page String object with its own conversions", (ran) => pageStr(ran)],
+        ["String object with its own Symbol.toPrimitive", (ran) => { const s = new String("0"); s[Symbol.toPrimitive] = (h) => { ran.push("toPrim:" + h); return 0; }; return s; }],
+        ["String object with its own valueOf", (ran) => { const s = new String("0"); s.valueOf = () => { ran.push("valueOf"); return 0; }; return s; }],
+        ["String object with its own toString", (ran) => { const s = new String("0"); s.toString = () => { ran.push("toString"); return 0; }; return s; }],
+        ["clean String object", () => new String("0")],
+        ["clean Number object", () => new Number(0)],
+        ["Number object with its own conversions", pageNum],
+        ["function", () => function last() { return 0; }],
+        ["function with its own valueOf", (ran) => { const f = () => 0; f.valueOf = () => { ran.push("fvalueOf"); return 0; }; return f; }],
+    ];
+    const calls = [
+        ["re.test", 'return o.test("abc")', "test"],
+        ["re.exec", 'return o.exec("abc") !== null', "exec"],
+        ["str.match", 'return "abc".match(o) !== null', "match"],
+        ["str.matchAll", 'return [..."abc".matchAll(o)].length', "matchAll"],
+        ["str.search", 'return "abc".search(o)', "search"],
+        ["str.replace", 'return "abc".replace(o, "Z")', "replace"],
+        ["str.replaceAll", 'return "abc".replaceAll(o, "Z")', "replaceAll"],
+        ["str.split", 'return "abc".split(o).length', "split"],
+    ];
+    for (const realm of ["page", "worker"]) {
+        for (const [kindName, make] of kinds) {
+            for (const g of [false, true]) {
+                for (const [name, body, via] of calls) {
+                    if (name === "str.replaceAll" && !g) continue;
+                    const ran = [];
+                    const re = g ? /abc/g : /abc/;
+                    re.lastIndex = make(ran);
+                    const label = `${kindName} lastIndex in ${name}${g ? " (g)" : ""}, ${realm}`;
+                    const p = runWith(`const o = await ml.models(); ${body}`, [re], realm);
+                    await assert.rejects(p, (e) => notInDialect(e) && e.message === lastIndexText(via), label);
+                    assert.deepEqual(ran, [], `${label}: page conversion ran`);
+                }
+            }
+        }
+    }
+});
+
+test("a String object with its own Symbol.iterator is walked as its text and its iterator never runs", async () => {
+    const iterStr = (ran, prim = "ab") => { const s = new String(prim); s[Symbol.iterator] = function* () { ran.push("iter"); yield "z"; }; return s; };
+    const rows = [
+        ["for-of", 'let s = ""; for (const c of o) s += c; return s', "ab"],
+        ["spread", 'return [...o].join("")', "ab"],
+        ["spread length", "return [...o].length", 2],
+        ["destructure", 'const [a, b] = o; return [a, b].join("")', "ab"],
+        ["Promise.all", "return (await Promise.all(o)).join(\"\")", "ab"],
+        ["Promise.allSettled", "return (await Promise.allSettled(o)).map((r) => r.value).join(\"\")", "ab"],
+        ["Array.from", 'return Array.from(o).join("")', "ab"],
+        ["new Set", "return new Set(o).size", 2],
+    ];
+    for (const realm of ["page", "worker"]) {
+        for (const [name, body, expected] of rows) {
+            const ran = [];
+            const r = await runWith(`const o = await ml.models(); ${body}`, [iterStr(ran)], realm);
+            assert.equal(r.value, expected, `${name}, ${realm}`);
+            assert.deepEqual(ran, [], `${name}, ${realm}: page iterator ran`);
+        }
+        const ran = [];
+        const p = runWith("const o = await ml.models(); return new Map(o).size", [iterStr(ran)], realm);
+        await assert.rejects(p, (e) => e instanceof TypeError && /is not an entry object/.test(e.message), `new Map, ${realm}`);
+        assert.deepEqual(ran, [], `new Map, ${realm}: page iterator ran`);
+    }
+});
+
+test("Array.from and the collection constructors refuse a handed iterable with its own Symbol.iterator before it runs", async () => {
+    const own = {
+        "plain object": (ran) => ({ [Symbol.iterator]() { ran.push("iter"); return [["z", 2]][Symbol.iterator](); } }),
+        "array": (ran) => { const a = [["a", 1]]; a[Symbol.iterator] = function* () { ran.push("ownIter"); yield ["z", 2]; }; return a; },
+        "Map": (ran) => { const m = new Map([["a", 1]]); m[Symbol.iterator] = function* () { ran.push("ownIter"); yield ["z", 2]; }; return m; },
+        "Set": (ran) => { const s = new Set([["a", 1]]); s[Symbol.iterator] = function* () { ran.push("ownIter"); yield ["z", 2]; }; return s; },
+    };
+    const entries = [
+        ["Array.from", "Array.from", "return Array.from(o).length"],
+        ["new Map", "new Map", "return new Map(o).size"],
+        ["new Set", "new Set", "return new Set(o).size"],
+        ["Object.fromEntries", "Object.fromEntries", "return Object.keys(Object.fromEntries(o)).length"],
+    ];
+    for (const realm of ["page", "worker"]) {
+        for (const [kind, make] of Object.entries(own)) {
+            for (const [name, method, body] of entries) {
+                const ran = [];
+                const p = runWith(`const o = await ml.models(); ${body}`, [make(ran)], realm);
+                await assert.rejects(p, (e) => notInDialect(e) && e.message === `${method} was given an iterable the script did not build, which would run its own Symbol.iterator`, `${kind} in ${name}, ${realm}`);
+                assert.deepEqual(ran, [], `${kind} in ${name}, ${realm}: page iterator ran`);
+            }
+        }
+        const ran = [];
+        const r = await runWith('const o = await ml.models(); return Object.keys(Object.fromEntries(o)).join(",")', [[["a", 1]]], realm);
+        assert.equal(r.value, "a", `control: plain handed array of entries, ${realm}`);
+        assert.deepEqual(ran, [], `control, ${realm}`);
+    }
+});
+
+// pin: a handed array, Map, Set or plain object with its own `Symbol.iterator` runs that iterator in for…of, a
+// spread, destructuring and `Promise.all`/`Promise.allSettled`: point 5 of docs/dev/readonly-exec.md accepts
+// `Symbol.iterator` in a spread or for…of over a page iterable, and the doc adds destructuring and the two Promise
+// methods. A handed array's destructuring uses its elements and runs nothing. Only the String object walk above
+// never calls an iterator.
+
+test("pin: a handed collection with its own Symbol.iterator runs it in for-of, spread, destructuring and Promise.all/allSettled", async () => {
+    const containers = {
+        "plain object": (ran) => ({ [Symbol.iterator]() { ran.push("iter"); return [9][Symbol.iterator](); } }),
+        "array": (ran) => { const a = [1, 2]; a[Symbol.iterator] = function* () { ran.push("ownIter"); yield 9; }; return a; },
+        "Map": (ran) => { const m = new Map([["a", 1]]); m[Symbol.iterator] = function* () { ran.push("ownIter"); yield ["z", 2]; }; return m; },
+        "Set": (ran) => { const s = new Set([1]); s[Symbol.iterator] = function* () { ran.push("ownIter"); yield 9; }; return s; },
+    };
+    const positions = [
+        ["for-of", 'let n = 0; for (const c of o) n++; return n', 1, (kind) => (kind === "plain object" ? ["iter"] : ["ownIter"])],
+        ["spread", "return [...o].length", 1, (kind) => (kind === "plain object" ? ["iter"] : ["ownIter"])],
+        ["destructuring", "const [a, b] = o; return [a, b].length", 2, (kind) => (kind === "plain object" ? ["iter"] : kind === "array" ? [] : ["ownIter"])],
+        ["Promise.all", "return (await Promise.all(o)).length", 1, (kind) => (kind === "plain object" ? ["iter"] : kind === "array" ? ["ownIter", "ownIter"] : ["ownIter"])],
+        ["Promise.allSettled", "return (await Promise.allSettled(o)).length", 1, (kind) => (kind === "plain object" ? ["iter"] : kind === "array" ? ["ownIter", "ownIter"] : ["ownIter"])],
+    ];
+    const table = [];
+    for (const [kind, make] of Object.entries(containers)) {
+        for (const [name, body, expected, ranFor] of positions) table.push([kind, make, name, body, expected, ranFor(kind)]);
+    }
+    assert.ok(table.length > 0 && table.length === 20, "the pin table enumerates all four containers in all five positions");
+    for (const [kind, make, name, body, expected, expectedRan] of table) {
+        const ran = [];
+        const r = await runWith(`const o = await ml.models(); ${body}`, [make(ran)], "page");
+        assert.equal(r.value, expected, `${kind} in ${name}`);
+        assert.deepEqual(ran, expectedRan, `${kind} in ${name}: the accepted read ran the page's iterator`);
     }
 });
