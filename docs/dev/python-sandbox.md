@@ -930,7 +930,8 @@ person's approved cell imports a module it wrote in `/files/agent/`, and that mo
   stopped, times out or takes the worker with it leaves nothing half done.
 - **An inside cell asks when the path is not the noted list**: the same list object, with exactly the noted texts
   (`ODD_PATH`). The outside mark ("The outside mark", above) already keeps inside cells out of a worker an outside cell
-  ran in; this check holds for a worker driven without it.
+  ran in. This check covers the list alone. What else an outside cell can change (a finder, a package's own path, a
+  library's function) is the outside mark's.
 - **The working directory is entered at the first cell, not at the start** (`remount(false)`, files-mount.ts). Until then
   it is `/home/pyodide`, in the worker's own memory, where nothing has written.
 - **A settings file read by a relative name.** Of the shipped packages only matplotlib reads one when it is imported

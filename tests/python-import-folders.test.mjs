@@ -9,6 +9,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { PY_PACKAGE_LOADS } from "../src/python/python-env.ts";
 import { ODD_PATH, importPath } from "../src/python/python-import-path.ts";
+import { pythonOutsideWhy } from "../src/agent/python-dialect.ts";
 import { DIALECT_MODULES } from "../src/python/dialect-data.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -195,6 +196,13 @@ for (const [name, change] of Object.entries({
         assert.deepStrictEqual([r.answers[2].asked, r.answers[3].asked], [ODD_PATH, ODD_PATH]);
     });
 }
+
+test("the card and the model are told in the same words that an earlier cell changed where imports look", T, async () => {
+    const r = await boot({ steps: [{ cell: `import sys\nsys.path.append("/files/agent")` }, inside("1 + 1")] });
+    const why = pythonOutsideWhy(r.answers[1].asked ?? undefined);
+    assert.equal(why.line, "Outside the read-only Python dialect: an earlier cell changed where imports are read from");
+    assert.equal(why.detail, "This cell asked because it is outside the read-only Python dialect (an earlier cell changed where imports are read from). A cell inside it runs without asking.");
+});
 
 // --- the library still loads ---
 
