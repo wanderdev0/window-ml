@@ -182,7 +182,7 @@ test("a symbol-keyed getter on a page object never runs and no symbol is copied 
     assert.equal(ran, 0);
 });
 
-test("a rest copies the keys it saw when it began: a key the page adds meanwhile is not copied, and a key it deletes carries no value", async () => {
+test("a rest copies the keys it saw when it began, as V8's spread does: a key added meanwhile is not copied and a key an earlier getter deleted is absent", async () => {
     const makeAdd = () => { const p = { get a() { p.c = 3; return 1; } }; return p; };
     const addR = await withPage("const { ...r } = p; return r;", makeAdd());
     const jp = makeAdd(), jr = { ...jp };
@@ -190,12 +190,35 @@ test("a rest copies the keys it saw when it began: a key the page adds meanwhile
     assert.deepEqual(Object.keys(addR), Object.keys(jr));
     assert.equal(addR.c, undefined);
     assert.equal(jr.c, undefined);
-    let ran = 0;
-    const makeDel = () => { const p = { get a() { ran++; delete p.b; return 1; }, get b() { ran++; return 2; } }; return p; };
-    const delR = await withPage("const { ...r } = p; return r;", makeDel());
+    let ran = 0, vran = 0;
+    const makeDel = (count) => { const p = { get a() { count(); delete p.b; return 1; }, get b() { count(); return 2; } }; return p; };
+    const delR = await withPage("const { ...r } = p; return r;", makeDel(() => ran++));
+    const dj = { ...makeDel(() => vran++) };
+    assert.equal("b" in delR, "b" in dj);
+    assert.equal("b" in delR, false);
+    assert.deepEqual(Object.keys(delR), Object.keys(dj));
     assert.equal(delR.b, undefined);
-    assert.equal(delR.a, 1);
     assert.equal(ran, 1, "the deleted key's getter never runs");
+    assert.equal(ran, vran);
+});
+
+test("a spread of a page object copies the keys it saw when it began, as V8 does: a key added meanwhile is not copied and a key an earlier getter deleted is absent", async () => {
+    const makeAdd = () => { const p = { get a() { p.c = 3; return 1; } }; return p; };
+    const spread = await withPage("return { ...p };", makeAdd());
+    const jspread = { ...makeAdd() };
+    assert.deepEqual(Object.keys(spread), Object.keys(jspread));
+    assert.deepEqual(Object.keys(spread), ["a"]);
+    assert.equal(spread.c, undefined);
+    let ran = 0, vran = 0;
+    const makeDel = (count) => { const p = { get a() { count(); delete p.b; return 1; }, get b() { count(); return 2; } }; return p; };
+    const s = await withPage("return { ...p };", makeDel(() => ran++));
+    const j = { ...makeDel(() => vran++) };
+    assert.equal("b" in s, "b" in j);
+    assert.equal("b" in s, false);
+    assert.deepEqual(Object.keys(s), Object.keys(j));
+    assert.equal(s.b, undefined);
+    assert.equal(ran, 1, "the deleted key's getter never runs");
+    assert.equal(ran, vran);
 });
 
 test("a rest is an object of the script's own, leaving the page's as it was, and a page's method field is copied inert", async () => {
