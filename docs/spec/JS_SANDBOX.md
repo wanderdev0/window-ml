@@ -294,11 +294,11 @@ prompt-budget item ([`PROMPT_BUDGET.md`](PROMPT_BUDGET.md)).
 - **The model, a run with no tab** (`NO_TAB_CONTEXT`, sw-run-start.ts), replacing tier 1's clause (`noTabExecClause`,
   no-tab.ts), and in the resumed-with-no-tab note where tier 1 puts that clause, in both `autoApproveReadonly` settings.
   As built (P3; it supersedes the draft this section first proposed), with `ml.sh` named only when the run is offered it:
-  - on: " `exec` runs with no `document`: a read-only script that reads the run's own context, its pointers and `ml.sh`
-    runs without asking; anything else that needs no page runs once the person approves, in a sandbox whose `ml` has
-    `ml.sh`, `ml.fetch` and its pointers."
+  - on: " `exec` runs with no `document`: a read-only script that reads the run's own context, its pointers, files
+    (`ml.fs`) and `ml.sh` runs without asking; anything else that needs no page runs once the person approves, in a
+    sandbox whose `ml` has `ml.sh`, `ml.fetch` and its pointers."
   - off: " `exec` runs with no `document`, once the person approves: a read-only script reads the run's own context, its
-    pointers and `ml.sh`; anything else that needs no page runs in a sandbox whose `ml` has `ml.sh`, `ml.fetch` and its
+    pointers, files (`ml.fs`) and `ml.sh`; anything else that needs no page runs in a sandbox whose `ml` has `ml.sh`, `ml.fetch` and its
     pointers."
   - "that needs no page" is there because a script that reaches for the page runs nowhere: it reads C2, below, approved
     or not.
