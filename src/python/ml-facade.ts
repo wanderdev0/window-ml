@@ -137,12 +137,16 @@ def _ml_make(_send, _codec):
     # in it as in any JSON.
     try:
         import re as _re
-        _words = _re.compile(r"(?<![\\w.])[^\\W\\d]\\w*").finditer
+        # A name, and after it, not consumed, up to three simple subscripts: a bare name, a whole number or a plain quoted key each.
+        _IDX = r"""\\[([^\\W\\d]\\w*|-?[0-9]{1,18}|"[^"'\\\\\\n<>]{0,40}"|'[^"'\\\\\\n<>]{0,40}')\\]"""
+        _words = _re.compile(r"(?<![\\w.])([^\\W\\d]\\w*)(?=((?:" + _IDX + r"){1,3}(?!\\[))?)").finditer
+        _steps = _re.compile(_IDX).finditer
         _u16 = lambda s: s.encode("utf-16-le", "surrogatepass")
         _SKIP = (type(_re), type(_dumps), type(len), type)
+        _LOCALS = type((lambda: _gf().f_locals)())
     except Exception:
         _words = None
-    _SENT, _NAMES, _ITEMS = 400, 32, 3
+    _SENT, _NAMES, _ITEMS, _DICT_MAX, _MISS = 400, 32, 3, 10000, []
 
     def _text(v, deep=False):
         t = type(v)
@@ -162,20 +166,53 @@ def _ml_make(_send, _codec):
         name = type.__dict__["__name__"].__get__(t)
         return name if type(name) is str else "object"
 
+    # What a name holds, or the element \`steps\` leads to, or _MISS. As it is NOW: the call may have changed it since its
+    # arguments were read. A container is exactly a list, tuple or dict and an index exactly an int or a str, so no
+    # __getitem__, __missing__, __index__, __hash__ or __eq__ of the cell's runs. A dict is walked, never looked up: a lookup
+    # would compare a stored key of the cell's own type. \`left\` holds the entries the call may still walk, for all its subscripts.
+    def _held(name, steps, near, far, left):
+        def get(n):
+            ns = near if n in near else far
+            return ns[n] if n in ns else _MISS
+        v = get(name)
+        for m in _steps(steps or ""):
+            k, t = m.group(1), type(v)
+            k = k[1:-1] if k[0] in ("'", '"') else int(k) if k[0] in "-0123456789" else get(k)
+            if t is list or t is tuple:
+                if type(k) is not int or not -len(v) <= k < len(v): return _MISS
+                v = v[k]
+            elif t is dict and len(v) <= left[0] and (type(k) is int or type(k) is str):
+                for a, b in v.items():
+                    left[0] -= 1
+                    if type(a) is type(k) and a == k: break
+                else: return _MISS
+                v = b
+            else: return _MISS
+        return v
+
+    # A frame's names as a plain dict of exact str keys; None for a namespace of any other kind.
+    def _plain(ns):
+        if type(ns) is not dict and type(ns) is not _LOCALS: return None
+        return {k: v for k, v in ns.items() if type(k) is str}
+
     def _values(src, near, far):
-        out, seen = [], {"ml"}
+        out, seen, inside, left = [], {"ml"}, set(), [_DICT_MAX]
         if _words is None: return out
+        near, far = _plain(near), _plain(far)
+        if near is None or far is None: return out
         for m in _words(src):
-            name = m.group()
-            if name in seen or len(out) == _NAMES or len(name) > 64: continue
-            seen.add(name)
-            ns = near if name in near else far
-            if name not in ns: continue
-            v = ns[name]
-            if type(v) in _SKIP: continue
-            # Cut by UTF-16 units, as the worker counts.
-            out.append({"name": name, "text": _u16(_text(v))[:_SENT * 2].decode("utf-16-le", "ignore")})
-        return out
+            name, steps = m.group(1), m.group(2)
+            for part in ((steps, None) if steps else (None,)):
+                whole = name + (part or "")
+                # Names and texts are cut by UTF-16 units, as the worker counts.
+                if whole in seen or len(out) == _NAMES or len(_u16(whole)) > 128: continue
+                seen.add(whole)
+                v = _held(name, part, near, far, left)
+                if v is _MISS or [t for t in _SKIP if type(v) is t]: continue
+                out.append({"name": whole, "text": _u16(_text(v))[:_SENT * 2].decode("utf-16-le", "ignore")})
+                if part: inside.add(name)
+        # A container whose element is shown says nothing more.
+        return [e for e in out if e["name"] not in inside]
 
     _seq = [0]
     _run_sync, _charge, _frame, _asks, _points = (getattr(_codec, _k, None) for _k in ("run_sync", "charge", "frame", "asks", "points"))

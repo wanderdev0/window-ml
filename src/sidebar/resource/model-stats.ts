@@ -10,6 +10,7 @@
 import { runStats, type RunStats, type TokenUsage, type GenPhase } from "../../contract/contract-chat";
 import { type ResourceEvent } from "../../resource/resource-timeline";
 import { joinGens } from "../../resource/resource-gens";
+import { countsWithByModel, subStretches, subTallies } from "../../session/sub-tallies";
 
 /** The little a session must expose for these to work. */
 export interface UsageSource {
@@ -70,6 +71,9 @@ export interface UsageSource {
     }[];
 }
 
+/** A step's time for ordering its sub-call tally: when it finished. */
+const stepAt = (st: { ts?: number }): number => st.ts ?? 0;
+
 /** Every model that spent tokens, with its aggregate. Keyed by the RESOLVED model id — the one that actually
  *  ran, never the one that was asked for (`extend: "utility"` resolves to a different model, and a ledger that
  *  said "default" would be unattributable). */
@@ -84,9 +88,12 @@ export function usageByModel(sessions: readonly UsageSource[]): Record<string, R
         for (const t of s.turns || []) add(t.model || s.model, t.usage);
         for (const st of s.steps || []) {
             add(s.model, st.usage);
+        }
+        // A step's `subUsage` is the run's tally so far, so only the last of each stretch is added.
+        for (const sub of subTallies(s.steps || [], stepAt, countsWithByModel)) {
             // A sub-call reports counts but no timing, so it contributes tokens and calls without pretending
             // to a rate — runStats simply finds no timing to divide by.
-            for (const b of st.subUsage?.byModel || []) {
+            for (const b of sub.byModel || []) {
                 add(b.model, { promptTokens: b.prompt, completionTokens: b.completion, totalTokens: b.prompt + b.completion });
                 // Sub-calls arrive already summed, so the tokens are exact but the per-call split isn't there.
                 // We know how MANY there were, so the count is corrected below rather than reported as one.
@@ -281,6 +288,16 @@ export function eventsFrom(sessions: readonly UsageSource[], now?: number): Reso
         // charging it to each would draw the same seconds two or three times; those turns keep the
         // generation as its own `gen` span, which is the only honest shape for work that fans out.
         const folded = new Set([...toolsPerTurn].filter(([k, n]) => n === 1 && turnUsage.has(k)).map(([k]) => k));
+        // A later step's tally lists the calls of the earlier ones too: each is drawn under the first step, by time,
+        // that holds it. `heldBefore` is how many of a step's `calls_` an earlier step of its stretch already drew.
+        const heldBefore = new Map<typeof steps[number], number>();
+        for (const stretch of subStretches(steps.filter((st) => st.tool && st.toolMs != null && st.ts), stepAt, countsWithByModel)) {
+            let held = 0;
+            for (const st of stretch) {
+                heldBefore.set(st, held);
+                held = Math.max(held, st.subUsage?.calls_?.length ?? 0);
+            }
+        }
         for (const st of steps) {
             // A TOOL step is one composite span: the model generating the call, then the tool running it. One
             // block, because it is one step and you read the two halves against each other — but split, so
@@ -346,6 +363,7 @@ export function eventsFrom(sessions: readonly UsageSource[], now?: number): Reso
                 // spawned BY this step and are drawn as their own spans under it — a different model doing
                 // different work, which the step's own block cannot say.
                 for (const [i, sc] of (st.subUsage?.calls_ || []).entries()) {
+                    if (i < (heldBefore.get(st) ?? 0)) continue;
                     out.push({
                         t: sc.ts - (sc.ms || 0), until: sc.ts, kind: "embed", label: sc.model, model: sc.model,
                         id: `${stepId}:sub${i}`, parent: stepId, ref: { hash: s.hash, seq: st.seq },

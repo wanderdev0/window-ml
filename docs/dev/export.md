@@ -194,7 +194,7 @@ it must report its own measured eval time, or the span is the tool plus the netw
 
 **`totals.subcallTokens` counts a delegated sub-call once** (2026-12-27, no version bump: the fields and their meaning
 are unchanged, the value was wrong). A step's `subUsage` is the run's tally so far, so the total is the latest tally,
-added to an earlier one only where the tally started again (`subTallies`, `export-json.ts`). `totals.subcallTokens` in a
+added to an earlier one only where the tally started again (`subTallies`, `sub-tallies.ts`). `totals.subcallTokens` in a
 JSON export made before this change is the sum of cumulative tallies and is too high for a run with more than one step
 after a delegated call; so are the sub-call rows of `totals.byModel`. A tally that started again, lists no single calls
 (`calls_`) and is already higher in every count at its first record is read as the earlier one gone on, so the earlier
@@ -216,6 +216,8 @@ never repaired, and with none left the key is absent.
 **A background task's picture (2026-12-27, no version bump).** A `python_exec` cell that detached and ended in an image gives the model the picture with the result line, so the `agent-task-say` event carries it (`image`) and both exports draw it: the Markdown/PDF export under `Task <id> Result`, after the text (a sidecar `images/say-<n>-task-img.png` in the `.md`), the JSON export as `messages[].images` on the message with `task`. No new field. What is drawn is what `rasterDataUrl` (`raster.ts`) passes, checked where the reducer reads the event, so an http(s) or SVG URL draws and fetches nothing. A session stored before the field has no picture. `tests/task-say.test.mjs`, section "the picture a task's result carried".
 
 **Schema widening, 2026-12-27 (no version bump).** `messages[].imageRefused` (`"type"` or `"size"`) is new and optional, on the message with `task`: the model was given a picture that was not kept. The Markdown/PDF export says so in words after the result's text.
+
+**Schema widening, 2026-12-31 (no version bump).** `ExportStep.imageRefused` (`"type"` or `"size"`) is new and optional, and the `image` of a `look` render is optional. A step's image is shown, exported and sent to the model only when it is a raster image within the size cap (`step-images.ts`); `imageRefused` says an image of this step was left out and why, and the Markdown/PDF export says so in words on the step. `tests/raster-step-images.test.mjs`.
 
 **Schema widening, 2026-12-27 (no version bump).** `messages[].omitted` (`true`) is new and optional, on a chat's user message: a hub left the message out because it was too large, so `text` is empty in this export, though the session holds it. Written only by a client that read the session over a hub. The Markdown/PDF export writes "Too large to show over the hub; open this session on the computer." in its place. `tests/hub-chat-words.test.mjs`.
 
@@ -271,6 +273,11 @@ tools the run's page offered it (`ml.offerTools`) and the origin of the document
 them (registered secrets replaced). The offer's id never leaves the worker. Absent when the page offered none and on every
 session stored before it. The Markdown/PDF export writes a collapsed `Offered tools: <count> from <origin>` block with the
 tools as JSON. It only accepts more, so `x-schemaVersion` stays 1. `tests/page-tools-session.test.mjs`.
+
+**Schema widening, 2026-12-27 (no version bump).** `ExportStep.views[].arrived` is new and optional: when the record reached
+its step (epoch ms), only on a view a detached call compiled, whose records come with its task's end. Volatile
+(`VOLATILE_FIELDS`). Absent on every other view and on every step stored before it. The Markdown export places such a view's
+name by it, as the live transcript does. It only accepts more, so `x-schemaVersion` stays 1. `tests/step-views-late.test.mjs`.
 
 **Schema widening, 2026-12-26 (no version bump).** `ExportStep.stoppedMidCall` (`true`) is new and optional: the person's
 Stop landed while the call ran and its result was not waited for. `result` is what the model was told, and

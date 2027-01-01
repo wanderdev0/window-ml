@@ -934,8 +934,18 @@ A `python_exec` cell has it too, for a run the worker built (`src/sw/sw-ml-view.
   calls share.
 - A cell that leaves the dialect leaves no view and takes no name; the approved run after it makes the same ids. A cell
   that was stopped leaves none.
-- Open fault, in both languages (#2946): the compiles of a cell or an `exec` that detaches are answered, and its step keeps
-  no view, so those ids draw nothing. This line goes with the repair.
+- A cell or an `exec` that detaches keeps its views too. Its step is answered before the call ends, so they come with the
+  task's end, on the worker's own event (`agent-step-views`: the step's `seq` and the records), just before the result is
+  handed to anyone. Each carries when it came (`ViewRecord.arrived`) and is checked against the secret scrub again then. A
+  task that was cancelled, or lost with its worker, leaves none. Nor does one that ends in a run privacy mode covers, nor
+  an isolated `exec` whose result privacy mode drops (PRIVACY_MODE.md).
+  - The event only adds to the step of that `seq` in its own session: a view the step has stays, and a `seq` that is no
+    tool step there is dropped. One that arrives before its session's start waits with the other early events, at most 400
+    a session (`ORPHAN_CAP`), and goes when the session is forgotten. No page's event is taken for it.
+  - An id made inside a task that still runs draws once the task has ended. An answer that names it before shows the line
+    `view @view:<id> is not in this session, shown as plain output` until then.
+  - Limit: when the worker restarted while the task ran and no turn of the run has started since, the views are lost, and
+    an embed of one keeps showing that line.
 - The Python member itself, and the first text that names it to a model, come in the PR after this one. Until then no
   list of a cell's members names it.
 
@@ -1119,7 +1129,10 @@ or `![caption](@tool:<id> | view:<name>)`.
 - A reference to a name no view holds draws no view: the line `view @view:<name> is not in this session, shown as plain
   output` stands in its place, and the `@tool:<id> | view:<name>` form draws that output plain beside it.
 - A name used again means the latest view so named, among those compiled by the time of the message that embeds it
-  (the answer's `atStep`). An earlier message keeps the view it drew, live, after a reload and in the exports.
+  (the answer's `atStep`). An earlier message keeps the view it drew, live, after a reload and in the exports. A detached
+  call's view counts from when it arrived, not from its step: one that came after a message changes no name in it, and of
+  two views with one name the later to arrive is the latest. The worker stamps both the message and the arrival; the same
+  stamp counts as after the message, and an arrival is never stamped before the run's newest event.
 - A name resolves only within its own session, and never to a view of another session or run host.
 - A name is a handle and nothing more. It is on the step's record beside the id (`ViewRecord.name`), the id is not minted
   from it, and a record found by name passes the same id check as one found by id. A cell can compute a name from page

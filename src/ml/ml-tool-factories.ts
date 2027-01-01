@@ -29,6 +29,7 @@ import { shownCounts } from "../secret-registry";
 import { CALL_TITLE, type NoReservedParams } from "../tools/tool-params";
 import { currentHasTool } from "../tools/tool-exec";
 import { FETCH_SHORT, FETCH_RENDERED_SHORT } from "../tools/tool-details";
+import { asPerson, credentialsRefusal } from "../fetch-credentials";
 
 /**
  * Build one agent tool: a JSON-schema function signature the model sees,
@@ -235,13 +236,15 @@ export const fetchTool = function(this: MlApi): MlTool {
             // site — so it leaves the trailing note (which is dimmed, and carries small things like "schema only")
             // and becomes its own fact on the card, beside crossOrigin and offMachine.
             const host = (() => { try { return new URL(String(a?.url ?? "")).host; } catch { return ""; } })();
-            const asYou = a?.credentials ? (host || "that site") : undefined;
-            const note = a?.rendered ? (a?.credentials ? "rendered (runs the page's JS)" : "rendered privately (incognito — no cookies, runs the page's JS)") : a?.credentials ? undefined : a?.schema ? "schema only" : a?.ask ? undefined : "full page";
+            const asYou = asPerson(a?.credentials) ? (host || "that site") : undefined;
+            const note = a?.rendered ? (asPerson(a?.credentials) ? "rendered (runs the page's JS)" : "rendered privately (incognito — no cookies, runs the page's JS)") : asPerson(a?.credentials) ? undefined : a?.schema ? "schema only" : a?.ask ? undefined : "full page";
             // The ASK gets its OWN line (full text, never truncated), not squeezed into the inline note.
             const ask = (typeof a?.ask === "string" && a.ask.trim()) ? a.ask.trim() : undefined;
             const pipe = (typeof a?.pipe === "string" && a.pipe.trim()) ? a.pipe.trim() : undefined;
             return { type: "action", verb: "fetch", target: String(a?.url ?? ""), ...(note ? { note } : {}), ...(asYou ? { asYou } : {}), ...(ask ? { ask } : {}), ...(pipe ? { pipe } : {}) };
         },
+        // A `credentials` value it does not know is told to the model, with no card for a fetch that could not run.
+        precheck: (args: { credentials?: unknown }) => { const no = credentialsRefusal(args?.credentials); return no && `Error: ${no}`; },
         run: async ({ url, schema = false, credentials = false, rendered = false, ask = null, format = "markdown", pipe = null, header = undefined }: { url?: unknown; schema?: boolean; credentials?: boolean; rendered?: boolean; ask?: unknown; format?: unknown; pipe?: unknown; header?: boolean } = {}, ctx?: import("../contract").ToolContext): Promise<string | ToolResult> => {
             if (typeof url !== "string" || !url.trim()) return "Error: fetch_url needs a `url`.";
             let r: import("../contract").FetchResult;
@@ -284,7 +287,7 @@ export const fetchTool = function(this: MlApi): MlTool {
              *  tree, and the export mirrors it. */
             const inRender = (extra: Record<string, unknown> = {}): RenderDescriptor => ({
                 type: "action", verb: "fetch", target: r.url,
-                ...(credentials ? { note: "as you (sends your cookies)" } : rendered ? { note: "rendered (ran the page's JS)" } : {}),
+                ...(asPerson(credentials) ? { note: "as you (sends your cookies)" } : rendered ? { note: "rendered (ran the page's JS)" } : {}),
                 ...(pipeStr ? { pipe: pipeStr } : {}),
                 ...(r.negotiation ? { attempts: r.negotiation.attempts, resolvedBy: r.negotiation.resolvedBy } : {}),
                 ...extra,

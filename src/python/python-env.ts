@@ -46,6 +46,9 @@ export const PY_PACKAGES: PyPackage[] = [
     // fallback. bs4 + html5lib are pure-Python (light) vs lxml's heavy WASM C-extension.
     { load: "beautifulsoup4", prelude: "", label: "" },
     { load: "html5lib", prelude: "", label: "" },
+    // Load-only + hidden: the zone data `zoneinfo` (and so pandas' `tz="US/Pacific"`) reads. The sandbox has no system
+    // zone files, pandas does not name it as a dependency, and nothing can fetch it later.
+    { load: "tzdata", prelude: "", label: "" },
     // The bench EDITOR's completion (static analysis of the script being typed, plus a live namespace once
     // one persists). Lazy: loaded the first time someone asks for a completion, never at start-up, and
     // hidden from the model — it is not something a script is meant to import. Pulls in parso via the lock.
@@ -150,19 +153,30 @@ export function loadOrder(packages: Readonly<Record<string, { depends?: readonly
  * fails to load is reported by Pyodide and the rest still load, as with one call.
  * @param py the interpreter
  * @param names the packages wanted
+ * @param each does each load, for a caller that keeps a list of them
  */
-export async function loadInOrder(py: any, names: readonly string[]): Promise<void> {
-    for (const name of loadOrder(py._api.lockfile.packages, names)) await py.loadPackage(name);
+export async function loadInOrder(py: any, names: readonly string[], each: EachLoad = (_, load) => load()): Promise<void> {
+    const listed = py._api.lockfile.packages;
+    for (const name of loadOrder(listed, names)) await each({ name, sha256: listed[name]?.sha256 ?? "" }, async () => {
+        await py.loadPackage(name);
+        // Pyodide logs a wheel it could not load and resolves all the same, so its own list of what is loaded is asked.
+        return Object.hasOwn(py.loadedPackages ?? {}, listed[name]?.name ?? name);
+    });
 }
+
+/** Called for each load of {@link loadInOrder}: the package as the lock file names it, and the load itself, which
+ *  answers whether the package is in place. It must do the load once. */
+export type EachLoad = (pkg: { name: string; sha256: string }, load: () => Promise<boolean>) => Promise<unknown>;
 
 /**
  * Load and prepare the start-up packages, as the worker does at boot. A test interpreter calls this too: what a package
  * is stored as depends on which others are loaded (with pyarrow there, pandas keeps text in its arrays).
  * @param py the interpreter
  * @param placed what the worker does between the two: the packages are on disk, nothing has been imported from them
+ * @param each does each load ({@link loadInOrder})
  */
-export async function startPackages(py: any, placed: () => void | Promise<void> = () => {}): Promise<void> {
-    await loadInOrder(py, PY_PACKAGE_LOADS);
+export async function startPackages(py: any, placed: () => void | Promise<void> = () => {}, each?: EachLoad): Promise<void> {
+    await loadInOrder(py, PY_PACKAGE_LOADS, each);
     await placed();
     if (PY_STARTUP_PREPARE) py.runPython(PY_STARTUP_PREPARE);
 }

@@ -6,6 +6,7 @@ import { isEmbedding } from "../ml/embedding";   // an embedding is recognised b
 import { Denied, ResourceStop, riskyRegex, PIPE_CHARS_PER_STEP, MAX_STRING, NotInDialect, NeedsPage, EMBED_SURVEY_CHARS, EMBED_SURVEY_CALLS, EMBED_CALL_INPUTS, HOST_SCAN_CHARS_PER_STEP, TASK_TAIL_STEPS, HOST_CHARS_PER_STEP, VIEW_STEPS_PER_TEMPLATE_CHAR, VIEW_COMPILE_STEPS, VIEW_SURVEY_CALLS } from "./limits";
 import { viewCallArgs, type ViewCall } from "../view/view-call";
 import { VIEW_MAX_CHARS } from "../view/view-node";
+import { asPerson } from "../fetch-credentials";
 
 // Property names that can walk back to the realm (window/Function/…). Denied on
 // every read, static or computed. `constructor`/`__proto__` kill the
@@ -674,7 +675,7 @@ export function mlFacade(ml: unknown, reused?: string[], answerFacade?: unknown,
             // different document under the name of the one asked for. Handed over as a fresh copy of the four
             // fields the host reads, never the script's own object.
             const o = opts && typeof opts === "object" ? opts as Record<string, unknown> : {};
-            const mode = { fresh: !!o.fresh, credentials: !!o.credentials, rendered: !!o.rendered, format: o.format === "html" ? "html" as const : "markdown" as const };
+            const mode = { fresh: !!o.fresh, credentials: asPerson(o.credentials), rendered: !!o.rendered, format: o.format === "html" ? "html" as const : "markdown" as const };
             // `fresh` skips the cache by definition: always egress, so never here.
             if (mode.fresh) throw new Denied("fetch({ fresh }) is a live fetch — it needs approval");
             let r = (cachedFetch as (u: unknown, m: typeof mode) => unknown).call(ml, url, mode);

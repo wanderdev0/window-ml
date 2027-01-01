@@ -175,12 +175,12 @@ test("inline vision: a native look screenshot reaches the NEXT model turn as a u
             seen.push(messages.map(m => ({ role: m.role, images: m.images })));
             return seen.length === 1 ? call("look") : answer("saw it");
         },
-        delegateTool: async () => ({ result: "captured", image: "data:image/png;base64,SHOT", imageLabel: "viewport" }),
+        delegateTool: async () => ({ result: "captured", image: "data:image/png;base64,iVBORw0KGgoAAAANSHOT", imageLabel: "viewport" }),
     });
     await runBackgroundAgent({ task: "t", systemPrompt: "S", tools: [{ name: "look", capabilities: ["vision"] }] }, deps);
     const imgTurn = seen[1].find(m => m.role === "user" && m.images);   // the 2nd call's messages
     assert.ok(imgTurn, "a user turn carrying the screenshot was injected before the next model call");
-    assert.deepEqual(imgTurn.images, ["data:image/png;base64,SHOT"]);
+    assert.deepEqual(imgTurn.images, ["data:image/png;base64,iVBORw0KGgoAAAANSHOT"]);
 });
 
 test("a fetch_url policy is consulted first: a deny refuses with no card even on the page the tab is on, an allow skips the card, and unread policies ask", async () => {
