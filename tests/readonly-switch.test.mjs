@@ -261,6 +261,33 @@ test("a conversion method of the answer that answers with a page object asks, an
     }
 });
 
+test("a conversion method of the answer that answers with a function or a plain object the script did not make asks", async () => {
+    const calls = (o) => [`[1, 2].sort(() => (${o}))`, `[1, 2].toSorted(() => (${o}))`, `Object.groupBy([1], () => (${o}))`];
+    const both = "{ valueOf: () => p, toString: () => p }";
+    for (const src of calls(both)) {
+        let ran = 0;
+        await assert.rejects(withPage(`return ${src}`, () => { ran++; return 1; }, "worker"), asked, src);
+        assert.equal(ran, 0);
+        for (const p of [{ a: 1 }, [7], new Date(0)]) await assert.rejects(withPage(`return ${src}`, p, "page"), asked, `${src}: ${JSON.stringify(p)}`);
+    }
+});
+
+// pin: a value handed into the worker is a copy the worker counts as the script's own
+test("in the worker a conversion method of the answer may answer with a handed-in plain object or array, and it is dropped as in JavaScript", async () => {
+    for (const call of ["[1, 2].sort(() => o)", "[1, 2].toSorted(() => o)", "Object.groupBy([1], () => o)"]) for (const p of [{ a: 1 }, [7]]) for (const o of ["{ valueOf: () => p, toString: () => '-1' }", "{ toString: () => p, valueOf: () => -1 }"]) {
+        const src = `const o = ${o}; return JSON.stringify(${call})`;
+        assert.equal(await withPage(src, p, "worker"), new Function("p", src)(p), `${src}: ${JSON.stringify(p)}`);
+    }
+});
+
+test("once a comparator or a grouping function has answered, a later callback may answer with a page object", async () => {
+    for (const call of ["[1, 2].sort(() => ({ valueOf: () => 1 }))", "[1, 2].toSorted(() => ({ valueOf: () => 1 }))", "Object.groupBy([1], () => ({ toString: () => 'k' }))"]) for (const realm of REALMS) {
+        const p = pageObject();
+        assert.equal(await withPage(`${call}; return [1].map(() => p).length`, p, realm), 1, `${realm}: ${call}`);
+        assert.equal(p.ran, 0);
+    }
+});
+
 test("a grouping function's symbol stays a symbol, and once the call has ended a conversion is an ordinary one", async () => {
     // The dialect has no `Symbol`, so the key is one the script is given.
     const key = Symbol("k");
