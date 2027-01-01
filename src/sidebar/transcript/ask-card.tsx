@@ -24,6 +24,7 @@ import { visibleControls } from "../../agent/security";
 import { IconWarn } from "../icons";
 import { REVEALS_CAUSE, shCardLines, type ShCardLine, type ShFacts } from "../../shell/sh-call";
 import { isCallAsk } from "../../shell/sh-entries";
+import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { putCardLines, type PutFacts } from "../../shell/sh-put";
 import { serverCardLines } from "../../tools/server-ask";
@@ -33,12 +34,12 @@ import { PageAskFacts, pageAskGuard } from "./page-ask-card";
 import { made } from "../made";
 import { useHistoryPaint } from "./history-paint";
 
-/** What each kind of ask is, said as the card's question. A kind this build does not know is asked about plainly. */
-const ASK_TITLE: Readonly<Record<string, string>> = {
-    sh: "While it runs, this step wants to start a program:",
-    put: "While it runs, this step wants to write a file you attached to this machine:",
-    server: "While it runs, this step wants to send data off this machine:",
-    "files-edit": "While it runs, this step wants to delete a file you attached. This can't be undone:",
+/** What each kind of ask is, said as the card's question, what cannot be undone in bold. A kind this build does not know is asked about plainly. */
+const ASK_TITLE: Readonly<Record<string, () => ComponentChildren>> = {
+    sh: () => "While it runs, this step wants to start a program:",
+    put: () => "While it runs, this step wants to write a file you attached to this machine:",
+    server: () => "While it runs, this step wants to send data off this machine:",
+    "files-edit": () => <>While it runs, this step wants to <strong>delete</strong> a file you attached. This can't be undone:</>,
 };
 
 /** How an answered ask reads on its line, by state. */
@@ -170,6 +171,7 @@ const LEAVE_MS = 520;
  * arrival) stays the one line it was.
  * @gallery {"st":{"step":3,"seq":3,"tool":"exec","pending":true,"asks":[{"id":"a0123456789abcdef01234567","kind":"sh","state":"pending","raisedAt":0,"facts":{"argv":["git","--no-pager","status"],"program":{"path":"/usr/bin/git","inRoot":false},"cwd":{"path":"/Users/me/src/proj","inRoot":true},"env":{"set":[],"free":true},"secrets":[],"paths":[],"repo":{"root":"/Users/me/src/proj","reasons":[]},"repoConfigRunsCode":false,"effects":"unknown","described":false,"why":["the program's version was not reported"],"runner":false,"mode":"host","sandboxed":true,"placement":"host-sandbox"}}]},"hash":"r1","live":true}
  * @gallery two waiting {"st":{"step":3,"seq":3,"tool":"exec","pending":true,"asks":[{"id":"a0123456789abcdef01234567","kind":"sh","state":"pending","raisedAt":0,"facts":{"argv":["git","--no-pager","status"],"program":{"path":"/usr/bin/git","inRoot":false},"cwd":{"path":"/Users/me/src/proj","inRoot":true},"env":{"set":[],"free":true},"secrets":[],"paths":[],"repo":{"root":"/Users/me/src/proj","reasons":[]},"repoConfigRunsCode":false,"effects":"unknown","described":false,"why":["the program's version was not reported"],"runner":false,"mode":"host","sandboxed":true,"placement":"host-sandbox"}},{"id":"a1123456789abcdef01234567","kind":"sh","state":"pending","raisedAt":0,"facts":{"argv":["git","--no-pager","log"],"program":{"path":"/usr/bin/git","inRoot":false},"cwd":{"path":"/Users/me/src/proj","inRoot":true},"env":{"set":[],"free":true},"secrets":[],"paths":[],"repo":{"root":"/Users/me/src/proj","reasons":[]},"repoConfigRunsCode":false,"effects":"unknown","described":false,"why":["the program's version was not reported"],"runner":false,"mode":"host","sandboxed":true,"placement":"host-sandbox"}}]},"hash":"r1","live":true}
+ * @gallery a delete of an attached file {"st":{"step":3,"seq":3,"tool":"exec","pending":true,"asks":[{"id":"a0123456789abcdef01234567","kind":"files-edit","state":"pending","raisedAt":0,"facts":{"op":"delete","path":"attached/f1/2026-11 quarterly revenue by region and product line (final, reviewed).xlsx","exists":true,"size":2483200,"attachedAt":"2026-12-14T09:12:00Z","referenced":true}}]},"hash":"r1","live":true}
  * @gallery-flow answered the card eases away tests/gallery-flows/AskListAnswer.mjs {"st":{"step":3,"seq":3,"tool":"exec","pending":true,"asks":[{"id":"a0123456789abcdef01234567","kind":"sh","state":"pending","raisedAt":0,"facts":{"argv":["git","--no-pager","status"],"program":{"path":"/usr/bin/git","inRoot":false},"cwd":{"path":"/Users/me/src/proj","inRoot":true},"env":{"set":[],"free":true},"secrets":[],"paths":[],"repo":{"root":"/Users/me/src/proj","reasons":[]},"repoConfigRunsCode":false,"effects":"unknown","described":false,"why":["the program's version was not reported"],"runner":false,"mode":"host","sandboxed":true,"placement":"host-sandbox"}}]},"hash":"r1","live":true}
  * @group approval
  * @param st the step
@@ -216,7 +218,7 @@ export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live
                 // THE CARD AS IT WAS, buttons held in their place unseen, so its first frame is as tall as its last: a copy that
                 // dropped the note and the buttons was 40px shorter than the card it replaced, and the exit began with a jump.
                 <div key={`leave-${a.id}`} class="astep-approve ask leaving" aria-hidden="true">
-                    <span class="appr-ask">{Object.hasOwn(ASK_TITLE, a.kind) ? ASK_TITLE[a.kind] : <VisibleText text={String(a.kind)} line />}</span>
+                    <span class="appr-ask">{Object.hasOwn(ASK_TITLE, a.kind) ? ASK_TITLE[a.kind]!() : <VisibleText text={String(a.kind)} line />}</span>
                     {a.why ? <div class="appr-note"><IconWarn /><span><VisibleText text={a.why.line} line /></span></div> : null}
                     <FactList lines={askLines(a)} />
                     <AnswerScope session={hash}><div class="ask-leave-row" inert><ApprovalRow grants={false} decide={() => {}} /></div></AnswerScope>
@@ -234,7 +236,7 @@ export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live
                             // An arrival's card is its line: the page, and the policy that holds the run there.
                             ? <span class="appr-ask">{a.why ? <WhyText why={a.why} session={hash} /> : <VisibleText text={String(a.facts?.url ?? "")} line />}</span>
                             : <>
-                                <span class="appr-ask">{Object.hasOwn(ASK_TITLE, a.kind) ? ASK_TITLE[a.kind] : <>While it runs, this step asks for <b><VisibleText text={String(a.kind)} line /></b>:</>}</span>
+                                <span class="appr-ask">{Object.hasOwn(ASK_TITLE, a.kind) ? ASK_TITLE[a.kind]!() : <>While it runs, this step asks for <b><VisibleText text={String(a.kind)} line /></b>:</>}</span>
                                 {a.kind === PAGE_ASK_KIND
                                     // The reason is one of its rows, so it is drawn once.
                                     ? <PageAskFacts a={a} session={hash} />

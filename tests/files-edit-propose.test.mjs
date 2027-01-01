@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { evalPolicy } from "../src/readonly-exec.ts";
 import { measureFilesEditBreadth } from "../src/sw/files-edit-breadth.ts";
 import { checkProposal, checkProposals, filesEditNote } from "../src/sw/policy-proposal.ts";
+import { UNMEASURED_LINE } from "../src/readonly-exec/policy-time.ts";
 import { proposePolicyTool } from "../src/tools/propose-policy-tool.ts";
 
 const NOW = "2026-12-27T10:00:00.000Z", AT = "2026-12-01T00:00:00.000Z";
@@ -121,6 +122,17 @@ test("the card says how many files the rule can cover, their names one to a line
     assert.equal(many[22], "and 3 more");
     const [, , long] = note("(c) => true", [file(`${"a".repeat(80)}\n.txt`)]);
     assert.ok(long.length < 80 && long.includes("…") && long.endsWith("⟨U+000A⟩.txt"), long);
+});
+
+test("a rule that reads the time through Date counts every file it may ever hold for, and its card has no line about a count made now only", () => {
+    for (const test of ['Date.now() < Date.parse("2026-12-01T00:00:00Z")', 'new Date(c.attachedAt) < new Date("2020-01-01T00:00:00Z")', "Date.now() - Date.parse(c.attachedAt) < 0"]) {
+        const source = `(c) => ${test}`, breadth = measureFilesEditBreadth({ source }, FILES);
+        assert.equal(breadth.count, 2, source);
+        assert.equal(count(`${source} && c.size > 1000`), 1, "beside a fact that settles it");
+        const note = filesEditNote({ consumer: "files-edit", effect: "allow", source, label: "Clean up" }, breadth, NOW);
+        assert.ok(note.includes("Can cover 2 of the 2 files attached now:"), note);
+        assert.ok(!note.includes(UNMEASURED_LINE), note);
+    }
 });
 
 test("a file's name is one line of plain text on the card: a break or a direction control is marked, and a long one keeps its ending", () => {
