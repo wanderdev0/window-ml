@@ -1286,6 +1286,7 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .chat-preview-seg .chat-seg-opt.on { background: var(--panel-2); }
 /* The file's ⋮, the files panel's row button drawn at the bar's size; its box is there with or without it. */
 .chat-overlay-more { display: inline-flex; flex: none; width: 34px; height: 34px; }
+@media (pointer: coarse) { .chat-overlay-more { width: 40px; height: 40px; } }
 .chat-overlay-more .fp-more-btn { opacity: 1; width: 34px; height: 34px; border-radius: 6px; }
 .chat-overlay-more .fp-more-btn svg { width: 16px; height: 16px; }
 .chat-overlay-name .fdlg-rename { font-weight: 400; }

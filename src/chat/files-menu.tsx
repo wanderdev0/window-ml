@@ -13,7 +13,7 @@ import { parseSessionKey } from "../session/session-host";
 import { IconChevron, IconEye, IconEyeOff, IconFile, IconMore, IconPencil, IconSave, IconTrash } from "../sidebar/icons";
 import { Dialog } from "../sidebar/dialog";
 import { truncate } from "../sidebar/format";
-import { cursorTipPlain } from "../sidebar/ui-kit";
+import { cursorTip, cursorTipPlain } from "../sidebar/ui-kit";
 import { MenuItem, MenuSection } from "./menu";
 import { IconFolder, IconFolderMove, mountLabel } from "./files-rows";
 import { visibleControlsLine } from "../agent/security";
@@ -177,6 +177,8 @@ export function FileRowMenu({ store, sessionKey, entry, label, action, onRename,
                 onClick={(e) => {
                     e.stopPropagation();
                     if (open) { setOpen(null); return; }
+                    // the open button has no tip, and no leave of its own to take one down
+                    if (tip) cursorTip.value = null;
                     const r = btn.current?.getBoundingClientRect();
                     if (r) setOpen({ top: r.bottom + 4, left: Math.max(8, r.right - 190) });
                 }}>

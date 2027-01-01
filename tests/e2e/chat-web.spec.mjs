@@ -6321,6 +6321,18 @@ test("files viewer: a file in a folder on disk has no ⋮, its room held beside 
     await page.close();
 });
 
+test("files viewer: the ⋮'s tip goes when its menu opens, so it covers no row", async () => {
+    const { page, more, errors } = await viewing("a.txt");
+    const tip = page.locator(".cursor-tip");
+    await more.hover();
+    await expect(tip).toHaveText("Options for a.txt");
+    await more.click();
+    await expect(page.locator(".fp-menu")).toBeVisible();
+    await expect(tip).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 test("files viewer on a phone: the arrows are at the left of the control row, the ⋮ beside Close, the name on its own row, and the menu is on screen", async () => {
     const { page, viewer, more, errors } = await viewing(BAR_LONG, { viewport: PHONE, touch: true });
     const box = async (s) => viewer.locator(s).boundingBox();
@@ -6331,6 +6343,8 @@ test("files viewer on a phone: the arrows are at the left of the control row, th
     expect(steps.x + steps.width).toBeLessThanOrEqual(m.x);
     expect(m.x + m.width).toBeLessThanOrEqual(close.x);
     expect(Math.abs(m.y - steps.y)).toBeLessThan(4);
+    const mid = (b) => b.y + b.height / 2, dots = await more.boundingBox();
+    expect(Math.abs(mid(dots) - mid(close)), "the ⋮ and Close stand on one line").toBeLessThan(1);
     expect(close.x + close.width).toBeLessThanOrEqual(PHONE.width);
     await more.tap();
     const menu = await page.locator(".fp-menu").boundingBox();
