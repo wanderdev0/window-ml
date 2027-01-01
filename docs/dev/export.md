@@ -299,6 +299,12 @@ approvals channel's answer. The Markdown/PDF export writes `refused (not by the 
 reads `denied` and cannot be told apart from a person's Deny. It only accepts more, so `x-schemaVersion` stays 1.
 `tests/refused-approval.test.mjs`.
 
+**Schema widening, 2027-01-01 (no version bump).** `ExportStep.askWhy.at` (`{line, col?, endLine?, endCol?}`) is new and
+optional: where the code stands that the read-only dialect refused, in the cell's own text, for the cause `outside-dialect`
+alone. Absent when it is not known, when its shape is not right, and on every step stored before it. The Markdown/PDF
+export prints no reason for an ask, so it gives no line. It only accepts more, so `x-schemaVersion` stays 1. What the
+numbers count: `docs/spec/CELL_FACTS.md`, "Where the refusal is". `tests/export.test.mjs`.
+
 **A code card's note.** The Markdown/PDF export writes it after the code as a `Note:` block of plain text, never markdown, since it can hold text from outside; a proposal of several rules writes each rule's code with its own note under it. The reason on a `change_setting` card and on a `propose_files_rule` card is written the same way, with the card's other sentences and paths.
 
 **A resume is in every surface, and it is not a step.** A session picked up again on a different page

@@ -3296,12 +3296,38 @@
           "description": "`outside-dialect` and `auto-approval-off` only: an earlier cell of the run ran with the JavaScript bridges lifted, so this cell's namespace can hold what it took (the card shows `JS_BRIDGE_KEPT_LINE`).",
           "type": "boolean",
           "const": true
+        },
+        "at": {
+          "description": "`outside-dialect` only: where the refused code is, from the refusal itself. Absent when it has no place in the cell or none is known.",
+          "$ref": "#/$defs/RefusedAt"
         }
       },
       "required": [
         "line",
         "detail",
         "cause"
+      ],
+      "additionalProperties": true
+    },
+    "RefusedAt": {
+      "type": "object",
+      "description": "Where a dialect refusal stands in a cell (docs/spec/CELL_FACTS.md, \"Where the refusal is\"), counted as AskSite: lines from 1, columns from 0 in UTF-16 units, the end exclusive, in the cell's own text as the model wrote it. `col`, `endLine` and `endCol` come all three or not at all. Set by the checker or evaluator that refused, never by the cell or a page, and checked by the run's loop in the worker (`whyOfCall`, src/refused-at.ts) and again where it is read (`refusedAtOf`). No decision reads it.",
+      "properties": {
+        "line": {
+          "type": "number"
+        },
+        "col": {
+          "type": "number"
+        },
+        "endLine": {
+          "type": "number"
+        },
+        "endCol": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "line"
       ],
       "additionalProperties": true
     },

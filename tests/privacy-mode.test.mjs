@@ -46,7 +46,8 @@ globalThis.chrome = {
 const { ensureDebuggerAttached, cdpEval } = await import("../src/sw/sw-cdp.ts");
 const P = await import("../src/sw/sw-privacy.ts");
 const { delegateSend } = await import("../src/sw/delegate-send.ts");
-const { captureOwnTab, NOT_SHOWING } = await import("../src/sw/sw-capture.ts");
+const { captureOwnTab, NOT_SHOWING, whileTabUncovered } = await import("../src/sw/sw-capture.ts");
+const { bindRunRows, whileUncovered } = await import("../src/sw/run-covered.ts");
 const { pageRefusal } = await import("../src/sw/sw-site-access.ts");
 const { readFocus } = await import("../src/sw/sw-focus.ts");
 const { PAGE_STARTED_TYPES } = await import("../src/page-relay.ts");
@@ -751,6 +752,37 @@ test("gate 3: captureOwnTab on a covered tab rejects with the fixed text before 
     const e2 = await captureOwnTab(31).then(() => null, (x) => x);
     assert.equal(e2?.message, NOT_SHOWING);
     assert.deepEqual(calls.tabsGet, [31]);
+});
+
+// --- a screenshot is judged once more when its picture is there (whileTabUncovered, whileUncovered) ---
+
+/** Do `work` with every stored write told to the worker, its own included, as the browser tells it. */
+async function toldOfWrites(work) {
+    const { local } = chrome.storage, { set } = local;
+    local.set = async (o) => { const old = L[KEY]; await set(o); if (KEY in o) fire("changed", { [KEY]: { oldValue: old, newValue: o[KEY] } }, "local"); };
+    try { return await work(); } finally { local.set = set; }
+}
+const ELSEWHERE = "https://other.example/";
+
+test("a picture is refused when its tab takes a held page's address while it is taken, though the worker has not stored the tab yet: a page's own screenshot and a run's", { timeout: 20000 }, () => toldOfWrites(async () => {
+    const takes = [["a page's own", (take) => whileTabUncovered(12, take), null, "shot"],
+        ["a run's", (take) => whileUncovered([null, "run-1"], 12, take), { covered: true }, { ok: "shot" }]];
+    for (const [what, shot, refused, given] of takes) for (const [url, want] of [[BANK, refused], [ELSEWHERE, given]]) {
+        P.__resetPrivacyCopy();
+        await setSwitch(on([], { pending: [await P.urlHash(BANK)] }));
+        assert.deepEqual(await shot(async () => { fire("updated", 12, { url }); return "shot"; }), want, `${what}, ${url}`);
+    }
+}));
+
+test("a run's picture is refused when the run is recorded at a held page while it is taken, the switch and the tab's address the same throughout", { timeout: 20000 }, async () => {
+    try {
+        for (const [url, want] of [[BANK, { covered: true }], [ELSEWHERE, { ok: "shot" }]]) {
+            await setSwitch(on([77], { urls: { 77: await P.urlHash(BANK) } }));
+            let rows = [];
+            bindRunRows({ index: { recordedUrls: () => rows } });
+            assert.deepEqual(await whileUncovered(["run-1"], 12, async () => { rows = [url]; return "shot"; }), want, url);
+        }
+    } finally { bindRunRows({ index: { recordedUrls: () => [] } }); }
 });
 
 // --- gate 9: the router's origin gate ---

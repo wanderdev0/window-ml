@@ -17,6 +17,7 @@ import { pageVisionHost, pageGeometry, answerGeometry } from "../src/dom/page-ge
 import { defineTool } from "../src/ml/ml-tool-factories.ts";
 import { buildNativeLookTool } from "../src/ml/ml-vision.ts";
 import { GEOMETRY_OPS, GEOMETRY_REFUSED, GEOMETRY_MOVED, GEOMETRY_SLOW, STITCH_TILES, STITCH_SCREENS } from "../src/sw/geometry-check.ts";
+import { PRIVACY_REFUSAL } from "../src/sw/sw-privacy.ts";
 
 const require = createRequire(import.meta.url);
 const { jsonResponse, loadBackground } = require("./helpers");
@@ -226,6 +227,23 @@ test("a page whose op threw, or that answered no geometry at all, refuses the ca
 });
 
 // --- the stitch is the worker's to bound ---
+
+test("a full-page picture is refused with privacy mode's sentence when its run was covered between two of its tiles only", T, async () => {
+    for (const covered of [true, false]) await onPage(async () => {
+        const w = world(), h = w.host();
+        await h.geo.stitchBegin();
+        await h.geo.stitchTile({ y: 0 });
+        await h.capture();
+        const set = (tabs) => w.bg.setLocal({ privacyModeSalt: "a".repeat(64), privacyMode: { all: false, tabs, urls: {}, pending: [] } });
+        set([covered ? 3 : 4]);
+        set([]);
+        await h.geo.stitchTile({ y: 768 });
+        await h.capture();
+        await h.geo.stitchEnd();
+        assert.equal(h.refusal(), covered ? PRIVACY_REFUSAL : null);
+        assert.equal(w.geoMsgs().at(-1).op, "stitchEnd", "the page is put back either way");
+    });
+});
 
 test("an endless stitch is cut at nine tiles by the worker, whatever the page says about isLast", T, async () => {
     await onPage(async () => {

@@ -479,6 +479,17 @@ test("UPGRADE: a step stored before `cell` existed prints no cell line (absent i
     assert.doesNotMatch(md, /cell:|inside|outside/);
 });
 
+// --- where a dialect's refusal stands (`askWhy.at`) ---
+
+test("the JSON export keeps a refusal's place, drops one of a wrong shape, and a step stored without one has none", async () => {
+    const { sessionToJson } = await import("../src/sidebar/export/export-json.ts");
+    const why = { line: "Outside", detail: "d", cause: "outside-dialect" }, at = { line: 2, col: 4, endLine: 2, endCol: 15 };
+    const step = (seq, askWhy) => ({ step: seq, seq, ts: 1, tool: "python_exec", arguments: { code: "a\nb = os.getcwd()" }, result: "0", approval: "user", askWhy });
+    const s = { hash: "abc", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "ok", turns: [], task: "t",
+        steps: [step(1, { ...why, at }), step(2, { ...why, at: { line: "2" } }), step(3, why), step(4, undefined)], answers: [] };
+    assert.deepEqual(sessionToJson(s).session.steps.map((x) => x.askWhy), [{ ...why, at }, why, why, undefined]);
+});
+
 // --- a step stored before every approval recorded its tool time ---
 test("UPGRADE: a stored step with no toolMs exports without a durationMs, and one with it carries the number", async () => {
     const { sessionToJson } = await import("../src/sidebar/export/export-json.ts");
