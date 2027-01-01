@@ -202,6 +202,17 @@ test("a row never has both sentences: one whose image a smaller copy left out ha
     assert.deepEqual(lighterTables([said]), []);
 });
 
+for (const why of ["type", "size"]) {
+    test(`a short text that ends with the sentence about a left-out image (${why}) gives no smaller copy, and a long one keeps the sentence`, () => {
+        const row = { v: 1, id: "t000003", tool: "python_exec", startedMs: 1, leaseMs: 1, expectMs: null, status: "done", result: null, text: `drew it ${leftOut(why)}`, delivered: false, code: null, imageRefused: why };
+        assert.deepEqual(lighterTables([row]), []);
+        const texts = (r) => lighterTables([r]).map((c) => c.rows[0].text);
+        const lost = "its output was not kept: the browser's storage was full.";
+        assert.deepEqual(texts({ ...row, text: `${"x".repeat(6_000)} ${leftOut(why)}` }), [`${lost} ${leftOut(why)}`]);
+        assert.deepEqual(texts({ ...row, text: "x".repeat(6_000), imageRefused: undefined }), [lost], "positive control: a long text is left out");
+    });
+}
+
 test("a table whose only removable part is a running cell's code gives one smaller copy", () => {
     const row = { v: 1, id: "t000002", tool: "python_exec", startedMs: 1, leaseMs: 1, expectMs: null, status: "running", result: null, text: null, delivered: false, code: null, cell: "x = 1" };
     assert.deepEqual(lighterTables([row]).map((c) => c.reason), ["quota-cells-dropped"]);
@@ -383,7 +394,7 @@ function pictures(runId) {
 }
 
 test("a released task's result hands the surfaces no picture, and neither does one whose stored image is gone", T, async () => {
-    const released = newRun(), gone = newRun(), kept = newRun();
+    const released = newRun(), gone = newRun(), kept = newRun(), refused = newRun();
     try {
         const small = image(100), large = image(100_000);
         const k = await ended(kept, { image: small });
@@ -391,11 +402,18 @@ test("a released task's result hands the surfaces no picture, and neither does o
         const a = await ended(released, { image: small });
         await endTasks(released, "released:tab-closed", { keepUndelivered: true });
         assert.deepEqual(pictures(released), [[a, undefined]]);
+        // The sentence in its text stays; the field beside it goes with the picture's.
+        const c = await ended(refused, { image: SVG() });
+        assert.equal(storedRow(refused, c).imageRefused, "type", "positive control");
+        await endTasks(refused, "released:tab-closed", { keepUndelivered: true });
+        await until(() => storedRow(refused, c)?.releasedAt, "the kept row is stored");
+        assert.equal("imageRefused" in storedRow(refused, c), false);
+        assert.equal(storedRow(refused, c).text, `drew it ${leftOut("type")}`);
         const b = await ended(gone, { image: large });
         await releaseFileKeys(gone, [storedRow(gone, b).imageKey]);
         await restart(gone);
         assert.deepEqual(pictures(gone), [[b, undefined]]);
-    } finally { await over(kept); await over(released); await over(gone); }
+    } finally { await over(kept); await over(released); await over(gone); await over(refused); }
 });
 
 // --- a picture the check refuses ---
