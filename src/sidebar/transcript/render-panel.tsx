@@ -543,7 +543,7 @@ export function PyDfTable({ columns, rows, noCollapse, rowCount, dtypes, delimit
                 and what the tests assert against. */}
             {noCollapse ? null : (
                 <div class="r-df-bar">
-                    <button class="tt r-df-btn" aria-label={collapsed ? "Show the table" : "Hide the table"} onClick={() => setCollapsed(v => !v)}>
+                    <button class="tt r-df-btn" aria-label={collapsed ? "Show the table" : "Hide the table"} aria-expanded={!collapsed} onClick={() => setCollapsed(v => !v)}>
                         {collapsed ? <IconEyeOff /> : <IconEye />}<span class="tt-pop left" role="tooltip">{collapsed ? "Show the table" : "Hide the table"}</span>
                     </button>
                     {!collapsed ? <button class="tt r-df-btn" aria-label={copyLabel} onClick={() => { void copyCsv(); }} {...cursorTipPlain(`${copyLabel} — ${copyTip}`)}>{copied ? <IconCheck /> : <IconCopy />}</button> : null}
