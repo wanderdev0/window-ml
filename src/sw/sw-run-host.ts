@@ -5,7 +5,6 @@
 
 import { authoredFrom, withoutAuthor } from "../agent/message-author";
 import { SURVEY_HINTS } from "../tools/survey-hints";
-import { refusedAtIn, whyWithPlace } from "../refused-at";
 import { notePageBuilt } from "./page-route";
 import { runBackgroundAgent, resumableHistory, turnUserMessage, type TurnFailure } from "../agent/agent-host";
 import { backendLabel, overheadTokens, resolveChatMeta, residentFromPs } from "../agent/chat-meta";
@@ -3065,8 +3064,6 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     const offered = byAsk ? { grants: [] } : withoutAsked(runId, extractGrants(tool, args, byWorker()), fetchJudgedAs);
                     const grants = offered.grants;
                     let askWhy = gateWhy ?? offered.why;
-                    // Where the refusal stands, held to the code this worker sends to the card.
-                    if (askWhy) askWhy = whyWithPlace(askWhy, (at) => refusedAtIn((args as { code?: unknown }).code, at));
                     // A cell not run inside the dialect, in a run whose earlier cell ran with the bridges lifted: its card says what that
                     // cell may have kept. Read here, where a wait is allowed: the mark outlives an evicted worker (sw-python.ts).
                     if (tool === "python_exec" && askWhy && mayBeBridged(askWhy) && await pythonRunBridged(runId)) askWhy = { ...askWhy, bridged: true };

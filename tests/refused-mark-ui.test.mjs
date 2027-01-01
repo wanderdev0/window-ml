@@ -11,7 +11,7 @@ const dom = new JSDOM("<body></body>", { pretendToBeVisual: true });
 for (const k of ["window", "document", "navigator", "HTMLElement", "Element", "Node", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"]) globalThis[k] ??= dom.window[k];
 const require = createRequire(import.meta.url);
 const { h, render } = require("preact");
-const { CodeBlock, REFUSED_LABEL } = await import("../src/sidebar/code-block.tsx");
+const { CodeBlock, REFUSED_LABEL, refusedLinesOf, refusedOnShown } = await import("../src/sidebar/code-block.tsx");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
 const { agentStart, agentStep } = require("./sidebar-helpers");
 
@@ -156,6 +156,34 @@ test("javascript: span as written, line when beautified", async () => {
 test("javascript drawn unlike what was written gets the line", async () => {
     const out = inBlock(await js("j3", "const a = 1;\nreturn @tool:abc1234;", why({ line: 2, col: 0, endLine: 2, endCol: 6 }), "const a = 1;\nreturn \"expanded\";"));
     assert.deepEqual(marksOf(out), { span: "", tint: [2], says: [2] });
+});
+
+/** A script whose first line the beautifier splits, so the refused one is drawn lower than it was written. */
+const SPLIT = "if(a){b=1;}\nwindow.y=2;";
+/** The marked drawn line's text, when one line is marked. */
+const marked = (out) => { assert.equal(out.tint.length, 1); return out.text.split("\n")[out.tint[0] - 1]; };
+
+test("javascript: the refused line is followed to where the beautifier drew it, in the step and in the corner card", async () => {
+    const askWhy = why({ line: 2 });
+    const step = inBlock(await js("j4", SPLIT, askWhy));
+    assert.ok(step.tint[0] > 2, "the line moved down");
+    assert.match(marked(step), /^window\.y = 2/);
+    const w = await show("card3", "exec", { js: SPLIT }, { type: "code", lang: "javascript", text: SPLIT, format: true }, askWhy, "card");
+    const card = read(w.shadow.querySelector(".action-codeblk"));
+    assert.deepEqual([card.tint, card.says], [step.tint, step.says]);
+    assert.match(marked(card), /^window\.y = 2/);
+});
+
+test("javascript: nothing is marked where the drawn text cannot be followed to the written one", () => {
+    const at = { line: 2 }, written = "a;\nb;";
+    assert.deepEqual(refusedOnShown(at, written, written, written), { line: 2, endLine: 2 }, "control");
+    assert.equal(refusedOnShown(at, written, "a;\n\nb;", "a;\n\nb;"), undefined, "another number of lines");
+    assert.equal(refusedOnShown(at, written, written, "c;\nd;\ne;"), undefined, "no line map");
+});
+
+test("a span that ends at a line's column 0, as lines, ends on the line before", () => {
+    assert.deepEqual(refusedLinesOf({ line: 1, col: 2, endLine: 3, endCol: 0 }, null), { line: 1, endLine: 2 });
+    assert.deepEqual(refusedLinesOf({ line: 1, col: 2, endLine: 3, endCol: 0 }, [0, 1, 4, 6]), { line: 1, endLine: 4 });
 });
 
 test("the mark goes once the step is answered", async () => {

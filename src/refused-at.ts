@@ -53,6 +53,17 @@ export function whyWithPlace(why: AskWhy, check: (v: unknown) => RefusedAt | und
     return at ? { ...rest, at } : rest;
 }
 
+/**
+ * A call's reason as the loop that holds the call gives it to the gate: a place stays only where it fits the script.
+ * @param name the tool
+ * @param args the call's arguments as the model wrote them: an exec's script is its `js`, a Python cell's its `code`
+ * @param why the reason, or none
+ * @returns the reason with its place checked ({@link refusedAtIn})
+ */
+export function whyOfCall(name: string, args: Record<string, unknown>, why: AskWhy | undefined): AskWhy | undefined {
+    return why && whyWithPlace(why, (at) => refusedAtIn(name === "exec" ? args.js ?? args.code : args.code, at));
+}
+
 /** The place a surface may mark for a step's stored reason (a hub's event can carry anything), or undefined. */
 export function refusedPlaceOf(why: unknown): RefusedAt | undefined {
     if (!why || typeof why !== "object") return undefined;
