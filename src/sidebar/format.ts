@@ -18,6 +18,7 @@ import { mermaidBlock, mermaidStatic } from "../mermaid/mermaid-block";
 import type { NeutralMessage } from "../contract/contract-chat";
 import type { Session, Status } from "./store";
 import { PAGE_WORLD_HEAD } from "../agent/output-clip";
+import { isNo } from "../agent/approval-outcome";
 import { MATH_SPANS } from "../pointers/citation-mention";
 import { typesetter } from "./typeset";
 
@@ -428,3 +429,7 @@ export const STOPPED_CALL_PRINTED = "Printed before Stop (not given to the model
 /** Did this tool call FAIL, read off the model-facing result text. Biased toward "failed": a false
  *  positive withholds a citation token, a false negative would cite an ERROR as an answer. */
 export const toolFailed = (result?: string): boolean => !!result && /^(Error:|Denied)/.test(result.startsWith(PAGE_WORLD_HEAD + "\n") ? result.slice(PAGE_WORLD_HEAD.length + 1) : result);
+
+/** Whether a STEP is drawn and counted as a failed call (its dot, the folded row's count): its result says so, or its
+ *  approval is a no. */
+export const callFailed = (st: { result?: string; approval?: string }): boolean => toolFailed(st.result) || isNo(st.approval);

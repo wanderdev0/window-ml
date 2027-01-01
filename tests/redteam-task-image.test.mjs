@@ -33,7 +33,7 @@ globalThis.chrome = {
     tabs: {},
 };
 
-const { digestHold, jsonResponse, loadBackground, pageKey, closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
+const { digestHold, jsonResponse, loadBackground, pageKey, closeSidebarWorlds, loadSidebarWorld, runIdOf } = require("./helpers");
 const { validateSchema } = await import("./helpers-jsonschema.mjs");
 const { agentStart, agentStep } = require("./sidebar-helpers");
 const { rasterDataUrl } = await import("../src/raster.ts");
@@ -712,7 +712,7 @@ async function pageRunWithStepImage() {
         },
     });
     bg.commit?.(7, { documentId: "doc-1", url: "https://site.example/page" });
-    hash = "pagerun1";
+    hash = runIdOf("pagerun1");
     const sender = { tab: { id: 7, url: "https://site.example/page" }, url: "https://site.example/page", origin: "https://site.example", frameId: 0, documentId: "doc-1" };
     const tool = { name: "probe", description: "probe", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] };
     void bg.send({ type: "START_RUN", payload: { runId: hash, task: "probe", systemPrompt: "sys", tools: [tool], model: "m", think: null, maxSteps: 10, surface: "off", toolTokens: true,

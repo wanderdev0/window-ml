@@ -7,7 +7,8 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
+const R1 = runIdOf("r1"), R2 = runIdOf("r2");
 const { badgeFor, BADGE_IDLE_TITLE } = await import("../src/sw/sw-badge.ts");
 
 const T = { timeout: 30000 };
@@ -72,10 +73,10 @@ test("at worker start every open tab is cleared (an evicted worker's asks are go
 
 test("a start ask counts on its own tab only, and each tab counts its own", T, async () => {
     const w = world();
-    await w.start(7, A, "r1");
+    await w.start(7, A, R1);
     assert.deepEqual(w.shown(7), { text: "1", title: ONE });
     assert.deepEqual(w.shown(8), idle);
-    await w.start(8, B, "r2");
+    await w.start(8, B, R2);
     assert.deepEqual(w.shown(7), { text: "1", title: ONE });
     assert.deepEqual(w.shown(8), { text: "1", title: ONE });
     assert.deepEqual(w.shown(9), idle);
@@ -84,26 +85,26 @@ test("a start ask counts on its own tab only, and each tab counts its own", T, a
 test("the badge clears when the ask settles: by a decision, a timeout, a cancel, or its tab closing", T, async () => {
     // Decision.
     let w = world();
-    const ask = await w.start(7, A, "r1");
+    const ask = await w.start(7, A, R1);
     void w.bg.send({ type: "SET_START_APPROVAL", payload: { requestId: ask.requestId, decision: "deny" } }, EXT);
     await flush();
     assert.deepEqual(w.shown(7), idle, "after a decision");
     // Timeout.
     w = world({ timeoutMs: 30 });
-    await w.start(7, A, "r1");
+    await w.start(7, A, R1);
     assert.ok(await until(() => w.shown(7).text === ""), "after a timeout");
     assert.equal(w.shown(7).title, BADGE_IDLE_TITLE);
     // The person's cancel, from an extension surface.
     w = world();
-    await w.start(7, A, "r1");
-    await w.start(8, B, "r2");
-    void w.bg.send({ type: "CANCEL_RUN", payload: { runId: "r1" } }, EXT);
+    await w.start(7, A, R1);
+    await w.start(8, B, R2);
+    void w.bg.send({ type: "CANCEL_RUN", payload: { runId: R1 } }, EXT);
     await flush();
     assert.deepEqual(w.shown(7), idle, "after a cancel");
     assert.deepEqual(w.shown(8), { text: "1", title: ONE }, "another run's ask still counts");
     // Its tab closing.
     w = world();
-    await w.start(7, A, "r1");
+    await w.start(7, A, R1);
     w.bg.closeTab(7);
     await flush();
     assert.deepEqual(w.shown(7), idle, "after its tab closed");
@@ -115,8 +116,8 @@ test("the badge clears when the ask settles: by a decision, a timeout, a cancel,
 
 test("START_ASKS answers an extension surface with the tab's asks, oldest first, and nothing about another tab", T, async () => {
     const w = world();
-    const a = await w.start(7, A, "r1");
-    await w.start(8, B, "r2");
+    const a = await w.start(7, A, R1);
+    await w.start(8, B, R2);
     const r = await w.bg.send({ type: "START_ASKS", payload: { tabId: 7 } }, EXT);
     assert.equal(r.data.asks.length, 1);
     assert.equal(r.data.asks[0].requestId, a.requestId);
@@ -129,8 +130,8 @@ test("START_ASKS answers an extension surface with the tab's asks, oldest first,
 
 test("START_ASKS show opens the card on its own tab's top frame; an ask of another tab shows nothing", T, async () => {
     const w = world();
-    const a = await w.start(7, A, "r1");
-    const b = await w.start(8, B, "r2");
+    const a = await w.start(7, A, R1);
+    const b = await w.start(8, B, R2);
     const shows = () => w.bg.tabMessages.filter(([, m]) => m?.type === "ML_SHOW_START_ASK").map(([tab, m, o]) => ({ tab, runId: m.runId, frameId: o?.frameId }));
     // Tab 7's popup naming tab 8's ask: refused, and nothing reaches either tab.
     const cross = await w.bg.send({ type: "START_ASKS", payload: { tabId: 7, show: b.requestId } }, EXT);
@@ -139,12 +140,12 @@ test("START_ASKS show opens the card on its own tab's top frame; an ask of anoth
     const own = await w.bg.send({ type: "START_ASKS", payload: { tabId: 7, show: a.requestId } }, EXT);
     assert.equal(own.data.shown, true);
     await flush();
-    assert.deepEqual(shows(), [{ tab: 7, runId: "r1", frameId: 0 }]);
+    assert.deepEqual(shows(), [{ tab: 7, runId: R1, frameId: 0 }]);
 });
 
 test("START_ASKS is no page's to send: a page, even one whose site may start agents, is refused and learns no ask", T, async () => {
     const w = world();
-    const a = await w.start(7, A, "r1");
+    const a = await w.start(7, A, R1);
     for (const sender of [page(7, A), page(8, B), page(9, "https://c.example")]) {
         const r = await w.bg.send({ type: "START_ASKS", payload: { tabId: 7, show: a.requestId } }, sender);
         assert.equal(r?.data, undefined, `${sender.origin} got an answer`);

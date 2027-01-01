@@ -397,10 +397,10 @@ goes on its surface (docs/dev/policies.md, "One policy"). Removing a policy is n
   in a layout effect of the commit that adds the items, never from a timer. On the chat page the window drains
   before the store is asked for older pages (`onWindowDrained`), so two holders never restore the position at once.
   The measurements, and why `content-visibility: auto` is NOT shipped: `docs/dev/chat-page.md`, "A long transcript".
-- **The follow and a press** (`app.tsx`, `press-hold.ts`; the panel and the overlay only). The view follows its bottom
+- **The follow and a press** (`app.tsx`, `press-hold.ts`). The view follows its bottom
   while `atBottom`, and holds still while a pointer is down in it, pinning again once the click has been dispatched: a
   line arriving between press and release moved what was pressed, and the click went to nothing. The chat page's own
-  follow (`pin-glide.ts`) has no such hold.
+  follow (`pin-glide.ts`) uses the same hold: `docs/dev/chat-page.md`, "A long transcript".
 - **The toast** (`toast.tsx`, `leaving-note.ts`): `showToast(text)` puts a plain note, the chat page's `.chat-notice`, at the foot of the view,
   for a click that did not happen (today: a file that cannot be opened, `askFileOpen`, from an edits row and from a
   reply's link alike). `ToastSlot` is a row of NO HEIGHT just above the composer (`app.tsx`: the panel and the

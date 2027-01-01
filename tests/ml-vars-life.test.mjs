@@ -11,7 +11,8 @@ import { wireCall, wireRun } from "./ml-wire-harness.mjs";
 
 const require = createRequire(import.meta.url);
 const { IDBFactory } = require("fake-indexeddb");
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
+const HANDLE = runIdOf("handle1");
 const T = { timeout: 30000 };
 const config = { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai", ocrModel: "", debugMode: "off" };
 const flush = async (n) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
@@ -116,21 +117,21 @@ test("a session the store deletes or archives by itself takes its names with it;
 
 const SITE_URL = "https://site.example/page";
 const page = { tab: { id: 7, url: SITE_URL }, url: SITE_URL, origin: "https://site.example", frameId: 0, documentId: "doc-7" };
-const start = (o = {}) => ({ type: "START_RUN", payload: { runId: "handle1", task: "do it", systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 3, autoApprovePython: false, autoApproveReadonly: false, surface: "off", ...o } });
+const start = (o = {}) => ({ type: "START_RUN", payload: { runId: HANDLE, task: "do it", systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 3, autoApprovePython: false, autoApproveReadonly: false, surface: "off", ...o } });
 
 test("a page's first turn under an id starts with no names, and its next turn keeps what the first set", T, async () => {
     const idb = new IDBFactory(), vars = over(idb);
     const bg = loadBackground({ config, indexedDB: idb, siteGate: true, local: { ml_site_always: ["https://site.example"] }, openTabs: [{ id: 7, url: SITE_URL, title: "Site" }],
         onFetch: (c) => (c.url.includes("/chat/completions") ? jsonResponse({ choices: [{ message: { content: "done" } }] }) : jsonResponse({})) });
     await flush(20);
-    await put(vars, "handle1", "earlier");
+    await put(vars, HANDLE, "earlier");
     const first = (await bg.send(start(), page)).data;
     assert.ok(first, "the first turn ran");
-    assert.deepEqual(await names(vars, "handle1"), []);
-    await put(vars, "handle1", "mine");
+    assert.deepEqual(await names(vars, HANDLE), []);
+    await put(vars, HANDLE, "mine");
     const second = await bg.send(start({ task: "next", resumeMessages: first.messages, stepBase: first.stepCount, seqBase: first.seqCount }), page);
     assert.ok(second.data, JSON.stringify(second));
-    assert.deepEqual(await names(vars, "handle1"), ["mine"]);
+    assert.deepEqual(await names(vars, HANDLE), ["mine"]);
 });
 
 test("a run one of our own surfaces starts under an id used before begins with no names, and its next turn keeps what it set", T, async () => {
@@ -139,14 +140,14 @@ test("a run one of our own surfaces starts under an id used before begins with n
         onFetch: (c) => (c.url.includes("/chat/completions") ? jsonResponse({ choices: [{ message: { content: "done" } }] }) : jsonResponse({})) });
     const ours = { tab: { id: 7, url: SITE_URL }, url: "chrome-extension://test/sidebar.html" };
     await flush(20);
-    await put(vars, "handle1", "earlier");
+    await put(vars, HANDLE, "earlier");
     const first = await bg.send(start(), ours);
     assert.ok(first.data, JSON.stringify(first));
-    assert.deepEqual(await names(vars, "handle1"), []);
-    await put(vars, "handle1", "mine");
+    assert.deepEqual(await names(vars, HANDLE), []);
+    await put(vars, HANDLE, "mine");
     const second = await bg.send(start({ task: "next", resumeMessages: first.data.messages, stepBase: first.data.stepCount, seqBase: first.data.seqCount }), ours);
     assert.ok(second.data, JSON.stringify(second));
-    assert.deepEqual(await names(vars, "handle1"), ["mine"]);
+    assert.deepEqual(await names(vars, HANDLE), ["mine"]);
 });
 
 test("a run the person starts begins with no names, should its new id be one used before", T, async () => {

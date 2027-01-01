@@ -48,7 +48,7 @@ globalThis.chrome = {
 };
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 const S = await import("../src/sw/sw-change-setting.ts");
 const SC = await import("../src/setting-class.ts");
 const { DEFAULT_CONFIG, SETTING_PLACES, publicConfig } = await import("../src/contract/contract-config.ts");
@@ -256,7 +256,7 @@ test("RED TEAM: a page's START_RUN listing change_setting gets no card and no wr
     syncStore.theme = "auto";
     const b = browser({ calls: [{ name: "change_setting", args: { key: "theme", value: "dark" } }] });
     void b.bg.send({ type: "START_RUN", payload: {
-        runId: "pagerun", task: "t", systemPrompt: "S", tools: [PAGE_SETTING_TOOL], model: "m", think: null, maxSteps: 3, surface: "off",
+        runId: runIdOf("pagerun"), task: "t", systemPrompt: "S", tools: [PAGE_SETTING_TOOL], model: "m", think: null, maxSteps: 3, surface: "off",
         builtBy: "worker", approvalRouting: "both", rebuild: { toolNames: [], builtBy: "worker" },
     } }, PAGE_SENDER);
     // Every card the tab is shown is approved as it arrives (onTabMessage), so this waits for the run, not for an answer.

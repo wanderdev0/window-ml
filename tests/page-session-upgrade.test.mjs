@@ -12,8 +12,9 @@ import { parseRoute, formatRoute } from "../src/chat/route.ts";
 import { parseSessionKey } from "../src/session/session-host.ts";
 
 const require = createRequire(import.meta.url);
-const { loadBackground } = require("./helpers");
+const { loadBackground, runIdOf } = require("./helpers");
 const { IDBFactory, IDBKeyRange } = require("fake-indexeddb");
+const R1 = runIdOf("r1");
 globalThis.IDBKeyRange = IDBKeyRange;
 
 const T = { timeout: 15_000 };
@@ -66,14 +67,14 @@ test("UPGRADE: a page's record from before stays in the person's list, and the p
 
 test("UPGRADE: a page-built run's row from before has no origin, so the page's next turn is refused with the one answer", T, async () => {
     const idb = new IDBFactory();
-    await writeOldRows(idb, [[summary("r1", { page: { url: SITE } }), [ev("r1", "agent", 0, { task: "look it up", model: "m", maxSteps: 5, config: null })]]]);
+    await writeOldRows(idb, [[summary(R1, { page: { url: SITE } }), [ev(R1, "agent", 0, { task: "look it up", model: "m", maxSteps: 5, config: null })]]]);
     const bg = loadBackground({ config, indexedDB: idb });
     const rows = personList(bg);
     await flush();
-    assert.ok(rows().has("r1"));
-    const res = await bg.send({ type: "START_RUN", payload: { runId: "r1", task: "again", systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 5, surface: "off" } }, tab(7));
+    assert.ok(rows().has(R1));
+    const res = await bg.send({ type: "START_RUN", payload: { runId: R1, task: "again", systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 5, surface: "off" } }, tab(7));
     assert.equal(res.error, WORKER_RUN_REFUSED, "what the page reads, the one answer every refusal of a run id gives: no adoption path");
-    assert.equal(rows().get("r1").status, "done", "the person's row is unchanged");
+    assert.equal(rows().get(R1).status, "done", "the person's row is unchanged");
 });
 
 test("UPGRADE: a store row the old unarchive merged two sessions into reads without a crash, and is not repaired", T, async () => {

@@ -88,6 +88,7 @@ import { ISO_DYN_OFF, isolationAvailable, pageApproved, runIsolatedExec } from "
 import { handOverSettled } from "./nav-handover";
 import { fetchTarget } from "./sw-fetch-url";
 import { grantRunFetch, grantRunOrigin, runGrantSets, runOriginGranted, runOrigins, runFetchConsented, grantRunPython, pyGrantHeld, noteRunFetchSeq, takePyRefusal, takePyFacts, pyCellViews, pythonDialectReady, type PyViews, retabWorkerRun } from "./worker-tools";
+import { gateApproval } from "../agent/approval-outcome";
 import { composeCellFacts, sanitizeCellFacts, type CellNote } from "../agent/cell-facts";
 import { stepNames as checkedStepNames } from "../session/step-names";
 import { autoApprovePython } from "../agent/auto-approve";
@@ -105,6 +106,7 @@ import { drawStoredPages } from "./sw-attach";
 import { claimValue, runMayClaim, valueHolders, readStoredBytes, readStoredColumns, readStoredText, withHeldValuesOnly } from "./sw-values";
 import { isoServer, type IsoAnswer, type IsoDeps } from "./iso-channel";
 import { surveyVars, varsForExec } from "./sw-vars-door";
+import { surveyFs } from "./sw-fs-survey";
 import { forgetVars } from "./sw-vars-life";
 import { surveyTail, tasksCall, type TasksCall } from "./sw-ml-tasks";
 import { TaskCallError, type CodeCell } from "./task-waits";
@@ -125,7 +127,7 @@ import { EMPTY_TEXT } from "../tools/tool-answer";
 import { GATED_BUILTINS, pageRealm } from "../tools/tool-registry";
 import { runJsCell, endJsRun } from "./sw-js-run";
 import { formatReadonlyExec } from "../agent/approval";
-import { isNoTab, needsPage, noPageText, NO_TAB, offNoTab, missingInSandbox, namesPage, noTabExecMissing, noTabExecNoPage, noTabExecOnly as noTabExecOnlyWrap, type NoTabExecOffer, type NoTabSurvey } from "./no-tab";
+import { isNoTab, needsPage, noPageText, NO_TAB, offNoTab, missingInSandbox, namesPage, noTabExecFsReads, noTabExecMissing, noTabExecNoPage, noTabExecOnly as noTabExecOnlyWrap, type NoTabExecOffer, type NoTabSurvey } from "./no-tab";
 import { refreshTaskRow } from "./sw-task-rows";
 import { navigateFromNoTab, NO_TAB_RELATIVE, noTabNavRender, noTabNavTarget } from "./no-tab-nav";
 import { checkVerifyRequest, verifyAsked, verifyVerb, withoutPageVision, workerVerify, VERIFY_REFUSED, VERIFY_WITHHELD, type VerifyOutcome, type WorkerVerify } from "./worker-verify";
@@ -141,9 +143,9 @@ import { HANDED_ANSWER } from "./sw-answer-gate";
 import { approvalFor, cancelReasons, dropRevoked, gatePageTurn, noteRunEnd, noteRunStart, personClaimed } from "./sw-start-approval";
 import { pageTurnText } from "../agent-start";
 import { toPageUi } from "./sw-side-panel";
-import { checkInstall, installApproved, installRequest, judgeAnswer, noteInstallOutcome, type PkgCheck } from "./sw-pkg-install";
-import { coveredNow, PRIVACY_REFUSAL, PrivacyRefused, privacyRefusal, shownUrl, storedUrlCheck, tabCovered } from "./sw-privacy";
-import { runCovered } from "./run-covered";
+import { checkInstall, installApproved, installRequest, judgeAnswer, MISMATCH_TEXT, noteInstallOutcome, type PkgCheck } from "./sw-pkg-install";
+import { coveredNow, PRIVACY_REFUSAL, PrivacyRefused, privacyRefusal, tabCovered } from "./sw-privacy";
+import { runCovered, runCoveredNow, shownUrl, warmRunCover } from "./run-covered";
 import { keptAskValues } from "./sw-ask-values";
 import { changeJsNames, jsNameCopies, jsNamesKey, jsNames } from "./sw-js-names";
 import { touchJsNames, usingJsNames } from "./sw-js-idle";
@@ -415,7 +417,8 @@ export function startBackgroundRun(message: any, sender: chrome.runtime.MessageS
      *  again after that wait, and a turn refused then gives back what it spent. A store that cannot be read refuses it. */
     const hostScrubbed = async (msg: any, site?: SiteTurn, refund?: () => Promise<void>): Promise<void> => {
         let s: Awaited<ReturnType<typeof scrubTurnInput>>;
-        try { s = await scrubTurnInput(msg, site); } catch (e) { await refund?.(); answer({ error: (e as Error)?.message || String(e) }); return; }
+        // With the run's page judged meanwhile, so that the turn's synchronous reads of it find the answer (gate 6).
+        try { [s] = await Promise.all([scrubTurnInput(msg, site), warmRunCover(typeof runId === "string" ? runId : undefined, tabId, [msg?.payload?.pageUrl])]); } catch (e) { await refund?.(); answer({ error: (e as Error)?.message || String(e) }); return; }
         if (startCancelled()) { await refund?.(); answer(cancelledStart()); return; }
         if (workerHeld()) { await refund?.(); answer({ error: WORKER_RUN_REFUSED }); return; }
         if (running()) { await refund?.(); answer({ error: RUNNING }); return; }
@@ -889,7 +892,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         void checkpointRun({ ...lastSnap, p: { ...kept, ...(p.files ? { files: p.files } : {}), ...(p.deletedFiles ? { deletedFiles: p.deletedFiles } : {}), ...(dropped ? { pageToolsDropped: dropped } : {}) } });
     };
     // Privacy mode (gate 6): a covered tab has no URL here, so nothing resolved against it reaches a result or a fetch.
-    const tabUrlNow = (): string => pageUrlShown(tabId, p.pageUrl);
+    const tabUrlNow = (): string => pageUrlShown(runId, tabId, p.pageUrl);
     /** `url` as the browser resolves it on the page the run's tab is on now: the one rule the navigate and fetch_url gates
      *  judge an origin by. A scheme-relative URL takes the page's scheme, and https only when there is no page. Throws on
      *  one that cannot be read. */
@@ -1315,7 +1318,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
          *  (TABLESS_RUN.md): the page it was on is shown, never free. */
         const fetchOnPageOrigin = (url: string): boolean => {
             if (isNoTab(tabId)) return false;
-            const here = pageUrlShown(tabId, p.pageUrl) || undefined;
+            const here = pageUrlShown(runId, tabId, p.pageUrl) || undefined;
             try { return !!here && new URL(url, here).origin === new URL(here).origin; } catch { return false; }
         };
         /** Whether a read of the start origin still counts as consented: the tab is on that origin, or the person granted it. */
@@ -1665,9 +1668,9 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             task: resurrected ? (resumeOriginalTask ?? p.task) : firstUserTurn(turnTask, resumeMessages ? undefined : p.pageContext), model: p.model, maxSteps: p.maxSteps,
             ...(p.display && !resurrected && p.builtBy === "worker" ? { display: p.display }
                 : !resurrected && !resumeMessages && (p.pageContext || modelTask !== p.task) ? { display: { typed: p.task, context: [] } } : {}),
-            // Built and sent in one go, so every surface, ring and replay gets the start as the switch stands now: a covered tab's
+            // Built and sent in one go, so every surface, ring and replay gets the start as the switch stands now: a covered run's
             // names no page (PRIVACY_MODE.md, "Session rows").
-            ...(coveredNow(tabId) ? {} : { pageUrl: p.pageUrl, pageTitle: p.pageTitle }),
+            ...(runCoveredNow(runId, tabId, [p.pageUrl]) ? {} : { pageUrl: p.pageUrl, pageTitle: p.pageTitle }),
             resumed: resurrected || undefined,   // the sidebar can mark it "resumed after interruption"
             // Named field by field, never a spread: the offer's id stays in the worker. Beside `config`, which an `agent-config` replaces.
             ...(p.pageTools && p.pageToolsShown ? { pageTools: { origin: p.pageToolsShown.origin, tools: p.pageToolsShown.tools } } : {}),
@@ -1924,6 +1927,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             // ml.view.compile, for a script that names ml.view: this run's own outputs, minted at this step as an approved exec's are. What it
             // makes is kept only for an answered survey (below). A run covered meanwhile compiles nothing, as in the isolated route's channel.
             const views = typeof args.js === "string" && call && byWorker() && execNames(args.js).view ? stepViews(call.seq) : undefined;
+            // ml.fs, for a script that names it: the reads of THIS run's files, on a channel of this script's own, closed when it ends.
+            const files = typeof args.js === "string" && call && byWorker() && execNames(args.js).fs ? surveyFs(runId, viewGate) : undefined;
             // The prompt's own condition for naming `ml.sh` (a run the worker built, offered it at its start): a budget trip then names it.
             const shellOffered = byWorker() && !!p.shell;
             // What the survey's members serve reaches it faked (ruling 133), with this run's session's fakes.
@@ -1934,7 +1939,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             const w = await guardSurvey(sh, () => evalReadonlyInWorker(args, {
                 ...(snap ? { current: () => current ?? snap({ model: modelNow(), log }) } : {}),
                 // ml.settings: a free read, only in a run the worker built (decided from its record, never the script).
-                ml: { ...workerReadonlyMl(shownUrl(tabId, tabPageUrl.get(tabId) ?? ""), derefByRun.get(runId), runId, surveyForms, byWorker()), ...(sh ? { sh: sh.host } : {}), ...(tail ? { tasks: { tail: fakedMember("tasks.tail", tail, surveyForms) } } : {}), ...(vars ? { vars: vars.host } : {}), ...(views ? { view: views.survey(viewGate) } : {}) },
+                ml: { ...workerReadonlyMl(shownUrl(runId, tabId, tabPageUrl.get(tabId) ?? ""), derefByRun.get(runId), runId, surveyForms, byWorker()), ...(sh ? { sh: sh.host } : {}), ...(tail ? { tasks: { tail: fakedMember("tasks.tail", tail, surveyForms) } } : {}), ...(vars ? { vars: vars.host } : {}), ...(files ? { fs: files.host } : {}), ...(views ? { view: views.survey(viewGate) } : {}) },
                 // With no tab no approved exec is given the member either, so nothing is put to the person for it.
                 ...(dynamic && !isNoTab(tabId) ? { asking: new Set(["dynamicTools"]) } : {}),
                 ...(readsCurrent(p) ? {} : { hidden: new Map([["current", noCurrentText(holdsTool)]]) }),
@@ -1944,7 +1949,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 ...(byWorker() ? { byWorker: true } : {}),
                 ...(cut ? { cut } : {}),
                 ...(inWorker ? { names: inWorker } : {}),
-            })).catch(async (e: unknown) => { await vars?.drop(); throw e; });
+            })).catch(async (e: unknown) => { await vars?.drop(); throw e; }).finally(() => files?.end());
             // A stopped turn keeps nothing, whatever the script answered, nor does a script that goes on from here.
             const ended = (w.kind === "answered" || w.kind === "stopped") && !turnStopped();
             const varsSaid = ended ? await vars?.keep(w.kind === "stopped", turnStopped) : (await vars?.drop(), "");
@@ -1965,7 +1970,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // As an approved exec's step carries them, and none for a script a budget or a Stop ended.
                     const made = views && !w.cell?.stopped ? await views.end(w.result) : undefined;
                     const notes = made ? [...(execSource(args.js as string, true).templates.length ? [TEMPLATE_AS_STRING_NOTE] : []), ...(made.unread ? [made.unread] : [])] : [];
-                    const said = await withNames(w.result, inWorker?.left);
+                    const said = await withNames(files ? files.said(w.result) : w.result, inWorker?.left);
                     return { result: withVars(notes.length ? `${said}\n\n${notes.join("\n")}` : said), renderIn: w.renderIn, renderOut: w.renderOut, ...(made?.views.length && !abortCtl.signal.aborted ? { views: made.views } : {}) };
                 }
                 // With no tab an approved one runs in the JS sandbox: a script that uses the page or a name the sandbox lacks would
@@ -1976,6 +1981,12 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 if (missing.length) {
                     const text = noTabExecMissing(missing, noTabExecOffer());
                     if (!turnStopped()) recordRunLog(runId, { subsystem: "routing", kind: "no-tab-missing-name", reason: "sandbox-lacks", detail: { tool: name, names: missing.length } });
+                    return { result: text, renderIn: execIn(args.js as string, byWorker()), renderOut: { type: "exec-out", error: text.replace(/^Error: /, "") } };
+                }
+                // That sandbox has no `ml.fs` either, so nobody is asked about a script that names it.
+                if (files && isNoTab(tabId)) {
+                    const text = noTabExecFsReads(noTabExecOffer());
+                    if (!turnStopped()) recordRunLog(runId, { subsystem: "routing", kind: "no-tab-fs", reason: "sandbox-lacks", detail: { tool: name } });
                     return { result: text, renderIn: execIn(args.js as string, byWorker()), renderOut: { type: "exec-out", error: text.replace(/^Error: /, "") } };
                 }
                 // Outside the dialect: to the gate, with a tab or without.
@@ -2101,9 +2112,10 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // First of all, before the resumed history's own scrub below withholds results it cannot check: a held step
                     // leaves the history as it was, for the Retry after the repair. The send checks again.
                     checkHistory(messages);
-                    // A run with no tab reads its stored page URL through privacy's answer for it (gate 6): filled here,
-                    // before each request, so the step's synchronous reads find it.
-                    if (isNoTab(tabId)) await storedUrlCheck(p.pageUrl ?? "");
+                    // The run's page URL is read through privacy's answer for it (gate 6): filled here, before each request,
+                    // so the step's synchronous reads find it.
+                    const warm = warmRunCover(runId, tabId, [p.pageUrl]);
+                    if (warm) await warm;
                     // A resumed history was written before this run, perhaps before the scrub or under another config: its
                     // tool results reach the model again here, so they cross `forModel` too, once, in place (and are stored so).
                     if (!historyScrubbed) {
@@ -3085,16 +3097,16 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                                 stopWatch?.();
                                 // An answer to a call that was stopped approves nothing, so nothing below is kept for it.
                                 if (turnStopped() && !(typeof decision === "object" && decision?.cancelled)) decision = { approved: false, cancelled: true };
-                                // A package card stands only on the rows it showed: anything else approving it is a denial.
+                                // A package card stands only on the rows it showed: any other approval is refused, by the worker.
                                 if (tool === "python_install" && (decision === true || (typeof decision === "object" && !!decision && decision.approved && !decision.cancelled))) {
                                     const j = pkg && offersInstall() ? judgeAnswer(pkg, typeof decision === "object" ? decision.files : undefined) : { ok: false as const, reason: "no-check" as const, why: "the run does not offer python_install, or its card could not be checked" };
                                     if (j.ok) { const check = pkg; if (check) noteInstallOutcome(runId, args, installApproved(check, runId, abortCtl.signal).catch(() => "Not installed: the install failed before it changed anything.")); }
                                     else {
                                         recordRunLog(runId, { level: "warn", subsystem: "python", kind: "pkg-card-mismatch", reason: j.reason, detail: { tool, seq: gateSeq ?? seqBase, why: j.why } });
-                                        decision = { approved: false, source: "user", feedback: "The approval did not carry the files the card showed, so it counts as a denial." };
+                                        decision = { approved: false, source: "mismatch", feedback: MISMATCH_TEXT[j.reason] };
                                     }
                                 }
-                                const ok = decision === true || (typeof decision === "object" && !!decision && decision.approved && decision.source !== "worker");
+                                const ok = decision === true || (typeof decision === "object" && !!decision && decision.approved && decision.source !== "worker" && decision.source !== "mismatch");
                                 // A setting change not approved is not written; a guarded one the PERSON declined is not asked again this run.
                                 if (setting && ok && typeof decision === "object" && decision.source === "policy") holdSettingChange(runId, setting, "policy");
                                 if (setting && !ok) {
@@ -3182,7 +3194,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                                 // not "denied", so a Stop doesn't flash a false accusation before the loop's own
                                 // cancelled DONE lands.
                                 const cancelledDecision = typeof decision === "object" && !!decision && !!decision.cancelled;
-                                emitStep({ step, seq, pending: true, awaitingApproval: false, approval: cancelledDecision ? "cancelled" : ok ? "user" : "denied", tool, arguments: args });
+                                emitStep({ step, seq, pending: true, awaitingApproval: false, approval: cancelledDecision ? "cancelled" : gateApproval(ok, typeof decision === "object" ? decision?.source : undefined), tool, arguments: args });
                                 resolve(decision);
                             },
                             // What the external approver sees when it enumerates gates (the UI shows the same
@@ -3286,7 +3298,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 fetchIsCurrentPage: (url: string): boolean => {
                     // A run with no tab is on no page: the page it was on is judged as any other.
                     if (isNoTab(tabId)) return false;
-                    const here = pageUrlShown(tabId, p.pageUrl) || undefined;
+                    const here = pageUrlShown(runId, tabId, p.pageUrl) || undefined;
                     return !!here && isCurrentPage(url, here);
                 },
                 fetchOnPageOrigin,

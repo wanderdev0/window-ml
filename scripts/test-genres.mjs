@@ -625,6 +625,7 @@ const GENRES = {
         files: [
             "policies-session-view-handler.test.mjs",
             "policy-ask-worker.test.mjs",
+            "policy-date.test.mjs",
             "policy-effective-view.test.mjs",
             "policy-lift.test.mjs",
             "policy-proposals.test.mjs",
@@ -663,8 +664,12 @@ const GENRES = {
         "energy-stretch.test.mjs",
     ] },
     privacy: { about: "privacy mode: the switch and its restart match, every worker choke point, the order a run's start and end take under it, and the session rows that never name a covered page", files: [
+        "privacy-archived-rows-sw.test.mjs",
         "privacy-mode-gates.test.mjs",
         "privacy-mode.test.mjs",
+        "privacy-rows-latch-start.test.mjs",
+        "privacy-rows-latch-sw.test.mjs",
+        "privacy-run-now.test.mjs",
         "privacy-run-order.test.mjs",
         "privacy-session-rows-sw.test.mjs",
         "privacy-session-rows.test.mjs",
@@ -848,6 +853,7 @@ const GENRES = {
         "redteam-python-table-shape.test.mjs",
         "redteam-python-table.test.mjs",
         "redteam-python-timestamp.test.mjs",
+        "redteam-python-write-owner.test.mjs",
         "redteam-shared-packages-realm.test.mjs",
         "redteam-shared-packages-window.test.mjs",
         "redteam-shared-packages.test.mjs",

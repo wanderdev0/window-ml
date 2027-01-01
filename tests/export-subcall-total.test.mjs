@@ -7,7 +7,8 @@ import { createRequire } from "node:module";
 const { onDebug, forgetSessionReduced } = await import("../src/sidebar/debug-reducer.ts");
 const { sessionMap } = await import("../src/sidebar/store.ts");
 const { sessionToJson } = await import("../src/sidebar/export/export-json.ts");
-const { loadBackground, jsonResponse } = createRequire(import.meta.url)("./helpers");
+const { loadBackground, jsonResponse, runIdOf } = createRequire(import.meta.url)("./helpers");
+const R1 = runIdOf("r1");
 
 const T = { timeout: 60000 };
 const ORIGIN = "https://site.example", U = `${ORIGIN}/page`;
@@ -47,7 +48,7 @@ function world(onPage, stored = {}, session = {}) {
     /** Run one turn to its end: `names` are the tools it calls, in order. */
     w.turn = async (names, more = {}, type = "START_RUN") => {
         const before = ends();
-        void bg.send({ type, payload: { runId: "r1", task: `use ${names.join(" ")}`, ...(type === "START_RUN" ? { systemPrompt: "S", tools: ["look", "scroll"].map(tool), model: "m", think: null, maxSteps: 9, autoApprovePython: false, autoApproveReadonly: false, surface: "off" } : {}), ...more } }, page).then((r) => { w.answered = r; });
+        void bg.send({ type, payload: { runId: R1, task: `use ${names.join(" ")}`, ...(type === "START_RUN" ? { systemPrompt: "S", tools: ["look", "scroll"].map(tool), model: "m", think: null, maxSteps: 9, autoApprovePython: false, autoApproveReadonly: false, surface: "off" } : {}), ...more } }, page).then((r) => { w.answered = r; });
         await until(() => ends() > before, () => `the turn ended (${JSON.stringify(w.answered)?.slice(0, 300)})`);
     };
     return w;
@@ -59,8 +60,8 @@ const goesOn = (base) => ({ resumeMessages: [{ role: "system", content: "S" }, {
 
 /** What the JSON export says of the session these events build. */
 function exported(events) {
-    forgetSessionReduced("r1"); sessionMap.clear();
-    onDebug({ kind: "agent", id: "r1", ts: 1, save: false, session: { hash: "r1", turn: 0 }, task: "t", model: "m", maxSteps: 9, config: {} });
+    forgetSessionReduced(R1); sessionMap.clear();
+    onDebug({ kind: "agent", id: R1, ts: 1, save: false, session: { hash: R1, turn: 0 }, task: "t", model: "m", maxSteps: 9, config: {} });
     for (const e of events) onDebug(e);
     return sessionToJson([...sessionMap.values()][0]).session.totals;
 }
@@ -113,12 +114,12 @@ async function cutAndResumed(first, reply, names, edit = (s) => s) {
     let kept, cutAt;
     const one = world(async (name) => {
         if (name === "look") return { result: "seen", subUsage: first };
-        kept ??= structuredClone(one.bg.localStore.ml_bgrun_r1); cutAt ??= one.events.length;
+        kept ??= structuredClone(one.bg.localStore[`ml_bgrun_${R1}`]); cutAt ??= one.events.length;
         return { result: "ok" };
     });
     await one.turn(["look", "scroll"]);
     assert.equal(kept.sub.prompt, 700, "the stored run holds the tally so far");
-    const two = world(async (name) => (name === "look" ? { result: "seen", subUsage: reply } : { result: "ok" }), { ml_bgrun_r1: edit(kept) }, structuredClone(one.bg.sessionStore));
+    const two = world(async (name) => (name === "look" ? { result: "seen", subUsage: reply } : { result: "ok" }), { [`ml_bgrun_${R1}`]: edit(kept) }, structuredClone(one.bg.sessionStore));
     await two.turn(names, {}, "RESUME_RUN");
     return exported([...one.events.slice(0, cutAt), ...two.events]);
 }
@@ -145,7 +146,7 @@ test("the same when the new tally is already the higher one: the first call it l
 // --- two calls that overlapped ---
 
 test("the later record is the total even when its row is the earlier one", () => {
-    const step = (seq, ts, subUsage) => ({ kind: "agent-step", id: "r1", ts, save: false, session: { hash: "r1", turn: 1 }, step: 1, seq, tool: "look", arguments: {}, result: "seen", subUsage });
+    const step = (seq, ts, subUsage) => ({ kind: "agent-step", id: R1, ts, save: false, session: { hash: R1, turn: 1 }, step: 1, seq, tool: "look", arguments: {}, result: "seen", subUsage });
     const both = { prompt: 1200, completion: 50, calls: 2, byModel: [{ model: "v", prompt: 1200, completion: 50, calls: 2 }] };
     const t = exported([step(1, 3000, both), step(2, 2000, spent(500, 20))]);
     assert.equal(t.subcallTokens, 1250);
@@ -153,7 +154,7 @@ test("the later record is the total even when its row is the earlier one", () =>
 });
 
 test("a tally that started again and is still the smaller one is added to the larger one before it", () => {
-    const step = (seq, ts, subUsage) => ({ kind: "agent-step", id: "r1", ts, save: false, session: { hash: "r1", turn: 1 }, step: seq, seq, tool: "look", arguments: {}, result: "seen", subUsage });
+    const step = (seq, ts, subUsage) => ({ kind: "agent-step", id: R1, ts, save: false, session: { hash: R1, turn: 1 }, step: seq, seq, tool: "look", arguments: {}, result: "seen", subUsage });
     const two = { prompt: 1400, completion: 60, calls: 2, byModel: [{ model: "v", prompt: 1400, completion: 60, calls: 2 }] };
     const t = exported([step(1, 1000, spent(700, 30)), step(2, 2000, two), step(3, 3000, spent(500, 20))]);
     assert.equal(t.subcallTokens, 1980);
@@ -162,14 +163,14 @@ test("a tally that started again and is still the smaller one is added to the la
 
 // pin: with no list of the calls there is nothing to tell this from one tally that grew (docs/dev/export.md)
 test("a restarted tally that is higher at its first record and lists no calls is read as the earlier one gone on", () => {
-    const step = (seq, ts, subUsage) => ({ kind: "agent-step", id: "r1", ts, save: false, session: { hash: "r1", turn: 1 }, step: seq, seq, tool: "look", arguments: {}, result: "seen", subUsage });
+    const step = (seq, ts, subUsage) => ({ kind: "agent-step", id: R1, ts, save: false, session: { hash: R1, turn: 1 }, step: seq, seq, tool: "look", arguments: {}, result: "seen", subUsage });
     const higher = { prompt: 900, completion: 40, calls: 2 };
     assert.equal(exported([step(1, 1000, spent(700, 30)), step(2, 2000, higher)]).subcallTokens, 940);
 });
 
 // --- what tells one tally that grew from one that started again ---
 
-const row = (seq, ts, subUsage) => ({ kind: "agent-step", id: "r1", ts, save: false, session: { hash: "r1", turn: 1 }, step: seq, seq, tool: "look", arguments: {}, result: "seen", subUsage });
+const row = (seq, ts, subUsage) => ({ kind: "agent-step", id: R1, ts, save: false, session: { hash: R1, turn: 1 }, step: seq, seq, tool: "look", arguments: {}, result: "seen", subUsage });
 /** The tally of these calls, `[prompt, completion, ts]` each, listed one by one as a run records them. */
 const listed = (...calls) => {
     const sum = (i) => calls.reduce((n, c) => n + c[i], 0), all = { prompt: sum(0), completion: sum(1), calls: calls.length };
@@ -207,7 +208,7 @@ test("a run whose second call was on its step and one where it was announced lat
     const A = [700, 30, 900], B = [500, 20, 1900], both = listed(A, B);
     const onStep = exported([row(1, 1000, listed(A)), row(2, 2000, both), row(3, 3000, both)]);
     const later = exported([row(1, 1000, listed(A)), row(2, 2000, listed(A)), row(3, 3000, listed(A)),
-                            { kind: "agent-spend", id: "r1", ts: 4000, save: false, session: { hash: "r1", turn: 1 }, subUsage: both }]);
+                            { kind: "agent-spend", id: R1, ts: 4000, save: false, session: { hash: R1, turn: 1 }, subUsage: both }]);
     assert.equal(onStep.subcallTokens, 1250);
     assert.deepEqual([later.subcallTokens, v(later)], [onStep.subcallTokens, v(onStep)]);
 });

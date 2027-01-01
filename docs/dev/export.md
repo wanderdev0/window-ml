@@ -293,6 +293,12 @@ model)", then a sentence that the result was not waited for, then the model's te
 accepts more, so `x-schemaVersion` stays 1. Where output was skipped because it came too fast, the 6,144 characters after
 the gap are not kept, as in a task's output, and the gap line counts them. `tests/stopped-call-step.test.mjs`.
 
+**Schema widening, 2027-01-01 (no version bump).** `ExportStep.approval` takes a new value, `refused`: the call did not
+run and no person's Deny decided it (a policy, an unattended run, or the extension itself); `denied` is a person's or the
+approvals channel's answer. The Markdown/PDF export writes `refused (not by the user)`. In a run stored before, a refusal
+reads `denied` and cannot be told apart from a person's Deny. It only accepts more, so `x-schemaVersion` stays 1.
+`tests/refused-approval.test.mjs`.
+
 **Schema widening, 2027-01-01 (no version bump).** `ExportStep.askWhy.at` (`{line, col?, endLine?, endCol?}`) is new and
 optional: where the code stands that the read-only dialect refused, in the cell's own text, for the cause `outside-dialect`
 alone. Absent when it is not known, when its shape is not right, and on every step stored before it. The Markdown/PDF

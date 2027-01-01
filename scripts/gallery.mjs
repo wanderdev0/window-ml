@@ -8,6 +8,7 @@
 //   node scripts/gallery.mjs list ['<regex>'] [--group g] [--json]    # what it holds
 //   node scripts/gallery.mjs list --props <id>                        # one entry's props: types, enum members, variants
 //   node scripts/gallery.mjs shot <id> [--variant v] [--props '<json>'|@f.json] [--theme light|dark|system]
+//        [--color-scheme light|dark]                                  # the OS scheme --theme system follows (light)
 //        [--view dev|calm] [--width phone|panel|desktop|full] [--tokens '<json>'|@f.json] [--size WxH]
 //        [--wait ms] [--page] [--log] [--out f.png]                   # a PNG of the entry's tile (Read it)
 //   node scripts/gallery.mjs shot A B C                               # several, one browser: test-results/gallery-<id>.png
@@ -162,13 +163,21 @@ async function stateUrl(base, s) {
     return `${base}index.html${formatHash(s)}`;
 }
 
+/** The browser's `prefers-color-scheme` from `--color-scheme` (light when left out); any other value ends the command. */
+function colorScheme() {
+    if (!flag("color-scheme")) return "light";
+    const v = opt("color-scheme");
+    if (v !== "light" && v !== "dark") { console.error(`✗ --color-scheme takes light or dark, not ${v ?? "nothing"}`); process.exit(2); }
+    return v;
+}
+
 /** Open a browser on the served gallery and wait for it to be ready. */
-async function openGallery(size = "1400x900") {
+async function openGallery(size = "1400x900", scheme = "light") {
     const { chromium } = await import("@playwright/test");
     const server = await serve();
     const [w, h] = size.split("x").map(Number);
     const browser = await chromium.launch({ channel: "chromium" });
-    const context = await browser.newContext({ viewport: { width: w, height: h } });
+    const context = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: scheme });
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
@@ -222,8 +231,9 @@ async function shot() {
     const ids = positional;
     if (!ids.length) { console.error("usage: node scripts/gallery.mjs shot <id> [<id> …] [flags]  (ids: node scripts/gallery.mjs list)"); process.exit(2); }
     if (ids.length > 1 && opt("out")) { console.error("--out names one file; with several ids each goes to test-results/gallery-<id>.png"); process.exit(2); }
+    const scheme = colorScheme();
     await ensureBuilt();
-    const g = await openGallery(opt("size"));
+    const g = await openGallery(opt("size"), scheme);
     let code = 0;
     try {
         for (const id of ids) {
@@ -325,6 +335,7 @@ export default async ({ page, tile, shot }) => {
 async function flow() {
     const id = positional[0];
     if (!id) { console.error("usage: node scripts/gallery.mjs flow <id> [shot flags]  (writes tmp/gallery-flows/<id>.mjs the first time)"); process.exit(2); }
+    colorScheme(); // a bad value ends here, before a template is written
     const file = opt("file") ?? path.join(ROOT, "tmp/gallery-flows", `${id.replace(/[^\w.-]+/g, "_")}.mjs`);
     if (!existsSync(file)) {
         mkdirSync(path.dirname(file), { recursive: true });

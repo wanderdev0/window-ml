@@ -1,6 +1,7 @@
 // evaluator.ts — the read-only exec dialect's mediated evaluator (a generator over the AST) and the two drivers that
 // run it: `runAsync` awaits each yield, `runSync` serves the callbacks a host method invokes synchronously.
 
+import { dateConversion, dateLacks, dateLookup, dateMs, dateOperator, newPolicyDate } from "./policy-date";
 import { buildCopy, type NameCopy } from "./name-copy";
 import type { CurrentSnapshot } from "../agent/current-context";
 import { CURRENT_READ_ONLY, currentWriteText } from "../agent/current-read-only";   // imports nothing
@@ -11,13 +12,15 @@ import { Node } from "./read-script";
 import { regexSteps } from "./regex-cost";
 import { buildsResult } from "./result-marks";
 import { replaceSize, replaceWorstCase } from "./replace-size";
-import { isSet, isMap, isStringObject, isRegExpObject, regexKeepsPlace, drainIterator, isWritableTarget, ReadonlyRealm, DENIED_PROPS, isDomCollection, tokenListBrand, SAFE_CONSTRUCTORS, ANSWER_METHODS, SH_READONLY_METHODS, TASKS_READONLY_METHODS, VIEW_READONLY_METHODS, VARS_READONLY_METHODS, tasksAsks, methodAllowed, kindOf, MUTATING_METHODS, CALLABLE_ROOTS, INTRINSIC_CALLBACKS, INTRINSIC_ROOTS, COERCING_CALLBACKS, convertingArgs, ROOT_CONVERTS, CTOR_CONVERTS, CTOR_ITERABLES, convertsByIntrinsics, argWrites, isBoxedPrimitive } from "./policy";
+import { isSet, isMap, isError, isStringObject, isRegExpObject, regexKeepsPlace, drainIterator, walksByIntrinsic, arrayConvertsByIntrinsics, boxWritesByIntrinsics, READS_FIELDS, isWritableTarget, ReadonlyRealm, DENIED_PROPS, isDomCollection, tokenListBrand, SAFE_CONSTRUCTORS, ANSWER_METHODS, SH_READONLY_METHODS, TASKS_READONLY_METHODS, VIEW_READONLY_METHODS, VARS_READONLY_METHODS, FS_READONLY_METHODS, fsAsks, tasksAsks, methodAllowed, kindOf, MUTATING_METHODS, CALLABLE_ROOTS, INTRINSIC_CALLBACKS, INTRINSIC_ROOTS, COERCING_CALLBACKS, convertingArgs, ROOT_CONVERTS, CTOR_CONVERTS, CTOR_ITERABLES, convertsByIntrinsics, argWrites, isBoxedPrimitive } from "./policy";
 import { PrintSwap, abridgeRow, asIs, diffSwap, jsonPathKey } from "./print";
 
 /** Per-frame set of names declared `const`, kept off the frame's own enumerable keys. */
 const CONSTS = Symbol("consts");
 
 const RETURN = Symbol("return");   // sentinel wrapper for a `return` value
+/** What a statement answers when a `break` or a `continue` ran in it: these two objects, never a value a script holds. */
+const BREAK = Object.freeze({ [Symbol("break")]: true }), CONTINUE = Object.freeze({ [Symbol("continue")]: true });   // state: fixed
 
 // Sentinel: an optional chain (`a?.b.c()`) short-circuited. It propagates through the rest of the chain
 // (evalChain/readMember/evalCall) and is unwrapped to `undefined` the moment the chain result is CONSUMED
@@ -34,7 +37,7 @@ const isGuard = (e: unknown): e is NotInDialect | Denied | ResourceStop => e ins
 
 /** Did a statement END the construct around it? The ONE completion signal a loop and a block check; today only `return`
  *  produces it, and a later `break` or `continue` would be recognised here, not in each loop. */
-const completed = (v: unknown): boolean => v !== null && typeof v === "object" && RETURN in (v as object);
+const completed = (v: unknown): boolean => v === BREAK || v === CONTINUE || v !== null && typeof v === "object" && RETURN in (v as object);
 
 // An evaluation in progress: `yield` a value to have the driver await it.
 type Ev<T = unknown> = Generator<unknown, T, unknown>;
@@ -133,6 +136,8 @@ const DATA_MEMBERS = new Set(["pipe", "jsonPath", "embed"]);
 
 /** Marks, on the walk's stack, that the container below it is being left. */
 const LEAVE = Symbol("leave");
+/** What `writesAsData` remembers of the prototypes it has read, for one walk. */
+const boxProtos = () => ({ string: new Map<object | null, boolean>(), number: new Map<object | null, boolean>() });
 /** Whether `JSON.stringify` takes `r` as a replacer: a function or a list of names. It ignores anything else. */
 const replaces = (r: unknown): boolean => typeof r === "function" || Array.isArray(r);
 /** How many characters `JSON.stringify` indents a level by for its third argument: ten at most, which an object is taken for. */
@@ -179,6 +184,8 @@ export class Evaluator {
     private depth = 0;
     /** The call depth of a host call in progress that coerces what its callbacks return (COERCES_CALLBACK), or -1. */
     coercingAt = -1;
+    /** The method of that call: the host makes a number of what a `sort` comparator answers, and writes what a `stringify` replacer does. */
+    private coercingFor = "";
     /** A `replace` in progress whose replacer is a script arrow: the call depth, and the characters it has built so far
      *  (the receiver's, plus what each call returned). Each return is counted before the host adds it to the result. */
     private replacing: { depth: number; chars: number } | null = null;
@@ -229,8 +236,8 @@ export class Evaluator {
     }
     /** `Array.from` of an iterable a pattern destructures, charged its size first: a string's characters, a Set's or a
      *  Map's members. Destructuring a 10-million-character string in a loop was one step an iteration. */
-    private copied(val: unknown): unknown[] {
-        this.iteratorIsOurs("destructuring", val);
+    private copied(from: unknown): unknown[] {
+        const val = this.walked("destructuring", from);
         const n = typeof val === "string" ? val.length / HOST_SCAN_CHARS_PER_STEP
             // A pair array is built for each entry of a Map.
             : (isSet(val) || isMap(val)) ? (val as Set<unknown>).size / (isMap(val) ? HOST_NAMED_ELEMENTS_PER_STEP : HOST_COPY_ELEMENTS_PER_STEP)
@@ -245,9 +252,16 @@ export class Evaluator {
         if (n > 0) this.iterating.set(o, n); else this.iterating.delete(o);
     }
     private notIterating(o: unknown, what: string): void {
-        if (o !== null && typeof o === "object" && this.iterating.has(o))
-            throw new Denied(`can't ${what} a collection while it is being iterated — build a new one instead`);
+        if (o === null || typeof o !== "object" || !this.iterating.has(o)) return;
+        if (this.judged.includes(o)) throw new Denied(`can't ${what} a value while it is being converted to text or a number — change it before or after`);
+        throw new Denied(`can't ${what} a collection while it is being iterated — build a new one instead`);
     }
+    /** What {@link converts} judged and the host has not finished converting: held ({@link hold}), so that an arrow the
+     *  conversion runs cannot change a value after it was judged. A stack: whoever converts notes its length before judging, and
+     *  lets go of everything above that when the host is done ({@link letGo}). */
+    private judged: object[] = [];
+    private keepStill(o: object): void { this.hold(o); this.judged.push(o); }
+    private letGo(from: number): void { while (this.judged.length > from) this.release(this.judged.pop()); }
     /** `Array(n)` / `new Array(n)` allocate n in one step, which the budget never sees: refused past the cap, and charged. */
     private allocation(name: string, args: unknown[]): void {
         if (name !== "Array" || args.length !== 1 || typeof args[0] !== "number") return;
@@ -323,14 +337,16 @@ export class Evaluator {
         throw new NotInDialect("a replacement that is not a string or a function");
     }
     /** What a replacer arrow returned for one match, counted before the host adds it to the result (`replacing`): the
-     *  result so far grows by the return and loses the match it replaces. */
-    private replaced(rep: { chars: number }, ret: unknown, match: unknown): void {
-        if (ret !== null && typeof ret === "object" && kindOf(ret, this.isTokenList) !== "string")
+     *  result so far grows by the return and loses the match it replaces. Answers what the host is given: a String object's primitive. */
+    private replaced(rep: { chars: number }, answer: unknown, match: unknown): unknown {
+        if (answer !== null && typeof answer === "object" && !isStringObject(answer))
             throw new NotInDialect("a replacer that returns an object, which the host would turn into text by running its toString");
+        const ret = this.converts("a replacer's answer", answer);
         const len = String(ret).length;
         rep.chars += len - String(match).length;
         if (rep.chars > MAX_STRING) tooMuchReplaced();
         this.tick(Math.floor(len / HOST_CHARS_PER_STEP));
+        return ret;
     }
     /** How many parts `v` expands to when walked whole, counting a part as often as a walk would visit it (so an array
      *  that shares its parts counts at its expanded size), and how many characters its strings hold. Throws past
@@ -359,7 +375,7 @@ export class Evaluator {
         // members it never reads. A cycle below one may never be met.
         const answersItself = new Set<object>();
         // A value, or LEAVE followed by the container being left (popped in that order).
-        const stack: unknown[] = [v];
+        const stack: unknown[] = [v], boxes = boxProtos();
         while (stack.length) {
             const x = stack.pop();
             if (x === LEAVE) { const left = stack.pop() as object; onPath.delete(left); answersItself.delete(left); continue; }
@@ -368,6 +384,7 @@ export class Evaluator {
             const plain = Array.isArray(x) || isWritableTarget(x), coll = !plain && (isSet(x) || isMap(x));
             if (!plain && !coll) {
                 // A String object (a pointer's text) is its characters; anything else is one part, read no further.
+                if (serialises) this.writesAsData(x, boxes);
                 if (isStringObject(x)) { chars += String.prototype.valueOf.call(x).length; continue; }
                 if (serialises && isBoxedPrimitive(x)) continue;
                 const items = elements ? typedLength(x) : 0;
@@ -382,6 +399,7 @@ export class Evaluator {
                 if (serialises && !joins && !answersItself.size) break;
                 continue;
             }
+            if (dateMs(x) !== undefined) { chars += 27; continue; }   // a policy's date: its ISO text, at most this long
             // A toJSON the SCRIPT wrote (an arrow on an object or an array it built) is called by JSON.stringify, inside
             // the dialect or in the caller's serialisation of the result, and what it returns is never walked.
             // On any other kind of object only the page, or this realm's own code, can have put one: charged by its text (`wrote`).
@@ -411,6 +429,11 @@ export class Evaluator {
         }
         if (chars > MAX_EXPANDED_CHARS) throw new ResourceStop("expanded-chars");
         return { parts, named, chars };
+    }
+    /** Refuse a String or Number object that `JSON.stringify` would convert by a function of its own ({@link boxWritesByIntrinsics}). */
+    private writesAsData(v: unknown, protos: ReturnType<typeof boxProtos>): void {
+        if (v !== null && typeof v === "object" && !boxWritesByIntrinsics(v, protos))
+            throw new NotInDialect("a String or Number object with a conversion of its own, which a serialisation would call: it needs approval");
     }
     /** Characters the walks of this call have charged already, of what it is about to write as JSON. The call's own: it ends
      *  with the call however the call ends, and one inside another neither spends nor clears the outer one's. */
@@ -475,7 +498,7 @@ export class Evaluator {
      *  survey has finished (the returned value). */
     checkExpands(v: unknown): void { if (v !== null && typeof v === "object") this.expanded(v, false, true, Array.isArray(v)); }
     /** A COERCION of operands (`+`, `<`, a template, a computed key), returned as the values to USE: each is judged by
-     *  {@link converts}, and a String object is replaced by its primitive. */
+     *  {@link converts}, and a String object is replaced by its primitive. The caller lets go of them ({@link letGo}) once converted. */
     private coerces(via: string, ...vs: unknown[]): unknown[] {
         return vs.map((v) => {
             const u = this.converts(via, v);
@@ -483,13 +506,22 @@ export class Evaluator {
             return u;
         });
     }
+    /** A value as a number (unary `+` and `-`, `++`, `--`), judged by {@link coerces} and held until it is one. */
+    private toNumber(via: string, v: unknown, negate = false): number {
+        const still = this.judged.length;
+        try {
+            const [u] = this.coerces(via, v);
+            this.scans(u);
+            return negate ? -(u as number) : +(u as number);
+        } finally { this.letGo(still); }
+    }
     /** THE predicate for a value a host call or an operator would CONVERT to a primitive (running its own `toString`/`valueOf`/
      *  `Symbol.toPrimitive`), answering the value to use instead. A primitive is data. A String object is its primitive, read by the
      *  intrinsic's slot (which a Proxy or an own `toString` cannot change): it is data whatever it carries. An array is data if
      *  `joinsData` says so; a RegExp is a pattern where `pattern` says so. Anything else must be an object the SCRIPT built
      *  (`owned`) whose own conversions are its arrows. Provenance, never inspection of a page's object (a Proxy answers `has` and
-     *  `getPrototypeOf`). A function is not judged here. `via` names the method or operator, never the value. */
-    private converts(via: string, v: unknown, pattern = false): unknown {
+     *  `getPrototypeOf`). A function is not judged here. `via` names the method or operator, never the value; `walk` is `joinsData`'s. */
+    private converts(via: string, v: unknown, pattern = false, walk?: { parts: number }): unknown {
         // A function converts through its own `toString` too (a page's can be an own property): only an arrow the script wrote, or the
         // inert method reference, is data. A callback position is also `onlyOurFunctions`'s.
         if (typeof v === "function") {
@@ -497,19 +529,24 @@ export class Evaluator {
             throw new NotInDialect(`${via} was given a function that is not an arrow written in the script, whose own toString could run page code`);
         }
         if (v === null || typeof v !== "object") return v;
+        if (dateMs(v) !== undefined) {
+            if (via === "Number" || via === "unary +") return dateMs(v);
+            throw new NotInDialect(dateConversion(via));
+        }
         if (isStringObject(v)) return String.prototype.valueOf.call(v);
-        if (Array.isArray(v)) { this.joinsData(v, via); return v; }
+        if (Array.isArray(v)) { this.joinsData(v, via, walk); return v; }
         if (pattern && isRegExpObject(v)) return v;
-        if (this.owned.has(v) && convertsByIntrinsics(v, (f) => this.ourFns.has(f as Function))) return v;
+        if (this.owned.has(v) && convertsByIntrinsics(v, (f) => this.ourFns.has(f as Function))) { this.keepStill(v); return v; }
         throw new NotInDialect(`${via} was given an object the script did not build, which converting would run its own toString or valueOf`);
     }
     /** The iterable a collection constructor walks (`new Set(o)`): the host calls its `Symbol.iterator` and `next`, so only a string, an array, a Set or a
-     *  Map with no iterator of its own is data. Anything else, a page's iterable included, is `NotInDialect`. Answers the value to use. */
+     *  Map with no iterator of its own is data. One whose class or realm answers another iterator is given as a list of its contents.
+     *  Anything else, a page's iterable included, is `NotInDialect`. Answers the value to use. */
     private iterates(via: string, v: unknown, arrayLike = false): unknown {
         if (v == null || typeof v === "string") return v;
         if (typeof v === "object") {
             if (isStringObject(v)) return String.prototype.valueOf.call(v);
-            if ((Array.isArray(v) || isSet(v) || isMap(v)) && !Object.hasOwn(v, Symbol.iterator)) return v;
+            if ((Array.isArray(v) || isSet(v) || isMap(v)) && !Object.hasOwn(v, Symbol.iterator)) return walksByIntrinsic(v) ? v : this.contents(via, v);
             // `Array.from` also reads an array-like (`{ length: 3 }`): one the script built, whose length converts by its own arrows, and which has no iterator of its own.
             // The realm's own DOM collections are iterated by the host, not by the page.
             if (arrayLike && (isDomCollection(v, this.isTokenList) || this.isTokenList(v))) return v;
@@ -524,11 +561,66 @@ export class Evaluator {
     }
     /** Every converting argument of a host call (`CONVERTS`) judged by {@link converts} and replaced by the value to use (a String
      *  object by its primitive), in place. */
-    private convertingArgsAreData(kind: ReturnType<typeof kindOf>, key: string, args: unknown[]): void {
-        const pattern = kind === "string" && (key === "split" || key === "replace" || key === "replaceAll");
+    private convertingArgsAreData(kind: ReturnType<typeof kindOf> | "ml", key: string, args: unknown[]): void {
+        const pattern = kind === "string" && REGEX_STRING.has(key);
         for (const i of convertingArgs(kind, key, args.length)) args[i] = this.converts(key, args[i], pattern && i === 0);
+        // The host reads named fields of these: it is handed a copy of the judged own fields that inherits nothing. An array is a list
+        // only as the locales; as the options (the last position) its named fields are read like any object's.
+        const reads = kind !== null && Object.hasOwn(READS_FIELDS, kind) && Object.hasOwn(READS_FIELDS[kind], key) ? READS_FIELDS[kind][key] : [];
+        for (const i of reads) {
+            const o = args[i], locales = i !== reads[reads.length - 1];
+            if (o === null || o === undefined || (locales && (typeof o === "string" || Array.isArray(o)))) continue;
+            const copy: Record<string, unknown> = Object.create(null);
+            if (typeof o === "object") for (const k of Object.keys(o)) { this.tick(1); copy[k] = this.converts(key, Object.getOwnPropertyDescriptor(o, k)?.value); }
+            args[i] = copy;
+        }
         if (kind === "ArrayCtor" && key === "from" && args.length) args[0] = this.iterates("Array.from", args[0], true);
-        if (kind === "PromiseCtor" || (kind === "ObjectCtor" && key === "fromEntries")) this.iteratorIsOurs(key, args[0]);
+        if (kind === "PromiseCtor" || (kind === "ObjectCtor" && key === "fromEntries")) args[0] = this.walked(key, args[0]);
+        if (kind === "ObjectCtor" && key === "fromEntries") args[0] = this.pairs(args[0]);
+    }
+    /** What `Object.fromEntries` is handed instead of the iterable it was given: a list of the same pairs, read once as data, with
+     *  each key judged by {@link converts}, since the host makes a name of it. The iterable is judged as a collection constructor's
+     *  is ({@link iterates}), or is the script's own `matchAll`. A pair is an array; a primitive is left for the host to refuse. */
+    private pairs(from: unknown): unknown {
+        const via = "Object.fromEntries";
+        if (from === null || typeof from !== "object") return from;
+        if (this.owned.has(from) && !(Symbol.iterator in from)) return from;   // the script's own mistake, which the host names
+        this.noteNulls(from);
+        const list = this.made.has(from) ? Array.from(from as Iterable<unknown>) : this.iterates(via, from);
+        if (typeof list !== "object" || list === null) return list;
+        const walk = { parts: 0 };   // one count for all the keys: many pairs may share one long array
+        return this.contents(via, list).map((pair) => {
+            if (pair === null || typeof pair !== "object") return pair;
+            if (!Array.isArray(pair)) throw new NotInDialect(`${via} was given a pair that is not an array`);
+            return [this.converts(via, this.dataItem(pair, 0, via), false, walk), this.dataItem(pair, 1, via)];
+        });
+    }
+    /** A list of what an array, a Set or a Map holds (a Map's as pairs), read without its iterator: a collection's by the
+     *  intrinsic `forEach`, an array's items as own data ({@link dataItem}). */
+    private contents(via: string, v: object): unknown[] {
+        const charge = (n: number): void => { this.tick(Math.floor(n / HOST_COPY_ELEMENTS_PER_STEP)); };
+        if (Array.isArray(v)) {
+            if (v.length > MAX_COLLECTION) throw new ResourceStop("collection");
+            charge(v.length);
+            return Array.from({ length: v.length }, (_, i) => this.dataItem(v, i, via));
+        }
+        const out: unknown[] = [];
+        const take = (x: unknown): void => { if (out.push(x) > MAX_COLLECTION) throw new ResourceStop("collection"); };
+        if (isMap(v)) Map.prototype.forEach.call(v as Map<unknown, unknown>, (x, k) => take([k, x]));
+        else Set.prototype.forEach.call(v as Set<unknown>, take);
+        charge(out.length);
+        return out;
+    }
+    /** Item `i` of an array as `via` reads it, or undefined for a hole: own data only, so neither a getter nor what a prototype
+     *  holds there is run. */
+    private dataItem(a: unknown[], i: number, via: string): unknown {
+        const d = Object.getOwnPropertyDescriptor(a, i);
+        if (d === undefined) {
+            if (i in a) throw new NotInDialect(`item ${i} is inherited, which ${via} would read by running page code`);
+            return undefined;
+        }
+        if (!("value" in d)) throw new NotInDialect(`item ${i} is a getter, which ${via} would run`);
+        return d.value;
     }
     /** A host method is handed a FUNCTION only if the script wrote it: the host calls its callbacks itself (`map`, `sort`,
      *  `Array.from`'s mapper, `JSON.parse`'s reviver, `forEach` of a Set, a Map or a DOM collection, ...), outside the
@@ -554,34 +646,44 @@ export class Evaluator {
             if (COERCING_CALLBACKS.has(a) && typeof obj !== "string") {
                 const src = obj === Array ? args[0] : obj;
                 if (!Array.isArray(src)) throw new NotInDialect(`${key} was given ${(a as Function).name}, which coerces, over something that is not an array`);
-                this.joinsData(src, `${(a as Function).name} as a callback`);
+                const still = this.judged.length;
+                this.joinsData(src, `${(a as Function).name} as a callback`, undefined, true);
+                this.letGo(still);   // no arrow runs beside an intrinsic callback
             }
         }
     }
     /** Refuse an array that `join` (so `toString`, `+`, a template, and a `sort` with no comparator) would turn into text by COERCING an element: only a
      *  primitive, or an array of them, becomes text without running a function the page chose, since the host calls an
      *  object's own `toString`/`valueOf` for it. Elements are read as own DATA descriptors, so a getter is refused instead of
-     *  run and a hole must be a real one (nothing inherited). Run BEFORE `expands`, which reads elements too. Each array is visited once, charged its length, and past MAX_EXPANDED elements it is refused. A Proxy's
-     *  traps are page code by design and are not made worse here; a cycle is followed once, as `join` prints it empty. */
-    private joinsData(arr: unknown[], via: string): void {
+     *  run and a hole must be a real one (nothing inherited). Run BEFORE `expands`, which reads elements too. Each array is visited once, and past MAX_EXPANDED elements it is refused.
+     *  An array converts through its own `toString`, `join`, `valueOf` and `Symbol.toPrimitive`, which must be this realm's
+     *  (`arrayConvertsByIntrinsics`); `receiver` says the script called a method of `arr` by name, which is a call and no conversion of `arr` itself. Every array read is held until the caller lets go. A Proxy's
+     *  traps are page code by design and are not made worse here; a cycle is followed once, as `join` prints it empty.
+     *  A caller that judges many values in one call passes one `walk` for all of them: its parts are charged as they are
+     *  read, and bounded together. */
+    private joinsData(arr: unknown[], via: string, walk?: { parts: number }, receiver = false): void {
         const seen = new Set<object>();
         const stack: unknown[][] = [arr];
+        const protos = new Map<object | null, boolean>();
         let visited = 0;
         while (stack.length) {
             const a = stack.pop()!;
             if (seen.has(a)) continue;
             seen.add(a);
+            this.keepStill(a);
+            if (seen.size % HOST_NAMED_ELEMENTS_PER_STEP === 0) this.tick();   // what looking up an array's conversions and holding it costs, which its length does not say
+            if (!(receiver && a === arr) && !arrayConvertsByIntrinsics(a, protos)) throw new NotInDialect(`${via} was given an array with a conversion of its own, which would run its own toString, join or valueOf`);
             const n = Object.getOwnPropertyDescriptor(a, "length")?.value;
             if (typeof n !== "number") throw new NotInDialect(`an array whose length is not plain data, which ${via} would read by running page code`);
             if ((visited += n) > MAX_EXPANDED) throw new ResourceStop("expanded");
+            if (walk !== undefined) {
+                const before = walk.parts;
+                walk.parts += n + 1;   // the array itself too, so empty ones are counted
+                if (walk.parts > MAX_EXPANDED) throw new ResourceStop("expanded");
+                this.tick(Math.floor(walk.parts / HOST_SCAN_ELEMENTS_PER_STEP) - Math.floor(before / HOST_SCAN_ELEMENTS_PER_STEP));
+            }
             for (let i = 0; i < n; i++) {
-                const d = Object.getOwnPropertyDescriptor(a, i);
-                if (d === undefined) {
-                    if (i in a) throw new NotInDialect(`item ${i} is inherited, which ${via} would read by running page code`);
-                    continue;
-                }
-                if (!("value" in d)) throw new NotInDialect(`item ${i} is a getter, which ${via} would run`);
-                const v = d.value;
+                const v = this.dataItem(a, i, via);
                 if (Array.isArray(v)) stack.push(v);
                 else if (v !== null && (typeof v === "object" || typeof v === "function"))
                     throw new NotInDialect(`item ${i} is an object, which ${via} would turn into text by running its own toString: use strings and numbers`);
@@ -610,7 +712,7 @@ export class Evaluator {
         if (Array.isArray(obj) && key === "join" && args[0] !== null && (typeof args[0] === "object" || typeof args[0] === "function"))
             throw new NotInDialect("the separator is an object, which join would turn into text by running its own toString: use a string");
         if (Array.isArray(obj) && key === "join" && obj.length * String(args[0] ?? ",").length > MAX_STRING) big("string");
-        if (Array.isArray(obj) && ARRAY_EXPANDS.has(key)) { if (key === "join" || key === "toString" || (key === "sort" && args[0] === undefined)) this.joinsData(obj, key === "toString" ? "toString" : key === "join" ? "join" : "a sort with no comparator"); this.expands(obj); }
+        if (Array.isArray(obj) && ARRAY_EXPANDS.has(key)) { if (key === "join" || key === "toString" || (key === "sort" && args[0] === undefined)) this.joinsData(obj, key === "toString" ? "toString" : key === "join" ? "join" : "a sort with no comparator", undefined, true); this.expands(obj); }
         else if (Array.isArray(obj) && ARRAY_SCANS.has(key)) this.tick(Math.floor(obj.length / HOST_SCAN_ELEMENTS_PER_STEP));
         else if (Array.isArray(obj) && ARRAY_MOVES.has(key)) this.tick(Math.floor(obj.length / HOST_COPY_ELEMENTS_PER_STEP));
         // A typed array's text is every element's.
@@ -703,15 +805,24 @@ export class Evaluator {
      *  `test`/`exec`, or as the pattern of `match`, `replace` or `replaceAll`. `matchAll` and `split` work on a copy and `search`
      *  puts `lastIndex` back, so those are free. The flags are read by the intrinsic accessors, never the object's own. */
     private regexIsOurs(kind: ReturnType<typeof kindOf>, obj: unknown, key: string, args: unknown[]): void {
+        // A search reads `lastIndex` as a number, whatever the flags: an object there would be converted.
+        for (const v of [kind === "regexp" ? obj : null, kind === "string" && REGEX_STRING.has(key) ? args[0] : null])
+            if (v !== null && typeof v === "object" && isRegExpObject(v)) {
+                const at = Object.getOwnPropertyDescriptor(v, "lastIndex")?.value as unknown;
+                if (at !== null && (typeof at === "object" || typeof at === "function")) throw new NotInDialect(`${key} was given a regex whose lastIndex is an object, which would run its own toString or valueOf`);
+            }
         const re = kind === "regexp" && key !== "toString" ? obj : kind === "string" && MOVES_PATTERN.has(key) ? args[0] : null;
         if (!isRegExp(re) || !regexKeepsPlace(re) || this.owned.has(re) || this.made.has(re)) return;
         throw new Denied(`'${key}' would change the lastIndex of a regex the script did not build (it has the g or y flag): use a copy, new RegExp(re)`, { name: key });
     }
-    /** Refuse to walk an ITERATOR the script did not make: reading one uses it up, for whoever holds it. A collection is not
-     *  one: each walk of an array, a Set, a Map, a string or a DOM list starts an iterator of its own. */
-    private iteratorIsOurs(via: string, v: unknown): void {
-        if (v === null || typeof v !== "object" || Array.isArray(v) || isSet(v) || isMap(v) || isTable(v) || this.made.has(v)) return;
+    /** What a walk of `v` (`for…of`, a spread, destructuring, `Promise.all`) is given. An ITERATOR the script did not make is refused:
+     *  reading one uses it up, for whoever holds it. A collection is not one: each walk of an array, a Set, a Map, a string or a
+     *  DOM list starts an iterator of its own. A String object is its primitive, since the String iterator converts what it walks. */
+    private walked(via: string, v: unknown): unknown {
+        if (v === null || typeof v !== "object" || Array.isArray(v) || isSet(v) || isMap(v) || isTable(v) || this.made.has(v)) return v;
+        if (isStringObject(v)) return String.prototype.valueOf.call(v);
         if (typeof (v as { next?: unknown }).next === "function") throw new Denied(`${via} would use up an iterator the script did not build`);
+        return v;
     }
     private own<T>(v: T): T {
         if (v === null || typeof v !== "object" || isFrozenTablePart(v)) return v;   // a read-only table is never the script's
@@ -786,6 +897,12 @@ export class Evaluator {
         this.nowRead = true;
         return this.now;
     }
+    /** The instant in epoch milliseconds, for a policy's `Date`, noted as a read of the time. */
+    readonly clock = (): number => {
+        if (this.now === undefined) throw new NotInDialect("this policy is given no time");
+        this.nowRead = true;
+        return Date.parse(this.now);
+    };
     /** Strict facades, to whether one holds a `null` field anywhere beneath it (they are frozen, so it is fixed). */
     private nullBeneath = new WeakMap<object, boolean>();
     /** Note a `null` field a builtin or a constructor takes out of the call wholesale (`JSON.stringify(c)`,
@@ -815,7 +932,7 @@ export class Evaluator {
         if (this.realm === "policy" && typeof obj === "string" && !(key in Object(obj))) throw new NotInDialect(`a string has no field '${key}'`);
         if (obj === null || typeof obj !== "object" || !this.strict.has(obj)) return;
         const own = Object.prototype.hasOwnProperty.call(obj, key);
-        if (!own && !(Array.isArray(obj) && /^(0|[1-9]\d*)$/.test(key))) throw new NotInDialect(`the call has no field '${key}'`);
+        if (!own && !(Array.isArray(obj) && /^(0|[1-9]\d*)$/.test(key))) throw new NotInDialect(dateLacks(obj, key) ?? `the call has no field '${key}'`);
         if (own && (obj as Record<string, unknown>)[key] === null && this.nullRead === undefined) this.nullRead = Array.isArray(obj) ? "a fact that is null" : key;
         if (own && key === "credential" && obj === this.factsRoot) this.credentialRead = true;
     }
@@ -938,9 +1055,13 @@ export class Evaluator {
     }
 
     private guardKey(key: unknown): string {
-        [key] = this.coerces("a computed key", key);   // a computed key is coerced with `String`, which walks an array whole
-        this.scans(key);     // and a string key is hashed
-        const k = String(key);
+        const still = this.judged.length;
+        let k: string;
+        try {
+            [key] = this.coerces("a computed key", key);   // a computed key is coerced with `String`, which walks an array whole
+            this.scans(key);     // and a string key is hashed
+            k = String(key);
+        } finally { this.letGo(still); }
         if (DENIED_PROPS.has(k)) throw new Denied(`access to '${k}' is not allowed`, { name: k });
         return k;
     }
@@ -954,6 +1075,7 @@ export class Evaluator {
         const instant = this.instantRead(obj, key);
         if (instant !== undefined) return instant;
         this.strictRead(obj, key);
+        if (key === "stack" && isError(obj)) return this.errorText(obj);
         const v = (obj as any)?.[key];
         if (typeof v === "function") return METHOD_REF;
         return this.memberValue(v);
@@ -984,9 +1106,17 @@ export class Evaluator {
         const instant = this.instantRead(obj, key);
         if (instant !== undefined) return instant;
         this.strictRead(obj, key);
+        if (key === "stack" && isError(obj)) return this.errorText(obj);
         const v = (obj as any)?.[key];
         if (typeof v === "function") return METHOD_REF;
         return this.memberValue(v);
+    }
+
+    /** What `stack` reads as on an error: its name and its message, as `Error.prototype.toString` joins them. */
+    private errorText(e: Error): string {
+        const { name, message } = e as { name: unknown; message: unknown };
+        const n = typeof name === "string" ? name : "Error", m = typeof message === "string" ? message : "";
+        return this.sized(n && m ? `${n}: ${m}` : n || m);
     }
 
     /** A member's value as the script holds it. Uniformly with querySelectorAll (evalCall), a collection PROPERTY
@@ -1026,6 +1156,11 @@ export class Evaluator {
     /** Apply one binary operator. Shared by `a + b` and by `a += b`, so the compound form cannot quietly skip
      *  `sized` — which is the guard that stops a loop building an unbounded string one concatenation at a time. */
     private applyBinary(op: string, l: any, r: any): unknown {
+        if (this.realm === "policy" && (dateMs(l) !== undefined || dateMs(r) !== undefined)) return dateOperator(op, l, r);
+        const still = this.judged.length;
+        try { return this.operate(op, l, r); } finally { this.letGo(still); }
+    }
+    private operate(op: string, l: any, r: any): unknown {
         // `===` and `!==` never coerce, nor does `==` between two objects or against null; every other operator may call
         // an object operand's `toString`.
         const loose = op === "==" || op === "!=";
@@ -1146,7 +1281,7 @@ export class Evaluator {
                     const child = Object.create(scope);
                     for (const s of node.body) {
                         const v = yield* this.eval(s, child);
-                        if (v && typeof v === "object" && RETURN in v) return v;   // propagate return upward
+                        if (completed(v)) return v;   // propagate a return, a break or a continue upward
                     }
                     return undefined;
                 }
@@ -1166,14 +1301,13 @@ export class Evaluator {
                     return undefined;
                 }
                 case "ForOf": {
-                    const iterable = yield* this.eval(node.iter, scope);
+                    const iterable = this.walked("for…of", yield* this.eval(node.iter, scope));
                     // Must be iterable — a non-iterable throws a catchable TypeError, not a guard error. Every
                     // iterable reachable here is FINITE (arrays, NodeLists, strings, Array(n).keys()…): no
                     // generator syntax, and `Symbol` isn't in scope, so no infinite iterator can be built — the
                     // same termination property spread already relies on. The body is mediated like any code.
                     if (iterable == null || typeof (iterable as { [Symbol.iterator]?: unknown })[Symbol.iterator] !== "function")
                         throw new TypeError("for…of over a non-iterable value");
-                    this.iteratorIsOurs("for…of", iterable);
                     // HELD for the loop's whole life, released however it ends (return, throw, a closed generator):
                     // the body may read the collection but not change it, so the iteration cannot outrun itself.
                     this.hold(iterable);
@@ -1187,7 +1321,8 @@ export class Evaluator {
                                 if (node.kind === "const") this.markConst(child, node.name);
                             }
                             const v = yield* this.eval(node.body, child);
-                            if (completed(v)) return v;   // a `return` breaks out + propagates
+                            if (v === BREAK) return undefined;
+                            if (v !== CONTINUE && completed(v)) return v;   // a `return` breaks out + propagates
                         }
                     } finally { this.release(iterable); }
                     return undefined;
@@ -1200,17 +1335,41 @@ export class Evaluator {
                         this.tick();
                         if (!(yield* this.eval(node.test, scope))) return undefined;
                         const v = yield* this.eval(node.body, scope);
-                        if (completed(v)) return v;
+                        if (v === BREAK) return undefined;
+                        if (v !== CONTINUE && completed(v)) return v;
                     }
                 }
                 case "DoWhile": {
                     while (true) {
                         this.tick();
                         const v = yield* this.eval(node.body, scope);
-                        if (completed(v)) return v;
+                        if (v === BREAK) return undefined;
+                        if (v !== CONTINUE && completed(v)) return v;
                         if (!(yield* this.eval(node.test, scope))) return undefined;
                     }
                 }
+                // `for (init; test; update)`, bounded as `while` is. A `let` of its head is copied into a new frame before each
+                // turn's test, so a function made in one turn keeps that turn's value, as in JavaScript; a copy spends a step.
+                case "For": {
+                    let frame = Object.create(scope);
+                    for (const d of node.init) yield* this.eval(d, frame);
+                    const turn = (): void => {
+                        if (!node.turns.length) return;
+                        const next = Object.create(scope);
+                        for (const name of node.turns) { this.tick(); next[name] = frame[name]; }
+                        frame = next;
+                    };
+                    for (turn(); ; turn(), node.update && (yield* this.eval(node.update, frame))) {
+                        this.tick();
+                        if (!(yield* this.eval(node.test, frame))) return undefined;
+                        const v = yield* this.eval(node.body, frame);
+                        if (v === BREAK) return undefined;
+                        if (v !== CONTINUE && completed(v)) return v;
+                    }
+                }
+                // The nearest loop around it takes either: JavaScript has neither outside a loop, nor across a function.
+                case "Break": return BREAK;
+                case "Continue": return CONTINUE;
                 case "Return": return { [RETURN]: yield* this.eval(node.arg, scope) };
                 // `await X` — hand X to the driver, which awaits it (identity on a non-promise). The sync
                 // driver has no way to, so an await inside a host callback (.map/.filter) falls out of dialect.
@@ -1272,8 +1431,9 @@ export class Evaluator {
                         try { ret = runSync(self.callArrow(node, scope, args)); } finally { self.chargeTo = host; }
                         if (coerced) self.expands(ret);
                         const rep = self.replacing;
-                        if (rep !== null && rep.depth === self.depth) self.replaced(rep, ret, args[0]);
-                        return ret;
+                        if (rep !== null && rep.depth === self.depth) ret = self.replaced(rep, ret, args[0]);
+                        if (coerced && self.coercingFor === "stringify") self.writesAsData(ret, boxProtos());
+                        return coerced && self.coercingFor === "sort" ? self.toNumber("a sort comparator", ret) : ret;
                     };
                     this.ourFns.set(fn, { node, scope });
                     return fn;
@@ -1283,8 +1443,8 @@ export class Evaluator {
                     const front = this.frameOf(scope, node.ctor);
                     if (node.own || front && Object.getPrototypeOf(front) !== null) throw new NotInDialect(`new ${node.ctor}(): '${node.ctor}' is a name you declared; rename it`, { name: node.ctor });
                     const ctor = SAFE_CONSTRUCTORS[node.ctor];
-                    // A policy is a function of the call alone: the clock is not one of its facts.
-                    if (node.ctor === "Date" && this.realm === "policy") throw new NotInDialect("new Date() reads the clock, which is not a fact of the call");
+                    // A policy's Date is its own (policy-date.ts): the judgement's instant, never the host's clock.
+                    if (node.ctor === "Date" && this.realm === "policy") return this.markStrict(newPolicyDate(yield* this.evalArgs(node.args, scope), this.clock));
                     if (!ctor) throw new Denied(`new ${node.ctor}() is not allowed — only pure builtins (Set, Map, Array, Date, RegExp, …)`, { name: node.ctor });
                     // A script-CREATED instance is owned (not an argument handed back: `new Object(o)` is `o`), so its own mutators (Set.add / Map.set/…) pass the
                     // MUTATING_METHODS gate. Mark it directly, not via own(): a Set/Map's prototype isn't
@@ -1295,11 +1455,15 @@ export class Evaluator {
                     this.allocation(node.ctor, args);
                     // A constructor that converts its argument (`new Date(o)`, `new RegExp(o)`) judges it like any other conversion.
                     const at = Object.hasOwn(CTOR_CONVERTS, node.ctor) ? CTOR_CONVERTS[node.ctor] : undefined;
-                    if (at !== undefined) args.forEach((a, i) => { if (at === "all" || at.includes(i)) args[i] = this.converts(`new ${node.ctor}`, a, node.ctor === "RegExp" && i === 0); });
-                    if (CTOR_ITERABLES.has(node.ctor) && args.length) args[0] = this.iterates(`new ${node.ctor}`, args[0]);
-                    if (node.ctor === "RegExp") this.patternArg(isRegExp(args[0]) ? String(args[0].source) : args[0]);
-                    for (const a of args) if (ONE_LEVEL_CTORS.has(node.ctor)) this.shallow(a, node.ctor); else this.expands(a);
-                    const inst = new ctor(...args);
+                    const still = this.judged.length;
+                    let inst: any;
+                    try {
+                        if (at !== undefined) args.forEach((a, i) => { if (at === "all" || at.includes(i)) args[i] = this.converts(`new ${node.ctor}`, a, node.ctor === "RegExp" && i === 0); });
+                        if (CTOR_ITERABLES.has(node.ctor) && args.length) args[0] = this.iterates(`new ${node.ctor}`, args[0]);
+                        if (node.ctor === "RegExp") this.patternArg(isRegExp(args[0]) ? String(args[0].source) : args[0]);
+                        for (const a of args) if (ONE_LEVEL_CTORS.has(node.ctor)) this.shallow(a, node.ctor); else this.expands(a);
+                        inst = new ctor(...args);
+                    } finally { this.letGo(still); }
                     if (inst !== null && typeof inst === "object" && buildsResult("new", node.ctor, args, inst)) this.owned.add(inst as object);
                     return this.sized(inst);
                 }
@@ -1345,7 +1509,7 @@ export class Evaluator {
                     const delta = node.op === "+" ? 1 : -1;
                     if (node.arg.type === "Ident") {
                         const frame = this.writableFrame(scope, node.arg);
-                        const before = Number(frame[node.arg.name]);
+                        const before = this.toNumber(node.op + node.op, frame[node.arg.name]);
                         frame[node.arg.name] = before + delta;
                         return node.prefix ? before + delta : before;
                     }
@@ -1356,16 +1520,14 @@ export class Evaluator {
                     if (!this.owned.has(obj) || !isWritableTarget(obj))
                         throw new Denied("can only assign to an object or array you built — never a DOM node, a page object, or the environment");
                     this.notIterating(obj, "assign into");
-                    const before = Number(this.prop(obj, key));
+                    const before = this.toNumber(node.op + node.op, this.prop(obj, key));
                     obj[key] = before + delta;
                     return node.prefix ? before + delta : before;
                 }
                 case "Unary": {
-                    let a = yield* this.eval(node.arg, scope);
-                    if (node.op === "-" || node.op === "+") { [a] = this.coerces(`unary ${node.op}`, a); this.scans(a); }
+                    const a = yield* this.eval(node.arg, scope);
+                    if (node.op === "-" || node.op === "+") return this.toNumber(`unary ${node.op}`, a, node.op === "-");
                     if (node.op === "!") return !a;
-                    if (node.op === "-") return -(a as number);
-                    if (node.op === "+") return +(a as number);
                     return typeof a;
                 }
                 case "DeleteName": {
@@ -1396,8 +1558,8 @@ export class Evaluator {
                     // Concatenate quasi[0] expr[0] quasi[1] … — String() coercion, exactly like JS.
                     let out = node.quasis[0];
                     for (let k = 0; k < node.exprs.length; k++) {
-                        const [v] = this.coerces("a template", yield* this.eval(node.exprs[k], scope));
-                        out = this.sized(out + String(v) + node.quasis[k + 1]);
+                        const part = yield* this.eval(node.exprs[k], scope), still = this.judged.length;
+                        try { out = this.sized(out + String(this.coerces("a template", part)[0]) + node.quasis[k + 1]); } finally { this.letGo(still); }
                     }
                     return out;
                 }
@@ -1407,7 +1569,7 @@ export class Evaluator {
                     // it (that's the whole safety property); a normal throw (a DOM op, JSON.parse, …) IS caught.
                     let result: unknown, guardErr: NotInDialect | Denied | ResourceStop | null = null, otherErr: unknown, hasOther = false;
                     try {
-                        result = yield* this.eval(node.block, scope);   // undefined or a RETURN wrapper
+                        result = yield* this.eval(node.block, scope);   // undefined or a completion
                     } catch (e) {
                         if (isGuard(e)) guardErr = e;
                         else if (node.handler) {
@@ -1435,12 +1597,12 @@ export class Evaluator {
                             throw e3;
                         }
                         this.failAt = held;
-                        // A `return` in finally overrides a normal result/throw — but NEVER a guard denial.
-                        if (!guardErr && f && typeof f === "object" && RETURN in (f as object)) return f;
+                        // A `return`, `break` or `continue` in finally overrides a normal result/throw — but NEVER a guard denial.
+                        if (!guardErr && completed(f)) { if (hasOther) this.failAt = -1; return f; }
                     }
                     if (guardErr) throw guardErr;   // escalate — no try/catch/finally can paper over a denial
                     if (hasOther) throw otherErr;
-                    return result;                  // undefined or a RETURN wrapper (propagates up the block loop)
+                    return result;                  // undefined or a completion (propagates up the block loop)
                 }
             }
             throw new NotInDialect(`node '${node.type}'`);
@@ -1451,8 +1613,8 @@ export class Evaluator {
     }
 
     // Evaluate call arguments, expanding spread (`f(...args)`).
-    /** What `...v` walks, refused when it is an iterator that is not the script's ({@link iteratorIsOurs}). */
-    private spreads(v: unknown): Iterable<unknown> { this.iteratorIsOurs("a spread", v); return v as Iterable<unknown>; }
+    /** What `...v` walks, refused when it is an iterator that is not the script's ({@link walked}). */
+    private spreads(v: unknown): Iterable<unknown> { return this.walked("a spread", v) as Iterable<unknown>; }
     private *evalArgs(args: Node[], scope: any): Ev<unknown[]> {
         const out: unknown[] = [];
         for (const a of args) {
@@ -1508,6 +1670,8 @@ export class Evaluator {
             // `ml.vars` — the run's kept values, with its OWN allowlist (VARS_READONLY_METHODS), by identity too. Its `set` and
             // `delete` change the script's buffer in the worker, so the rules for writing into a container do not apply.
             const onVars = this.ml !== null && obj != null && obj === (this.ml as Record<string, unknown>).vars;
+            // `ml.fs` — the run's files, with its OWN allowlist (FS_READONLY_METHODS: the reads), by identity too.
+            const onFs = this.ml !== null && obj != null && obj === (this.ml as Record<string, unknown>).fs;
             // `ml.view` — compiling a view, with its OWN allowlist (VIEW_READONLY_METHODS: compile), by identity too.
             const onView = this.ml !== null && obj != null && obj === (this.ml as Record<string, unknown>).view;
             // THE CURATED FACADES FIRST, where absence is a REFUSAL rather than a typo. `ml` holds only the
@@ -1531,6 +1695,8 @@ export class Evaluator {
                 if (!TASKS_READONLY_METHODS.has(key)) throw tasksAsks(key);
             } else if (onVars) {
                 if (!VARS_READONLY_METHODS.has(key)) throw new NotInDialect(`ml.vars.${key} is not in the read-only dialect: it is put to the person`, { name: `ml.vars.${key}` });
+            } else if (onFs) {
+                if (!FS_READONLY_METHODS.has(key)) throw fsAsks(key);
             } else if (onView) {
                 if (!VIEW_READONLY_METHODS.has(key)) throw new NotInDialect(`ml.view.${key} is not in the read-only dialect: it is put to the person`, { name: `ml.view.${key}` });
             } else if (!methodAllowed(obj, key, this.isTokenList)) {
@@ -1582,6 +1748,8 @@ export class Evaluator {
             if (typeof fn !== "function") throw new TypeError(`${obj == null ? String(obj) : "value"} has no callable '${key}'`);
             const args = yield* this.evalArgs(node.args, scope);
             this.onlyOurFunctions(key, obj, args);
+            // Found by which object it is, so a date is never found among dates.
+            if (((ARRAY_SCANS.has(key) && Array.isArray(obj)) || isSet(obj) || isMap(obj)) && dateMs(args[0]) !== undefined) throw new NotInDialect(dateLookup(key));
             // An argument the call WRITES (ARG_WRITERS: `Object.assign`'s target) meets the same rule as `o[k] = v`: a
             // plain object or array the script built, not one being iterated. Without it, a survey assigned into the
             // page (`Object.assign(document.body, { innerHTML })`) and into the host's own builtins (`Math`, `JSON`,
@@ -1598,18 +1766,19 @@ export class Evaluator {
             if (onMl && key === "table" && Array.isArray(args[0]) && !this.ownRecords(args[0]))
                 throw new Denied("ml.table over a list this script did not build needs approval. Pass the fetch result, its URL or its pointer to read it without one", { name: "ml.table" });
             const kind = kindOf(obj, this.isTokenList);
-            this.convertingArgsAreData(kind, key, args);
-            this.regexIsOurs(kind, obj, key, args);
-            const builder = onMl ? "ml" : onAnswer ? "answer" : onSh ? "sh" : onTasks ? "tasks" : onVars ? "vars" : onView ? "view" : onStrict ? "effects" : kind;   // the row of BUILDS / KEEPS_MARK
-            // The cell's meter (CELL_FACTS.md): from the preflight to the copy's charge every step is this call's, but a callback's.
-            const row = this.meter === null ? null : this.meterRow(onMl ? `ml.${key}` : onSh ? `ml.sh.${key}` : onTasks ? `ml.tasks.${key}` : onVars ? `ml.vars.${key}` : onView ? `ml.view.${key}` : onAnswer ? `ml.answer.${key}` : hostName(obj, key, this.isTokenList));
-            if (row !== null && (onMl || onSh || onTasks || onVars || onView)) { const member = onSh ? `sh.${key}` : onTasks ? `tasks.${key}` : onVars ? `vars.${key}` : onView ? `view.${key}` : key; this.meter!.wire.set(member, (this.meter!.wire.get(member) ?? 0) + 1); }
+            const builder = onMl ? "ml" : onAnswer ? "answer" : onSh ? "sh" : onTasks ? "tasks" : onVars ? "vars" : onFs ? "fs" : onView ? "view" : onStrict ? "effects" : kind;   // the row of BUILDS / KEEPS_MARK
+            // The cell's meter (CELL_FACTS.md): from the judging of its arguments to the copy's charge every step is this call's, but a callback's.
+            const row = this.meter === null ? null : this.meterRow(onMl ? `ml.${key}` : onSh ? `ml.sh.${key}` : onTasks ? `ml.tasks.${key}` : onVars ? `ml.vars.${key}` : onFs ? `ml.fs.${key}` : onView ? `ml.view.${key}` : onAnswer ? `ml.answer.${key}` : hostName(obj, key, this.isTokenList));
+            if (row !== null && (onMl || onSh || onTasks || onVars || onFs || onView)) { const member = onSh ? `sh.${key}` : onTasks ? `tasks.${key}` : onVars ? `vars.${key}` : onFs ? `fs.${key}` : onView ? `view.${key}` : key; this.meter!.wire.set(member, (this.meter!.wire.get(member) ?? 0) + 1); }
             const chargedBefore = this.chargeTo;
             if (row !== null) this.chargeTo = row;
             const outer = this.foreseen;   // of a call this one runs inside (a replacer's own `JSON.stringify`)
             this.foreseen = 0;
+            const still = this.judged.length;
             let out: unknown;
             try {
+                this.convertingArgsAreData(onMl ? "ml" : kind, key, args);
+                this.regexIsOurs(kind, obj, key, args);
                 this.preflight(obj, key, args, onMl ? "ml" : onAnswer ? "answer" : null);
                 // A builtin reads its arguments whole (`JSON.stringify(c)`, `Object.values(c.program)`): a `null` field it
                 // takes out of the call is a read of it. `Object.keys` reads names, never values.
@@ -1622,13 +1791,21 @@ export class Evaluator {
                     ? [obj, key === "from" ? args[0] : undefined] : [];
                 for (const h of held) this.hold(h);
                 const wasCoercing = this.coercingAt;
-                if (COERCES_CALLBACK.has(key)) this.coercingAt = this.depth;
+                const wasFor = this.coercingFor;
+                if (COERCES_CALLBACK.has(key)) { this.coercingAt = this.depth; this.coercingFor = key; }
                 const wasReplacing = this.replacing;
                 if ((key === "replace" || key === "replaceAll") && typeof args[1] === "function" && (typeof obj === "string" || kindOf(obj, this.isTokenList) === "string"))
                     this.replacing = { depth: this.depth, chars: String(obj).length };
+                // A list of names is read by the engine, which converts an object in it by the object's own `toString`, so the
+                // list is taken as it stands now: strings and numbers, and no `stack`.
+                if (kind === "JSON" && key === "stringify" && Array.isArray(args[1])) {
+                    const list = args[1] as unknown[], names = args[1] = Array.from({ length: list.length }, (_, i) => list[i]);
+                    if (names.includes("stack")) throw new NotInDialect("JSON.stringify with `stack` in its list of names is not read here: read the fields you want and build an object of them");
+                    if (names.some((n) => n !== null && (typeof n === "object" || typeof n === "function"))) throw new NotInDialect("JSON.stringify with an object in its list of names is not read here: use strings");
+                }
                 const given = kind === "JSON" && key === "stringify" && this.looped && !replaces(args[1]) ? [args[0], asIs, args[2]] : args;
                 if (key === "stringify") this.looped = false;
-                try { out = fn.apply(obj, given); } finally { for (const h of held) this.release(h); this.coercingAt = wasCoercing; this.replacing = wasReplacing; }
+                try { out = fn.apply(obj, given); } finally { for (const h of held) this.release(h); this.coercingAt = wasCoercing; this.coercingFor = wasFor; this.replacing = wasReplacing; }
                 // A Map, Set or Array ITERATOR is materialised into an array when a host call returns one: a walk cannot see
                 // through an iterator without consuming it, and a Map's could carry a shared-part key into `Object.fromEntries`.
                 // Only one the call MADE: `[it].at(0)` hands back an iterator somebody else holds, and draining it would use it up.
@@ -1637,7 +1814,7 @@ export class Evaluator {
                 // A NEW array is charged its length: what `slice`, `map` or `split` built is a copy proportional to it.
                 if (Array.isArray(out) && out !== obj) this.tick(Math.floor(out.length / HOST_COPY_ELEMENTS_PER_STEP));
                 if (key === "stringify" && typeof out === "string") this.wrote(out.length);
-            } finally { this.foreseen = outer; if (row !== null) this.chargeTo = chargedBefore; }
+            } finally { this.letGo(still); this.foreseen = outer; if (row !== null) this.chargeTo = chargedBefore; }
             // Auto-await an ml call ONLY when it actually returns a promise (getModel/config/… round-trip),
             // so a forgotten `await` still reads the value. The SYNC ml reads (queryAll, range) return a plain
             // value — pass it straight through WITHOUT yielding, so they work inside a `.map`/`.filter` callback
@@ -1651,6 +1828,12 @@ export class Evaluator {
             // It may hold more than MAX_COLLECTION elements: the read was charged by its stored size, and every later step by the list's length.
             // The promise itself is handed over, so `Promise.all(names.map((n) => ml.vars.get(n)))` works.
             if (onVars && out instanceof Promise) return buildsResult("vars", key, args, out) ? out.then((v) => this.own(v)) : out;
+            // So is what `ml.fs` lists; its text is held to the string cap, as any call's.
+            if (onFs && out instanceof Promise) {
+                const read = out.then((v) => buildsResult("fs", key, args, v) ? this.own(this.sized(v)) : this.sized(v));
+                read.catch(() => {});   // one the script never waits for is no error of the worker's
+                return read;
+            }
             // A STORED table's reads are requests too (POINTER_VALUES slice 7), awaited the same way. Inside a `.map`
             // callback there is nowhere to await, so one there falls out of dialect rather than handing back a promise.
             if (onMl || isStoredTable(obj)) return done((out != null && typeof (out as { then?: unknown }).then === "function") ? yield out : out);
@@ -1669,13 +1852,14 @@ export class Evaluator {
             const row = this.meterRow(callee.name);
             const chargedBefore = this.chargeTo;
             if (row !== null) this.chargeTo = row;
+            const still = this.judged.length;
             try {
                 this.allocation(callee.name, args);
                 const at = ROOT_CONVERTS[callee.name];
                 if (at !== undefined) args.forEach((a, i) => { if (at === "all" || at.includes(i)) args[i] = this.converts(callee.name, a); });
                 for (const a of args) this.expands(a);   // each coerces its argument (`String(d)` is `join` for an array)
                 return this.sized(fn(...args));
-            } finally { if (row !== null) this.chargeTo = chargedBefore; }
+            } finally { this.letGo(still); if (row !== null) this.chargeTo = chargedBefore; }
         }
         // (arrow)(args) / immediately-invoked arrow (or function expression). Driven by OUR driver
         // rather than through the sync wrapper, so an `await` inside an IIFE is honoured.

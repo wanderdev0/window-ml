@@ -15,7 +15,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground, loadDomWorld } = require("./helpers");
+const { jsonResponse, loadBackground, loadDomWorld, runIdOf } = require("./helpers");
 const jsdomIdl = require(path.join(path.dirname(require.resolve("jsdom")), "generated/idl/utils.js"));
 
 const T = { timeout: 30000 };
@@ -252,7 +252,7 @@ async function run(by, call, reply, cdp = sealedCdp()) {
     });
     if (by === "person") await bg.context.__mlStartUserRunForTest(SITE.id, { task: "use the form", surface: "hud" });
     else answer = await bg.send({ type: "START_RUN", payload: {
-        runId: "pg", task: "use the form", systemPrompt: "S", model: "m", think: null, maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "devtools",
+        runId: runIdOf("pg"), task: "use the form", systemPrompt: "S", model: "m", think: null, maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "devtools",
         tools: [{ name: call.name, requiresApproval: call.name !== "describeElement", description: "", parameters: { type: "object", properties: { selector: { type: "string" }, index: { type: "number" }, text: { type: "string" } } }, capabilities: [] }],
     } }, { tab: { id: SITE.id, url: SITE.url } });
     for (let i = 0; i < 3000 && turns < 2; i++) await tick();

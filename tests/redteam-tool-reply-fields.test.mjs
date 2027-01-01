@@ -18,7 +18,7 @@ import { wireRun } from "./ml-wire-harness.mjs";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 
 const T = { timeout: 30000 };
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -109,7 +109,7 @@ async function run(by, call, reply, cdp = fakeCdp(), opts = {}) {
     });
     if (by === "person") await bg.context.__mlStartUserRunForTest(SITE.id, { task: "use the form", surface: "hud" });
     else answer = await bg.send({ type: "START_RUN", payload: {
-        runId: "pg", task: "use the form", systemPrompt: "S", model: "m", think: null, maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "devtools", tools: [offer(call.name)],
+        runId: runIdOf("pg"), task: "use the form", systemPrompt: "S", model: "m", think: null, maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "devtools", tools: [offer(call.name)],
     } }, { tab: { id: SITE.id, url: SITE.url } });
     for (let i = 0; i < 3000 && turns < 2; i++) await tick();
     assert.equal(turns, 2, "control: the run took both its turns");

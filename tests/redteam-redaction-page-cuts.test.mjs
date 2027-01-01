@@ -18,7 +18,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground, pageKey } = require("./helpers");
+const { jsonResponse, loadBackground, pageKey, runIdOf } = require("./helpers");
 
 const PAGE = { url: "chrome-extension://test/chat.html" };
 const config = { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "default-model", apiFormat: "openai", ocrModel: "" };
@@ -87,10 +87,10 @@ test("control: a page's event with no cuts is admitted whole — the strip remov
 
 test("RED TEAM (page cuts): a page's START_RUN carries no display.cuts into any event the worker emits", T, async () => {
     const bg = loadBackground({ config, onFetch: () => jsonResponse({ choices: [{ message: { content: "done" } }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }) });
-    const { port, streamed } = openPage(bg, "dddd0004");
+    const { port, streamed } = openPage(bg, runIdOf("dddd0004"));
     port.send({ type: "sessions" });
     await bg.send({ type: "START_RUN", payload: {
-        runId: "dddd0004", task: "look it up", systemPrompt: "sys", tools: [], model: "m", think: null,
+        runId: runIdOf("dddd0004"), task: "look it up", systemPrompt: "sys", tools: [], model: "m", think: null,
         maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "off",
         display: { typed: `x ${MARK}`, context: [], cuts: [[2, NAME]] },
     } }, tab(10));

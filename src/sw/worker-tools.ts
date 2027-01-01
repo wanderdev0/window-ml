@@ -44,7 +44,8 @@ import type { CellEdits } from "../session/cell-edits";
 import { stepEdits } from "../session/step-edits";
 import { leaseCell, pyQueueFull, takeKernel, type PyDetached } from "./sw-python-task";
 import { runCovered } from "./run-covered";
-import { privacyRefusal } from "./sw-privacy";
+import { runPageUrls } from "./run-covered";
+import { coveredNow, privacyRefusal } from "./sw-privacy";
 import { pythonCellInDialect } from "../agent/python-dialect";
 import { markWireTask, WIRE_VALUE_CAP, wireCell } from "./ml-wire-serve";
 import type { CodeCell } from "./task-waits";
@@ -486,11 +487,15 @@ function runMl(ctx: RunCtx, spend?: CallSpend, signal?: AbortSignal): MlApi {
             // and runs the rest of the tool here, so an `ask` over it is the worker's model call, not the page's.
             // A relative URL names the page the run is on as its absolute form does (fetchTarget).
             const target = fetchTarget(String(url), tabUrl);
-            if (credentials && rendered && tabUrl && "url" in target && isCurrentPage(target.url, tabUrl)) {
+            // A run covered by a page it is recorded at reads no page URL: a render of any page it is recorded at still goes to
+            // its page, which refuses it, never to another tab. A covered tab's own URL is not compared: the answer would tell it.
+            const spelled = "url" in target ? target.url : "";
+            const pageUrl = tabUrl || (isNoTab(ctx.tabId) || coveredNow(ctx.tabId) ? [] : runPageUrls(ctx.runId, ctx.tabId)).find((u) => isCurrentPage(spelled, u)) || "";
+            if (credentials && rendered && pageUrl && isCurrentPage(spelled, pageUrl)) {
                 if (!ctx.media?.document) throw new Error("the page the run is on cannot be read here.");
-                const text = await ctx.media.document(tabUrl, () => turn?.aborted === true);
-                const live: FetchResult = { url: tabUrl, status: 200, ok: true, type: "html", typeByHeader: null, typeByContent: "html",
-                    typeByExtension: typeFromExtension(tabUrl), contentType: "text/html", text, rendered: true, live: true };
+                const text = await ctx.media.document(pageUrl, () => turn?.aborted === true);
+                const live: FetchResult = { url: pageUrl, status: 200, ok: true, type: "html", typeByHeader: null, typeByContent: "html",
+                    typeByExtension: typeFromExtension(pageUrl), contentType: "text/html", text, rendered: true, live: true };
                 const md = await htmlToMarkdownOffscreen(text).catch(() => undefined);
                 derivedFetchFields(live, { markdown: () => md, python: ctx.python });
                 return live;

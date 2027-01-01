@@ -57,6 +57,70 @@ test("PEP8 spacing: after a comma and after a dict colon — but never inside a 
     assert.equal(lines[2], "w = df[qs].sum(axis=1)", "a keyword = stays tight, as PEP8 asks");
 });
 
+// --- a dot that reads an attribute ---
+
+test("a chain written over several lines is drawn with no space before its dots", () => {
+    for (const [src, want] of [
+        ["(df\n .head()\n .to_csv('a'))", "(df.head().to_csv('a'))"],
+        ["x = (rows[0]\n     .name)", "x = (rows[0].name)"],
+        ["x = (', '\n     .join(a))", "x = (', '.join(a))"],
+        ["x = ({'a': 1}\n     .get('a'))", "x = ({'a': 1}.get('a'))"],
+        ["x = (df2\n     .head())", "x = (df2.head())"],
+    ]) {
+        const out = pyFormat(src);
+        assert.equal(out.text, want);
+        assert.equal(out.text.replace(/\s/g, ""), src.replace(/\s/g, ""), "only whitespace moved");
+        assert.ok(src.split("\n").every((_, n) => out.map[n + 1] === 1), "every line of the chain maps to the drawn one");
+    }
+});
+
+test("a dot that needs its space keeps it: after a number, in a float, an ellipsis, a relative import", () => {
+    for (const src of ["x = (1 .real)", "x = (0x1f .real)", "x = (1_000 .real)", "x = (a if b else .5)", "x = (a and .5)", "x = [1, .5]",
+        "x = (a or ...)", "from .mod import f", "from . import f", "from ..mod import f"]) {
+        assert.equal(pyFormat(src).text, src);
+    }
+    assert.equal(pyFormat("x = (1\n     .real)").text, "x = (1 .real)", "joined, `1.real` would be no Python");
+});
+
+// --- joining the lines of a bracket ---
+
+test("joining two lines never makes one token of two, with an indent and without", () => {
+    const pairs = [
+        ["a", "and b"], ["not", "ready"], ["a if b", "else c"],             // two words
+        ["a and", "1"], ["1", "if a else b"], ["a if b else", ".5"],        // a word and a number
+        ["a in", "'bc'"], ["'bc'", "in a"], ["b or", "r'x'"],               // a word and a string
+        ["''", "'b'"], ["'a'", "'b'"], ['""', '"b"'],                       // two strings
+        ["a", "+ b"], ["a <", "-b"],                                        // an operator
+    ];
+    for (const [one, two] of pairs) {
+        for (const gap of ["\n", "\n    ", "\n\t", " \n", "\n\n", "\r\n"]) {
+            for (const [open, close] of ["()", "[]", "{}"]) {
+                const src = `x = ${open}${one}${gap}${two}${close}`;
+                const out = pyFormat(src).text;
+                assert.equal(out, `x = ${open}${one} ${two}${close}`, JSON.stringify(src));
+                assert.equal(sig(out), sig(src), JSON.stringify(src));
+            }
+        }
+    }
+});
+
+test("a comment between two joined lines does not join their words either", () => {
+    assert.equal(pyFormat("x = (a# why\nor b)").text, "x = (a or b)  # why");
+});
+
+test("a line too long for the panel keeps its words apart where it was joined", () => {
+    const long = "x".repeat(60);
+    const src = `f(${long}\nif ${long}\nelse\n1, not\nready)`;
+    const out = pyFormat(src).text;
+    assert.ok(out.includes("\n"), "the line is broken again");
+    assert.equal(sig(out), sig(src));
+});
+
+test("no space is drawn after an opening bracket whose first element stood on the next line", () => {
+    for (const [src, want] of [["print(\n    x\n)", "print(x)"], ["print(\nx\n)", "print(x)"], ["y = [\n    1,\n    2\n]", "y = [1, 2]"],
+        ["d = {\n    'a': 1\n}", "d = {'a': 1}"]]) assert.equal(pyFormat(src).text, want);
+});
+
 test("strings and comments are copied byte for byte", () => {
     const src = "s = 'a,b:c'   # a comment, with: punctuation\nt = \"keep  the   spaces\"";
     const r = pyFormat(src);

@@ -15,7 +15,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 
 // The built worker reads OFFER_COMPILE_VIEW = true; `offer` sets it per run, before the run's worker is loaded, so a
 // test pins either side (the same patch compile-view-host.test.mjs uses to stand in for the offer).
@@ -138,7 +138,7 @@ test("RED TEAM: a forged handle, another run's and another session's answer the 
 });
 
 test("RED TEAM: a handle binds only what the run holds under the dereference claim rules, never a refused stored read or an alias", async () => {
-    const RUN = "runClaim";
+    const RUN = runIdOf("runClaim");
     const MINT = { runHash: RUN, seq: 1, n: 0 };
     const own = { id: toolToken(RUN, 1), tool: "fetch_url", kind: "json", t: 0, step: 1, out: JSON.stringify({ a: "OWN" }) };
     const stored = { id: toolToken(RUN, 2), tool: "fetch_url", kind: "json", t: 0, step: 2, out: JSON.stringify({ a: "PREVIEW" }), value: "k-own", label: "own-label" };
@@ -271,7 +271,7 @@ function heldTable(run, columns, rows, rowCount) {
 test("RED TEAM: a huge table stops at a cap and draws 'n of N', never the whole count as drawn", { timeout: 30000 }, async () => {
     const { VIEW_MAX_ITEMS } = await import("../src/view/view-node.ts");
     const { UI_OUT_CAP } = await import("../src/contract/contract-chat.ts");
-    const RUN = "runHuge";
+    const RUN = runIdOf("runHuge");
     const MINT = { runHash: RUN, seq: 1, n: 0 };
     const TABLE_TPL = "({ data }) => <Stack>{data.rows.map(row => <Text>{row.sku}</Text>)}</Stack>";
     const rows = Array.from({ length: VIEW_MAX_ITEMS }, (_, i) => [i]);
@@ -291,7 +291,7 @@ test("RED TEAM: a huge table stops at a cap and draws 'n of N', never the whole 
 
 test("RED TEAM: nested arrays do not multiply the walk, and a count is a lower bound '+' only under a capped parent", { timeout: 30000 }, async () => {
     const { UI_OUT_CAP } = await import("../src/contract/contract-chat.ts");
-    const RUN = "runNested";
+    const RUN = runIdOf("runNested");
     const MINT = { runHash: RUN, seq: 1, n: 0 };
     const compile = (value) => {
         assert.ok(JSON.stringify(value).length <= UI_OUT_CAP, `fixture: the nested value is ${JSON.stringify(value).length} chars, over UI_OUT_CAP ${UI_OUT_CAP}`);
@@ -344,7 +344,7 @@ test("RED TEAM: a page's START_RUN drops a site's tool named compile_view before
                 { name: "compile_view", description: "ZQXCV-SITE-DESCRIPTION", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] },
                 { name: "siteFind", description: "ZQX-FIND-SITE-DESCRIPTION", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] },
             ];
-            const out = pageStartPayload({ runId: "r1", tools }, PAGE_SENDER, {});
+            const out = pageStartPayload({ runId: runIdOf("r1"), tools }, PAGE_SENDER, {});
             assert.deepEqual(out.tools.map((t) => t.name), ["siteFind"], `offer=${on}: the page's START_RUN kept a tool named compile_view`);
             assert.ok(PAGE_RUN_UNUSABLE_BUILTINS.has("compile_view"), `offer=${on}: PAGE_RUN_UNUSABLE_BUILTINS does not carry compile_view`);
             assert.equal(COMPILE_VIEW_PAGE_RUN, "Error: compile_view is not available in a run a page started.");
@@ -389,7 +389,7 @@ test("RED TEAM: in a page-built run, a site's tool named compile_view is neither
             });
             bg.context.__mlStartAskTimeoutMsForTest = 4000;
             const done = bg.send({ type: "START_RUN", payload: {
-                runId: `pagerun-cv-${on}`, task: "do it", systemPrompt: "S", tools: [SITE_CV, SITE_FIND], model: "m", think: null, maxSteps: 4,
+                runId: runIdOf(`pagerun-cv-${on}`), task: "do it", systemPrompt: "S", tools: [SITE_CV, SITE_FIND], model: "m", think: null, maxSteps: 4,
                 autoApprovePython: false, autoApproveReadonly: false, surface: "off",
             } }, PAGE_SENDER);
             assert.ok(await until(() => asks.length === 1), `offer=${on}: the start card was raised`);

@@ -9,7 +9,8 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
+const PAGE_RUN = runIdOf("page-run"), HANDED_RUN = runIdOf("handed-run"), HELD_RUN = runIdOf("held-run"), STUCK_RUN = runIdOf("stuck-run"), FRESH_RUN = runIdOf("fresh-run"), KEPT_RUN = runIdOf("kept-run"), RUN7 = runIdOf("run-7"), RUN8 = runIdOf("run-8");
 
 const T = { timeout: 30000 };
 const plain = (x) => JSON.parse(JSON.stringify(x ?? null));
@@ -66,7 +67,7 @@ async function run({ calls, then, page = () => undefined, readopt = true, onNavi
         if (!readopt) return;
         const ready = plain(await bg.send({ type: "CONTENT_READY" }, sender()));
         adopts.push({ url, adopt: ready?.adopt ?? [] });
-        await bg.send({ type: "RUN_READOPTED", payload: { runId: "page-run", pageInfo: `You are on ${url}` } }, sender());
+        await bg.send({ type: "RUN_READOPTED", payload: { runId: PAGE_RUN, pageInfo: `You are on ${url}` } }, sender());
     };
     bg = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", ocrModel: "reader-vl", debugMode: "off", cdp: false, ...config },
@@ -104,7 +105,7 @@ async function run({ calls, then, page = () => undefined, readopt = true, onNavi
     bg.context.__mlWorkerVisionForTest.useRaster(blankRaster());
     onStart(bg, tab);
     const tool = (name) => ({ name, description: name, parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: name === "look" ? ["vision"] : [] });
-    const started = bg.send({ type: "START_RUN", payload: { runId: "page-run", task: "do it", systemPrompt: "sys", tools: tools.map(tool), model: "text-driver", think: null, maxSteps: 20, surface: "off", crossOrigin: true, approvalRouting: "both", ...payload,
+    const started = bg.send({ type: "START_RUN", payload: { runId: PAGE_RUN, task: "do it", systemPrompt: "sys", tools: tools.map(tool), model: "text-driver", think: null, maxSteps: 20, surface: "off", crossOrigin: true, approvalRouting: "both", ...payload,
         rebuild: { toolNames: tools, model: "text-driver", driverSees: false, visionModel: "reader-vl", groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: true } } },
         sender());
     for (let i = 0; i < 4000 && driverBodies.length <= calls.length; i++) {
@@ -112,7 +113,7 @@ async function run({ calls, then, page = () => undefined, readopt = true, onNavi
         await sleep(2);
     }
     await sleep(30);
-    const log = async () => (await bg.context.__mlRunLog.all()).filter((r) => r.run === "page-run" && r.subsystem === "routing").map((r) => plain(r));
+    const log = async () => (await bg.context.__mlRunLog.all()).filter((r) => r.run === PAGE_RUN && r.subsystem === "routing").map((r) => plain(r));
     return {
         bg, tab, started, driverBodies, subs, adopts, log,
         /** Every RUN_TOOL_IN_PAGE call (no preview, no geometry) the tab was sent, by tool name. */
@@ -134,7 +135,7 @@ test("a page-built run that navigates onto an unapproved site is handed to the w
     assert.ok(w.geometryAsked() > 0, "the second look asked the page for geometry only");
     assert.equal(w.subs.at(-1)?.model, "reader-vl", "the worker's look asked the reader the run was built with");
     // The destination's re-adopt: the worker's run, with no model or vision fact for the page.
-    const adopt = w.adopts[0]?.adopt.find((a) => a.runId === "page-run");
+    const adopt = w.adopts[0]?.adopt.find((a) => a.runId === PAGE_RUN);
     assert.ok(adopt, `the destination re-adopted the run: ${JSON.stringify(w.adopts)}`);
     assert.equal(adopt.rebuild.builtBy, "worker");
     assert.equal(adopt.rebuild.model, null);
@@ -150,7 +151,7 @@ test("a page-built run that navigates onto another APPROVED site stays the page'
     const looks = w.calls().filter((p) => p.name === "look");
     assert.equal(looks.length, 1, "the look went to the page");
     assert.equal(looks[0].args.question, QUESTION);
-    const adopt = w.adopts[0]?.adopt.find((a) => a.runId === "page-run");
+    const adopt = w.adopts[0]?.adopt.find((a) => a.runId === PAGE_RUN);
     assert.equal(adopt?.rebuild.builtBy, undefined, "still page-built");
     assert.deepEqual((await w.log()).filter((r) => r.kind === "handed-to-worker"), []);
 });
@@ -158,7 +159,7 @@ test("a page-built run that navigates onto another APPROVED site stays the page'
 test("the hand-over is the browser's commit, not the page's word: a destination that never re-adopts the run still has it handed over", T, async () => {
     let handedAtCommit = null;
     const w = await run({ readopt: false, calls: [{ name: "navigate", args: { url: UNAPPROVED } }],
-        onNavigated: async (bg) => { await sleep(20); handedAtCommit = (await bg.context.__mlRunLog.all()).some((r) => r.run === "page-run" && r.kind === "handed-to-worker"); } });
+        onNavigated: async (bg) => { await sleep(20); handedAtCommit = (await bg.context.__mlRunLog.all()).some((r) => r.run === PAGE_RUN && r.kind === "handed-to-worker"); } });
     assert.ok(w.driverBodies.length >= 1);
     assert.equal(handedAtCommit, true, "handed over before any message from the new document");
     assert.deepEqual(w.adopts, [], "the destination said nothing");
@@ -171,7 +172,7 @@ test("a page-built run handed over mid-turn has the rest of its turn's answer an
     const finish = w.bg.tabMessages.filter(([, m]) => m.type === "RUN_TOOL_IN_PAGE" && m.payload.finish);
     assert.equal(finish.length, 1, "the worker ended the run's page registration, as for a run it built");
     // And the turn's result reached the surfaces from the worker (no page-side caller is left).
-    const result = w.bg.tabMessages.map(([, m]) => m).find((m) => m.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-result" && m.event.id === "page-run");
+    const result = w.bg.tabMessages.map(([, m]) => m).find((m) => m.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-result" && m.event.id === PAGE_RUN);
     assert.ok(result, "the worker fanned the run's result");
 });
 
@@ -182,7 +183,7 @@ test("a run handed over mid-turn is stored as the worker's: its in-flight snapsh
     const w = await run({ calls: [{ name: "navigate", args: { url: UNAPPROVED } }, { name: "scroll", args: {} }],
         onNavigated: async (bg) => { bgRef = bg; },
         // The step after the hand-over: the run is in flight, and the per-step snapshot was written after the navigate.
-        page: (p) => { if (p.name === "scroll") snap = plain(bgRef.localStore["ml_bgrun_page-run"]); } });
+        page: (p) => { if (p.name === "scroll") snap = plain(bgRef.localStore[`ml_bgrun_${PAGE_RUN}`]); } });
     assert.equal(w.driverBodies.length, 3);
     assert.ok(snap, "an in-flight snapshot was written");
     assert.equal(snap.p.builtBy, "worker", "the snapshot an eviction resumes from is the worker's run, not the page's");
@@ -192,13 +193,13 @@ test("a run handed over mid-turn is stored as the worker's: its in-flight snapsh
     const calls = [];
     const bg2 = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off" },
-        siteGate: true, local: { ml_site_always: ["https://builder.example"], "ml_bgrun_page-run": { ...snap, ts: Date.now() } },
+        siteGate: true, local: { ml_site_always: ["https://builder.example"], [`ml_bgrun_${PAGE_RUN}`]: { ...snap, ts: Date.now() } },
         openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-back" }],
         onFetch: async (call) => { calls.push(call.url); return jsonResponse({ choices: [{ message: { content: "page took it" } }] }); },
     });
     await sleep(30);
     const sender = { tab: { id: 7, url: BUILDER }, url: BUILDER, origin: "https://builder.example", frameId: 0, documentId: "doc-back" };
-    const r = plain(await Promise.race([bg2.send({ type: "RESUME_RUN", payload: { runId: "page-run", task: "mine again" } }, sender), sleep(2000).then(() => "no answer")]));
+    const r = plain(await Promise.race([bg2.send({ type: "RESUME_RUN", payload: { runId: PAGE_RUN, task: "mine again" } }, sender), sleep(2000).then(() => "no answer")]));
     assert.match(String(r?.error), /Refused/, `the page's resume was refused: ${JSON.stringify(r)}`);
     assert.ok(!calls.some((u) => u.includes("/chat/completions")), "no model call was made for the page");
 });
@@ -313,7 +314,7 @@ async function revokedRun({ revoke, local, session, config, during }) {
             await during?.(bgRef);
             await sleep(20);
             // Decided at the revoke, before the run sends anything else: not left to its next send.
-            handedAtRevoke = (await bgRef.context.__mlRunLog.all()).some((r) => r.run === "page-run" && r.kind === "handed-to-worker");
+            handedAtRevoke = (await bgRef.context.__mlRunLog.all()).some((r) => r.run === PAGE_RUN && r.kind === "handed-to-worker");
             mark = bgRef.tabMessages.length;
             return undefined;
         },
@@ -362,7 +363,7 @@ test("a revoke while the page is running the run's call: the call's answer is ta
     const mine = await new ValueStore({ idb, budgetBytes: () => 1e9 }).put(new Blob(["a\n1\n2\n"]), { format: "csv", session: "page:7" });
     let bgRef = null, handedMidCall = null, mark = null, columns = [];
     const sender = { tab: { id: 7, url: BUILDER }, url: BUILDER, origin: BUILDER_ORIGIN, frameId: 0, documentId: "doc-1" };
-    const askColumns = async () => columns.push(plain(await bgRef.send({ type: "VALUE_COLUMNS", runId: "page-run", key: mine.key, names: ["a"] }, sender)));
+    const askColumns = async () => columns.push(plain(await bgRef.send({ type: "VALUE_COLUMNS", runId: PAGE_RUN, key: mine.key, names: ["a"] }, sender)));
     const w = await run({
         payload: { toolTokens: true }, tools: ["exec", "look", "scroll"], idb,
         calls: [{ name: "exec", args: { js: FIRST_EXEC } }, { name: "look", args: { question: QUESTION } }, { name: "exec", args: { js: POINTER_EXEC } }],
@@ -373,7 +374,7 @@ test("a revoke while the page is running the run's call: the call's answer is ta
             await askColumns();
             await edit(bgRef, POPUP, { op: "revoke", origin: BUILDER_ORIGIN });
             await sleep(20);
-            handedMidCall = (await bgRef.context.__mlRunLog.all()).some((r) => r.run === "page-run" && r.kind === "handed-to-worker");
+            handedMidCall = (await bgRef.context.__mlRunLog.all()).some((r) => r.run === PAGE_RUN && r.kind === "handed-to-worker");
             // Still in its call, the page asks for a stored table's columns: refused now.
             await askColumns();
             mark = bgRef.tabMessages.length;
@@ -436,7 +437,7 @@ test("re-approving the site does not hand the run back: its look stays the worke
     assert.deepEqual(w.calls().filter((p) => p.name === "look"), [], "the look ran in the worker");
     assert.deepEqual((await w.log()).filter((r) => r.kind === "handed-to-worker").map((r) => r.reason), ["site-revoked"]);
     const sender = { tab: { id: 7, url: BUILDER }, url: BUILDER, origin: BUILDER_ORIGIN, frameId: 0, documentId: "doc-1" };
-    const r = plain(await Promise.race([w.bg.send({ type: "RESUME_RUN", payload: { runId: "page-run", task: "mine again" } }, sender), sleep(2000).then(() => "no answer")]));
+    const r = plain(await Promise.race([w.bg.send({ type: "RESUME_RUN", payload: { runId: PAGE_RUN, task: "mine again" } }, sender), sleep(2000).then(() => "no answer")]));
     assert.match(String(r?.error), /Refused/, `the approved page's resume was refused: ${JSON.stringify(r)}`);
 });
 
@@ -455,18 +456,18 @@ test("a run handed over at a revoke stays the worker's across an eviction before
             return undefined;
         } });
     assert.ok(w.driverBodies.length >= 2);
-    assert.ok(stored?.["ml_bgrun_page-run"], "an in-flight snapshot was written");
-    assert.notEqual(stored["ml_bgrun_page-run"].p.builtBy, "worker", "the snapshot itself predates the hand-over");
+    assert.ok(stored?.[`ml_bgrun_${PAGE_RUN}`], "an in-flight snapshot was written");
+    assert.notEqual(stored[`ml_bgrun_${PAGE_RUN}`].p.builtBy, "worker", "the snapshot itself predates the hand-over");
     const calls = [];
     const bg2 = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off" },
-        siteGate: true, local: { ml_site_always: [BUILDER_ORIGIN], ...stored, "ml_bgrun_page-run": { ...stored["ml_bgrun_page-run"], ts: Date.now() } },
+        siteGate: true, local: { ml_site_always: [BUILDER_ORIGIN], ...stored, [`ml_bgrun_${PAGE_RUN}`]: { ...stored[`ml_bgrun_${PAGE_RUN}`], ts: Date.now() } },
         openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-back" }],
         onFetch: async (call) => { calls.push(call.url); return jsonResponse({ choices: [{ message: { content: "page took it" } }] }); },
     });
     await sleep(30);
     const sender = { tab: { id: 7, url: BUILDER }, url: BUILDER, origin: BUILDER_ORIGIN, frameId: 0, documentId: "doc-back" };
-    const r = plain(await Promise.race([bg2.send({ type: "RESUME_RUN", payload: { runId: "page-run", task: "mine again" } }, sender), sleep(2000).then(() => "no answer")]));
+    const r = plain(await Promise.race([bg2.send({ type: "RESUME_RUN", payload: { runId: PAGE_RUN, task: "mine again" } }, sender), sleep(2000).then(() => "no answer")]));
     assert.match(String(r?.error), /Refused/, `the page's resume was refused: ${JSON.stringify(r)}`);
     assert.ok(!calls.some((u) => u.includes("/chat/completions")), "no model call was made for the page");
 });
@@ -520,7 +521,7 @@ test("a stale ml_handed_to_worker entry does not take a later page-built run und
     // snapshot is already gone, so the id the store keeps outlives anything it protects.
     const first = await run({ calls: [{ name: "scroll", args: {} }] });
     await edit(first.bg, POPUP, { op: "revoke", origin: BUILDER_ORIGIN });
-    assert.ok(!first.bg.localStore["ml_bgrun_page-run"], "the settled run has no snapshot");
+    assert.ok(!first.bg.localStore[`ml_bgrun_${PAGE_RUN}`], "the settled run has no snapshot");
     // 2. The worker is evicted; the person approves the site again; the page starts a fresh run under the same id (an
     // ml.agent handle keeps its hash). Storage is captured mid-run, as an eviction would find it.
     const left = plain(first.bg.localStore);
@@ -530,31 +531,31 @@ test("a stale ml_handed_to_worker entry does not take a later page-built run und
         onStart: (bg) => { bgRef = bg; },
         page: async (p) => { if (p.name === "scroll" && !mid) { await sleep(10); mid = plain(bgRef.localStore); } return undefined; } });
     assert.ok(second.driverBodies.length >= 2);
-    assert.ok(mid?.["ml_bgrun_page-run"], "the new run's in-flight snapshot was written");
+    assert.ok(mid?.[`ml_bgrun_${PAGE_RUN}`], "the new run's in-flight snapshot was written");
     assert.deepEqual((await second.log()).filter((r) => r.kind === "handed-to-worker"), [], "the new run was never handed over");
     // 3. A worker evicted in the middle of the new run restores it as the page's: its approved page may resume it.
     const bg3 = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off" },
-        siteGate: true, local: { ...mid, "ml_bgrun_page-run": { ...mid["ml_bgrun_page-run"], ts: Date.now() } },
+        siteGate: true, local: { ...mid, [`ml_bgrun_${PAGE_RUN}`]: { ...mid[`ml_bgrun_${PAGE_RUN}`], ts: Date.now() } },
         openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-back" }],
         onFetch: async () => jsonResponse({ choices: [{ message: { content: "resumed" } }] }),
     });
     await sleep(30);
     const sender = { tab: { id: 7, url: BUILDER }, url: BUILDER, origin: BUILDER_ORIGIN, frameId: 0, documentId: "doc-back" };
-    const r = plain(await Promise.race([bg3.send({ type: "RESUME_RUN", payload: { runId: "page-run", task: "go on" } }, sender), sleep(3000).then(() => "no answer")]));
+    const r = plain(await Promise.race([bg3.send({ type: "RESUME_RUN", payload: { runId: PAGE_RUN, task: "go on" } }, sender), sleep(3000).then(() => "no answer")]));
     assert.doesNotMatch(JSON.stringify(r), /started from the extension/, `the approved page's own run is still its own: ${JSON.stringify(r).slice(0, 300)}`);
-    assert.deepEqual((await bg3.context.__mlRunLog.all()).filter((x) => x.run === "page-run" && x.kind === "handed-to-worker").map(plain), [], "nothing handed it over");
+    assert.deepEqual((await bg3.context.__mlRunLog.all()).filter((x) => x.run === PAGE_RUN && x.kind === "handed-to-worker").map(plain), [], "nothing handed it over");
 });
 
 test("a page's START_RUN under the id of a run handed to the worker, sent as it wakes the worker (before the runs are restored), is refused", T, async () => {
-    const p = { runId: "handed-run", task: "t", systemPrompt: "s", tools: [], model: "text-driver", think: null, maxSteps: 5, surface: "off", crossOrigin: true, pageUrl: BUILDER, pageOrigin: BUILDER_ORIGIN,
+    const p = { runId: HANDED_RUN, task: "t", systemPrompt: "s", tools: [], model: "text-driver", think: null, maxSteps: 5, surface: "off", crossOrigin: true, pageUrl: BUILDER, pageOrigin: BUILDER_ORIGIN,
         rebuild: { toolNames: ["scroll"], model: "text-driver", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: true } };
-    for (const [label, extra] of [["handed over after its last checkpoint", { ml_handed_to_worker: ["handed-run"] }], ["built by the worker", null]]) {
+    for (const [label, extra] of [["handed over after its last checkpoint", { ml_handed_to_worker: [HANDED_RUN] }], ["built by the worker", null]]) {
         const tasks = [];
         const snap = { p: extra ? p : { ...p, builtBy: "worker", rebuild: { ...p.rebuild, builtBy: "worker" } }, tabId: 7, messages: [{ role: "user", content: "the person's task" }], version: "9.9.9", ts: Date.now() };
         const bg = loadBackground({
             config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off" },
-            siteGate: true, local: { ml_site_always: [BUILDER_ORIGIN], "ml_bgrun_handed-run": snap, ...(extra ?? {}) },
+            siteGate: true, local: { ml_site_always: [BUILDER_ORIGIN], [`ml_bgrun_${HANDED_RUN}`]: snap, ...(extra ?? {}) },
             openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-b" }],
             onFetch: async (call) => { if (call.url.includes("/chat/completions")) tasks.push(JSON.stringify(call.body)); return jsonResponse({ choices: [{ message: { content: "the page took it" } }] }); },
         });
@@ -604,7 +605,7 @@ test("a revoke written while the pointer exec's send is held by a navigation on 
                         bg.localStore.ml_site_always = ["https://friend.example"];
                         mark = bg.tabMessages.length;
                         const s = { tab: { id: 7, url: "https://builder.example/next" }, url: "https://builder.example/next", origin: BUILDER_ORIGIN, frameId: 0, documentId: "doc-next" };
-                        await bg.send({ type: "RUN_READOPTED", payload: { runId: "page-run", pageInfo: "next" } }, s);
+                        await bg.send({ type: "RUN_READOPTED", payload: { runId: PAGE_RUN, pageInfo: "next" } }, s);
                     }, 40);
                     return r;
                 };
@@ -636,7 +637,7 @@ async function settledRuns({ tabs, local, config = {} }) {
     });
     for (const t of tabs) {
         const origin = new URL(t.url).origin;
-        const r = plain(await bg.send({ type: "START_RUN", payload: { runId: `run-${t.id}`, task: "t", systemPrompt: "s", tools: [], model: "text-driver", think: null, maxSteps: 3, surface: "off", crossOrigin: true,
+        const r = plain(await bg.send({ type: "START_RUN", payload: { runId: runIdOf(`run-${t.id}`), task: "t", systemPrompt: "s", tools: [], model: "text-driver", think: null, maxSteps: 3, surface: "off", crossOrigin: true,
             rebuild: { toolNames: [], model: "text-driver", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: true } } },
             { tab: { id: t.id, url: t.url }, url: t.url, origin, frameId: 0, documentId: `doc-${t.id}` }));
         assert.equal(r?.data?.summary, "done", `run on tab ${t.id} (${t.url}) ran: ${JSON.stringify(r).slice(0, 200)}`);
@@ -649,7 +650,7 @@ test("a revoke hands over the page-built runs on every tab of the revoked origin
     const w = await settledRuns({ local: { ml_site_always: [BUILDER_ORIGIN, "https://friend.example"] }, tabs: [
         { id: 7, url: BUILDER }, { id: 8, url: "https://builder.example/other" }, { id: 9, url: ALSO_APPROVED }] });
     await edit(w.bg, POPUP, { op: "revoke", origin: BUILDER_ORIGIN });
-    assert.deepEqual(await w.handed(), ["run-7", "run-8"]);
+    assert.deepEqual(await w.handed(), [RUN7, RUN8].sort());
 });
 
 test("emptying the self-approval list hands over the runs of every origin it approved; an entry that still covers the origin hands over nothing", T, async () => {
@@ -658,12 +659,12 @@ test("emptying the self-approval list hands over the runs of every origin it app
         { id: 7, url: BUILDER }, { id: 8, url: "https://builder.example:8443/x" }, { id: 9, url: ALSO_APPROVED }] });
     w.bg.setLocal({ ml_site_selfapprove: [] });
     await sleep(50);
-    assert.deepEqual(await w.handed(), ["run-7", "run-8"]);
+    assert.deepEqual(await w.handed(), [RUN7, RUN8].sort());
 
     // A revoke takes the self-approval too (slice 3 review): the site is no longer approved, and its run is handed over.
     const a = await settledRuns({ local: { ml_site_always: [BUILDER_ORIGIN] }, config: { pageApprovalDomains: ["builder.example"] }, tabs: [{ id: 7, url: BUILDER }] });
     await edit(a.bg, POPUP, { op: "revoke", origin: BUILDER_ORIGIN });
-    assert.deepEqual(await a.handed(), ["run-7"], "a revoke of a self-approving site revokes it");
+    assert.deepEqual(await a.handed(), [RUN7], "a revoke of a self-approving site revokes it");
     // Still covered: one whitelist entry goes, another list keeps the origin.
     const b = await settledRuns({ local: { ml_site_always: [BUILDER_ORIGIN] }, config: { pageApprovalDomains: ["builder.example", "x.example"] }, tabs: [{ id: 7, url: BUILDER }] });
     b.bg.setLocal({ ml_site_selfapprove: ["https://x.example"] });
@@ -687,7 +688,7 @@ test("a denial whose session-list write fails after the denied list was written 
     assert.match(String(r?.error), /quota/, "the editor hears the write failed");
     await sleep(50);
     assert.deepEqual(plain(w.bg.localStore.ml_site_denied), [BUILDER_ORIGIN], "the denied list was written");
-    assert.deepEqual(await w.handed(), ["run-7"]);
+    assert.deepEqual(await w.handed(), [RUN7]);
 });
 
 // --- VALUE_COLUMNS under the origin gate: an approved page's own reads still work ---
@@ -718,7 +719,7 @@ test("VALUE_COLUMNS: while the page is running a worker-hosted run's call, every
     await tight.put(body(2), { format: "csv", session: "run-elsewhere" });
     const seed = new ValueStore({ idb, budgetBytes: () => 1e9 });
     const elsewhere = await seed.put(body(3), { format: "csv", session: "run-elsewhere" });
-    const unnamed = await seed.put(body(4), { format: "csv", session: "page-run" });
+    const unnamed = await seed.put(body(4), { format: "csv", session: PAGE_RUN });
     let bgRef = null;
     const got = {};
     await run({
@@ -729,7 +730,7 @@ test("VALUE_COLUMNS: while the page is running a worker-hosted run's call, every
             if (p.name !== "exec") return undefined;
             const sender = { tab: { id: 7, url: BUILDER }, url: BUILDER, origin: BUILDER_ORIGIN, frameId: 0, documentId: "doc-1" };
             for (const [what, key] of Object.entries({ elsewhere: elsewhere.key, unnamed: unnamed.key, unknown: "v00000000000000ff", evicted: evicted.key })) {
-                got[what] = plain(await bgRef.send({ type: "VALUE_COLUMNS", runId: "page-run", key, names: ["a"] }, sender));
+                got[what] = plain(await bgRef.send({ type: "VALUE_COLUMNS", runId: PAGE_RUN, key, names: ["a"] }, sender));
             }
             return { result: "ok" };
         },
@@ -757,10 +758,10 @@ test("a page-built run handed over at a navigation onto an unapproved site: its 
     const w = await run({ answer: SUMMARY, calls: [{ name: "navigate", args: { url: UNAPPROVED } }, { name: "scroll", args: {} }] });
     assert.equal(w.driverBodies.length, 3, "the run went through its calls and answered");
     assert.deepEqual((await w.log()).filter((r) => r.kind === "handed-to-worker").map((r) => r.reason), ["navigated-to-unapproved-site"]);
-    assert.deepEqual(finishes(w), [{ runId: "page-run", finish: true }], "the finish names the run and nothing else");
+    assert.deepEqual(finishes(w), [{ runId: PAGE_RUN, finish: true }], "the finish names the run and nothing else");
     assert.deepEqual(summaryReached(w), [], "the run's answer reached the page by no message");
     // The answer still reached the person: the shell's own result event carries it.
-    const result = w.bg.tabMessages.map(([, m]) => m).find((m) => m.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-result" && m.event.id === "page-run");
+    const result = w.bg.tabMessages.map(([, m]) => m).find((m) => m.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-result" && m.event.id === PAGE_RUN);
     assert.equal(result?.event.summary, SUMMARY);
 });
 
@@ -771,7 +772,7 @@ test("a page-built run handed over at a revoke of its site: its finish carries o
         page: async (p) => { if (p.name === "scroll" && bgRef.localStore.ml_site_always.includes(BUILDER_ORIGIN)) await edit(bgRef, POPUP, { op: "revoke", origin: BUILDER_ORIGIN }); return undefined; } });
     assert.equal(w.driverBodies.length, 3);
     assert.deepEqual((await w.log()).filter((r) => r.kind === "handed-to-worker").map((r) => r.reason), ["site-revoked"]);
-    assert.deepEqual(finishes(w), [{ runId: "page-run", finish: true }], "the finish names the run and nothing else");
+    assert.deepEqual(finishes(w), [{ runId: PAGE_RUN, finish: true }], "the finish names the run and nothing else");
     assert.deepEqual(summaryReached(w), [], "the run's answer reached the page by no message");
     assert.match(JSON.stringify(plain(await w.started)), /handed to the extension/, "the page's own START_RUN gets no result either");
 });
@@ -787,20 +788,20 @@ for (const fails of [false, true]) test(`a page-built run that navigated and sta
     const w = await run({ answer: SUMMARY, calls: [{ name: "navigate", args: { url: ALSO_APPROVED } }], refuse: fails });
     await w.started;
     // Read from the run's own end event: the document that started the turn is gone, so its START_RUN is refused either way.
-    const ends = w.bg.tabMessages.map(([, m]) => plain(m)).filter((m) => m.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-result" && m.event.id === "page-run");
+    const ends = w.bg.tabMessages.map(([, m]) => plain(m)).filter((m) => m.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-result" && m.event.id === PAGE_RUN);
     assert.ok(ends.length, "the turn ended");
     assert.deepEqual([...new Set(ends.map((m) => !!m.event.error))], [fails]);
-    assert.deepEqual(finishes(w), [{ runId: "page-run", finish: true, ifLeft: true }], "the finish names the run and nothing else");
+    assert.deepEqual(finishes(w), [{ runId: PAGE_RUN, finish: true, ifLeft: true }], "the finish names the run and nothing else");
     assert.deepEqual(summaryReached(w), []);
 });
 
 // --- a page's START_RUN or RESUME_RUN that wakes the worker, with the run restore slowed ---
 
 test("a page's START_RUN or RESUME_RUN under the id of a run the worker holds, delivered while the worker's run restore is still reading storage, is refused and runs nothing", T, async () => {
-    const p = { runId: "held-run", task: "t", systemPrompt: "s", tools: [], model: "text-driver", think: null, maxSteps: 5, surface: "off", crossOrigin: true, pageUrl: BUILDER, pageOrigin: BUILDER_ORIGIN,
+    const p = { runId: HELD_RUN, task: "t", systemPrompt: "s", tools: [], model: "text-driver", think: null, maxSteps: 5, surface: "off", crossOrigin: true, pageUrl: BUILDER, pageOrigin: BUILDER_ORIGIN,
         rebuild: { toolNames: ["scroll"], model: "text-driver", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: true } };
     const cases = [];
-    for (const type of ["START_RUN", "RESUME_RUN"]) for (const [label, extra] of [["handed over after its last checkpoint", { ml_handed_to_worker: ["held-run"] }], ["built by the worker", null]]) cases.push({ type, label, extra });
+    for (const type of ["START_RUN", "RESUME_RUN"]) for (const [label, extra] of [["handed over after its last checkpoint", { ml_handed_to_worker: [HELD_RUN] }], ["built by the worker", null]]) cases.push({ type, label, extra });
     for (const { type, label, extra } of cases) {
         const tasks = [];
         let release;
@@ -808,12 +809,12 @@ test("a page's START_RUN or RESUME_RUN under the id of a run the worker holds, d
         const snap = { p: extra ? p : { ...p, builtBy: "worker", rebuild: { ...p.rebuild, builtBy: "worker" } }, tabId: 7, messages: [{ role: "user", content: "the person's task" }], version: "9.9.9", ts: Date.now() };
         const bg = loadBackground({
             config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off" },
-            siteGate: true, holdRestore, local: { ml_site_always: [BUILDER_ORIGIN], "ml_bgrun_held-run": snap, ...(extra ?? {}) },
+            siteGate: true, holdRestore, local: { ml_site_always: [BUILDER_ORIGIN], [`ml_bgrun_${HELD_RUN}`]: snap, ...(extra ?? {}) },
             openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-b" }],
             onFetch: async (call) => { if (call.url.includes("/chat/completions")) tasks.push(JSON.stringify(call.body)); return jsonResponse({ choices: [{ message: { content: "the page took it" } }] }); },
         });
         const sender = { tab: { id: 7, url: BUILDER }, url: BUILDER, origin: BUILDER_ORIGIN, frameId: 0, documentId: "doc-b" };
-        const payload = type === "START_RUN" ? { ...p, task: "the page's own task", rebuild: p.rebuild } : { runId: "held-run", task: "the page's own task" };
+        const payload = type === "START_RUN" ? { ...p, task: "the page's own task", rebuild: p.rebuild } : { runId: HELD_RUN, task: "the page's own task" };
         const answered = bg.send({ type, payload }, sender);
         // The origin gate and the config read finish while the restore is held.
         await sleep(60);
@@ -834,7 +835,7 @@ test("control: an approved page's own START_RUN delivered while the restore is h
         onFetch: async () => jsonResponse({ choices: [{ message: { content: "ran" } }] }),
     });
     const sender = { tab: { id: 7, url: BUILDER }, url: BUILDER, origin: BUILDER_ORIGIN, frameId: 0, documentId: "doc-b" };
-    const answered = bg.send({ type: "START_RUN", payload: { runId: "fresh-run", task: "t", systemPrompt: "s", tools: [], model: "text-driver", think: null, maxSteps: 3, surface: "off", crossOrigin: true,
+    const answered = bg.send({ type: "START_RUN", payload: { runId: FRESH_RUN, task: "t", systemPrompt: "s", tools: [], model: "text-driver", think: null, maxSteps: 3, surface: "off", crossOrigin: true,
         rebuild: { toolNames: [], model: "text-driver", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: true } } }, sender);
     await sleep(60);
     release();
@@ -852,9 +853,9 @@ test("HALTING: a page's START_RUN and RESUME_RUN while the run restore never fin
         onFetch: async (call) => { if (call.url.includes("/chat/completions")) chats.push(call); return jsonResponse({ choices: [{ message: { content: "ran" } }] }); },
     });
     const sender = { tab: { id: 7, url: BUILDER }, url: BUILDER, origin: BUILDER_ORIGIN, frameId: 0, documentId: "doc-b" };
-    const start = bg.send({ type: "START_RUN", payload: { runId: "stuck-run", task: "t", systemPrompt: "s", tools: [], model: "text-driver", think: null, maxSteps: 3, surface: "off", crossOrigin: true,
+    const start = bg.send({ type: "START_RUN", payload: { runId: STUCK_RUN, task: "t", systemPrompt: "s", tools: [], model: "text-driver", think: null, maxSteps: 3, surface: "off", crossOrigin: true,
         rebuild: { toolNames: [], model: "text-driver", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: true } } }, sender);
-    const resume = bg.send({ type: "RESUME_RUN", payload: { runId: "stuck-run", task: "again" } }, sender);
+    const resume = bg.send({ type: "RESUME_RUN", payload: { runId: STUCK_RUN, task: "again" } }, sender);
     const within = (p) => Promise.race([p, sleep(15000).then(() => "no answer")]);
     const [s, r] = (await Promise.all([within(start), within(resume)])).map(plain);
     assert.match(String(s?.error), /^Refused for now: the extension is still restoring/, JSON.stringify(s));
@@ -960,7 +961,7 @@ test("control: a page-built run handed to the worker keeps the stored value it h
     assert.equal(w.driverBodies.length, 4, JSON.stringify(w.results()));
     assert.deepEqual((await w.log()).filter((r) => r.kind === "handed-to-worker").map((r) => r.reason), ["navigated-to-unapproved-site"]);
     assert.ok(!w.calls().some((p) => p.name === "python_exec"), "the python_exec ran in the worker, not on the unapproved page");
-    assert.deepEqual((await store.rows()).find((r) => r.key === key)?.sessions, ["page-run"], "the run's claim outlived the page's, which went with its document");
+    assert.deepEqual((await store.rows()).find((r) => r.key === key)?.sessions, [PAGE_RUN], "the run's claim outlived the page's, which went with its document");
     const handed = w.bg.pyRuns.filter((m) => m.type === "PY_RUN").map((m) => JSON.stringify(m.read ?? []));
     assert.ok(handed.some((t) => t.includes(key)), `the worker's sandbox was handed the run's stored value: ${handed} / ${w.results().at(-1)}`);
 });
@@ -991,17 +992,17 @@ async function handedClosedRun({ session = {}, close = true } = {}) {
             return hold.then(() => ({ ok: true, stdout: "", value: null }));
         },
     });
-    const task = async () => ((await bg.send({ type: "TASK_LIST" }, { ...EXT })).data?.rows ?? []).find((r) => r.owner?.run === "page-run" && r.kind === "python");
-    const live = () => bg.context.__mlRunStateForTest().controllers.includes("page-run");
+    const task = async () => ((await bg.send({ type: "TASK_LIST" }, { ...EXT })).data?.rows ?? []).find((r) => r.owner?.run === PAGE_RUN && r.kind === "python");
+    const live = () => bg.context.__mlRunStateForTest().controllers.includes(PAGE_RUN);
     const end = async () => { release(); await bg.context.__mlCancelAllRunsForTest(); };
     try {
         assert.deepEqual((await w.log()).filter((r) => r.kind === "handed-to-worker").map((r) => r.reason), ["navigated-to-unapproved-site"], "control: the worker holds the run");
         assert.equal((await task())?.status, "running", `control: its cell is a task (${JSON.stringify(w.results())})`);
         if (close) {
             bg.closeTab(7);
-            await until(() => !bg.sessionStore.ml_start_approved?.["page-run"], "the approval goes with its tab");
-        } else assert.ok(bg.sessionStore.ml_start_approved?.["page-run"], "control: the approval is there");
-        assert.equal(bg.sessionStore.ml_run_sites?.["page-run"], close ? BUILDER_ORIGIN : undefined, "the site that started the run is kept, not the one its tab showed");
+            await until(() => !bg.sessionStore.ml_start_approved?.[PAGE_RUN], "the approval goes with its tab");
+        } else assert.ok(bg.sessionStore.ml_start_approved?.[PAGE_RUN], "control: the approval is there");
+        assert.equal(bg.sessionStore.ml_run_sites?.[PAGE_RUN], close ? BUILDER_ORIGIN : undefined, "the site that started the run is kept, not the one its tab showed");
         assert.ok(live(), "control: the turn is live");
     } catch (e) { await end(); throw e; }   // a turn left waiting would hold the file open
     return { ...w, task, live, release, end };
@@ -1016,7 +1017,7 @@ test("a run handed to the worker, its tab closed, then the site that started it 
         await until(async () => (await w.task()).status === "cancelled", "the task is cancelled");
         await until(() => !w.live(), "the turn ends");
         assert.equal(w.bg.runtimeSent.filter((m) => m.type === "PY_CANCEL").length, 1);
-        await until(() => !w.bg.sessionStore.ml_run_sites?.["page-run"], "the site is named no more");
+        await until(() => !w.bg.sessionStore.ml_run_sites?.[PAGE_RUN], "the site is named no more");
     } finally { await w.end(); }
 });
 
@@ -1033,7 +1034,7 @@ test("control: the same run, with a level kept there (\"always\" to \"ask\") and
         assert.equal((await w.task()).status, "running");
         assert.ok(w.live());
         assert.equal(w.bg.runtimeSent.filter((m) => m.type === "PY_CANCEL").length, 0);
-        assert.equal(w.bg.sessionStore.ml_run_sites?.["page-run"], BUILDER_ORIGIN);
+        assert.equal(w.bg.sessionStore.ml_run_sites?.[PAGE_RUN], BUILDER_ORIGIN);
     } finally { await w.end(); }
 });
 
@@ -1048,11 +1049,11 @@ async function steersHanded(close, tabId) {
     const w = await handedClosedRun({ close });
     try {
         const page = { tab: { id: tabId, url: BUILDER }, url: BUILDER, origin: BUILDER_ORIGIN, frameId: 0, documentId: "doc-b" };
-        const answer = plain(await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "page-run", text: "PAGE WORDS" } }, page));
+        const answer = plain(await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: PAGE_RUN, text: "PAGE WORDS" } }, page));
         assert.ok(w.live(), "control: the turn was live when it answered");
         const port = w.bg.connect("ml-sessions", { ...EXT });
         port.send({ type: "sessions" });
-        port.send({ type: "cmd", id: 1, command: { type: "session.send", session: { runtime: "local", hash: "page-run" }, text: "PERSON WORDS" } });
+        port.send({ type: "cmd", id: 1, command: { type: "session.send", session: { runtime: "local", hash: PAGE_RUN }, text: "PERSON WORDS" } });
         const own = () => port.messages.find((m) => m.type === "result" && m.id === 1)?.result;
         await until(own, "the person's steer is answered");
         assert.deepEqual(plain(own()), { ok: true, data: { mode: "steer" } });
@@ -1089,19 +1090,19 @@ const UNREAD = { v: 1, id: "t1", tool: "python_exec", startedMs: Date.now() - 90
  *   requests reached the model; and `approval`, the one the run has afterwards
  */
 async function pageAsks(type, level, session) {
-    const p = { runId: "kept-run", task: "t", systemPrompt: "s", tools: [], model: "text-driver", think: null, maxSteps: 5, surface: "off", crossOrigin: true, pageUrl: BUILDER, pageOrigin: BUILDER_ORIGIN,
+    const p = { runId: KEPT_RUN, task: "t", systemPrompt: "s", tools: [], model: "text-driver", think: null, maxSteps: 5, surface: "off", crossOrigin: true, pageUrl: BUILDER, pageOrigin: BUILDER_ORIGIN,
         rebuild: { toolNames: [], model: "text-driver", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: true } };
     let model = 0;
     const bg = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off" },
-        siteGate: true, session: { ...session, "ml_tasks:kept-run": [UNREAD], ml_sessions_browser_seen: true, ml_browser_token: TOKEN },
-        local: { ml_site_schema: 2, ml_site_always: [BUILDER_ORIGIN], ml_site_agents: { [BUILDER_ORIGIN]: level }, "ml_bgrun_kept-run": { p, tabId: 7, messages: [{ role: "user", content: "t" }, { role: "assistant", content: "first" }], version: "9.9.9", ts: Date.now(), browser: TOKEN } },
+        siteGate: true, session: { ...session, [`ml_tasks:${KEPT_RUN}`]: [UNREAD], ml_sessions_browser_seen: true, ml_browser_token: TOKEN },
+        local: { ml_site_schema: 2, ml_site_always: [BUILDER_ORIGIN], ml_site_agents: { [BUILDER_ORIGIN]: level }, [`ml_bgrun_${KEPT_RUN}`]: { p, tabId: 7, messages: [{ role: "user", content: "t" }, { role: "assistant", content: "first" }], version: "9.9.9", ts: Date.now(), browser: TOKEN } },
         openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-b" }],
         onFetch: async (call) => { if (!call.url.includes("/chat/completions")) return jsonResponse({}); model++; return jsonResponse({ choices: [{ message: { content: "page took it" } }] }); },
     });
     await sleep(50);
     assert.deepEqual(plain(bg.sessionStore.ml_run_sites ?? {}), level === "off" ? {} : session.ml_run_sites ?? {}, "control: the worker kept what the session named, but for a site with no level");
-    const payload = { START_RUN: p, RESUME_RUN: { runId: "kept-run", task: "more" }, INJECT_MESSAGE: { runId: "kept-run", text: "more" } }[type];
+    const payload = { START_RUN: p, RESUME_RUN: { runId: KEPT_RUN, task: "more" }, INJECT_MESSAGE: { runId: KEPT_RUN, text: "more" } }[type];
     let answer;
     void bg.send({ type, payload }, { tab: { id: 7, url: BUILDER }, url: BUILDER, origin: BUILDER_ORIGIN, frameId: 0, documentId: "doc-b" }).then((a) => { answer = plain(a) ?? "null"; });
     let cards = 0;
@@ -1111,11 +1112,11 @@ async function pageAsks(type, level, session) {
         return answer !== undefined;
     }, `${type} is answered`);
     await sleep(50);
-    const approval = plain(bg.sessionStore.ml_start_approved?.["kept-run"]);
+    const approval = plain(bg.sessionStore.ml_start_approved?.[KEPT_RUN]);
     await bg.context.__mlCancelAllRunsForTest();
     return { got: { answer, cards, model }, approval };
 }
-const KEPT = { ml_run_sites: { "kept-run": BUILDER_ORIGIN } };
+const KEPT = { ml_run_sites: { [KEPT_RUN]: BUILDER_ORIGIN } };
 
 for (const type of ["START_RUN", "RESUME_RUN", "INJECT_MESSAGE"]) for (const level of ["ask", "always", "off"]) {
     test(`a site kept for a run changes nothing a page gets: ${type} for that run at "${level}" is answered as with no site kept`, T, async () => {
@@ -1129,7 +1130,7 @@ for (const type of ["START_RUN", "RESUME_RUN", "INJECT_MESSAGE"]) for (const lev
 }
 test("control: an approval of the run does change it: the page's RESUME_RUN at \"ask\" raises no card and starts a turn", T, async () => {
     const { approval } = await pageAsks("RESUME_RUN", "always", {});
-    const { got } = await pageAsks("RESUME_RUN", "ask", { ml_start_approved: { "kept-run": { ...approval, scope: "agent" } } });
+    const { got } = await pageAsks("RESUME_RUN", "ask", { ml_start_approved: { [KEPT_RUN]: { ...approval, scope: "agent" } } });
     assert.equal(got.cards, 0, JSON.stringify(got));
     assert.ok(got.model > 0, JSON.stringify(got));
 });

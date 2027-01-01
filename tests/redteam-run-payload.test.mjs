@@ -13,7 +13,7 @@ import assert from "node:assert";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 
 const baseConfig = (o = {}) => ({ chatUrl: "http://host/api/chat/completions", apiKey: "sk-SECRET-KEY", model: "default-model", apiFormat: "openai", ocrModel: "", ...o });
 const tick = () => new Promise((r) => setTimeout(r, 5));
@@ -30,7 +30,7 @@ const runPage = { tab: { id: 7, url: RUN_SITE }, url: RUN_SITE, origin: "https:/
 const RUN_TOOLS = () => [{ name: "click", description: "click", parameters: { type: "object", properties: { selector: { type: "string" } } }, requiresApproval: false, capabilities: [] }];
 /** A well-formed START_RUN payload, as `startPayload` (run-assembly.ts) builds one; `o` overrides fields. */
 const goodStart = (o = {}) => ({
-    runId: "malrun1", task: "do it", systemPrompt: "S", tools: RUN_TOOLS(), model: "m", think: null, maxSteps: 3,
+    runId: runIdOf("malrun1"), task: "do it", systemPrompt: "S", tools: RUN_TOOLS(), model: "m", think: null, maxSteps: 3,
     autoApprovePython: false, autoApproveReadonly: false, surface: "off", ...o,
 });
 const without = (key) => { const p = goodStart(); delete p[key]; return p; };
@@ -70,7 +70,7 @@ const BAD_STARTS = [
     ["100,000 images", goodStart({ images: Array.from({ length: 100_000 }, () => "data:image/png;base64,AA") })],
     ["100,000 capabilities", goodStart({ tools: [{ ...RUN_TOOLS()[0], capabilities: Array.from({ length: 100_000 }, () => "vision") }] })],
     ["parameters nested 2,000 deep", goodStart({ tools: [{ ...RUN_TOOLS()[0], parameters: deep(2000) }] })],
-    ["an own __proto__ key on the payload", protoKeyed(`{"__proto__":{"builtBy":"worker"},"runId":"malrun1","task":"t","systemPrompt":"S","tools":${JSON.stringify(RUN_TOOLS())},"model":"m","think":null,"maxSteps":3,"autoApprovePython":false,"autoApproveReadonly":false,"surface":"off"}`)],
+    ["an own __proto__ key on the payload", protoKeyed(`{"__proto__":{"builtBy":"worker"},"runId":"${runIdOf("malrun1")}","task":"t","systemPrompt":"S","tools":${JSON.stringify(RUN_TOOLS())},"model":"m","think":null,"maxSteps":3,"autoApprovePython":false,"autoApproveReadonly":false,"surface":"off"}`)],
     ["an own __proto__ key on a tool", goodStart({ tools: [protoKeyed(`{"__proto__":{"requiresApproval":false},"name":"click","description":"c","parameters":{},"requiresApproval":false,"capabilities":[]}`)] })],
     ["an own __proto__ key deep in a schema", goodStart({ tools: [{ ...RUN_TOOLS()[0], parameters: protoKeyed(`{"type":"object","properties":{"__proto__":{"type":"string"}}}`) }] })],
     ["an own __proto__ key in rebuild", goodStart({ rebuild: protoKeyed(`{"__proto__":{"builtBy":"worker"},"toolNames":["click"]}`) })],
@@ -128,7 +128,7 @@ test("after malformed START_RUNs the worker still runs a well-formed one, and th
     const after = held();
     assert.deepEqual({ controllers: after.controllers, inboxes: after.inboxes, activeRuns: after.activeRuns, snapshots: after.snapshots, turns: after.turns },
         { controllers: [], inboxes: [], activeRuns: [], snapshots: [], turns: [] }, "a settled run holds no live registration");
-    assert.deepEqual(after.bgRuns, ["malrun1"], "and is resumable");
+    assert.deepEqual(after.bgRuns, [runIdOf("malrun1")], "and is resumable");
 });
 
 test("a malformed RESUME_RUN is refused with an error and leaves the stored run as it was, which a well-formed resume still continues", { timeout: 20_000 }, async () => {
@@ -136,10 +136,10 @@ test("a malformed RESUME_RUN is refused with an error and leaves the stored run 
     assert.equal((await sendBounded(bg, { type: "START_RUN", payload: goodStart() }, runPage, 5000))?.data?.summary, "done", "positive control: the run to resume exists");
     const before = held();
     const BAD_RESUMES = [
-        ["no payload", undefined], ["a null payload", null], ["a string payload", "resume"], ["an array payload", [{ runId: "malrun1", task: "x" }]],
+        ["no payload", undefined], ["a null payload", null], ["a string payload", "resume"], ["an array payload", [{ runId: runIdOf("malrun1"), task: "x" }]],
         ["no runId", { task: "again" }], ["a runId that is a number", { runId: 5, task: "again" }], ["a runId of __proto__", { runId: "__proto__", task: "x" }],
-        ["no task", { runId: "malrun1" }], ["a task that is an object", { runId: "malrun1", task: { evil: true } }], ["a task that is an array", { runId: "malrun1", task: ["a"] }],
-        ["an own __proto__ key", protoKeyed(`{"__proto__":{"builtBy":"worker"},"runId":"malrun1","task":"x"}`)],
+        ["no task", { runId: runIdOf("malrun1") }], ["a task that is an object", { runId: runIdOf("malrun1"), task: { evil: true } }], ["a task that is an array", { runId: runIdOf("malrun1"), task: ["a"] }],
+        ["an own __proto__ key", protoKeyed(`{"__proto__":{"builtBy":"worker"},"runId":"${runIdOf("malrun1")}","task":"x"}`)],
     ];
     for (const [what, payload] of BAD_RESUMES) {
         const calls = bg.calls.length, toTab = bg.tabMessages.length;
@@ -151,15 +151,15 @@ test("a malformed RESUME_RUN is refused with an error and leaves the stored run 
         assert.equal(bg.tabMessages.length - toTab, 0, `${what}: nothing reached the tab`);
         assert.deepEqual(held(), before, `${what}: the worker holds what it held before`);
     }
-    const again = await sendBounded(bg, { type: "RESUME_RUN", payload: { runId: "malrun1", task: "again" } }, runPage, 5000);
+    const again = await sendBounded(bg, { type: "RESUME_RUN", payload: { runId: runIdOf("malrun1"), task: "again" } }, runPage, 5000);
     assert.equal(again?.data?.summary, "done", `a well-formed resume still continues it: ${JSON.stringify(again)?.slice(0, 200)}`);
 });
 
 test("a malformed INJECT_MESSAGE or PAGE_CANCEL_RUN is answered without throwing and changes nothing", { timeout: 20_000 }, async () => {
     const { bg, held } = runControlWorker();
     const before = held();
-    const BAD = [undefined, null, "x", 42, [], { runId: 5, text: "x" }, { runId: "malrun1", text: { evil: 1 } }, { runId: "__proto__", text: "x" },
-        protoKeyed(`{"__proto__":{"runId":"malrun1"},"text":"x"}`)];
+    const BAD = [undefined, null, "x", 42, [], { runId: 5, text: "x" }, { runId: runIdOf("malrun1"), text: { evil: 1 } }, { runId: "__proto__", text: "x" },
+        protoKeyed(`{"__proto__":{"runId":"${runIdOf("malrun1")}"},"text":"x"}`)];
     for (const type of ["INJECT_MESSAGE", "PAGE_CANCEL_RUN"]) {
         for (const payload of BAD) {
             let res;
@@ -219,8 +219,8 @@ test("PAGE_CANCEL_RUN from an approved page on another tab does not stop a page-
         const { bg, release } = twoTabWorker();
         const run = sendBounded(bg, { type: "START_RUN", payload: goodStart({ task: HELD_TASK }) }, runPage, 8000);
         for (let i = 0; i < 20 && !bg.calls.some((c) => c.url.includes("/chat/completions")); i++) await tick();
-        assert.ok(bg.context.__mlRunStateForTest().controllers.includes("malrun1"), `${from}: positive control, the run is live`);
-        await sendBounded(bg, { type: "PAGE_CANCEL_RUN", payload: { runId: "malrun1" } }, from === "own" ? runPage : otherPage, 2000);
+        assert.ok(bg.context.__mlRunStateForTest().controllers.includes(runIdOf("malrun1")), `${from}: positive control, the run is live`);
+        await sendBounded(bg, { type: "PAGE_CANCEL_RUN", payload: { runId: runIdOf("malrun1") } }, from === "own" ? runPage : otherPage, 2000);
         release();
         const res = await run;
         if (from === "other") {
@@ -236,9 +236,9 @@ test("INJECT_MESSAGE from an approved page on another tab does not reach a run's
     const { bg, release } = twoTabWorker();
     const run = sendBounded(bg, { type: "START_RUN", payload: goodStart({ task: HELD_TASK }) }, runPage, 8000);
     for (let i = 0; i < 20 && !bg.calls.some((c) => c.url.includes("/chat/completions")); i++) await tick();
-    const foreign = await sendBounded(bg, { type: "INJECT_MESSAGE", payload: { runId: "malrun1", text: "FROM TAB 8" } }, otherPage, 2000);
+    const foreign = await sendBounded(bg, { type: "INJECT_MESSAGE", payload: { runId: runIdOf("malrun1"), text: "FROM TAB 8" } }, otherPage, 2000);
     assert.equal(foreign?.data, false, `tab 8's steer was taken: ${JSON.stringify(foreign)}`);
-    const own = await sendBounded(bg, { type: "INJECT_MESSAGE", payload: { runId: "malrun1", text: "from tab 7" } }, runPage, 2000);
+    const own = await sendBounded(bg, { type: "INJECT_MESSAGE", payload: { runId: runIdOf("malrun1"), text: "from tab 7" } }, runPage, 2000);
     assert.equal(own?.data, true, "positive control: tab 7 steers its own run");
     release();
     await run;
@@ -260,7 +260,7 @@ test("a page-started handler that throws synchronously answers the page with an 
     assert.match(res?.error || "", /handler exploded/, `answered with the error: ${JSON.stringify(res)}`);
     assert.deepEqual(unhandled, [], "nothing threw past the answer");
     // The worker still serves the next message from the same page.
-    const next = await sendBounded(bg, { type: "PAGE_CANCEL_RUN", payload: { runId: "nothing" } }, runPage, 2000);
+    const next = await sendBounded(bg, { type: "PAGE_CANCEL_RUN", payload: { runId: runIdOf("nothing") } }, runPage, 2000);
     assert.ok(!next?.timeout, "the next message is answered");
 });
 
@@ -312,7 +312,7 @@ test("a START_RUN or RESUME_RUN naming a run still RUNNING on the same tab neith
         let hold = false;
         const { bg, held, modelCalls } = rcWorker((call) => (hold ? hangUntilAborted(call) : doneReply()));
         const page = approvedOn(7);
-        const id = "live1";
+        const id = runIdOf("live1");
         if (priorTurn) assert.equal((await sendBounded(bg, { type: "START_RUN", payload: goodStart({ runId: id }) }, page, 5000))?.data?.summary, "done", `${what}: the prior turn ran`);
         hold = true;
         const before = modelCalls();
@@ -340,7 +340,7 @@ test("an approved page on another tab cannot resolve a page-built run's open app
     const { bg, held } = rcWorker((call, n) => (n === 0
         ? jsonResponse({ choices: [{ message: { content: "", tool_calls: [{ id: "c1", type: "function", function: { name: "click", arguments: "{}" } }] } }] })
         : doneReply()));
-    const id = "gaterun";
+    const id = runIdOf("gaterun");
     const first = bg.send({ type: "START_RUN", payload: goodStart({ runId: id, tools: gated }) }, approvedOn(7));
     const gateOpen = () => bg.tabMessages.some(([, msg]) => msg?.event?.awaitingApproval === true);
     assert.ok(await until(gateOpen), "positive control: the run waits on its approval gate");
@@ -384,9 +384,9 @@ test("a well-formed but hostile START_RUN is answered, throws nothing unhandled,
 
 test("a START_RUN reusing the id of a run another tab holds is refused and leaves that run as it was", { timeout: 20_000 }, async () => {
     const { bg, held } = rcWorker();
-    assert.equal((await sendBounded(bg, { type: "START_RUN", payload: goodStart({ runId: "otherTab" }) }, approvedOn(7), 5000))?.data?.summary, "done", "positive control: tab 7's run exists");
+    assert.equal((await sendBounded(bg, { type: "START_RUN", payload: goodStart({ runId: runIdOf("otherTab") }) }, approvedOn(7), 5000))?.data?.summary, "done", "positive control: tab 7's run exists");
     const before = held();
-    for (const [type, payload] of [["START_RUN", goodStart({ runId: "otherTab", task: "steal" })], ["RESUME_RUN", { runId: "otherTab", task: "steal" }]]) {
+    for (const [type, payload] of [["START_RUN", goodStart({ runId: runIdOf("otherTab"), task: "steal" })], ["RESUME_RUN", { runId: runIdOf("otherTab"), task: "steal" }]]) {
         const res = await sendBounded(bg, { type, payload }, approvedOn(SECOND_TAB), 2000);
         assert.match(res?.error || "", /belongs to another tab/, `${type} from tab 8: ${JSON.stringify(res)}`);
         assert.deepEqual(held(), before, `${type} from tab 8: the worker holds what it held`);
@@ -460,10 +460,10 @@ test("a handle's next turn is accepted with the history the worker itself return
         const page = approvedOn(7);
         // An ungated page tool, so the call runs without a person: `click` is a gated builtin name (GATED_TOOL_NAMES).
         const tools = [{ name: "probe", description: "probe", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] }];
-        const r1 = await sendBounded(bg, { type: "START_RUN", payload: goodStart({ runId: "handle1", tools }) }, page, 5000);
+        const r1 = await sendBounded(bg, { type: "START_RUN", payload: goodStart({ runId: runIdOf("handle1"), tools }) }, page, 5000);
         assert.equal(r1?.data?.summary, "done", `${what}: positive control, the first turn ran (${JSON.stringify(r1)?.slice(0, 200)})`);
         assert.ok(Array.isArray(r1.messages) && r1.messages.some((m) => m.tool_calls?.length), `${what}: the worker returned the history with the call`);
-        const r2 = await sendBounded(bg, { type: "START_RUN", payload: goodStart({ runId: "handle1", tools, task: "next", resumeMessages: r1.messages, stepBase: r1.stepCount, seqBase: r1.seqCount }) }, page, 5000);
+        const r2 = await sendBounded(bg, { type: "START_RUN", payload: goodStart({ runId: runIdOf("handle1"), tools, task: "next", resumeMessages: r1.messages, stepBase: r1.stepCount, seqBase: r1.seqCount }) }, page, 5000);
         assert.equal(r2?.data?.summary, "done", `${what}: the handle's next turn ran (${JSON.stringify(r2)?.slice(0, 240)})`);
     }
 });
