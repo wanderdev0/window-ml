@@ -10,9 +10,12 @@ export const PRIVACY_KEY = "privacyMode";
 
 /** Where the salt for the URL hashes is kept (`chrome.storage.local`), so the switch never holds a URL in the clear. */
 export const PRIVACY_SALT_KEY = "privacyModeSalt";
-/** The `chrome.storage.session` marker that says this browser session has been seen: absent means a new one (a
- *  restart, or the extension reloaded), which is when "this tab" entries are matched again by URL. */
+/** The `chrome.storage.session` marker of this browser session: `true` once its match is stored. Absent means a new one (a
+ *  restart, or the extension reloaded), which is when "this tab" entries are matched again by URL; {@link MATCH_BEGUN},
+ *  a match not stored yet, which is made again. */
 export const PRIVACY_SESSION_KEY = "privacyModeSession";
+/** The marker while this browser session's match is made. */
+const MATCH_BEGUN = "matching";
 
 /**
  * What the switch holds: "all tabs", or the tabs "this tab" was set on. Each such tab's current URL is kept as a salted
@@ -345,11 +348,12 @@ const urlOf = (t: { url?: string; pendingUrl?: string }): string => t.pendingUrl
 
 /**
  * The switch as stored, matched again by URL when this is a new browser session (no marker in `chrome.storage.session`:
- * a restart, or the extension reloaded). A listed tab still open on the URL it was hashed at keeps its id (a reload
+ * a restart, or the extension reloaded) or its match was not stored. A listed tab still open on the URL it was hashed at keeps its id (a reload
  * keeps tab ids); every other entry becomes pending, and the pending entries of the session before are dropped. Then
  * every open tab on a pending URL is covered under its id. Measured: restored tabs exist, with their URL, by the time
  * the worker runs; one restored later (a crash restore) is caught by `onCreated`/`onUpdated`. The match is stored only
  * over the value it was made from: a switch changed while it was made is matched again, {@link MATCH_TRIES} times in all.
+ * The session counts as matched only once the match is stored: a worker that ends before that leaves it to the next one.
  * It sets the worker's copy itself, with no wait after the last look at a change, so none is missed between the two.
  * @returns when the copy is set; it stays unset when the switch changed under every try: nothing is stored then, and the
  *  session counts as new
@@ -358,29 +362,37 @@ async function startOfSession(): Promise<void> {
     let s = await readSwitch();
     // A marker that cannot be read counts as a new browser session: skipping the match would leave a restored tab
     // uncovered. The entries already pending are then kept too, so a session that was not new loses nothing.
-    let unread = false;
-    const seen = await Promise.resolve(chrome.storage.session?.get(PRIVACY_SESSION_KEY)).then((r) => !!r?.[PRIVACY_SESSION_KEY], () => { unread = true; return false; });
-    if (seen) { copy = late ?? s; return; }
+    // The same for a match that was begun and never marked as stored: it may have been, and have left entries pending.
+    let keep = false;
+    const mark = await Promise.resolve(chrome.storage.session?.get(PRIVACY_SESSION_KEY)).then((r) => r?.[PRIVACY_SESSION_KEY], () => { keep = true; });
+    if (mark && mark !== MATCH_BEGUN) { copy = late ?? s; return; }
+    const begun = mark === MATCH_BEGUN;
+    if (begun) keep = true;
     for (let n = 0; n < MATCH_TRIES; n++) {
         if (!n && late) s = late;
         if (s === CLOSED || s === OFF) { copy = s; return; }
         // Hashes held and no usable salt (lost, or its read failing): nothing can be matched, so every tab is covered, as for a
-        // value that cannot be read. Before the marker is set, so that the next worker, after an eviction, matches again and
-        // closes again rather than reading "seen" and trusting last session's tab ids. Nothing is written.
+        // value that cannot be read. The session is not marked as matched, so the next worker, after an eviction, matches again
+        // and closes again rather than trusting last session's tab ids. The switch is not written.
         if (holdsHash(s) && !(salt ?? (await readSalt().catch(() => null)))) { copy = CLOSED; return; }
-        if (!n) await Promise.resolve(chrome.storage.session.set({ [PRIVACY_SESSION_KEY]: true })).catch(() => undefined);
-        const next = await matched(s, unread, n > 0 || s === late);
+        if (!n) await markSession(MATCH_BEGUN);
+        const next = await matched(s, keep, n > 0 || s === late || begun);
         // Nothing but the write stands between this read and the match being stored.
         const now = await readSwitch();
         if (JSON.stringify(now) === JSON.stringify(s)) {
             copy = next;
             if (next !== s) await chrome.storage.local.set({ [PRIVACY_KEY]: next });
+            // Only now: a session marked as matched has its tab ids trusted by every later worker.
+            await markSession(true);
             return;
         }
         s = now;
     }
     await Promise.resolve(chrome.storage.session.remove(PRIVACY_SESSION_KEY)).catch(() => undefined);
 }
+/** Set this browser session's marker. One that cannot be set leaves the match to be made again. */
+const markSession = (value: true | typeof MATCH_BEGUN): Promise<void> =>
+    Promise.resolve(chrome.storage.session.set({ [PRIVACY_SESSION_KEY]: value })).catch(() => undefined);
 /** How often one ask has the switch matched, each time because it was changed during the match before. */
 const MATCH_TRIES = 5;
 
@@ -389,7 +401,7 @@ const MATCH_TRIES = 5;
  * salt, when there is none to read and no hash held.
  * @param s the switch as stored
  * @param keep whether the entries already pending stay (the session may not be new)
- * @param changed whether `s` was changed in this browser session, so a tab it lists with no hash is this session's
+ * @param changed whether `s` may have been changed in this browser session, so a tab it lists with no hash is this session's
  * @returns the switch, matched; `s` itself when there is nothing to change
  */
 async function matched(s: PrivacyState, keep: boolean, changed: boolean): Promise<PrivacyState> {

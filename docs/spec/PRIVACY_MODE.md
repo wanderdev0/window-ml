@@ -82,10 +82,10 @@ own code, and a worker-driven loop is woken by things the person does not see.
      the URL it last committed, not the one it was opened on (measured: a tab opened on a redirecting page came back
      at the redirect's target). The salt is its own `chrome.storage.local` key; the URL is never stored in the clear.
   2. A NEW BROWSER SESSION is told by a marker in `chrome.storage.session`, which lives in memory and is empty after a
-     restart. With no marker the worker sets it and runs the restart match; with one, it is a worker eviction or a
-     second start in the same browser session and nothing is matched. A read of the marker that fails counts as a new
-     browser session (the coordinator, 2026-12-05): skipping the match would leave a restored tab uncovered. A match after a failed read
-     also keeps the entries already pending, so a session that was not new loses nothing (every entry whose id is open
+     restart. With no marker the worker runs the restart match; with one that says the match is stored, it is a worker
+     eviction or a second start in the same browser session and nothing is matched. A read of the marker that fails
+     counts as a new browser session (the coordinator, 2026-12-05): skipping the match would leave a restored tab
+     uncovered. A match after a failed read also keeps the entries already pending, so a session that was not new loses nothing (every entry whose id is open
      is kept, point 5); at worst a pending entry lasts one browser session longer.
   3. The match: ONE `tabs.query` at worker start, then `tabs.onCreated` (`pendingUrl`, else `url`) and
      `tabs.onUpdated` (`url`). Every tab whose URL hashes to an entry's is covered under its id, and the entry is
@@ -110,11 +110,13 @@ own code, and a worker-driven loop is woken by things the person does not see.
   6. The cold-start gate waits for this query and match as it waits for the first read. A change of the switch that
      arrives before they have ended does not stand in for them, also when it is what woke the worker: the match is made
      from the changed value, and is stored only over the value it was made from. A match that the switch keeps changing
-     under is given up after a few tries; until the next one, every tab reads as covered.
+     under is given up after a few tries; until the next one, every tab reads as covered. A browser session counts as
+     matched only once its match is stored: a worker that starts before that makes the match again, and keeps the
+     entries already pending.
   7. A LOST SALT (`privacyModeSalt` absent, shorter than 32 characters, not a string, or its read failing) while the
      switch holds a hash, bound or pending, covers every tab until the switch is reset, as a value that cannot be read
      does; nothing is rewritten. A new salt would match none of the hashes made with the lost one, so a salt is made
-     only while no hash is held (the first cover). The match answers this before it sets the marker, so a worker after
+     only while no hash is held (the first cover). The session does not count as matched then, so a worker after
      an eviction matches again and stays closed rather than trusting last session's tab ids. Mid-session, a navigation
      or a new cover makes no salt over held hashes: the tab-id cover holds, and pending entries stop matching for that
      session. Turning the switch off writes a value with no hash, and the next cover makes a fresh salt; until the
