@@ -258,7 +258,7 @@ export const privacyTabAt = (tabId: number, url: string): Promise<void> => editS
 const privacyTabFill = (tabId: number): Promise<void> => editState(async (s) => {
     if (!s.tabs.includes(tabId) || s.urls[tabId]) return null;
     const t = await tabNow(tabId);
-    if (t) notOpen.delete(tabId); else notOpen.add(tabId);
+    if (t) tabIsOpen(tabId); else notOpen.add(tabId);
     const url = t ? urlOf(t) : "";
     return url ? bind(s, tabId, await urlHash(url, s)) : null;
 });
@@ -266,6 +266,8 @@ const privacyTabFill = (tabId: number): Promise<void> => editState(async (s) => 
 // state: cache — the covered tabs the browser reported as not open when their URL was looked up: on no page, so none is
 // waited for ({@link awaitsHash}). A tab event under the id drops it.
 const notOpen = new Set<number>();
+/** The browser has this tab. A stored URL's answer given while it was not open does not count the page it is on, so none is kept. */
+const tabIsOpen = (tabId: number): void => { if (notOpen.delete(tabId)) clearStoredCover(); };
 
 /**
  * Have the URL hashes the switch still waits for stored, and read it again.
@@ -418,13 +420,13 @@ export function urlCoveredNow(url: string): boolean {
  * @returns when filled
  */
 export async function storedUrlCheck(url: string): Promise<void> {
-    const gen = storedGen;
     const s = await privacyState().catch(() => CLOSED);
-    if (!url || s.all || (!s.tabs.length && !s.pending.length) || (gen === storedGen && storedCover.has(url))) return;
+    if (!url || s.all || (!s.tabs.length && !s.pending.length) || storedCover.has(url)) return;
     // A tab covered a moment ago has no hash yet: nothing can be judged by URL until it has (its write clears this).
     if (awaitsHash(s) && awaitsHash(await fillHashes(s).catch(() => s))) return;
+    const gen = storedGen;
     const covered = await urlCovered(url);
-    if (gen !== storedGen) return;
+    if (gen !== storedGen || !copy || awaitsHash(copy)) return;
     storedCover.delete(url);
     storedCover.set(url, covered);
     while (storedCover.size > STORED_COVER_MAX) storedCover.delete(storedCover.keys().next().value as string);
@@ -455,14 +457,14 @@ if (typeof chrome !== "undefined") {
     chrome.tabs?.onReplaced?.addListener((added, removed) => { if (mayEdit()) quiet(privacyTabReplaced(added, removed)); });
     chrome.tabs?.onCreated?.addListener((tab) => {
         if (tab.id == null) return;
-        notOpen.delete(tab.id);
+        tabIsOpen(tab.id);
         if (!mayEdit()) return;
         const url = urlOf(tab);
         quiet(privacyTabOpened(tab.id, tab.openerTabId));
         if (url) quiet(privacyTabAt(tab.id, url));
     });
     chrome.tabs?.onUpdated?.addListener((tabId, change) => {
-        notOpen.delete(tabId);
+        tabIsOpen(tabId);
         if (!change.url || !mayEdit()) return;
         // A covered tab's hash follows its navigation: a stored URL judged before it may be covered after it.
         if (!copy || copy.tabs.includes(tabId)) clearStoredCover();

@@ -14,12 +14,15 @@ const area = (get, set) => ({
     remove: async () => {},
 });
 const quiet = { addListener() {}, removeListener() {} };
+/** A tab event the worker listens to, which a test fires with the browser's own arguments. */
+const tabEvent = () => { const fns = []; return { addListener: (f) => fns.push(f), removeListener() {}, fire: (...a) => { for (const f of fns) f(...a); } }; };
+const onCreated = tabEvent(), onUpdated = tabEvent();
 /** What each open tab shows ("" for one with no address yet); a tab absent here is not open. */
 let open = {};
 globalThis.chrome = {
     storage: { local: area(() => L, (o) => { L = o; }), session: area(() => S, (o) => { S = o; }), sync: area(() => ({}), () => {}), onChanged: { addListener: (f) => listeners.push(f), removeListener() {} } },
     runtime: { getManifest: () => ({ version: "0" }), onMessage: quiet, id: "x", getURL: (p) => `chrome-extension://x/${p}` },
-    tabs: { get: async (id) => { if (!(id in open)) throw new Error("no tab"); return { id, url: open[id] }; }, query: async () => [], sendMessage: async () => {}, onRemoved: quiet, onReplaced: quiet, onCreated: quiet, onUpdated: quiet },
+    tabs: { get: async (id) => { if (!(id in open)) throw new Error("no tab"); return { id, url: open[id] }; }, query: async () => [], sendMessage: async () => {}, onRemoved: quiet, onReplaced: quiet, onCreated, onUpdated },
 };
 
 const P = await import("../src/sw/sw-privacy.ts");
@@ -166,6 +169,40 @@ test("a listed tab that is not open covers no run but its own, whatever pages th
     open = { 9: "" };
     start({ ...OFF, tabs: [9] });
     assert.equal(await runCovered(RUN, 7), true, "control: the same tab, open");
+});
+
+for (const [how, opens] of [
+    ["is created", () => onCreated.fire({ id: 9 })],
+    ["is updated", () => onUpdated.fire(9, { status: "loading" })],
+    ["is looked up", (s) => P.fillHashes(s)],
+]) test(`a listed tab, not open when the answers were filled, ${how} and shows no URL yet: it may be on any page a run is recorded at, until its page is known`, async () => {
+    // guards: src/sw/sw-privacy.ts tabIsOpen
+    await rows([Y]);
+    const s = { ...OFF, tabs: [9] };
+    start(s);
+    await P.privacyState();
+    await warmRunCover(RUN, 7);
+    assert.deepEqual([runCoveredNow(RUN, 7), await runCovered(RUN, 7)], [false, false], "control: on no page");
+    open = { 9: "" };
+    await opens(s);
+    for (const when of ["at once", "asked again", "after a wait"]) {
+        assert.deepEqual([runCoveredNow(RUN, 7), await runCovered(RUN, 7)], [true, true], when);
+        await settle(2);
+    }
+    open = { 9: X };
+    onUpdated.fire(9, { url: X });
+    await P.privacyState();
+    await warmRunCover(RUN, 7);
+    assert.deepEqual([runCoveredNow(RUN, 7), await runCovered(RUN, 7)], [false, false], "its page is known, and is not the run's");
+});
+
+test("one awaited fill answers for a covered tab whose page that fill itself looks up", async () => {
+    await rows([Y]);
+    start({ ...OFF, tabs: [9] });
+    open = { 9: X };
+    await P.privacyState();
+    await warmRunCover(RUN, 7);
+    assert.deepEqual([runCoveredNow(RUN, 7), await runCovered(RUN, 7)], [false, false]);
 });
 
 test("with privacy off nothing is hashed, no storage is read, and no caller is made to wait", async () => {
