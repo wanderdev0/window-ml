@@ -33,6 +33,8 @@ import { cutText, shownText } from "./pkg-card";
 import { unpackWheel } from "./pkg-archive";
 import { sharePackages, type SharedPackages } from "./shared-packages";
 import { stoppedNotes } from "./stopped-note";
+import { makeCellWire } from "./cell-wire";
+import { cellNow, enterCell } from "./spend-queue";
 import { pythonTable, type PythonTable, type PythonTableCut } from "../table/table-fit";
 
 // Captured BEFORE the lockdown's strip removes `postMessage` from `self` (`STRIPPED_NAMES`). Every reply
@@ -100,41 +102,8 @@ type RunResult = { ok: boolean; value?: unknown; stdout: string; stdoutDropped?:
  *  reset, or the worker restarting under it) and the variables the USER has in it, prelude names excluded. */
 type BenchSession = { id: string; vars: { name: string; type: string; repr?: string }[] };
 
-// THE `ml` WIRE (ML_WIRE.md): one pending call per `seq`, matched to the answer the offscreen document
-// relays back. The worker never sees the client handle — the offscreen document stamps it — so this map
-// is only `seq → resolve`, and a call that answers `ask` stays pending until the final `ML_ANSWER`.
-const pendingWire = new Map<number, { resolve: (answerJson: string) => void; bind: (buffer: ArrayBuffer, name: string) => void }>();   // state: plumbing — one in-flight ml call each
-
-/**
- * The transport `_ml_make` closes over: one wire request out, the FINAL answer back, as JSON text.
- * Posts `{ mlCall }` through the closure-held `post`; the offscreen document stamps `{ client, run }`
- * and relays `ML_CALL`. An `ask` answer does not resolve — the offscreen holds the promise until the
- * later `ML_ANSWER` push (LANE_1_PR2_DESIGN.md).
- * @param id the run message id this call rides (so a late answer can be dropped if the run is gone)
- * @param bind binds a stored table's bytes, which an `ml.table` answer carries beside its JSON, into the cell's namespace
- * @param carried told each request's `site` just before it is posted ({@link stoppedNotes})
- * @returns `send(request_json) -> answer_json`, awaiting through a per-call ask
- */
-function makeWireSend(id: number, bind: (buffer: ArrayBuffer, name: string) => void, carried: (site: unknown) => void): (requestJson: string, bytes?: any) => Promise<string> {
-    return (requestJson: string, bytes?: any) => new Promise((resolve) => {
-        let seq: number;
-        try { seq = Number(JSON.parse(requestJson)?.seq); } catch { resolve(JSON.stringify({ seq: -1, error: { code: "Failed", message: "the request was not readable" } })); return; }
-        if (!Number.isFinite(seq)) { resolve(JSON.stringify({ seq: -1, error: { code: "Failed", message: "the request carried no seq" } })); return; }
-        pendingWire.set(seq, { resolve, bind });
-        // The request is `{ seq, call, args }` and the call's `site` (display only, where in the cell it was made): which
-        // client and run it is for is stamped outside.
-        try {
-            const { call, args, site } = JSON.parse(requestJson) as { call: string; args: unknown[]; site?: unknown };
-            // An `ml.vars.set` of a DataFrame carries its Arrow bytes beside the request: copied out of the interpreter's memory, then moved.
-            const table = bytes === undefined || bytes === null ? undefined : bytesOut(bytes);
-            carried(site);
-            post({ id, mlCall: { seq, call, args: args ?? [], ...(site !== undefined ? { site } : {}), ...(table ? { table } : {}) } }, { transfer: table ? [table] : [] });
-        } catch (e) {
-            pendingWire.delete(seq);
-            resolve(JSON.stringify({ seq, error: { code: "Failed", message: String((e as Error)?.message || e) } }));
-        }
-    });
-}
+// THE `ml` WIRE (ML_WIRE.md, cell-wire.ts). In the full worker, which has no queue to say whose code runs, a call is the running cell's.
+const wireCalls = makeCellWire({ cellNow: () => cellNow() ?? runningId, enter: enterCell, post: (m, opts) => post(m, opts), bytesOut });   // state: plumbing — the cells' open ml calls
 
 let pyodideReady: Promise<any> | null = null;
 let names: CellNames | null = null;   // state: plumbing — takes our names out of a namespace for an inside cell; built at boot
@@ -423,8 +392,9 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         // `{ seq, call, args }` and resolves when the answer comes back (LANE_1_PR2_DESIGN.md).
         if (wire) {
             // Where the cell is stopped while a call waits: the position alone, stamped outside like a call.
-            const notes = stoppedNotes({ send: (at) => post({ id: msgId, mlStopped: { at } }), waiting: () => pendingWire.size > 0, now: () => performance.now(), setTimer: (fn, ms) => { setTimeout(fn, ms); } });
-            ns.set("_ml_send", makeWireSend(msgId, (buffer, name) => { bindTableBytes(py, ns, buffer, name); tableBufs.push(name); }, notes.carried));
+            const notes = stoppedNotes({ send: (at) => post({ id: msgId, mlStopped: { at } }), waiting: () => wireCalls.waiting(msgId), now: () => performance.now(), setTimer: (fn, ms) => { setTimeout(fn, ms); } });
+            wireCalls.open(msgId, { bind: (buffer, name) => { bindTableBytes(py, ns, buffer, name); tableBufs.push(name); }, carried: notes.carried });
+            ns.set("_ml_send", wireCalls.send);
             ns.set("_ml_stopped", notes.say);
         }
         // LIVE stdout tee (opt-in streaming): Pyodide's JS-side setStdout wraps the interpreter's real stdout,
@@ -457,7 +427,7 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         lift?.(true);
         try {
             if (path === "host") {
-                cancelled = await hostRunScript(harness, script, ns);
+                cancelled = await hostRunScript(harness, script, ns, msgId);
                 if (cancelled.error) throw new Error(cancelled.error);
             } else await py.runPythonAsync(script, { globals: ns });
         } finally { lift?.(false); spendingFor = 0; putBack(); }
@@ -526,6 +496,7 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         watch?.close();
         if (at !== ns) at.destroy();
         if (!kept) injectInputs(ns, null, harness);
+        wireCalls.close(msgId);
         if (wire) for (const name of ["_ml_send", "_ml_stopped"]) { try { ns.delete(name); } catch { /* the wrapper dropped it */ } }
         if (onStdout) { try { py.setStdout({}); } catch { /* ignore */ } }
         for (const name of tableBufs) { try { ns.delete(name); } catch { /* the frame builder already took it */ } }
@@ -642,29 +613,9 @@ self.addEventListener("error", ((e: ErrorEvent) => onUncaught(e.error ?? e.messa
 // and the port never starts — every message goes unanswered until the 120s timeout.
 function onMessage(e: MessageEvent): void {
     const msg = e.data as RunMsg & { mlAnswer?: { seq: number; answer: unknown; buffer?: unknown } };
-    // THE `ml` WIRE ANSWER (ML_WIRE.md): a call's final answer, matched by `seq`. An `ask` is not final —
-    // the offscreen document holds the promise and only relays the later `ML_ANSWER`. Not a run message,
-    // so it is handled before the `id` check.
-    if (msg?.mlAnswer && typeof msg.mlAnswer.seq === "number") {
-        const pending = pendingWire.get(msg.mlAnswer.seq);
-        if (pending) {
-            pendingWire.delete(msg.mlAnswer.seq);
-            // An `ml.table` answer over a STORED table carries its bytes beside the JSON (offscreen.ts `tableAnswerBytes`):
-            // copied once into a bytearray named for this call, which the frame builder takes from the namespace.
-            const buffer = msg.mlAnswer.buffer;
-            const answer = msg.mlAnswer.answer as { value?: { data?: { kind?: unknown; buf?: unknown } }; table?: { buf?: unknown } } | null;
-            // `table`: a stored `ml.vars` table (ml-facade.ts `_Stored`).
-            const data = answer?.table ?? (answer?.value?.data?.kind === "value" ? answer.value.data : undefined);
-            if (buffer instanceof ArrayBuffer && data) {
-                const name = `_ml_wbuf_${msg.mlAnswer.seq}`;
-                try { pending.bind(buffer, name); data.buf = name; }
-                catch { pending.resolve(JSON.stringify({ seq: msg.mlAnswer.seq, error: { code: "Failed", message: "the table's bytes could not be handed to the sandbox" } })); return; }
-            }
-            try { pending.resolve(JSON.stringify(msg.mlAnswer.answer)); }
-            catch { pending.resolve(JSON.stringify({ seq: msg.mlAnswer.seq, error: { code: "Failed", message: "the answer was not readable" } })); }
-        }
-        return;
-    }
+    // THE `ml` WIRE ANSWER (ML_WIRE.md): a call's final answer, matched by `seq`. An `ask` is not final: the offscreen
+    // document holds it and relays only the later `ML_ANSWER`. Not a run message, so it is handled before the `id` check.
+    if (msg?.mlAnswer && typeof msg.mlAnswer.seq === "number") { wireCalls.answer(msg.mlAnswer); return; }
     // The interrupt buffer, posted once before anything else (offscreen.ts `ensureWorker`).
     const buf = (e.data as { interruptBuffer?: unknown })?.interruptBuffer;
     if (buf instanceof Int32Array && !interruptFlag && !pyodideReady) { interruptFlag = buf; return; }

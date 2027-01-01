@@ -1058,3 +1058,9 @@ with one of two reasons in it, paid once by the call it answers. Characters, cou
 | "compares now inside .some or .every" | 35 |
 
 Not measured against a bench.
+
+## 2027-01-01: an `ml` call that belongs to no cell (`NO_CELL`, `src/python/cell-wire.ts`)
+
+Nothing is added to a request. A Python `ml` call made by code no cell is running reads "Refused: this call could not be
+tied to a cell. Make it from a cell's own code." (79 characters), paid once by the call it answers. Nothing standing. Not
+measured against a bench.

@@ -11,12 +11,19 @@
 // cell that gets code run inside the one-shot (a callback it added to the cancel's Future) only queues behind the wakeup. When the cancel returns (`done`) everything still queued is cut the same way: the cancel has
 // cancelled every Handle by then, so a cut entry would only cost a trip into Python. What was cut still holds the cell's
 // Python objects alive, so it is released in batches after the cancel (`sweep`), never on the spend's path.
+//
+// WHOSE WORK IT IS (docs/spec/ASYNC_CALLS.md "(b)", item 3): every step of the loop passes through here, so the queue also
+// carries the cell's number. What is queued while cell N's code runs runs as cell N; a host answer runs its caller as the
+// cell that made the call (`enter`). The number lives in this closure alone: approved code can rewrite whatever Python
+// keeps, so nothing Python says is asked. With stack switching the Python behind an entry starts a few microtasks after
+// the entry returned, so the number is not taken back at the return: it is cleared `CLEAR_TURNS` microtasks later, by
+// when that Python has run to its next wait. Code that runs later than that with nobody saying whose it is has no number.
 
 /** A webloop callback: a once-callable PyProxy wrapper, destroyed after it runs or when it is swept. */
 type Callback = ((...a: unknown[]) => unknown) & { destroy?: () => void };
 
 /** A queued entry: a webloop callback, or the second turn of a Python call holding a reference to `ptr`. */
-type Entry = { run: () => void; destroy?: () => void; ptr?: number; cb?: Callback };
+type Entry = { run: () => void; cell: number; destroy?: () => void; ptr?: number; cb?: Callback };
 
 /** The loop's queue under the lockdown, and the cancel's three calls into it. */
 export type SpendQueue = {
@@ -38,7 +45,15 @@ export type SpendQueue = {
     doomed(): number;
     /** Whether `fn` is a webloop callback the queue cut: it never runs, and the sweep destroys it. */
     isDoomed(fn: object): boolean;
+    /** The code about to run, and what it queues, is cell `n`'s. */
+    enter(n: number): void;
+    /** The cell whose code runs now; 0 when nobody said whose it is. */
+    cell(): number;
 };
+
+/** How many microtasks after an entry its cell's number is cleared. Pyodide takes up to 4 to start the Python behind one
+ *  (a `run_sync` that resumes), measured on the pinned core. */
+export const CLEAR_TURNS = 32;
 
 /** How many cut entries one batch of the sweep releases before it yields. */
 export const SWEEP_BATCH = 5000;
@@ -48,9 +63,10 @@ export const SWEEP_BATCH = 5000;
  * @param raw Pyodide's `scheduleCallback` (`py._api.scheduleCallback`)
  * @param decRef Pyodide's `_Py_DecRef`: releases the reference a cut second turn held
  * @param now the clock the deadline is read on, in ms
+ * @param soon queues a microtask, captured at boot as `raw` is
  * @returns the queue
  */
-export function makeSpendQueue(raw: (cb: () => void, ms?: number) => void, decRef: (ptr: number) => void, now: () => number = () => performance.now()): SpendQueue {
+export function makeSpendQueue(raw: (cb: () => void, ms?: number) => void, decRef: (ptr: number) => void, now: () => number = () => performance.now(), soon: (cb: () => void) => void = queueMicrotask): SpendQueue {
     let seq = 0;
     let pending = new Map<number, Entry>();   // state: plumbing — queued and not yet run, by sequence (ascending)
     const doomed: Map<number, Entry>[] = [];   // state: plumbing — what each cut took, waiting for the sweep
@@ -65,6 +81,20 @@ export function makeSpendQueue(raw: (cb: () => void, ms?: number) => void, decRe
     let waking = false;           // while that wakeup runs and has queued nothing yet: the second turn it queues next is the wakeup's own
     let callingPtr = 0;           // the Python object a call is starting for, while it queues its second turn
     let sweeping: Promise<void> | null = null;
+    let owner = 0;                // the cell whose code runs now; 0 when nobody said
+    let entered = 0;              // counts the entries, so an earlier one's clearing never takes a later one's number
+
+    const enter = (n: number): void => {
+        owner = n;
+        const mine = ++entered;
+        if (!n) return;
+        let left = CLEAR_TURNS;
+        const turn = (): void => {
+            if (mine !== entered) return;
+            if (--left > 0) soon(turn); else owner = 0;
+        };
+        soon(turn);
+    };
 
     // Move every queued entry to the sweep in one swap, whatever the flood; they never run.
     const cut = (): number => {
@@ -78,13 +108,14 @@ export function makeSpendQueue(raw: (cb: () => void, ms?: number) => void, decRe
     };
     // An entry of the cancel's own chain goes straight to Pyodide's queue, where no cut reaches it. Each link is
     // recognised only by the one before it, as the first thing it queues, never by anything the entry says about itself.
-    const enqueue = (e: Entry, ms: number, kind: "schedule" | "hop") => {
+    const enqueue = (given: Omit<Entry, "cell">, ms: number, kind: "schedule" | "hop") => {
+        const e: Entry = { ...given, cell: owner };
         if (kind === "schedule" && turning) {
             turning = false;
-            raw(() => { waking = true; try { e.run(); } finally { waking = false; } }, ms);
+            raw(() => { enter(e.cell); waking = true; try { e.run(); } finally { waking = false; } }, ms);
             return;
         }
-        if (kind === "hop" && waking) { waking = false; raw(e.run, ms); return; }
+        if (kind === "hop" && waking) { waking = false; raw(() => { enter(e.cell); e.run(); }, ms); return; }
         cutIfLate();   // the cut takes what was queued before the deadline, never this entry
         const s = ++seq;
         pending.set(s, e);
@@ -95,6 +126,7 @@ export function makeSpendQueue(raw: (cb: () => void, ms?: number) => void, decRe
             if (it === undefined) return;
             pending.delete(s);
             if (it.cb) queuedAt.delete(it.cb);
+            enter(it.cell);
             it.run();
         }, ms);
     };
@@ -116,7 +148,9 @@ export function makeSpendQueue(raw: (cb: () => void, ms?: number) => void, decRe
             lateCut = -1;
         },
         turn(fn) {
+            const cell = owner;
             raw(() => {
+                enter(cell);
                 turning = true;
                 try { fn(); } finally { turning = false; fn.destroy?.(); }
             }, 0);
@@ -153,6 +187,8 @@ export function makeSpendQueue(raw: (cb: () => void, ms?: number) => void, decRe
         },
         doomed: () => doomedN,
         isDoomed: (fn) => { const s = queuedAt.get(fn); return s !== undefined && s <= cutSeq; },
+        enter,
+        cell: () => owner,
     };
 }
 
@@ -174,7 +210,7 @@ export function installSpendQueue(py: any): SpendQueue {
     if (typeof raw !== "function" || typeof M?.callPyObjectMaybePromising !== "function" || typeof M?._Py_DecRef !== "function") {
         throw new Error("spend queue: this Pyodide lacks _api.scheduleCallback, callPyObjectMaybePromising or _Py_DecRef");
     }
-    const q = makeSpendQueue(raw, (ptr) => M._Py_DecRef(ptr));
+    const q = makeSpendQueue(raw, (ptr) => M._Py_DecRef(ptr), undefined, queueMicrotask.bind(globalThis));
     py.globals.set("_ml_spend_schedule", q.schedule);
     py.runPython("import pyodide.webloop as _ml_w\n_ml_w.scheduleCallback = globals().pop('_ml_spend_schedule')\ndel _ml_w");
     api.scheduleCallback = q.hop;
@@ -193,4 +229,20 @@ export async function spendSweep(): Promise<boolean> {
     if (!current?.doomed()) return false;
     await current.sweep();
     return true;
+}
+
+/**
+ * Say that the code about to run is cell `n`'s: right before a cell's script starts, or a call is handed its answer. A no-op without the queue.
+ * @param n the cell's number, the id of the message that asked for it
+ */
+export function enterCell(n: number): void {
+    current?.enter(n);
+}
+
+/**
+ * The cell whose code runs now.
+ * @returns its number, 0 when nobody said whose the code is, null in a realm without the queue
+ */
+export function cellNow(): number | null {
+    return current ? current.cell() : null;
 }

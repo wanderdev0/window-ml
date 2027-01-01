@@ -276,6 +276,21 @@ cell spent queueing them. Under the monitoring tool 100000 builtin callbacks ran
 use a million. The largest flood a cell queues in 8 s with a heavier callback (1.59 M of `bytearray(256).clear`) cut in a
 2.1 s spend at 2.6 GB of JavaScript heap; a worker that dies of memory says so, and names the spend when it died in it
 (`memoryKilled`, `offscreen.ts`), instead of "Python worker stopped".
+**Every `ml` call goes out as the cell whose code makes it** (`spend-queue.ts` `enterCell`/`cellNow`, `cell-wire.ts`). Every
+step of the loop passes through the queue, so the queue carries the cell's number, the id of its run message: what a cell
+queues runs as that cell, the cancel's own chain included, and a host answer runs its caller as the cell that made the
+call. The number lives in the worker's JavaScript alone. Approved code can rewrite anything Python keeps, its contexts and
+C memory included, so nothing Python says about whose call it is is asked. With stack switching the Python behind an entry
+starts a few microtasks after the entry returned (at most 4 in the cases tried, on the pinned core in Node 26, 2027-01-01),
+so the number is not taken back at the return: it is cleared `CLEAR_TURNS` microtasks later. A resume that comes later than
+that finds no number and is refused. It does not find the next cell's: each entry and each answer is a task of the event
+loop of its own, whose microtasks all run before the next one starts (row: "a resume later than CLEAR_TURNS is refused, and
+never goes out as the cell that runs next", tests/python-spend-queue.test.mjs). For the same reason a promise the worker did
+not mark resumes code with no number. A cell's number is set after the wait for the last cell's sweep, which outlasts
+`CLEAR_TURNS`. Work that another cell's code queues or wakes runs as that other cell. A call with no number, or with the
+number of a cell that has ended, is refused (`NO_CELL`) and posts nothing. `seq` is counted by the worker, and the
+facade's own is put back on the answer, so two cells' calls never share one. The full worker has no queue; there a call is
+the running cell's, and nothing enforces it: an approved cell there holds `js`.
 The gate sits on Pyodide's three doors from a Python callable to JavaScript, never on the registries: every PyProxy
 (`Module.pyproxy_new`, revoked by pointing it at an inert callable), every once-callable (it registers with
 `Module.finalizationRegistry` and calls `Module.callPyObject`, revoked by blocking its pointer there) and every promise

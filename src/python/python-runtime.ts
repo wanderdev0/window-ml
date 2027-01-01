@@ -9,7 +9,7 @@ import { ML_POINT_TYPES } from "./ml-points";
 import { OUTPUT_CEILING } from "../agent/output-clip";
 import { insideDefs, INSIDE_CELL, CTX_HEAL } from "./python-dialect-run";
 import { cellBoundary } from "./cell-gate";
-import { spendSweep } from "./spend-queue";
+import { enterCell, spendSweep } from "./spend-queue";
 import { PY_TABLE_ROWS } from "../table/table-fit";
 
 /** Pyodide's stdout handler for a STREAMED run: hands `onStdout` the exact text written, newlines included. The
@@ -938,16 +938,19 @@ export function cellParts(code: string, { hardened, keep, nodes, harness }: Cell
  * @param harness the PyProxy `lockdownReadonly` returned
  * @param source the wrapper script (`wrapUserScript(..., "host")`)
  * @param ns the namespace it runs in
+ * @param cell the cell's number, which its calls go out under (spend-queue.ts); 0 for a caller that serves none
  * @returns what the cell's tasks printed while being spent, the refusal to append to the cell's error ("" if none), and
  *   the script's own failure ("" if it ran), which the caller raises once it has the rest
  */
-export async function hostRunScript(harness: any, source: string, ns: any): Promise<{ out: string; refusal: string; error: string; pieces?: string }> {
+export async function hostRunScript(harness: any, source: string, ns: any, cell = 0): Promise<{ out: string; refusal: string; error: string; pieces?: string }> {
     // What the last spend cut keeps that cell's contexts where `gc.get_objects()` finds them: released before this cell.
     // The gate holds a reference to each cut callable it revoked until a boundary finds it spent, so one follows the sweep.
     if (await spendSweep()) cellBoundary();
     let fn: any;
     try {
         fn = harness.run_script;
+        // Here and not before the sweep's wait, which outlasts the number (spend-queue.ts CLEAR_TURNS).
+        enterCell(cell);
         const r = await fn(source, ns);
         try {
             const [out, refusal, error, pieces] = r.toJs();

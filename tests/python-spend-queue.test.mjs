@@ -6,10 +6,11 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import fs from "node:fs";
 import { startPackages } from "../src/python/python-env.ts";
-import { makeSpendQueue, SWEEP_BATCH } from "../src/python/spend-queue.ts";
+import { makeSpendQueue, installSpendQueue, enterCell, cellNow, SWEEP_BATCH, CLEAR_TURNS } from "../src/python/spend-queue.ts";
 import { wrapUserCode, injectInputs, hostRunScript } from "../src/python/python-runtime.ts";
 import { lockdownReadonly } from "../src/python/lockdown.ts";
 import { onSpending } from "../src/python/cell-gate.ts";
+import { makeCellWire, NO_CELL } from "../src/python/cell-wire.ts";
 
 const PYODIDE_DIR = path.resolve(import.meta.dirname, "../dist/pyodide");
 const hasPyodide = fs.existsSync(path.join(PYODIDE_DIR, "pyodide.mjs"));
@@ -47,11 +48,11 @@ after(async () => {
 });
 
 /** Run a cell through the real boot harness; the spend is timed from its own mark to the cancel's return. */
-async function cell(code) {
+async function cell(code, number) {
     py.runPython("globals().pop('_queue_ms', None)");
     injectInputs(py.globals, null, harness);
     spendStarted = 0;
-    const cancelled = await hostRunScript(harness, wrapUserCode(code, true, false, "host"), py.globals);
+    const cancelled = await hostRunScript(harness, wrapUserCode(code, true, false, "host"), py.globals, number);
     const queueMs = py.globals.get("_queue_ms");
     const finished = Date.now();
     const jr = py.globals.get("_json_result");
@@ -452,4 +453,143 @@ test("after a callback the cancel cut, the spend is disarmed: no monitoring tool
     // Outside the harness: a hook left on past the deadline would raise SpendLate on this first line.
     assert.equal(py.runPython("1 + 1"), 2);
     assert.deepEqual((await cell(STATE)).value, CLEAN);
+});
+
+// --- whose code runs ---
+
+test("an entry runs as the cell that queued it, whichever cell ran last", () => {
+    const { q, pump, fifo } = fakeQueue();
+    const ran = [];
+    const as = (n) => () => ran.push([n, q.cell()]);
+    q.enter(7); q.schedule(as(7)); q.hop(as(7));
+    q.enter(8); q.schedule(as(8));
+    q.enter(0); q.schedule(as(0));
+    assert.equal(fifo.length, 4);
+    pump();
+    assert.deepEqual(ran, [[7, 7], [7, 7], [8, 8], [0, 0]]);
+});
+
+test("the cancel's chain runs as the cell it cancels", () => {
+    const { q, pump } = fakeQueue();
+    const seen = [];
+    q.enter(7);
+    q.mark(1);
+    q.turn(Object.assign(() => { seen.push(q.cell()); q.schedule(Object.assign(() => { seen.push(q.cell()); q.hop(() => seen.push(q.cell())); }, { destroy() {} })); }, { destroy() {} }));
+    q.enter(0);
+    pump();
+    assert.deepEqual(seen, [7, 7, 7]);
+});
+
+test("the number is cleared CLEAR_TURNS microtasks after the entry, and an earlier entry's clearing leaves a later one's", () => {
+    const soon = [];
+    const q = makeSpendQueue(() => {}, () => {}, () => 0, (cb) => soon.push(cb));
+    const turns = (n) => { for (let i = 0; i < n; i++) for (const cb of soon.splice(0)) cb(); };
+    q.enter(7);
+    turns(CLEAR_TURNS - 1);
+    assert.equal(q.cell(), 7);
+    q.enter(8);
+    turns(CLEAR_TURNS - 1);
+    assert.equal(q.cell(), 8);
+    turns(1);
+    assert.equal(q.cell(), 0);
+    assert.equal(soon.length, 0, "the clearing ends");
+});
+
+test("no object of a cell's Python leads to the number: neither what sets it nor what reads it", { skip, timeout: 120000 }, async () => {
+    const q = installSpendQueue(py);   // the realm's own, installed at boot
+    const secret = new Set([q, q.enter, q.cell, enterCell, cellNow]);
+    const met = { proxies: 0, objects: new Set(), secret: 0, routes: new Set() };
+    const look = (route, root) => {
+        met.proxies++;
+        met.routes.add(route);
+        const todo = [root];
+        while (todo.length) {
+            const o = todo.pop();
+            if (o === null || (typeof o !== "object" && typeof o !== "function") || met.objects.has(o)) continue;
+            met.objects.add(o);
+            if (secret.has(o)) met.secret++;
+            todo.push(Object.getPrototypeOf(o));
+            for (const k of Reflect.ownKeys(o)) {
+                const d = Object.getOwnPropertyDescriptor(o, k);
+                if (d) todo.push(d.value, d.get, d.set);
+            }
+        }
+    };
+    py.globals.set("_look", look);
+    try {
+        const r = await cell(`
+import gc, sys, ctypes
+isproxy = lambda o: any(c.__name__ == "JsProxy" for c in type(o).__mro__)
+seen = {}
+def take(route, o):
+    if isproxy(o) and id(o) not in seen:
+        seen[id(o)] = o
+        _look(route, o)
+for o in gc.get_objects():
+    take("gc", o)
+    for x in gc.get_referents(o): take("gc", x)
+for m in ("js", "pyodide_js"):
+    try: take("import", __import__(m))
+    except BaseException: pass
+for m in list(sys.modules.values()):
+    for v in list(getattr(m, "__dict__", {}).values()): take("modules", v)
+for i in list(seen): _look("ctypes", ctypes.cast(i, ctypes.py_object).value)
+len(seen)`);
+        assert.equal(r.error, null);
+        assert.ok(r.value > 0 && met.routes.size >= 2, `proxies were found: ${r.value} by ${[...met.routes]}`);
+        assert.ok(met.objects.has(q.schedule), "control: the walk reaches the scheduler Python does hold");
+        assert.equal(met.secret, 0);
+    } finally { py.globals.delete("_look"); }
+});
+
+test("a cell that waits for what the last one's cut left has its number from its first line", { skip, timeout: 60000 }, async () => {
+    const seen = [];
+    py.globals.set("_number", () => seen.push(cellNow()));
+    try {
+        await cell(`import asyncio\nfor i in range(5000): asyncio.get_running_loop().call_later(20, print)`, 7);
+        assert.ok(installSpendQueue(py).doomed() > 0, "the first cell left something to release (else this proves nothing)");
+        assert.equal((await cell("_number()", 8)).error, null);
+        assert.deepEqual(seen, [8]);
+    } finally { py.globals.delete("_number"); }
+});
+
+test("code behind a promise nobody marked has no number once the cell's own turn is over, and its call is refused", { skip, timeout: 60000 }, async () => {
+    const posted = [];
+    const wire = makeCellWire({ cellNow, enter: enterCell, post: (m) => posted.push(m), bytesOut: (b) => b });
+    for (const n of [7, 8]) wire.open(n, { bind() {}, carried() {} });
+    const unmarked = () => new Promise((done) => realSetTimeout(() => { enterCell(8); realSetTimeout(() => done(1), 5); }, 5));
+    const marked = () => new Promise((done) => realSetTimeout(() => { enterCell(7); done(1); }, 5));
+    for (const [name, f] of [["_unmarked", unmarked], ["_marked", marked], ["_call", (seq) => { void wire.send(JSON.stringify({ seq, call: "x" })).then((a) => answers.push(JSON.parse(a))); }]]) py.globals.set(name, f);
+    const answers = [];
+    try {
+        const r = await cell(`await _marked(); _call(1); await _unmarked(); _call(2)`, 7);
+        assert.equal(r.error, null);
+        await new Promise((ok) => realSetTimeout(ok, 5));
+        assert.deepEqual(posted.map((m) => m.id), [7], "control: the marked one goes out as its cell");
+        assert.deepEqual(answers, [{ seq: 2, error: { code: "Refused", message: NO_CELL } }]);
+    } finally { for (const n of ["_unmarked", "_marked", "_call"]) py.globals.delete(n); }
+});
+
+test("a resume later than CLEAR_TURNS is refused, and never goes out as the cell that runs next", { skip, timeout: 60000 }, async () => {
+    const posted = [], answers = [], next = [];
+    const wire = makeCellWire({ cellNow, enter: enterCell, post: (m) => posted.push([m.id, m.mlCall.seq]), bytesOut: (b) => b });
+    for (const n of [7, 8]) wire.open(n, { bind() {}, carried() {} });
+    // Cell 7's answer is handed over, its resume takes `turns` more microtasks, and cell 8's turn is already queued behind it.
+    const resume = (turns) => new Promise((done) => realSetTimeout(() => {
+        enterCell(8);
+        installSpendQueue(py).schedule(Object.assign(() => next.push(cellNow()), { destroy() {} }));
+        enterCell(7);
+        const step = (left) => { if (left > 0) queueMicrotask(() => step(left - 1)); else done(1); };
+        step(turns);
+    }, 5));
+    const call = (seq) => { void wire.send(JSON.stringify({ seq, call: "x" })).then((a) => answers.push(JSON.parse(a))); };
+    py.globals.set("_resume", resume); py.globals.set("_call", call);
+    try {
+        const r = await cell(`await _resume(${CLEAR_TURNS - 8}); _call(1); await _resume(${CLEAR_TURNS + 8}); _call(2)`, 7);
+        assert.equal(r.error, null);
+        await new Promise((ok) => realSetTimeout(ok, 5));
+        assert.deepEqual(next, [8, 8], "cell 8's turns ran, as cell 8");
+        assert.deepEqual(posted, [[7, 1]], "control: the one in time goes out as its cell; the late one is not posted");
+        assert.deepEqual(answers, [{ seq: 2, error: { code: "Refused", message: NO_CELL } }]);
+    } finally { py.globals.delete("_resume"); py.globals.delete("_call"); }
 });
