@@ -877,10 +877,10 @@ async function releaseAndSettle(bg, hash) {
     await sleep(300);
 }
 
-/** The one line a settle of one ask leaves for a run-log failure: the run's id and the count, and nothing else. */
-const settleLine = (kind, hash) => ({ level: "warn", subsystem: "run-log", kind, key: hash, detail: { asks: 1 }, origin: "worker" });
+/** The one line a settle leaves for a run-log failure: the run's id, and nothing else. */
+const settleLine = (kind, hash) => ({ level: "warn", subsystem: "run-log", kind, key: hash, origin: "worker" });
 
-test("a settle whose run-log read fails leaves one warn housekeeping line with the run's id and the number of asks, and nothing else", T, async () => {
+test("a settle whose run-log read fails leaves one warn housekeeping line with the run's id, and nothing else", T, async () => {
     const fail = { on: false };
     await restartedWithWaitingAsk(async (bg2, _turns, hash) => {
         fail.on = true;
@@ -890,7 +890,7 @@ test("a settle whose run-log read fails leaves one warn housekeeping line with t
     }, { sessionFails: { get: (k) => { if (!fail.on || !keysOf(k).includes("ml_run_log")) return false; fail.on = false; return true; } } });
 });
 
-test("a settle whose run-log write fails leaves one warn housekeeping line with the run's id and the number of asks, and nothing else", T, async () => {
+test("a settle whose run-log write fails leaves one warn housekeeping line with the run's id, and nothing else", T, async () => {
     const fail = { on: false };
     await restartedWithWaitingAsk(async (bg2, _turns, hash) => {
         fail.on = true;

@@ -756,7 +756,7 @@ function settleStored(runId: string, taken: StoredTaskAsk[]): number {
  * worker's settle that died before its clear) is skipped. The records are flushed before this answers, so the caller
  * clears the asks only once their records are kept. It never rejects: a run-log read that fails counts as no record yet,
  * and a write that fails loses only the records (the ring's flush never rejects). Each of the two failures leaves one
- * `warn` housekeeping line with the run's id and the number of asks settled, and nothing else.
+ * `warn` housekeeping line with the run's id, and nothing else: an approved page reads the line, without the id.
  * @param runId the run
  * @param taken what was taken
  * @returns how many were settled now
@@ -771,7 +771,7 @@ async function settleEndedStored(runId: string, taken: StoredTaskAsk[]): Promise
     // This flush's answer covers the records just made: they are recorded and it is asked in one turn, so no timer or
     // message can take the batch in between, and the surfaces the ended events go to do not read the run log.
     const written = await runLog.flush();
-    const note = (kind: string): void => { if (fresh.length) recordHousekeeping({ level: "warn", subsystem: "run-log", kind, key: runId, detail: { asks: fresh.length } }); };
+    const note = (kind: string): void => { if (fresh.length) recordHousekeeping({ level: "warn", subsystem: "run-log", kind, key: runId }); };
     if (unread) note("settle-read-failed");
     if (!written) note("settle-write-failed");
     return fresh.length;
