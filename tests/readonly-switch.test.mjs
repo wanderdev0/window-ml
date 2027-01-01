@@ -6,7 +6,7 @@ import { dialectAnswer, disagreement } from "./dialect-scripts.mjs";
 
 const { readPolicy, readScript } = await import("../src/readonly-exec/read-script.ts");
 const { clockScan } = await import("../src/readonly-exec/policy-time.ts");
-const { HOST_SCAN_CHARS_PER_STEP } = await import("../src/readonly-exec/limits.ts");
+const { HOST_COPY_ELEMENTS_PER_STEP, HOST_NAMED_ELEMENTS_PER_STEP, HOST_SCAN_CHARS_PER_STEP } = await import("../src/readonly-exec/limits.ts");
 const { newCellMeter } = await import("../src/readonly-exec/evaluator.ts");
 const { Denied, evalPolicy, evalReadonly, NotInDialect, ResourceStop } = await import("../src/readonly-exec.ts");
 
@@ -275,12 +275,27 @@ test("a grouping function's symbol stays a symbol, and once the call has ended a
     ]);
 });
 
-test("a group is charged as it is made, and a long key by its length", async () => {
-    const spent = async (js) => { const meter = newCellMeter(); await evalReadonly(js, null, {}, undefined, { realm: "worker", meter }); return meter.steps.used; };
-    const groups = (n) => spent(`const a = Array.from({ length: 1000 }, (_, i) => i); Object.groupBy(a, (x) => x % ${n}); return 1`);
-    assert.ok(await groups(1000) - await groups(1) >= 900, "each of a thousand groups");
-    const key = (len) => spent(`const k = 'x'.repeat(${len}); Object.groupBy([1, 2, 3, 4], () => k); return 1`);
-    assert.ok(await key(640_000) - await key(64) >= 4 * 640_000 / HOST_SCAN_CHARS_PER_STEP, "a key's text, each time it is made");
+test("what each of these does for an element, a name, a group or a case is charged", async () => {
+    const spent = async (js) => { const meter = newCellMeter(); await evalReadonly(`${js}\nreturn 1`, null, {}, undefined, { realm: "worker", meter }); return meter.steps.used; };
+    const n = 4000, list = `const a = Array.from({ length: ${n} }, (_, i) => i); const f = (x) => 'k'`;
+    const named = `const o = Object.fromEntries(Array.from({ length: ${n} }, (_, i) => ['k' + i, i]))`;
+    const grouped = (by) => `${list}; Object.groupBy(a, (x) => ${by})`;
+    const key = (len) => `const k = 'x'.repeat(${len}); Object.groupBy([1, 2, 3, 4], () => k)`;
+    const literals = Array.from({ length: 400 }, (_, i) => i);
+    const less = [];
+    // What the first script spends over the second, which does the rest of the same work.
+    for (const [what, more, base, least] of [
+        ["an element of the grouped list", `${list}; Object.groupBy(a, f)`, `${list}; a.map(f)`, n / HOST_NAMED_ELEMENTS_PER_STEP - n / HOST_COPY_ELEMENTS_PER_STEP],
+        ["a group", grouped(`x % ${n}`), grouped("x % 1"), n - 1],
+        ["a long key, each time it is made", key(640_000), key(64), 4 * 640_000 / HOST_SCAN_CHARS_PER_STEP],
+        ["a name of a spread", `${named}; const c = { ...o }`, named, n],
+        ["a name of a rest pattern", `${named}; const { k0, ...c } = o`, named, n],
+        ["a case tried", `switch (-1) { ${literals.map((i) => `case ${i}:`).join(" ")} }`, `[${literals}]`, literals.length],
+    ]) {
+        const over = await spent(more) - await spent(base);
+        if (over < least) less.push(`${what}: ${over}, not ${least}`);
+    }
+    assert.deepEqual(less, []);
 });
 
 test("a sort with no comparator converts its items as JavaScript converts them, or asks", async () => {
