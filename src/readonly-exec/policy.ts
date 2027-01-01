@@ -3,7 +3,9 @@
 
 import { isTable } from "../table/table-brand";   // a table facade is recognised by BRAND, and the brand module is itself dependency-free
 import { isEmbedding } from "../ml/embedding";   // an embedding is recognised by BRAND too; embedding.ts imports nothing
-import { Denied, ResourceStop, riskyRegex, PIPE_CHARS_PER_STEP, MAX_STRING, NotInDialect, NeedsPage, EMBED_SURVEY_CHARS, EMBED_SURVEY_CALLS, EMBED_CALL_INPUTS, HOST_SCAN_CHARS_PER_STEP, TASK_TAIL_STEPS, HOST_CHARS_PER_STEP, VIEW_STEPS_PER_TEMPLATE_CHAR, VIEW_COMPILE_STEPS, VIEW_SURVEY_CALLS } from "./limits";
+import { VARS_CALLS, varToWire, type VarsCallName } from "../ml/ml-vars";
+import type { PipeLimits } from "../pointers/text-pipe";
+import { Denied, ResourceStop, riskyRegex, PIPE_CHARS_PER_STEP, MAX_STRING, NotInDialect, NeedsPage, EMBED_SURVEY_CHARS, EMBED_SURVEY_CALLS, EMBED_CALL_INPUTS, HOST_SCAN_CHARS_PER_STEP, TASK_TAIL_STEPS, HOST_CHARS_PER_STEP, VIEW_STEPS_PER_TEMPLATE_CHAR, VIEW_COMPILE_STEPS, VIEW_SURVEY_CALLS, VARS_CALL_STEPS } from "./limits";
 import { viewCallArgs, type ViewCall } from "../view/view-call";
 import { VIEW_MAX_CHARS } from "../view/view-node";
 import { asPerson } from "../fetch-credentials";
@@ -562,6 +564,11 @@ export const TASKS_READONLY_METHODS: ReadonlySet<string> = new Set(["tail"]);
  *  off it first (`const { wait } = ml.tasks`) is put to the person too, and never told the member does not exist. */
 const TASKS_ASKING = ["wait", "cancel"];
 
+/** The `ml.vars` members a survey may call: all four. Its changes wait in a buffer the worker keeps, and reach the run only when the
+ *  script has ended for good (sw-vars-door.ts `surveyVars`), so a script put to the person has changed nothing. The worker's survey
+ *  has them, and no other realm does. */
+export const VARS_READONLY_METHODS: ReadonlySet<string> = new Set(VARS_CALLS);
+
 /** The refusal of an `ml.tasks` member outside {@link TASKS_READONLY_METHODS}. */
 export function tasksAsks(key: string): NotInDialect {
     return new NotInDialect(`ml.tasks.${key} is not in the read-only dialect: it is put to the person`, { name: `ml.tasks.${key}` });
@@ -722,6 +729,16 @@ export function mlFacade(ml: unknown, reused?: string[], answerFacade?: unknown,
     // The SOURCE is unwrapped HERE, from own data properties only: handing the host an arbitrary object would let
     // it read a getter, and on the page a getter is the page's code. A third argument from the script is never
     // forwarded, so a script cannot pass its own (absent) limits.
+    const pipeLimits = (of: string): PipeLimits => ({
+        onPattern: (src: string) => {
+            const why = riskyRegex(src);
+            if (why) throw new Denied(`${of}: the pattern ${JSON.stringify(src)} has ${why}, which can run for hours on one line — it needs approval`);
+        },
+        charge: (chars: number) => meter?.charge(Math.ceil(chars / PIPE_CHARS_PER_STEP)),
+        ...(meter ? { steps: (n: number) => meter.charge(n) } : {}),
+        maxChars: MAX_STRING,
+        tooLarge: (_msg: string, stage: string): never => { throw new ResourceStop("string", { stage }); },
+    });
     const hostPipe = (ml as Record<string, unknown>)["pipe"];
     if (typeof hostPipe === "function") {
         const own = (o: object, k: string): unknown => Object.getOwnPropertyDescriptor(o, k)?.value;
@@ -737,16 +754,7 @@ export function mlFacade(ml: unknown, reused?: string[], answerFacade?: unknown,
             }
             if (stages != null && typeof stages !== "string" && !(Array.isArray(stages) && stages.every(x => typeof x === "string")))
                 throw new Error("ml.pipe's stages are a string (\"grep x | head 5\") or an array of strings, one stage each.");
-            return (hostPipe as (...a: unknown[]) => unknown).call(ml, text, Array.isArray(stages) ? [...stages] : stages, {
-                onPattern: (src: string) => {
-                    const why = riskyRegex(src);
-                    if (why) throw new Denied(`ml.pipe: the pattern ${JSON.stringify(src)} has ${why}, which can run for hours on one line — it needs approval`);
-                },
-                charge: (chars: number) => meter?.charge(Math.ceil(chars / PIPE_CHARS_PER_STEP)),
-                ...(meter ? { steps: (n: number) => meter.charge(n) } : {}),
-                maxChars: MAX_STRING,
-                tooLarge: (_msg: string, stage: string): never => { throw new ResourceStop("string", { stage }); },
-            });
+            return (hostPipe as (...a: unknown[]) => unknown).call(ml, text, Array.isArray(stages) ? [...stages] : stages, pipeLimits("ml.pipe"));
         };
     }
     // `ml.jsonPath(value, expr, { paths })` — RFC 9535 JSONPath over JSON data (json-path.ts): no eval, its own parser.
@@ -845,6 +853,20 @@ export function mlFacade(ml: unknown, reused?: string[], answerFacade?: unknown,
         };
         for (const name of TASKS_ASKING) tasks[name] = (): never => { throw tasksAsks(name); };
         out.tasks = Object.freeze(tasks);
+    }
+    // `ml.vars` — the run's kept values, over the worker's buffer for this script (sw-vars-door.ts `surveyVars`). The host gets a
+    // plain copy in the ml wire's form, never the script's own objects, with the size charged as it is copied and the call's own
+    // price before anything is read. A pipe meets the same limits as `ml.pipe`. Dispatched by IDENTITY (`onVars` in evaluator.ts).
+    const hostVars = (ml as Record<string, unknown>)["vars"];
+    if (worker && typeof hostVars === "function") {
+        const vars: Record<string, unknown> = Object.create(null);
+        for (const name of VARS_CALLS) vars[name] = (...args: unknown[]): unknown => {
+            meter?.charge(VARS_CALL_STEPS);
+            const plain = args.slice(0, name === "set" ? 1 : 2).map((x) => x === undefined ? null : plainCopy(x, 0, "ml.vars"));
+            if (name === "set" && args.length > 1) plain.push(varToWire(args[1], (chars) => meter?.charge(Math.ceil(chars / HOST_CHARS_PER_STEP))));
+            return (hostVars as (call: VarsCallName, a: unknown[], l: PipeLimits) => unknown)(name, plain, pipeLimits("ml.vars.get"));
+        };
+        out.vars = Object.freeze(vars);
     }
     // `ml.view.compile` — compile a view against an output of this run (sw-view-exec.ts). It gives a survey nothing it could
     // not read itself, and leaves nothing: a view is recorded on the step only when the survey is answered. The call is

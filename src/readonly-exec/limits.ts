@@ -173,6 +173,9 @@ export const HOST_PRINT_CHARS_PER_STEP = 16_384;
  *  loop around it would not bound. {@link STEP_BUDGET} divided by it is the most one script makes. Its text is bounded, so it needs no charge of its own here. */
 export const TASK_TAIL_STEPS = 30_000;
 
+/** What one `ml.vars` call costs read-only code besides the size of its value: each reads the run's names from the store and
+ *  the session's secrets, whose time no step counts. {@link STEP_BUDGET} divided by it is the most one script makes. */
+export const VARS_CALL_STEPS = 5_000;
 /** What one `ml.view.compile` costs read-only code, charged before it runs: this many steps a character of its template, and
  *  the value it binds at {@link HOST_CHARS_PER_STEP}. A compile's work grows with both, inside one host call no step counts.
  *  Measured (Node 24, M-series laptop): the slowest template of 8,000 characters over the largest values took 91 ms, about

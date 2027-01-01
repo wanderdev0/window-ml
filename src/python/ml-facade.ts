@@ -11,11 +11,16 @@
 //   also carries `run_sync` (Pyodide's, over JSPI; None where there is none), `charge(chars)`, which bills the dialect's
 //   budget inside and does nothing outside, `frame(value)`, the DataFrame builder, and `asks`, the exception an inside
 //   call raises when its source needs the person (None outside). `points` is the module holding `ml.Point` and `ml.Box`
-//   (ml-points.ts), built once per interpreter, never here: the facade is rebuilt each cell.
+//   (ml-points.ts), built once per interpreter, never here: the facade is rebuilt each cell. `arrow(value, cap)` is a DataFrame's
+//   Arrow bytes (None for any other value) and `thaw(data)` the frame of a stored one (None when it is not Arrow), for `ml.vars`:
+//   the bytes go to `send` as a second argument, never inside the request.
 // The request is `{ seq, call, args }` and, when it can tell, the call's `site`: where in the cell's own text the call was
 // made (`AskSite`, display only; `_site` below), with the texts of the variables it uses (`values`). Which client and run it is for is stamped outside, by the offscreen
 // document, so the facade sends nothing it did not get from the harness. It holds no JsProxy, and no function the cell can reach
 // gets to the transport except through a member call.
+
+import { VAR_BYTES, VAR_DEPTH, VAR_JSON_BYTES } from "../ml/ml-vars";
+import { VARS_RUN_BYTES } from "../pointers/vars-store";
 
 /** The Python names the facade's install defines in a cell's namespace (for PY_RESERVED_NAMES when it is wired). */
 export const ML_FACADE_NAMES = ["ml", "MlError"] as const;
@@ -60,7 +65,13 @@ def _ml_make(_send, _codec):
     # read as a tag (ML_WIRE.md, "What crosses").
     def _tagshaped(d): return len(d) == 1 and str(next(iter(d))).startswith("$")
 
+    class _Wire:
+        """An argument already in wire form."""
+        __slots__ = ("v",)
+        def __init__(self, v): self.v = v
+
     def _out(x):
+        if type(x) is _Wire: return x.v
         if isinstance(x, (bytes, bytearray, memoryview)): return {"$bytes": _b64e(bytes(x)).decode("ascii")}
         if isinstance(x, MlSecret): return {"$secret": x._name}
         if isinstance(x, MlPointer): return x.token
@@ -215,15 +226,20 @@ def _ml_make(_send, _codec):
         return [e for e in out if e["name"] not in inside]
 
     _seq = [0]
-    _run_sync, _charge, _frame, _asks, _points = (getattr(_codec, _k, None) for _k in ("run_sync", "charge", "frame", "asks", "points"))
+    _run_sync, _charge, _frame, _asks, _points, _arrow, _thaw = (getattr(_codec, _k, None) for _k in ("run_sync", "charge", "frame", "asks", "points", "arrow", "thaw"))
 
-    async def _ask(name, args, kwargs, site=None):
+    # A stored table's answer (\`ml.vars.get\`), its own field of the answer: a stored JSON value cannot look like one.
+    class _Stored:
+        __slots__ = ("data",)
+        def __init__(self, data): self.data = data
+
+    async def _ask(name, args, kwargs, site=None, buf=None):
         _seq[0] += 1
         seq = _seq[0]
         wire_args = [_out(a) for a in args] + ([_out(kwargs)] if kwargs else [])
         req = {"seq": seq, "call": name, "args": wire_args}
         if site is not None: req["site"] = site
-        return seq, await _send(_dumps(req))
+        return seq, await (_send(_dumps(req)) if buf is None else _send(_dumps(req), buf))
 
     async def _call(name, args, kwargs, site=None):
         seq, raw = await _ask(name, args, kwargs, site)
@@ -240,6 +256,7 @@ def _ml_make(_send, _codec):
             e = ans["error"] if isinstance(ans["error"], dict) else {}
             if e.get("code") == "Asks" and _asks is not None: raise _asks("not in dialect: ml." + name + ": " + str(e.get("message", "")))
             raise MlError(str(e.get("code", "Failed")), str(e.get("message", "")), e.get("task") if isinstance(e.get("task"), str) else None)
+        if "table" in ans: return _Stored(ans["table"])
         if "pointer" in ans:
             p = ans["pointer"] if isinstance(ans["pointer"], dict) else {}
             return MlPointer(str(p.get("token", "")), str(p.get("label", "")), int(p.get("size", 0) or 0))
@@ -250,11 +267,11 @@ def _ml_make(_send, _codec):
             return _in(ans["value"])
         raise MlError("Failed", "the answer carried no value, pointer or error")
 
-    def _call_sync(name, args, kwargs):
+    def _call_sync(name, args, kwargs, buf=None):
         # One call, waited on in place over JSPI: the cell's stack suspends until the answer, and nothing else runs
         # Python on its namespace meanwhile (docs/plan/repl/ML_TABLE.md, "The requirement of the JSPI route").
         if _run_sync is None: raise MlError("Absent", "ml." + name + " needs a sandbox that can wait in place, which this one cannot")
-        seq, raw = _run_sync(_ask(name, args, kwargs, _site()))
+        seq, raw = _run_sync(_ask(name, args, kwargs, _site(), buf))
         # The answer's size is charged HERE, on the cell's own stack, before it is decoded: inside run_sync the
         # awaited chain runs on the event loop, where the dialect's budget counts nothing (python-table-charge.test.mjs).
         if _charge is not None: _charge(len(raw))
@@ -312,6 +329,94 @@ def _ml_make(_send, _codec):
         def __repr__(self): return "<ml.tasks: wait, cancel, tail>"
     for _k, _f in (("wait", _wait), ("cancel", _cancel), ("tail", _tail)): _f.__name__, _f.__qualname__ = _k, "tasks." + _k
 
+    # What \`ml.vars.set\` keeps, in wire form. Exact types only: read-only code calls this lifted, so no method of an object
+    # the cell made runs here, and nothing is turned into something else: what JSON has no form for is refused by name.
+    def _var(value):
+        if type(value) in (bytes, bytearray):
+            if len(value) > ${VAR_BYTES}: raise ValueError(f"ml.vars.set: the value is {len(value):,} bytes, past the ${VAR_BYTES.toLocaleString("en-US")} one such value may have. Nothing was set. Larger bytes go in a file under /files/agent.")
+            if _charge is not None: _charge(len(value))
+            return {"$bytes": _b64e(bytes(value)).decode("ascii")}
+        n, told, on_path = 0, 0, set()
+        def refused(what, path):
+            at = " has " + what + " at " + (path if len(path) <= 80 else path[:80] + "…") + ", which" if path else " is " + what + ", which"
+            return TypeError("ml.vars.set: the value" + at + " cannot be kept. Use str, int, float, bool, None, lists and dicts with str keys, or bytes or a DataFrame alone. Nothing was set.")
+        def copy(v, path, depth):
+            nonlocal n, told
+            t = type(v)
+            n += len(v) + 2 if t is str else 1
+            if n > ${VAR_JSON_BYTES}: raise ValueError("ml.vars.set: the value is past the ${VAR_JSON_BYTES.toLocaleString("en-US")} bytes of JSON one such value may have. Nothing was set.")
+            # Billed as it is copied, before the copy is whole: a value that shares its parts is far larger than it looks.
+            if n - told >= 4096 and _charge is not None:
+                _charge(n - told)
+                told = n
+            if v is None or t is str or t is bool: return v
+            if t is int:
+                if -${Number.MAX_SAFE_INTEGER} <= v <= ${Number.MAX_SAFE_INTEGER}: return v
+                raise refused("an int past 2**53 - 1", path)
+            if t is float:
+                if v - v == 0: return v
+                raise refused("nan" if v != v else "an infinite float", path)
+            if t is MlPointer: return str(v.token)
+            if t not in (list, tuple, dict): raise refused("a " + str(type.__dict__["__name__"].__get__(t))[:40], path)
+            if id(v) in on_path: raise refused("a cycle", path)
+            if depth >= ${VAR_DEPTH}: raise refused("more than ${VAR_DEPTH} levels", path)
+            on_path.add(id(v))
+            if t is dict:
+                out = {}
+                for k, x in v.items():
+                    if type(k) is not str: raise refused("a key that is not a str", path)
+                    n += len(k) + 3
+                    out[k] = copy(x, path + "." + k[:80], depth + 1)
+                if _tagshaped(out): out = {"$": out}
+            else: out = [copy(x, path + "[" + str(i) + "]", depth + 1) for i, x in enumerate(v)]
+            on_path.discard(id(v))
+            return out
+        out = copy(value, "", 0)
+        if _charge is not None: _charge(n - told)
+        return out
+
+    def _var_name(name):
+        if type(name) is not str: raise TypeError("ml.vars: a name is a str")
+        return name
+
+    def _var_get(name, pipe=None):
+        """A value of this session by its name: \`rows = ml.vars.get("rows")\`. \`pipe\` reads less of it: \`pipe=".rows[0:20]"\`."""
+        _var_name(name)
+        if type(pipe) is list or type(pipe) is tuple:
+            if not all([type(p) is str for p in pipe]): raise TypeError("ml.vars.get: a pipe is a str or a list of str")
+            pipe = list(pipe)
+        elif pipe is not None and type(pipe) is not str: raise TypeError("ml.vars.get: a pipe is a str or a list of str")
+        got = _call_sync("vars.get", (name,), {} if pipe is None else {"pipe": pipe})
+        if type(got) is not _Stored: return got
+        if _thaw is None: raise MlError("Absent", "this name holds a table, which needs pandas, and this sandbox has not loaded it")
+        frame = _thaw(got.data)
+        if frame is None: raise MlError("Failed", str(got.data.get("name")) + " cannot be read: what was stored under it is not a valid Arrow table. Set it again.")
+        return frame
+
+    def _var_set(name, value):
+        """Keep a value for this session under a name, for later cells and for exec: \`ml.vars.set("rows", rows)\`."""
+        _var_name(name)
+        buf = _arrow(value, ${VARS_RUN_BYTES}) if _arrow is not None else None
+        if buf is not None: return _call_sync("vars.set", (name,), {}, buf)
+        wire = _var(value)
+        return _call_sync("vars.set", (name, _Wire(wire)), {})
+
+    def _var_keys():
+        """The names this session has set."""
+        return _call_sync("vars.keys", (), {})
+
+    def _var_delete(name):
+        """Forget a name. One that is not set is no error."""
+        return _call_sync("vars.delete", (_var_name(name),), {})
+
+    class _Vars:
+        """This run's kept values: \`get\`, \`set\`, \`keys\` and \`delete\`, each answering in place. exec reads the same ones."""
+        __slots__ = ()
+        get, set, keys, delete = staticmethod(_var_get), staticmethod(_var_set), staticmethod(_var_keys), staticmethod(_var_delete)
+        def __setattr__(self, k, v): raise AttributeError("ml is read-only")
+        def __repr__(self): return "<ml.vars: get, set, keys, delete>"
+    for _k, _f in (("get", _var_get), ("set", _var_set), ("keys", _var_keys), ("delete", _var_delete)): _f.__name__, _f.__qualname__ = _k, "vars." + _k
+
     class _Member:
         __slots__ = ("_name",)
         def __init__(self, name): object.__setattr__(self, "_name", name)
@@ -366,7 +471,7 @@ def _ml_make(_send, _codec):
 
     class _Ml:
         """window.ml, over the wire. Every member is awaited (\`rows = await ml.dereference("@tool:…", pipe=".rows")\`) but
-        \`ml.table\`, \`ml.fetch\` and \`ml.tasks\`, which answer in place: \`df = ml.table("current")\`, \`r = ml.fetch(url)\`,
+        \`ml.table\`, \`ml.fetch\`, \`ml.tasks\` and \`ml.vars\`, which answer in place: \`df = ml.table("current")\`, \`r = ml.fetch(url)\`,
         \`r = ml.tasks.wait(id)\`."""
         __slots__ = ()
         # \`_table\`, not \`table\`: a class body that assigns a name looks it up in the class and the module only, never in
@@ -374,6 +479,7 @@ def _ml_make(_send, _codec):
         table = staticmethod(_table)
         fetch = staticmethod(_fetch)
         tasks = _Tasks()
+        vars = _Vars()
         if _points is not None: Point, Box = _points.Point, _points.Box
         # \`dynamicTools\` is served here, not set on the class, so \`dir(ml)\` and \`help(ml)\` never list it: the facade
         # cannot tell whether this run has it, and no listing names a member the code cannot call (FUNCTION_SURFACE.md).

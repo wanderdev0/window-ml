@@ -37,7 +37,7 @@ import { EXEC_ARM_MS, EXEC_DETACHED_MAX_MS, EXEC_LEASE_MAX_MS, EXEC_LEASE_MS, EX
 export { EXEC_ARM_MS, EXEC_DETACHED_MAX_MS, EXEC_LEASE_MAX_MS, EXEC_LEASE_MS, EXEC_PAUSE_WAIT_MS, EXEC_STEP_WINDOW_MS, EXEC_TAIL_BYTES, EXEC_TERMINATE_MS };
 
 /** The longest the turn's end waits for its exec tasks' cancels before the debugger is released anyway. */
-export const EXEC_CANCEL_BOUND_MS = EXEC_PAUSE_WAIT_MS + EXEC_STEP_WINDOW_MS + 3 * EXEC_TERMINATE_MS + 500;   // state: fixed
+export const EXEC_CANCEL_BOUND_MS = EXEC_PAUSE_WAIT_MS + EXEC_STEP_WINDOW_MS + 4 * EXEC_TERMINATE_MS + 500;   // state: fixed
 
 const secs = (ms: number): string => `${Math.round(ms / 1000)} s`;
 
@@ -173,6 +173,8 @@ interface TabArm {
     windows: Set<StepWindow>;
     /** A `Debugger.pause` was sent and nothing has paused since. */
     pausePending: boolean;
+    /** The domain being enabled again after a window took its pause back ({@link endWindow}): the next cancel waits for it. */
+    again?: Promise<void>;
     send: Send;
     drop: () => void;
 }
@@ -227,8 +229,9 @@ export function armExecTask(tabId: number, counts = true): ExecArm {
                 await send("Debugger.setBreakpointsActive", { active: false });
             } catch { arm.state = "off"; return false; }
             if (arm.state !== "arming") return false;
-            // Disarmed while the enable was pending: nothing is left to arm for.
-            if (tabArms.get(tabId) !== arm) { void send("Debugger.disable").catch(() => {}); arm.state = "off"; return false; }
+            // Disarmed while the enable was pending: nothing is left to arm for. A newer arm of the tab has the same domain on,
+            // and its own last `disarm` disables it.
+            if (tabArms.get(tabId) !== arm) { if (!tabArms.has(tabId)) void send("Debugger.disable").catch(() => {}); arm.state = "off"; return false; }
             arm.state = "armed";
             return true;
         })();
@@ -310,6 +313,13 @@ export async function cancelExecTask(tabId: number, task: ExecFrames, over: Prom
 
 /** {@link cancelExecTask} on an armed tab. Two at once share the tab's pauses, each ending only its own script. */
 async function cancelArmed(a: TabArm, task: ExecFrames, over: Promise<unknown>): Promise<ExecVerdict> {
+    // A pause sent now could be taken by the tab before an earlier window's disable, which would drop it.
+    if (a.again) {
+        await Promise.race([a.again, sleep(EXEC_TERMINATE_MS, undefined)]);
+        // The script returned meanwhile, the last of this arm: a newer exec of the tab has its own, which this must not turn off.
+        if (!a.users) return "idle";
+        if (a.state !== "armed") return "orphaned";
+    }
     let landed = (): void => {}, finish = (): void => {};
     const paused = new Promise<void>((r) => { landed = r; }), ended = new Promise<void>((r) => { finish = r; });
     const w: StepWindow = { task, hits: 0, last: Promise.resolve(), landed };
@@ -369,8 +379,9 @@ async function breakOn(a: TabArm, scriptIds: string[], from: SourcePlace, points
 
 /**
  * Leave nothing of a finished window on the tab: the domain disabled, or, while another exec of the tab is armed, this
- * window's breakpoints removed and breakpoints inactive again. Nothing here is waited for: a busy thread answers a disable
- * only once it frees, and the tab takes a session's commands in the order they were sent.
+ * window's breakpoints removed and breakpoints inactive again. Nothing here is waited for: a busy thread takes a disable and
+ * an enable only once it frees. It takes a pause and the breakpoint commands at once, so one of those sent later can come
+ * before a disable sent earlier (measured): the next cancel waits for `again`.
  * @param a the tab's armed domain, the window already out of `windows`
  * @param points the window's breakpoints
  */
@@ -385,7 +396,12 @@ function endWindow(a: TabArm, points: string[]): void {
     if (!last || !a.pausePending) return;
     a.pausePending = false;
     send("Debugger.disable");
-    void a.send("Debugger.enable").then(() => a.send("Debugger.setBreakpointsActive", { active: false })).catch(() => { a.state = "off"; });
+    const again: Promise<void> = a.send("Debugger.enable")
+        // A cancel that stopped waiting has its window open by now: its own end makes breakpoints inactive.
+        .then(() => a.windows.size ? undefined : a.send("Debugger.setBreakpointsActive", { active: false }))
+        .then(() => {}, () => { a.state = "off"; })
+        .finally(() => { if (a.again === again) a.again = undefined; });
+    a.again = again;
 }
 
 /** The attached calls each run's Stop is ending now: what the turn's release of the debugger waits for. */

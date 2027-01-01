@@ -19,6 +19,7 @@ import { externalSheetIds } from "../../dom/dom";
 import { NoticeSayLine } from "./notice-line";
 import { TaskResultLine } from "./task-line";
 import { surface, view, rev, sessionMap, turnsRun, atBottom, showStatsTokens, showStatsTps, laneLitSeqs, focusMode, groupAllTools, notTaken } from "../store";
+import { noTabResumeText } from "../../contract/contract-debug";
 import type { Session, AgentStep, Status } from "../store";
 import { pretty, truncate, markdown, collapsedPreview, STOPPED_CALL_NOTE, STOPPED_CALL_PRINTED, toolFailed } from "../format";
 import { sessionProfile } from "../model";
@@ -1144,7 +1145,7 @@ export function ResumeDivider({ r }: { r: NonNullable<Session["resumes"]>[number
                 )}
             >
                 <svg class="nav-ico" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 12a9 9 0 1 0 3-6.7M3 4v4h4" /></svg>
-                {r.url ? <>resumed on <b class="nav-url">{prettyUrl(r.url)}</b></> : "resumed with no tab"}{calm ? null : <> · after {fmtDur(r.afterMs)}</>}
+                {r.url ? <>resumed on <b class="nav-url">{prettyUrl(r.url)}</b></> : noTabResumeText(r)}{calm ? null : <> · after {fmtDur(r.afterMs)}</>}
             </span>
             <span class="nav-rule" aria-hidden="true" />
         </div> : null}
