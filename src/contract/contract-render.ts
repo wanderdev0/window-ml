@@ -249,11 +249,22 @@ export type RenderDescriptor = (
     // checked change; only `why` is the model's text, and a renderer escapes it with the values (`shownText`).
     | { type: "setting"; key: string; name: string; tip?: string; reason?: string; class: "guarded" | "ordinary"; from: unknown; to: unknown; why?: string; synced: boolean; host?: string }
     | FilesRuleCard
-    | { type: "action"; verb: string; kind?: string; target?: string; selector?: string; input?: string; note?: string; crossOrigin?: string; offMachine?: string; asYou?: string; ask?: string; answeredBy?: string; tokens?: number; askBody?: string; askBodyLang?: string; askBodyTruncated?: boolean; pipe?: string; attempts?: FetchAttempt[]; resolvedBy?: FetchAttempt["strategy"] }
+    // `page`: what the page says about the call, drawn beside the other fields as the page's word and never in their place.
+    | { type: "action"; page?: PageWords; index?: number; verb: string; kind?: string; target?: string; selector?: string; input?: string; note?: string; crossOrigin?: string; offMachine?: string; asYou?: string; ask?: string; answeredBy?: string; tokens?: number; askBody?: string; askBodyLang?: string; askBodyTruncated?: boolean; pipe?: string; attempts?: FetchAttempt[]; resolvedBy?: FetchAttempt["strategy"] }
 );
 // The slot a descriptor fills is decided by which hook produced it (a tool's `render()`
 // method / run()-returned `renderIn` → the In slot; a run()-returned `render` / an
 // auto-derived image/elements → the Out slot) — not by a field on the descriptor.
+
+/** What a page says about a call that waits for approval: each a line of plain text, cut, from `pageWords` (sw/call-card.ts). */
+export interface PageWords {
+    /** What kind of element it says the call acts on. */
+    kind?: string;
+    /** The element's name, as the page gives it. */
+    name?: string;
+    /** The embedded frame of another origin it says a click lands in. */
+    frame?: string;
+}
 
 /** propose_files_rule's card (sw/files-rule-proposal.ts), as the worker builds it and every surface draws it: the rule, the
  *  model's reason (scrubbed and cut, so a renderer escapes it), for a show the files it matches now, and whether the card

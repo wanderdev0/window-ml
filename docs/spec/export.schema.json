@@ -2167,6 +2167,12 @@
                   "type": "string",
                   "const": "action"
                 },
+                "page": {
+                  "$ref": "#/$defs/PageWords"
+                },
+                "index": {
+                  "type": "number"
+                },
                 "verb": {
                   "type": "string"
                 },
@@ -2965,6 +2971,12 @@
                 "type": {
                   "type": "string",
                   "const": "action"
+                },
+                "page": {
+                  "$ref": "#/$defs/PageWords"
+                },
+                "index": {
+                  "type": "number"
                 },
                 "verb": {
                   "type": "string"
@@ -4383,6 +4395,25 @@
         "after",
         "always"
       ],
+      "additionalProperties": true
+    },
+    "PageWords": {
+      "type": "object",
+      "description": "What a page says about a call that waits for approval: each a line of plain text, cut, from `pageWords` (sw/call-card.ts).",
+      "properties": {
+        "kind": {
+          "description": "What kind of element it says the call acts on.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The element's name, as the page gives it.",
+          "type": "string"
+        },
+        "frame": {
+          "description": "The embedded frame of another origin it says a click lands in.",
+          "type": "string"
+        }
+      },
       "additionalProperties": true
     },
     "FetchAttempt": {
