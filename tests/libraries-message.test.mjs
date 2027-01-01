@@ -84,6 +84,89 @@ test("a restart a stored mark owes is sent when the worker starts, and only an a
     assert.equal(clean.pyDrops.length, 0, "control: nothing owed, nothing sent");
 });
 
+/** A promise and the function that settles it. */
+const gate = () => { let open; const p = new Promise((r) => { open = r; }); return { p, open }; };
+const LIB2 = { ...LIB, id: "lib-2", module: "geo" };
+
+test("two removals that overlap: an answer to the first restart leaves the second one owed, in storage too", T, async () => {
+    const first = gate(), stored = gate();
+    let writes = 0;
+    const bg = loadBackground({ config, pyHeld: () => null, local: { ml_libraries_global: [LIB, LIB2] }, onPyDrop: () => (bg.pyDrops.length === 1 ? first.p : undefined) });
+    const area = bg.context.chrome.storage.local, set = area.set;
+    area.set = async (o) => { await set.call(area, o); if ("ml_libraries_global" in o && ++writes === 2) await stored.p; };   // written, and its answer held
+    const one = send(bg, { op: "remove", id: "lib-1" });
+    await until(() => bg.pyDrops.length === 1, "the first restart");
+    const two = send(bg, { op: "remove", id: "lib-2" });
+    await until(() => writes === 2, "the second write");
+    first.open({ ok: true, restarted: 1 });
+    assert.equal((await one).data.restarted, 1);
+    stored.open();
+    assert.equal((await two).data.restartFailed, true);
+    assert.equal(typeof bg.localStore[OWED], "string", "the next worker start still owes the second restart");
+    assert.match(plain(await bg.send(CELL, POPUP)).error ?? "", /^Not run: /, "and this one does too");
+    assert.equal(bg.pyRuns.filter((m) => m.type === "PY_RUN").length, 0);
+});
+
+test("two removals that overlap: the second restart is sent only once the first is answered", T, async () => {
+    const first = gate();
+    const bg = loadBackground({ config, pyHeld: () => null, local: { ml_libraries_global: [LIB, LIB2] }, onPyDrop: () => (bg.pyDrops.length === 1 ? first.p : { ok: true, restarted: 0 }) });
+    const one = send(bg, { op: "remove", id: "lib-1" });
+    await until(() => bg.pyDrops.length === 1, "the first restart");
+    const two = send(bg, { op: "remove", id: "lib-2" });
+    await until(() => bg.localStore.ml_libraries_global.length === 0, "the second removal");
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(bg.pyDrops.length, 1, "the second waits");
+    first.open({ ok: true, restarted: 1 });
+    assert.equal((await one).data.restarted, 1);
+    await two;
+    assert.equal(bg.pyDrops.length, 2);
+    assert.equal(OWED in bg.localStore, false);
+});
+
+test("a removal that cannot be saved is undone in storage too when another was written meanwhile", T, async () => {
+    const failing = gate();
+    const bg = loadBackground({ config, pyHeld: () => null, local: { ml_libraries_global: [LIB, LIB2] } });
+    const area = bg.context.chrome.storage.local, set = area.set;
+    let writes = 0;
+    area.set = async (o) => { if ("ml_libraries_global" in o && ++writes === 1) { await failing.p; throw new Error("quota"); } return set.call(area, o); };
+    const one = send(bg, { op: "remove", id: "lib-1" });
+    await until(() => writes === 1, "the first write");
+    await send(bg, { op: "remove", id: "lib-2" });
+    assert.deepEqual(plain(bg.localStore.ml_libraries_global), []);
+    failing.open();
+    assert.equal((await one).error, "the removal could not be saved");
+    await until(() => bg.localStore.ml_libraries_global.length === 1, "the undo");
+    assert.equal(bg.localStore.ml_libraries_global[0].id, "lib-1");
+});
+
+test("a removal that lands while a cell awaits an owed restart holds the cell too", T, async () => {
+    const held = gate();
+    const bg = loadBackground({ config, pyHeld: () => null, local: { [OWED]: "lib-x", ml_libraries_global: [LIB2] }, onPyDrop: () => (bg.pyDrops.length === 2 ? held.p : undefined) });
+    await until(() => bg.pyDrops.length === 1, "the start's restart, unanswered");
+    const cell = bg.send(CELL, POPUP);
+    await until(() => bg.pyDrops.length === 2, "the cell's own restart");
+    const removal = send(bg, { op: "remove", id: "lib-2" });
+    await until(() => bg.localStore.ml_libraries_global.length === 0, "the removal");
+    held.open({ ok: true, restarted: 0 });
+    assert.match(plain(await cell).error ?? "", /^Not run: the Python sandbox could not be restarted/);
+    assert.equal((await removal).data.restartFailed, true);
+    assert.equal(bg.pyRuns.filter((m) => m.type === "PY_RUN").length, 0, "the cell was not sent");
+});
+
+test("a removal whose restart a cell sent first still says how many sandboxes restarted", T, async () => {
+    const stored = gate();
+    const bg = loadBackground({ config, pyHeld: () => null, local: { ml_libraries_global: [LIB] }, onPyDrop: () => ({ ok: true, restarted: 2 }) });
+    const area = bg.context.chrome.storage.local, set = area.set;
+    area.set = async (o) => { await set.call(area, o); if ("ml_libraries_global" in o) await stored.p; };
+    const removal = send(bg, { op: "remove", id: "lib-1" });
+    await until(() => bg.localStore.ml_libraries_global.length === 0, "the write");
+    await bg.send(CELL, POPUP);
+    assert.equal(bg.pyDrops.length, 1, "the cell sent the restart");
+    stored.open();
+    assert.equal((await removal).data.restarted, 2);
+    assert.equal(OWED in bg.localStore, false);
+});
+
 test("the removal and the restart it owes are saved in one write; a removal that cannot be saved is undone and said", T, async () => {
     const bg = loadBackground({ config, pyHeld: () => null, local: { ml_libraries_global: [LIB] } });
     const area = bg.context.chrome.storage.local, set = area.set;

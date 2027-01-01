@@ -447,7 +447,8 @@ export async function runPython(payload: any, requestId: string | undefined, cal
     if (cell) liveCells.add(cell);
     const attempt = () => ensureOffscreen().then(async () => {
         await librariesReady;
-        if (restartOwed() && await dropPythonLibraries() === null) throw new Error(RESTART_OWED);
+        // Asked again after each answer: another removal may have come while it was awaited.
+        while (restartOwed()) if (await dropPythonLibraries() === null) throw new Error(RESTART_OWED);
         // No await from here to the send: what the cell carries is what holds when it leaves.
         // A cell inside the dialect may import the person's approved tier 3 libraries: they ride every inside run, and the
         // sandbox loads each pin once.
@@ -581,11 +582,13 @@ onSessionRelease(deletePythonRun);
 /** What a cell answers when a removed library's restart could not be sent, so the cell was not either. */
 const RESTART_OWED = "Not run: the Python sandbox could not be restarted after a library was removed. The next cell tries again.";
 
+let lastRestarted = 0;   // state: plumbing — what the newest answered restart said, for a removal whose restart a cell sent first
 let restarting: Promise<number | null> = Promise.resolve(0);   // state: plumbing — restarts go one after another
 
 /**
  * Send the restart a removed tier 3 library owes every Python worker that was handed one (READONLY_LIBRARY_MANIFEST.md,
- * ruling D), since a loaded module stays importable until its realm dies. Nothing owed sends nothing. The mark is
+ * ruling D), since a loaded module stays importable until its realm dies. Nothing owed sends nothing, and answers what
+ * the newest restart did. The mark is
  * settled by an answer, or by there being no offscreen document, so no worker.
  * @returns how many workers were restarted, or null when the restart could not be sent: it is still owed
  */
@@ -593,11 +596,11 @@ export function dropPythonLibraries(): Promise<number | null> {
     return restarting = restarting.then(async () => {
         await librariesReady;
         const mark = restartOwed();
-        if (!mark) return 0;
+        if (!mark) return lastRestarted;
         const r = await chrome.runtime.sendMessage({ type: "PY_DROP_LIBRARIES" }).catch(() => undefined) as { ok?: boolean; restarted?: number } | undefined;
         if (r?.ok !== true && await Promise.resolve(chrome.offscreen?.hasDocument?.()).catch(() => undefined) !== false) return null;
         restartSettled(mark);
-        return r?.restarted ?? 0;
+        return lastRestarted = r?.restarted ?? 0;
     }).catch(() => null);
 }
 

@@ -88,10 +88,16 @@ export async function removeLibrary(id: string): Promise<boolean> {
     const i = libraries.findIndex((s) => s.id === id);
     if (i < 0) return false;
     const [gone] = libraries.splice(i, 1);
-    const mark = newId();
-    try { await chrome.storage.local.set({ [LIBRARIES_KEY]: libraries, [RESTART_OWED_KEY]: mark }); }
-    catch { libraries.push(gone); throw new Error("the removal could not be saved"); }
+    // Owed from the step that removes it, so a restart answered during the write is never taken for this removal's.
+    const before = owed, mark = newId();
     owed = mark;
+    try { await chrome.storage.local.set({ [LIBRARIES_KEY]: libraries, [RESTART_OWED_KEY]: mark }); }
+    catch {
+        libraries.push(gone);
+        if (owed === mark) owed = before;
+        save();   // another change may have been written without this entry meanwhile
+        throw new Error("the removal could not be saved");
+    }
     return true;
 }
 
