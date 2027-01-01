@@ -229,6 +229,29 @@ for (const [mode, type] of [["devtools", "ML_DEBUG_EVENT"], ["overlay", "ML_SESS
     });
 }
 
+/** An event's fields only the worker may say about a call that asks, each with the canary. */
+const SAID = { line: CANARY, detail: CANARY, cause: "outside-dialect", at: { line: 1, col: 0, endLine: 1, endCol: 1 } };
+const ASK = { id: "1", kind: "fetch", state: "pending" };
+const ASKED = { ...ASK, values: [{ name: "a", text: CANARY }], at: SAID.at, why: SAID };
+for (const [mode, type] of [["devtools", "ML_DEBUG_EVENT"], ["overlay", "ML_SESSION_EVENT"]]) {
+    test(`the sidebar shell (${mode} mode) forwards a page's event of every kind without why a call asks or what its asks held`, T, async () => {
+        const kinds = ["agent", "agent-step", "agent-result", "agent-stream", "agent-turn", "agent-say", "chat", "chat-result", "sh"];
+        for (const kind of kinds) for (const [name, over] of Object.entries({ askWhy: { askWhy: SAID }, usesNames: { usesNames: [{ name: CANARY, step: 1 }] }, asks: { asks: [ASKED] }, ask: { ask: ASKED } })) {
+            const world = shellWorld(mode);
+            await flush(4);
+            world.post({ __mlDebug: ev("bbbb0009", kind, { step: 1, seq: 1, tool: "exec", result: "RESULT-KEPT", ...over }) });
+            await flush(4);
+            const got = world.sent.filter((m) => m?.type === type);
+            assert.equal(got.length, 1, `control: forwarded, ${kind}`);
+            assert.equal(got[0].event.result, "RESULT-KEPT", `control: the rest is kept, ${kind}`);
+            assert.equal(JSON.stringify(got[0].event).includes(CANARY), false, `${kind} with ${name}`);
+            if (name === "asks") assert.equal(JSON.stringify(got[0].event.asks), JSON.stringify([ASK]));
+            if (name === "ask") assert.equal(JSON.stringify(got[0].event.ask), JSON.stringify(ASK));
+            world.close();
+        }
+    });
+}
+
 // --- the page's end of a turn it was refused, at the shell ---
 
 for (const [mode, type] of [["devtools", "ML_DEBUG_EVENT"], ["overlay", "ML_SESSION_EVENT"]]) {
@@ -330,6 +353,29 @@ test("tripwire: the router's page-event entry points are exactly ML_DEBUG_EVENT 
     assert.match(relay, /PAGE_RELAYED_EXTRA = \[[^\]]*"ML_DEBUG_EVENT"[^\]]*"ML_SESSION_EVENT"[^\]]*\]/, "the relayed page events are the two");
     const adm = read("src/event-admission.ts");
     assert.match(adm, /function withoutPageWhy[\s\S]*?withoutPageCuts\(ev\)/, "withoutPageWhy goes through withoutPageCuts, where the worker-only fields are removed");
+});
+
+test("tripwire: the shell passes every event of a page through withoutPageWhy before it goes anywhere", () => {
+    const src = read("src/sidebar/shell.ts").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/.*$/gm, "$1");
+    const count = (re) => [...src.matchAll(re)].length;
+    // One way in: the page's message is handed to feedDebug as a page's, and nothing else reads an event off a message.
+    assert.equal(count(/if \(d\.__mlDebug\) \{ feedDebug\(d\.__mlDebug, false\); return; \}/g), 1);
+    assert.equal(count(/\.__mlDebug\b/g) - count(/\?\.__mlDebug\b/g), 2, "a second reader of a page's event");
+    assert.deepEqual([...src.matchAll(/(?<!function )\bfeedDebug\(([^()]*), (\w+)\)/g)].map((c) => c[2]).sort(), ["false", "true", "true"], "a caller of feedDebug this test does not know");
+    // Inside it: the strip is the last word of the page's branch, and nothing before it sends or keeps the event.
+    const at = src.indexOf("function feedDebug("), body = src.slice(at, src.indexOf("\n}", at));
+    const out = body.indexOf("const d = { __mlDebug: ev };");
+    assert.ok(at > 0 && out > 0, "where this row looks");
+    const before = body.slice(0, out);
+    assert.match(before, /\} else \{[\s\S]*\n\s*ev = withoutPageWhy\(ev\);\s*\}\s*$/, "the page's branch ends in the strip");
+    assert.doesNotMatch(before, /toApp\(|pushBg\(|sendMessage\(|postMessage\(/, "nothing leaves before the strip");
+    assert.doesNotMatch(body.slice(out), /\bev = /, "the event is not replaced after the strip");
+    // One way out: no other code of the shell builds or sends a session event.
+    assert.equal(count(/\{ __mlDebug:/g), 1, "a second sender of a session event to the app");
+    for (const type of ["ML_DEBUG_EVENT", "ML_SESSION_EVENT"]) {
+        assert.equal(count(new RegExp(`"${type}"`, "g")), 1, `a second sender of ${type}`);
+        assert.ok(body.slice(out).includes(`{ type: "${type}", event: ev }`), type);
+    }
 });
 
 // --- D: the page-hosted loop ---
