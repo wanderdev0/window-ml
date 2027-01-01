@@ -872,7 +872,8 @@ and each handler checks the sender itself. `tests/redteam.test.js` (section "UNG
   `DEREF_TOKEN` is gone.
 
 The offscreen document answers a message only from the extension's own worker and pages, never from a content script
-(`tests/offscreen-senders.test.mjs` finds every listener it registers).
+(`tests/offscreen-senders.test.mjs` finds every listener it registers). A page of ours that is open in a tab is not
+answered either; it asks the worker.
 
 ## Read-only surveys of a run the worker hosts
 

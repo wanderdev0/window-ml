@@ -1,5 +1,5 @@
 // offscreen-senders.test.mjs — who the offscreen document answers (src/offscreen.ts): only the extension's own worker and
-// pages, never a content script or another extension. Every listener the document registers is found, not listed here, and
+// pages, never a content script or another extension; a page of ours in a tab asks the worker instead. Every listener the document registers is found, not listed here, and
 // each is given every message type the document names, so a new listener or a new type is held to it with no edit.
 // The document is imported for real under a mocked `chrome` and a fake `Worker`, as offscreen-archive-sender.test.mjs does.
 import { test, mock } from "node:test";
@@ -38,6 +38,7 @@ const T = { timeout: 20000 };
 const OWN = { id: "test", url: "chrome-extension://test/background.js", origin: "chrome-extension://test" };
 const REFUSED = [
     ["a content script on a web page", { id: "test", tab: { id: 4, url: "https://evil.example/" }, url: "https://evil.example/", origin: "https://evil.example", frameId: 0 }],
+    ["a page of ours open in a tab", { id: "test", tab: { id: 6, url: "chrome-extension://test/chat.html" }, url: "chrome-extension://test/chat.html", origin: "chrome-extension://test", frameId: 0 }],
     ["another extension", { id: "another-extension", url: "chrome-extension://another-extension/background.js", origin: "chrome-extension://another-extension" }],
     ["another extension's content script", { id: "another-extension", tab: { id: 5, url: "https://evil.example/" }, url: "https://evil.example/" }],
 ];
