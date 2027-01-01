@@ -465,7 +465,7 @@ export async function runPython(payload: any, requestId: string | undefined, cal
             return attempt();
         });
         // Closed first, so no call of the cell lands after its changes are settled.
-        const settle = vars && (wire?.close(), vars.changes.size > 0) ? await settleCellVars(caller.wireRun!, vars, !res || (res as { notInDialect?: unknown }).notInDialect !== undefined || !!caller.stopped?.()) : "";
+        const settle = vars && (wire?.close(), vars.changes.size > 0) ? await settleCellVars(caller.wireRun!, vars, !res || (res as { notInDialect?: unknown }).notInDialect !== undefined || !!caller.stopped?.(), caller.stopped) : "";
         if (settle && res && typeof res === "object") Object.assign(res, { varsLine: settle });
         // A returned DataFrame past its preview was stored by the offscreen document, and its key is about to reach the
         // caller. Same rule as a fetched body: disclosing the key to a tab entitles that tab's page-hosted run to it.
@@ -506,12 +506,13 @@ export async function runPython(payload: any, requestId: string | undefined, cal
  * @param run the run
  * @param buffer the cell's buffer
  * @param drop the cell goes on to the person, was stopped, or gave no result
+ * @param stopped whether the turn was stopped, asked again right before the changes are written
  * @returns a sentence for the model when they could not be kept, else ""
  */
-async function settleCellVars(run: string, buffer: VarsBuffer, drop: boolean): Promise<string> {
+async function settleCellVars(run: string, buffer: VarsBuffer, drop: boolean, stopped?: () => boolean): Promise<string> {
     const store = varsStore();
     if (!store) return "";
-    return drop ? (await dropVars({ store, run }, buffer).catch(() => {}), "") : keepVars({ store, run }, buffer);
+    return drop ? (await dropVars({ store, run }, buffer).catch(() => {}), "") : keepVars({ store, run }, buffer, false, stopped);
 }
 
 /**

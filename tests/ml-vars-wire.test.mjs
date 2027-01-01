@@ -118,3 +118,26 @@ test("approved code writes at once, whatever buffer it was opened with", async (
     assert.equal(vars.changes.size, 0);
     assert.deepEqual(await call(r, open(r), "keys"), { value: ["a"] });
 });
+
+test("a cell's changes are kept when its turn goes on, and forgotten when a Stop lands right before they are written", async () => {
+    const { runPython } = await import("../src/sw/sw-python.ts");
+    const send = chrome.runtime.sendMessage;
+    try {
+        for (const [who, stops, left] of [["the turn goes on", false, ["a"]], ["a Stop after the cell was settled as kept", true, []]]) {
+            const r = run();
+            let asked = 0, stopped = false, set;
+            chrome.runtime.sendMessage = async (m) => {
+                if (m?.type !== "PY_RUN") return {};
+                set = await call(r, { handle: m.wire.client }, "set", "a", 1);
+                return { result: "1" };
+            };
+            // Asked at the send, then when the cell has answered: the Stop lands just after that second answer.
+            const ask = () => { const now = stopped; if (++asked === 2 && stops) queueMicrotask(() => { stopped = true; }); return now; };
+            const out = await runPython({ code: "1" }, `req-${r}`, { ownSurface: false, untrusted: async () => false, runGated: true, inside: true, disclose: false, wireRun: r, stopped: ask });
+            assert.equal(out.error, undefined, who);
+            assert.deepEqual(set, DONE, who);
+            assert.equal(stopped, stops, who);
+            assert.deepEqual(await call(r, open(r), "keys"), { value: left }, who);
+        }
+    } finally { chrome.runtime.sendMessage = send; }
+});
