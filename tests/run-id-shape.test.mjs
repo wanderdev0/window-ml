@@ -70,6 +70,14 @@ test("the id window.ml makes has the shape the worker asks for", () => {
     finally { globalThis.crypto.getRandomValues = real; }
 });
 
+test("shortHash without the browser's generator pads a part shorter than eight digits", () => {
+    const real = globalThis.crypto.getRandomValues, random = Math.random;
+    globalThis.crypto.getRandomValues = () => { throw new Error("none"); };
+    try {
+        for (const v of [0, 0.5, 1 / 3, 1 - 2 ** -53]) { Math.random = () => v; assert.match(shortHash(), MINTED_HASH_RE, String(v)); }
+    } finally { globalThis.crypto.getRandomValues = real; Math.random = random; }
+});
+
 test("a page's START_RUN makes a run under a minted id, and under no other", T, async () => {
     const good = worker();
     const ok = await answered(good.bg.send(start(MINTED), tab()));
