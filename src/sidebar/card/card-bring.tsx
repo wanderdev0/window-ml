@@ -40,14 +40,17 @@ function Marked({ text, query }: { text: string; query: string }) {
  *   {"hash": "f6", "title": "Read the release notes", "url": "https://docs.example.net/releases", "lastTs": 1799400000000, "held": false}]}
  * @gallery empty {"now": 1800000000000, "rows": []}
  * @group card
- * @param props.rows the list, for the gallery; omitted, it is fetched from the worker
+ * @param props.rows the list, from a host that has already fetched it (the popup, the gallery); omitted, it is fetched from the worker
+ * @param props.bringHere brings one session; omitted, the installed services do
  * @param props.now the clock the ages are read against, for the gallery
  * @param props.query the search box's starting text, for the gallery
  * @param props.onDone called once a session was brought here, or, for a running one, about 2.5 s after the worker queued its move
  * @param props.onBack back to the task input; omitted where something else switches back (the composer's header tabs), and then no Back link
  */
-export function BringHereList({ onDone, onBack, rows: given, now: clock, query: q0 }: { onDone: () => void; onBack?: () => void; rows?: Bringable[]; now?: number; query?: string }) {
-    const [rows, setRows] = useState<Bringable[] | null>(given ?? null);
+export function BringHereList({ onDone, onBack, rows: given, now: clock, query: q0, bringHere }: { onDone: () => void; onBack?: () => void; rows?: Bringable[]; now?: number; query?: string; bringHere?: (hash: string) => Promise<{ ok: true; queued?: string } | { error: string }> }) {
+    // A host that passes `rows` may replace them (the popup asks again after a refusal), so they are read, never copied.
+    const [fetched, setRows] = useState<Bringable[] | null>(null);
+    const rows = given ?? fetched;
     const [query, setQuery] = useState(q0 ?? "");
     const [err, setErr] = useState("");
     const [busy, setBusy] = useState("");
@@ -60,7 +63,7 @@ export function BringHereList({ onDone, onBack, rows: given, now: clock, query: 
     useEffect(() => clearDone, []);
     const bring = async (hash: string) => {
         setBusy(hash); setErr(""); setInfo("");
-        const r = await services().bringHere!(hash);
+        const r = await (bringHere ?? services().bringHere!)(hash);
         if ("error" in r) { setBusy(""); setErr(r.error); }
         else if (r.queued) { setInfo(r.queued); clearDone(); doneTimer.current = setTimeout(() => { doneTimer.current = null; onDone(); }, 2500); }   // the list stays up so the sentence can be read; busy stays so a second click cannot re-queue
         else { setBusy(""); onDone(); }
