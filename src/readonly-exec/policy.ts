@@ -432,6 +432,13 @@ function brandOf(o: unknown): Brand | null {
     return null;
 }
 
+/** A real Error, of any realm. An engine without `Error.isError` has only the tag and this realm's class to tell one by. */
+export function isError(o: unknown): o is Error {
+    if (o === null || typeof o !== "object") return false;
+    const told = (Error as unknown as { isError?: (v: unknown) => boolean }).isError;
+    return typeof told === "function" ? told(o) : o instanceof Error || Object.prototype.toString.call(o) === "[object Error]";
+}
+
 /** A real Set, of any realm. */
 export const isSet = (o: unknown): boolean => brandOf(o) === "set";
 

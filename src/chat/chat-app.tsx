@@ -58,7 +58,8 @@ import { SessionList } from "./session-list";
 import { OverlayShell } from "./overlay-shell";
 import { FilePreviewOverlay } from "./file-preview";
 import { useLayout, type Layout } from "./narrow";
-import { keepsFollow, pinGlide } from "./pin-glide";
+import { keepsFollow, pinGlide, watchOpen } from "./pin-glide";
+import { holdWhilePressed } from "../sidebar/press-hold";
 import { SessionWaiting } from "./session-waiting";
 import { Notices } from "./notices";
 
@@ -362,6 +363,9 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
     useEffect(() => {
         stuck.current = true;
         jumped.current = false;
+        // The last gesture was on the session being left: it says nothing about this one.
+        byUser.current = byTap.current = lastTop.current = 0;
+        userKeeps.current = false;
         const el = scroller.current;
         if (el) el.scrollTop = el.scrollHeight;
     }, [sessionKey]);
@@ -372,20 +376,41 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
         // (pin-glide.ts says why). The reader scrolling away stops a glide where it is.
         const pin = pinGlide(el, { still: () => answerWaits(el) });
         glide.current = pin;
-        // A GROWTH just after a TAP that does not keep the follow (onScroll, below) leaves the bottom HERE, before the
-        // follow moves: a jump lands exactly on the bottom, where onScroll re-sticks, and carried a tapped step's head off
-        // the top of a phone with its tip. Only a tap: a wheel or flick that reached the bottom must keep following, and a
-        // shrink (a tap closing a step) has nothing to follow.
+        // A GROWTH just after a TAP that OPENED something (`watchOpen`) leaves the bottom HERE, before the follow moves: a
+        // jump lands exactly on the bottom, where onScroll re-sticks, and carried a tapped step's head off the top of a
+        // phone with its tip. Only a tap: a wheel or flick that reached the bottom must keep following.
         let lastH = inner.offsetHeight;
+        // THE FOLLOW HOLDS STILL WHILE A POINTER IS DOWN (press-hold.ts): neither the pin nor a glide moves the transcript,
+        // so the click reaches what was pressed. Only the follow is held: the other writers of the scroll position
+        // (keep-place.ts, the earlier pages, a jump) are not. Not under a press on what `keepsFollow` covers.
+        // `owed`: something arrived during the hold. A release owing nothing scrolls nothing, so a person who moved the
+        // scrollbar is left there. A press that opened something leaves the follow off, and the release scrolls nothing.
+        // The release JUMPS: a glide's first frames are short of the bottom just after a gesture, which `onScroll` reads
+        // as the reader leaving.
+        let owed = false;
+        const hold = holdWhilePressed(el, () => {
+            if (!userKeeps.current && tapped.current?.()) stuck.current = false;
+            const catchUp = owed && stuck.current;
+            owed = false;
+            if (catchUp) el.scrollTop = el.scrollHeight;
+        }, (t) => t instanceof Element && keepsFollow(t));
+        // Registered after the hold's own listeners, so `at()` already answers for this press.
+        // Every press forgets the last tap here: a control may stop the press before `markTap` hears it (a column grip).
+        const pressed = (): void => { tapped.current = null; if (hold.at() !== null && pin.stop()) owed = true; };
+        el.addEventListener("pointerdown", pressed, true);
         const ro = new ResizeObserver(() => {
+            if (hold.at() !== null) { owed = true; return; }
             const h = inner.offsetHeight, grew = h > lastH;
             lastH = h;
             if (!stuck.current) return;
-            if (grew && Date.now() - byTap.current < USER_SCROLL_MS && !userKeeps.current) { stuck.current = false; pin.stop(); return; }
+            if (grew && Date.now() - byTap.current < USER_SCROLL_MS && !userKeeps.current && tapped.current?.()) { stuck.current = false; pin.stop(); return; }
             pin.follow();
         });
         ro.observe(inner);
-        return () => { ro.disconnect(); pin.stop(); glide.current = null; };
+        return () => {
+            hold.off(); el.removeEventListener("pointerdown", pressed, true);
+            ro.disconnect(); pin.stop(); glide.current = null;
+        };
     }, [sessionKey]);
     // ONLY A PERSON'S OWN GESTURE STOPS THE TRANSCRIPT FOLLOWING THE NEWEST TURN. Reading `scroll` alone could not
     // tell the two apart, and they look identical: content arriving under the reader moves the bottom away exactly as
@@ -407,14 +432,19 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
     // slop, is a scroll and clears it.
     // state: ui (the last tap's time and where the finger went down)
     const byTap = useRef(0), tapY = useRef(0);
+    // state: ui (asks the control last tapped whether that tap opened it)
+    const tapped = useRef<(() => boolean) | null>(null);
     const markTap = (e: PointerEvent | KeyboardEvent) => {
         markUser(e);
         // A person moving through the transcript gives up a step address's jump still waiting, so it cannot move them later:
         // a scroll key, or a press on the scroller itself (its scrollbar). `markScroll` is the wheel and the finger.
         if ("key" in e ? SCROLL_KEYS.has(e.key) : e.target === scroller.current) pendingJump.value = null;
         if (e.target === scroller.current) return;
-        if ("key" in e) { if (e.key === "Enter" || e.key === " ") byTap.current = Date.now(); return; }
+        if ("key" in e && e.key !== "Enter" && e.key !== " ") return;
         byTap.current = Date.now();
+        // Asked now, before the activation changes the control's state.
+        tapped.current = watchOpen(e.target instanceof Element ? e.target : null);
+        if ("key" in e) return;
         tapY.current = e.clientY;
     };
     const markScroll = (e: WheelEvent | TouchEvent) => {
@@ -445,7 +475,7 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
         return () => { document.removeEventListener("visibilitychange", hide); window.removeEventListener("pagehide", flushReadMarks); flushReadMarks(); };
     }, [sessionKey]);
     useEffect(() => { flushReadMarks(); }, [status]);
-    // A gesture that GROWS the page leaves the bottom too: a tap opening an earlier step is someone about to read it,
+    // A tap that OPENS something leaves the bottom too: one opening an earlier step is someone about to read it,
     // and following the bottom would carry the step they tapped off the screen. Except the RUNNING step: its output is
     // the bottom, so opening it keeps the follow, and only a scroll UP leaves. Without that exception the glide down to
     // the new bottom landed short of it within the gesture's window and stopped the follow just as the output began.
