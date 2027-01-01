@@ -2336,7 +2336,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             // answer crosses faked, its error scrubbed, as ml.sh's does.
                             const dynOn = !!call && await callsDynamicTools(js);
                             const cuts = dynOn ? answerCuts() : undefined;
-                            const dyn = dynOn && call ? async (a: readonly unknown[]): Promise<IsoAnswer> => {
+                            // Under `ctl.inner` from its arrival: its settings read and the tools' rebuild are not the exec's own time either.
+                            const dyn = dynOn && call ? (a: readonly unknown[]): Promise<IsoAnswer> => ctl.inner(async () => {
                                 const at = taskNow();
                                 // The switch at the CALL, as the wire reads it (sw-ml-wire.ts): turned off while the exec runs, no
                                 // card is raised and nothing is sent. A setting that cannot be read is off.
@@ -2345,11 +2346,11 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                                     // A run resumed after a worker restart holds its server tools' descriptors only: rebuilt here,
                                     // as a top-level call rebuilds them (python_exec, a worker tool, has them rebuilt before its cell).
                                     await ensureLocalTools(runId, p, tabId, tabUrlNow, pyMedia).catch(() => { /* the call answers that the tool is not the run's */ });
-                                    const text = await ctl.inner(() => dynamicToolCall({ runId, step: { seq: seqBase + call.seq }, ...at, ...(cuts ? { cuts } : {}), stopped: turnStopped, charge: () => {} }, a));
+                                    const text = await dynamicToolCall({ runId, step: { seq: seqBase + call.seq }, ...at, ...(cuts ? { cuts } : {}), stopped: turnStopped, charge: () => {} }, a);
                                     if (!forms) return { error: FORMS_UNREADABLE };
                                     return { ok: fakeValue(text, forms, true) };
                                 } catch (e) { return { error: (await forCodeError({ error: (e as Error)?.message || String(e) }, (e as { code?: unknown })?.code)).error, ...(typeof (e as { code?: unknown })?.code === "string" ? { code: (e as { code: string }).code } : {}) }; }
-                            } : undefined;
+                            }) : undefined;
                             // Each clip of the console cuts off any value it would split; the step's hook masks the model's text, `forStored` the render.
                             const cut = await cutSnapshot();
                             const script = named.script;
