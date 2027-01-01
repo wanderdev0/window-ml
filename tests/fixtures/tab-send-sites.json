@@ -42,7 +42,7 @@
     {"file":"src/sw/sw-cdp.ts","in":"cdpEval>evaluate","send":"chrome.debugger.sendCommand","kind":"debugger command","count":1},
     {"file":"src/sw/sw-cdp.ts","in":"cdpKeyType","send":"checkedSend","kind":"debugger command","count":1},
     {"file":"src/sw/sw-cdp.ts","in":"cdpKeyType","send":"dispatchInput","kind":["debugger command","message to the content script","over a port kept for the tab"],"count":1},
-    {"file":"src/sw/sw-cdp.ts","in":"cdpScreenshot","send":"chrome.debugger.sendCommand","kind":"debugger command","count":1},
+    {"file":"src/sw/sw-cdp.ts","in":"askForShot>ask","send":"chrome.debugger.sendCommand","kind":"debugger command","count":1},
     {"file":"src/sw/sw-cdp.ts","in":"cdpShadowResolve","send":"checkedSend","kind":"debugger command","count":1},
     {"file":"src/sw/sw-cdp.ts","in":"checkedSend","send":"chrome.debugger.sendCommand","kind":"debugger command","count":1},
     {"file":"src/sw/sw-cdp.ts","in":"dispatchInput","send":"chrome.debugger.sendCommand","kind":"debugger command","count":1},
