@@ -213,6 +213,10 @@ rules and the measurements behind them: docs/spec/ASYNC_CALLS.md, "Mode 1 on `ex
 - The tab's Debugger domain is shared by its tasks (`armExecTask`, a count; the last `disarm` disables it). Cancels
   at the same time share its pauses: `onPause` gives each to the cancel whose own script it is in (`ownScript`), and the last
   window to end makes breakpoints inactive.
+  **A busy tab does not take a session's commands in the order they were sent** (measured, Chromium 151): `Debugger.pause`
+  and `Debugger.setBreakpointsActive` are taken at once, `Debugger.disable` and `Debugger.enable` only when the thread frees.
+  So a cancel that begins while the last one's domain is being enabled again waits for that (`again`, at most
+  `EXEC_TERMINATE_MS`), and an arm let go of before its enable is answered leaves the domain on for a newer arm.
 
 ## A finished task starts a turn (rule 4b, slice C)
 

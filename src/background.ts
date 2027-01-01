@@ -46,6 +46,7 @@ import { energyRequest, cutOpenStretches, watchPower, watchSpot } from "./sw/sw-
 import { pythonNamespaceDropped, configureSessionCommands, filesCommitted, handleSessionTitle, ingestSessionEvent, sessionPageMoved, sessionPageGone, keepSession, liveHeldSessions, sessionsLoaded, localRuntimeId, saveChatSession, senderPage, serveSessionsPort, sessionServer, runOriginOf, sessionStorageStats, sessionStore, storageReport, pageMayAdd, workerClaimOf } from "./sw/sw-sessions";   // the cross-tab session index the chat page reads
 import { backupAction, backupFailure } from "./sw/sw-backup";   // backup and restore, for Settings
 import { archiveCall, folderAction } from "./sw/sw-archive";   // the session archive's folder, for Settings
+import { startVarsSweep } from "./sw/sw-vars-life";   // the names `ml.vars` kept for a session nothing holds
 import { startFilesSweep } from "./sw/sw-agent-files";   // the sweep of run-made files no session holds
 import { ensureHubRuntime, hubDevices, hubLog, hubState, revokeHubDevice, stopHubRuntime } from "./sw/sw-hub";   // this browser as a runtime on a hub
 import { housekeeping, handleHousekeepingReport, handleHousekeepingDump, handleJobsDump, senderOrigin } from "./sw/sw-housekeeping";
@@ -158,6 +159,13 @@ void hydrationDone.then(() => restoreReleases());
 // The value store's idle sweep: now, and on an alarm, since a worker evicted mid-run never releases what its session held.
 void finishOpenFileDeletes();   // the attached files whose delete the last worker did not finish
 startValueSweeps(liveHeldSessions);   // its first pass releases held rows no session can end any more
+// The sweep of `ml.vars`: what holds a session is asked as for its files, and a source that cannot answer drops nothing.
+startVarsSweep(async () => {
+    const [live, tasks, loaded] = await Promise.all([liveHeldSessions(), taskRunIdsStrict(), sessionsLoaded]);
+    if (!loaded) throw new Error("the session index is not loaded");
+    const withTask = new Set(tasks);
+    return (s) => live(s) || withTask.has(s) || !!sessionServer.index.get(s);
+});
 // The sweep of unheld run-made files: a backstop for the deletes a stopped worker never finished (FILE_ATTACHMENTS.md).
 startFilesSweep({
     live: liveHeldSessions,
@@ -1742,7 +1750,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             // once per run (reused), so a multi-look run shows the infobar steadily rather than per-shot.
             let cdpErr = "";
             if (cfg.cdp && tabId != null) {
-                const shot = await cdpScreenshot(tabId, null);
+                const shot = await cdpScreenshot(tabId, false, null);
                 if ("ok" in shot) { sendResponse({ data: shot.dataUrl }); return; }
                 cdpErr = shot.error;   // attach conflict (real DevTools open) / no debugger permission → fall back below
             }
@@ -1854,6 +1862,8 @@ chrome.runtime.onConnect.addListener((port) => {
 // worker cost latency rather than history.
 chrome.runtime.onConnect.addListener((port) => {
     if (port.name !== "ml-resource") return;
+    // The extension's own pages alone, the sidebar's frame inside a tab included (so by its URL, not by having no tab).
+    if (!isExtensionSender(port.sender)) { port.disconnect(); return; }
     subscribeResourceEvents(port);
 });
 

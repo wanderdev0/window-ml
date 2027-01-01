@@ -97,8 +97,9 @@ in a 720 px column; expect a few times more on a slow machine:
 | rows of 20 matrix cells | 10 ms | 47 ms | 1.07M |
 | fractions, 40 deep | 8 ms | 81 ms | 1.08M |
 
-Nothing drawn is kept: every redraw of a streaming reply typesets all of its formulas again, and pays the layout and paint
-of the whole reply.
+Nothing typeset is kept: every update of a streaming reply typesets all of its formulas again. Layout and paint are paid
+only for the blocks it replaces, those whose HTML changed or whose words are still fading in (`drawBlocks`,
+streaming-md.tsx).
 
 A cited formula is typeset: in the sentence when it is plain, and otherwise in a paragraph of its own. It is typeset only
 when every character is printable ASCII, so `x − y` with a typographic minus is shown as code. And one that Markdown
@@ -222,6 +223,11 @@ never repaired, and with none left the key is absent.
 **Schema widening, 2026-12-27 (no version bump).** `messages[].omitted` (`true`) is new and optional, on a chat's user message: a hub left the message out because it was too large, so `text` is empty in this export, though the session holds it. Written only by a client that read the session over a hub. The Markdown/PDF export writes "Too large to show over the hub; open this session on the computer." in its place. `tests/hub-chat-words.test.mjs`.
 
 **Schema widening, 2026-12-26 (no version bump).** `session.notes` is new and optional: the lines the worker said about the session (`agent-note`: a write that failed, Python state that was lost, a message that was not sent), each `{ text, at, atStep }`, `atStep` on an agent run only. Absent when there are none. The Markdown/PDF export writes each as a note line: after its step on a run, after the turns that had begun on a chat. The text arrives already masked. `session.notes[].at` is in `VOLATILE_FIELDS`. `tests/session-notes-export.test.mjs`.
+
+**Schema widening, 2026-12-26, a moved tab (no version bump).** `ExportResume.tabMoved` (`true`) is new and optional: the
+run resumed with no tab because the tab it ran on, still open, shows another page. Both text exports then write "resumed
+with no tab: its tab is now on another page" (`noTabResumeText`); no export names that page. It only accepts more, so
+`x-schemaVersion` stays 1. `tests/resume-note-upgrade.test.mjs`.
 
 **Schema widening, 2026-12-26, kept names (no version bump).** `ExportStep.usesNames` is new and optional: on an `exec` step, the names from earlier execs its script uses, each `{ name, step }`, `step` the `seq` of the step that had last written it (null when unknown). Absent when it uses none and in a session from an older build. The Markdown/PDF export writes them as a note line under the step's heading.
 
