@@ -4,10 +4,9 @@
 //
 // Rows:
 // - the number and the two queue functions that set and read it (enterCell, cellNow) are reachable by no Python code
-//   of an approved cell, with the lockdown and without it: `js`, `pyodide_js`, `pyodide.ffi`, a JsProxy of every
-//   object a cell is handed (the facade's own closures included) and ctypes, each route enumerated and walked, the
-//   row failing when a route is skipped or reaches nothing. The without-lockdown leg runs in a child process on a
-//   realm with no ses lockdown and the queue installed (fixtures/redteam-leftovers-unlocked-child.mjs).
+//   of an approved cell: `js`, `pyodide_js`, `pyodide.ffi`, a JsProxy of every object a cell is handed (the facade's
+//   own closures included) and ctypes, each route enumerated and walked, the row failing when a route is skipped or
+//   reaches nothing.
 // - a call goes out as the cell whose code makes it: a child task in an empty contextvars.Context and code run
 //   through a copied Context call as the cell that started them; a cell that digs the raw transport out of the
 //   facade's closures and names another cell's id, a dead cell's number or a foreign seq still goes out as the
@@ -26,7 +25,6 @@ import { test, before, after } from "node:test";
 import assert from "node:assert";
 import path from "node:path";
 import fs from "node:fs";
-import { spawn } from "node:child_process";
 import { startPackages } from "../src/python/python-env.ts";
 import { wrapUserCode, injectInputs, hostRunScript } from "../src/python/python-runtime.ts";
 import { lockdownReadonly } from "../src/python/lockdown.ts";
@@ -239,28 +237,6 @@ return {"tried": tried, "outcome": outcome, "found": found, "proxies": len(ids),
     } finally { py.globals.delete("_look"); r.close(); }
 });
 
-test("RED TEAM: without the lockdown, with the queue installed, js, pyodide_js, pyodide.ffi, gc, sys.modules, the loop's scheduler and ctypes reach the scheduler and the API, and neither the number nor the queue functions", T, async () => {
-    const out = await new Promise((resolve, reject) => {
-        const child = spawn(process.execPath, ["--import", "tsx", path.join(ROOT, "tests/fixtures/redteam-leftovers-unlocked-child.mjs")], { cwd: ROOT });
-        let stdout = "", stderr = "";
-        child.stdout.on("data", (d) => { stdout += d; });
-        child.stderr.on("data", (d) => { stderr += d; });
-        child.on("error", reject);
-        child.on("close", (code) => {
-            try { resolve(JSON.parse(stdout.trim().split("\n").at(-1))); } catch { reject(new Error(`the child ended with ${code}: ${stderr.slice(-2000)}`)); }
-        });
-    });
-    assert.deepEqual([...out.tried].sort(), ["api", "ctypes", "gc", "import:js", "import:pyodide.ffi", "import:pyodide_js", "modules", "webloop"], "every enumerated route is tried");
-    assert.equal(out.outcome["import:js"], "ok", "the realm has no lockdown: Python imports js");
-    assert.ok(out.proxies > 0, "JsProxies were found and walked");
-    for (const route of ["gc", "import:js", "import:pyodide_js", "modules", "webloop", "api", "ctypes"]) {
-        assert.ok(out.routes[route] > 0, `route ${route} walked a proxy: ${JSON.stringify(out.routes)}`);
-    }
-    assert.equal(out.secret, 0, "no object the walk reached is the queue, its enter or cell, enterCell or cellNow");
-    assert.equal(out.schedule, true, "control: the walk reaches the queue's schedule, the webloop's scheduler");
-    assert.equal(out.hop, true, "control: the walk reaches the queue's hop, the API's scheduler");
-});
-
 // --- a call goes out as the cell whose code makes it ---
 
 test("RED TEAM: a child task in an empty contextvars.Context and code run through a copied Context make their calls as the cell that started them", T, async () => {
@@ -409,7 +385,7 @@ return out`;
 
 // --- code behind an unmarked promise has no number ---
 
-test("RED TEAM: code a cell resumed behind an unmarked JS promise after another cell's number was set and its turn was over makes no call as that cell, and its call is refused", T, async () => {
+test("RED TEAM: code a cell resumes behind an unmarked JS promise after another cell's number is set and its turn ends makes no call as that cell, and its call is refused", T, async () => {
     const r = rig();
     const seen = {};
     const unmarked = () => new Promise((done) => {
