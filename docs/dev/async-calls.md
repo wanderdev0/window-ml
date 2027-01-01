@@ -202,7 +202,7 @@ rules and the measurements behind them: docs/spec/ASYNC_CALLS.md, "Mode 1 on `ex
 - The lease gives the run its controls (`ExecLeaseCtl`): the console tap, present only while the run streams tool output
   (the tail ring, and the step's sink only while attached; `redteam-isolated` pins that a call opens no messaging or
   binding it would not otherwise, so with streaming off `task tail` answers `EXEC_TAIL_ABSENT`), `guard` over the call's server (every served call refused once a cancel began), `inner` around each `ml.sh`
-  call (its time is not charged), the sourceURL tag, and `onContext` for the CDP world.
+  and `ml.dynamicTools` call from its arrival (its time is not charged, so the exec does not detach during one), the sourceURL tag, and `onContext` for the CDP world.
 - The task is `pageBound` and `turnBound`. `settle` calls `endTurnTasksThenRelease`: with a turn-bound task running it
   cancels first and releases the debugger after (at most `EXEC_CANCEL_BOUND_MS`, through `releaseDebuggerAfter`, which
   leaves the attachment alone when anything called `ensureDebuggerAttached` meanwhile: a new turn's), otherwise it
