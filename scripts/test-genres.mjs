@@ -763,6 +763,7 @@ const GENRES = {
         "python-stored-key.test.mjs",
         "python-table-sources.test.mjs",
         "redteam-pkg-scan-note.test.mjs",
+        "redteam-python-drawn-tokens.test.mjs",
         "redteam-python-inside-level.test.mjs",
         "redteam-python-keep.test.mjs",
         "redteam-python-lease.test.mjs",
