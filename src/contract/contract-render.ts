@@ -220,7 +220,7 @@ export type RenderDescriptor = (
     // A DELEGATED `look`'s Out slot: the exact image the vision reader saw, WHICH model read it, and
     // its text output — so a sub-call look reads like `locate`'s substeps (the native look just shows
     // the screenshot, since the agent itself is the viewer).
-    | { type: "look"; image: string; model?: string | null; output: string; label?: string; prompt?: string }
+    | { type: "look"; image?: string; model?: string | null; output: string; label?: string; prompt?: string }
     // A tool's INTENT for the user-facing approval card — the deterministic, human-readable description
     // of what the call will DO, produced by the tool's own `render` (so a custom approval-gated tool can
     // describe itself; a tool that returns none falls back to a utility-model description). `verb` is the

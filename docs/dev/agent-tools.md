@@ -451,6 +451,8 @@ An ask ends in one of these ways, and the consumer gets an outcome carrying `wai
 - the turn ends (`hostAsks`' undo, in the run's `settle`);
 - the step has already asked `MAX_ASKS_PER_STEP` (64) times.
 
+A call that was stopped puts up no approval card.
+
 The session index counts each pending ask as a gate, so the waiting status and the phone's badge include them. Both
 exports record every ask with its facts and its outcome.
 

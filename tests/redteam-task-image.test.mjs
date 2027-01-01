@@ -764,6 +764,7 @@ test("row 12: the JSON export holds every refused shape as inert text or drops i
         onDebug(agentStep(h, i + 1, { seq: i + 1, tool: "python_exec", arguments: { code: "1" }, result: `step ${i}`, renderOut: { type: "python-out", image: refused[i] } }));
     }
     onDebug(agentStep(h, refused.length + 1, { seq: refused.length + 1, tool: "python_exec", arguments: { code: "1" }, result: "step svg", renderOut: { type: "python-out", image: `data:image/svg+xml;base64,${SVG_SCRIPT}` } }));
+    onDebug(agentStep(h, refused.length + 2, { seq: refused.length + 2, tool: "python_exec", arguments: { code: "1" }, result: "step png", renderOut: { type: "python-out", image: PNG } }));
     onDebug(taskSay(h, { image: `data:image/png;base64,${SVG_SCRIPT}`, text: SAID }));
     onDebug(taskSay(h, { image: "https://evil.test/a.png", task: "t2", text: SAID }));
     onDebug(taskSay(h, { image: PNG, task: "t3", text: SAID }));
@@ -773,7 +774,18 @@ test("row 12: the JSON export holds every refused shape as inert text or drops i
     assert.equal(tasks[1].images, undefined, "an https URL was exported as a picture");
     assert.deepEqual(tasks[2].images, [PNG], "control: the one admitted picture is exported");
     for (const m of tasks) assert.equal(m.text, SAID, "the text stays");
-    assert.equal(json.session.steps[0].renderOut.image, refused[0], "control: a step keeps its refused shape as the data it held");
+    const steps = json.session.steps;
+    assert.equal(steps.length, refused.length + 2, "control: every step is in the export");
+    for (let i = 0; i <= refused.length; i++) {
+        assert.equal(steps[i].renderOut?.image, undefined, `step ${i} exported a refused picture`);
+        assert.equal(steps[i].imageRefused, "type", `step ${i} does not say a picture was left out`);
+    }
+    assert.equal(steps[refused.length + 1].renderOut?.image, PNG, "control: a step's admitted picture is exported");
+    assert.equal(steps[refused.length + 1].imageRefused, undefined, "control: an admitted picture is not called refused");
+    const exported = JSON.stringify(json);
+    for (const [shape, value] of Object.entries(REFUSED)) {
+        assert.equal(exported.includes(JSON.stringify(value).slice(1, -1)), false, `the export holds ${shape}`);
+    }
 
     const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { pretendToBeVisual: true, url: "https://extension.test/" });
     const win = dom.window;
@@ -800,8 +812,9 @@ test("row 12: the JSON export holds every refused shape as inert text or drops i
         assert.equal(win.document.querySelectorAll("img").length, 0);
         const text = host.textContent;
         assert.ok(text.includes("Returned an image."), "the text does not show");
-        assert.ok(text.includes("evil.test"), "the refused shape is inert text");
-        assert.ok(text.includes("PHNjcmlwdD4"), "the refused bytes are inert JSON text");
+        assert.equal(text.includes("evil.test"), false, "a refused address is drawn in the viewer");
+        assert.equal(text.includes("PHNjcmlwdD4"), false, "a refused data URL is drawn in the viewer");
+        assert.ok(text.includes("imageRefused"), "the export does not say a step's picture was left out");
     } finally {
         Object.assign(globalThis, prev);
         if (navDesc) Object.defineProperty(globalThis, "navigator", navDesc); else delete globalThis.navigator;

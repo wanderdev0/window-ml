@@ -25,8 +25,8 @@ import { refuseIfStopped, type StopCheck } from "./sw-call-dispatch";
 
 /**
  * How long a debugger screenshot may take before the own-tab capture is tried instead. A shot of a showing tab, attach
- * included, takes well under a second; a tab in the background can hold `Page.captureScreenshot` until it next paints,
- * which for an occluded or throttled tab may be never. Five seconds is many times a real shot and still short beside a
+ * included, takes well under a second; a tab in the background can hold `Page.captureScreenshot` until it next paints, so
+ * it is asked for again while none has answered (`SHOT_ASK_AGAIN_MS`, sw-cdp.ts). Five seconds is many times a real shot and still short beside a
  * tool call's own budget, so a stuck one costs the run seconds rather than the call.
  */
 export const CDP_SHOT_MS = 5000;
@@ -62,9 +62,11 @@ export async function captureRunTab(tabId: number, opts: { runId?: string; cdpTi
     const cfg = await getConfig();
     let cdpErr = "";
     if (cfg.cdp) {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const timeout = new Promise<{ error: string }>((r) => { timer = setTimeout(() => r({ error: "it did not finish in time" }), opts.cdpTimeoutMs ?? CDP_SHOT_MS); });
-        const shot = await Promise.race([cdpScreenshot(tabId, opts.stopped ?? null).catch((e) => ({ error: String((e as Error)?.message || e) })), timeout]).finally(() => clearTimeout(timer));
+        let timer: ReturnType<typeof setTimeout> | undefined, late = false;
+        const timeout = new Promise<{ error: string }>((r) => { timer = setTimeout(() => { late = true; r({ error: "it did not finish in time" }); }, opts.cdpTimeoutMs ?? CDP_SHOT_MS); });
+        // Past the bound nothing waits for the picture, so none is asked for.
+        const stopped: StopCheck = () => late || !!opts.stopped?.();
+        const shot = await Promise.race([cdpScreenshot(tabId, stopped).catch((e) => ({ error: String((e as Error)?.message || e) })), timeout]).finally(() => clearTimeout(timer));
         if ("ok" in shot) return sized(shot.dataUrl);
         cdpErr = shot.error;
     }

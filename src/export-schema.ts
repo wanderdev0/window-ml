@@ -517,6 +517,8 @@ export interface ExportStep {
     /** What was fed back into the model's context off the back of this step (a crop
      *  after a `locate`, say), and why. */
     feedback?: ToolFeedback;
+    /** A picture that came with this step is left out, and why: not a format a transcript draws ("type"), or too large ("size"). */
+    imageRefused?: "type" | "size";
 
     /**
      * Token counts for the model call that produced this step. In practice this sits on

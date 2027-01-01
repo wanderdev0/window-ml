@@ -2105,7 +2105,7 @@ function LookRender({ d }: { d: Extract<RenderDescriptor, { type: "look" }> }) {
     return (
         <div class="r-look">
             <div class="r-image">
-                <ClickableImg src={d.image} alt={d.label || "look"} />
+                {d.image ? <ClickableImg src={d.image} alt={d.label || "look"} /> : null}
                 <div class="r-image-label">{d.label ? `${d.label} · ` : ""}viewed by <b>{d.model || "default"}</b></div>
             </div>
             {/* The exact prompt the reader was asked over the image — collapsed by default (secondary), but

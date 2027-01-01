@@ -449,6 +449,8 @@ export interface DebugAgentStep extends DebugBase {
     /** what this tool fed into the model's context (locate's snap-inject) — the sidebar + export show a
      *  "sent to the model" section (the crop / description + why) */
     feedback?: ToolFeedback;
+    /** A picture that came with this step is left out, and why: not a format a transcript draws ("type"), or too large ("size"). */
+    imageRefused?: "type" | "size";
     /** JSON-Schema mismatches between the args and the tool's parameters */
     argIssues?: string[];
     /** How an approval-gated tool call was decided (undefined for tools that don't

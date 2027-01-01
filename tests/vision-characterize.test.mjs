@@ -31,7 +31,7 @@ const { aimAnswer, jsonResponse, loadBackground, FakeMessageChannel } = require(
 const T = { timeout: 20000 };
 const DIST = path.join(path.dirname(new URL(import.meta.url).pathname), "..", "dist");
 const SITE = { id: 7, windowId: 3, active: true, url: "https://site.example/page", title: "Site" };
-const VIEWPORT = "data:image/png;base64,VIEWPORTCAPTURE";
+const VIEWPORT = "data:image/png;base64,iVBORw0KGgoAAAANVIEWPORTCAPTURE";
 
 /** A PNG's first 24 bytes (signature + IHDR) for a `w`×`h` image: the worker reads a capture's size from its header. */
 function png(w, h) {
@@ -49,7 +49,7 @@ const PNG_VIEWPORT_2X = png(2048, 1536);
 // --- the fake canvas: every image is a token with a recipe ---
 
 /**
- * A recorder standing in for <canvas> and Image. `toDataURL` mints `data:image/png;base64,IMG<n>` and remembers how it
+ * A recorder standing in for <canvas> and Image. `toDataURL` mints `data:image/png;base64,iVBORw0KGgoAAAANIMG<n>` and remembers how it
  * was made: its size and every drawImage, with the source image named by ITS data URL.
  * @returns the registry and the two constructors to install in the page
  */
@@ -91,7 +91,7 @@ function makeCanvasRecorder({ viewportW, viewportH }) {
             width: 300, height: 150, style: {},
             getContext: () => ctx2d,
             toDataURL: () => {
-                const url = `data:image/png;base64,IMG${++seq}`;
+                const url = `data:image/png;base64,iVBORw0KGgoAAAANIMG${++seq}`;
                 images.set(url, { w: canvas.width, h: canvas.height, draws: [...draws], ops: [...ops] });
                 return url;
             },
@@ -142,7 +142,7 @@ function makeWorkerRecorder() {
             return { width: w, height: h, draws, ops, getContext: () => ctx2d };
         },
         encode: async (c) => {
-            const url = `data:image/png;base64,WIMG${++seq}`;
+            const url = `data:image/png;base64,iVBORw0KGgoAAAANWIMG${++seq}`;
             images.set(url, { w: c.width, h: c.height, draws: [...c.draws], ops: [...c.ops] });
             return url;
         },

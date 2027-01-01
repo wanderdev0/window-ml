@@ -45,6 +45,7 @@ import { withoutModelNotes } from "../sidebar/transcript/model-notes";
 import { REGISTRY_FORM_MAX, shownCounts, type RedactionCut } from "../secret-registry";
 import { CRASH_SUMMARY } from "./crash-summary";
 import { STOPPED_SURVEY } from "./cut-call";
+import { stepImageLine, withStepImages, type ImageRefusal } from "../step-images";
 
 export type Approval = "readonly" | "sandbox" | "same-origin" | "consented" | "self-source" | "user" | "denied" | "skipped" | "cancelled";
 /** What the loop knows about a tool besides running it: its name, whether it asks first, and where it runs. */
@@ -1367,6 +1368,13 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             if (stoppedMidCall) stopRun = true;
             result = String(result);
             if (gateWhy && approval !== "cancelled") result += `\n${gateWhy}`;
+            // A picture the check refuses goes nowhere from here: not to the model, a pointer, the step or the exports.
+            let imageRefused: ImageRefusal | undefined;
+            if (tr) {
+                const checked = withStepImages(tr);
+                tr = checked.kept; imageRefused = checked.refused;
+                if (imageRefused) result += `\n\n${stepImageLine(imageRefused)}`;
+            }
             let redactions: RedactionCut[] | undefined;
             if (deps.forModel) {
                 try {
@@ -1587,12 +1595,12 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                 // The marks are offsets into the view's own text, so they go with that text only.
                 if (text) kept = { streamOutput: text, streamMarks: text === printed.text ? printed.marks : [] };
             }
-            deps.emit?.({ step, seq: s, ...(stoppedMidCall ? { stoppedMidCall: true as const, ...kept } : {}), tool: call.name, arguments: args, result, ...(tokenId ? { token: tokenId } : {}), ...(forModel !== result ? { modelResult: forModel } : {}), approval, renderIn: renderInWithDiff, renderOut: tr?.renderOut, feedback: tr?.feedback, elements: tr?.elements, reused: tr?.reused, ...(lastToolMs != null ? { toolMs: lastToolMs } : {}), ...(lastApproveMs != null ? { approveMs: lastApproveMs } : {}), ...(lastDispatchMs ? { dispatchMs: lastDispatchMs } : {}), ...(tr?.remoteMs ? { remoteMs: tr.remoteMs } : {}), ...(tr?.shCalls?.length ? { shCalls: tr.shCalls } : {}), ...(tr?.shRefused?.length ? { shRefused: tr.shRefused, ...(tr.shRefusedMore ? { shRefusedMore: tr.shRefusedMore } : {}) } : {}), ...(redactions ? { redactions } : {}), ...(tr?.strippedInside ? { strippedInside: tr.strippedInside } : {}), ...(tr?.edits ? { edits: tr.edits } : {}), ...(cell ? { cell } : {}), ...(names ? { names } : {}), ...(tr?.views?.length ? { views: tr.views } : {}), ...(viewCopy !== undefined ? { viewCopy } : {}), ...(viewCopyChars !== undefined ? { viewCopyChars } : {}) });   // DONE (patches the START)
+            deps.emit?.({ step, seq: s, ...(stoppedMidCall ? { stoppedMidCall: true as const, ...kept } : {}), tool: call.name, arguments: args, result, ...(tokenId ? { token: tokenId } : {}), ...(forModel !== result ? { modelResult: forModel } : {}), approval, renderIn: renderInWithDiff, renderOut: tr?.renderOut, feedback: tr?.feedback, ...(imageRefused ? { imageRefused } : {}), elements: tr?.elements, reused: tr?.reused, ...(lastToolMs != null ? { toolMs: lastToolMs } : {}), ...(lastApproveMs != null ? { approveMs: lastApproveMs } : {}), ...(lastDispatchMs ? { dispatchMs: lastDispatchMs } : {}), ...(tr?.remoteMs ? { remoteMs: tr.remoteMs } : {}), ...(tr?.shCalls?.length ? { shCalls: tr.shCalls } : {}), ...(tr?.shRefused?.length ? { shRefused: tr.shRefused, ...(tr.shRefusedMore ? { shRefusedMore: tr.shRefusedMore } : {}) } : {}), ...(redactions ? { redactions } : {}), ...(tr?.strippedInside ? { strippedInside: tr.strippedInside } : {}), ...(tr?.edits ? { edits: tr.edits } : {}), ...(cell ? { cell } : {}), ...(names ? { names } : {}), ...(tr?.views?.length ? { views: tr.views } : {}), ...(viewCopy !== undefined ? { viewCopy } : {}), ...(viewCopyChars !== undefined ? { viewCopyChars } : {}) });   // DONE (patches the START)
             pushed(() => deps.pushToolResult(messages, call, forModel), { seq: s, tool: call.name, truncated: cutBeforeModel(tr?.renderOut) });
             if (crashedNow) crashNote = crashedNow;
             if (tr?.image) pendingImages.push({ image: tr.image, label: tr.imageLabel || "screenshot" });
             // Multiple images from one call (look's overlay + no-overlay) → each becomes its own inline image.
-            if (tr?.images) for (const im of tr.images) pendingImages.push({ image: im.image, label: im.label || "screenshot" });
+            if (Array.isArray(tr?.images)) for (const im of tr.images) pendingImages.push({ image: im.image, label: im.label || "screenshot" });
         }
         // A gate was CANCELLED this step (Stop) — exit now as cancelled, even if the AbortSignal never fired
         // (the no-controller case the top-of-step check can't catch). The cancelled step's DONE already emitted.

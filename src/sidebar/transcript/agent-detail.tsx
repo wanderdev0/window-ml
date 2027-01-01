@@ -78,6 +78,7 @@ import { unseenRules } from "../card/rule-seen";
 import { gateOnComputer, ownGateWaiting } from "../step-needs-person";
 import { GATE_ON_COMPUTER, OMITTED_NOTE } from "../../session/fit-event";
 import { imageRefusedNote } from "../../raster";
+import { stepImageNote } from "../../step-images";
 import { useRawView } from "../raw-view";
 import { useHeightEase } from "../ease-height";
 import { afterOwnAnimations } from "../after-animations";
@@ -756,6 +757,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                     {inFlight ? null : <StrippedInside counts={st.strippedInside} />}
                     {inFlight ? null : <StepEditsRow edits={st.edits} hash={hash} viewKey={hash && st.seq != null ? stepKey(hash, st.seq) : undefined} />}
                     {st.feedback ? <FeedbackBlock fb={st.feedback} /> : null}
+                    {st.imageRefused ? <div class="dim">{stepImageNote(st.imageRefused)}</div> : null}
                     {/* The step's POINTER, when the run minted one — a first-class handle the model reads its
                         own outputs back through and can cite in an answer, which until now existed only in
                         the model's context. Click to copy: paste it into the composer to ask about this exact

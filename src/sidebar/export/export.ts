@@ -11,6 +11,7 @@
 // deflated). Extracted from app.tsx.
 import { crc32 } from "../../crc32";
 import { imageRefusedNote } from "../../raster";
+import { stepImageNote } from "../../step-images";
 import { previewSize } from "../../table/table-preview";
 import { NOTICE_HEADINGS } from "../transcript/notice-line";
 import { pythonResumeText } from "../../python/ns-reset";
@@ -202,7 +203,7 @@ function emitTokenBlock(step: AgentStep, slot: "in" | "out", d: Sink): void {
     const desc = slot === "in" ? step.renderIn : step.renderOut;
     const base = `tok-${step.step}`;
     if (desc?.type === "image") { d.image(desc.src, base, desc.label || `step ${step.step}`); return; }
-    if (desc?.type === "look") { d.image(desc.image, base, desc.label || "look"); return; }
+    if (desc?.type === "look" && desc.image) { d.image(desc.image, base, desc.label || "look"); return; }
     if (desc?.type === "table") { prefixTable(d, desc.columns, desc.rows, desc.rowCount, desc.truncated === true); return; }
     if (desc?.type === "code") { d.code(desc.format ? beautifyJs(desc.text) : desc.text, desc.lang || "javascript"); emitTemplates(desc, d); return; }
     if (desc?.type === "python-in") { d.code(desc.code, "python"); return; }   // just the code, not the input table
@@ -723,7 +724,7 @@ function writeAgent(s: Session, d: Sink): void {
         } else if (st.renderOut && st.renderOut.type === "look") {
             // A delegated look: the image the reader saw + which model + its output.
             const lk = st.renderOut;   // local: TS widens st.renderOut back to the union inside the closure
-            d.image(lk.image, `step-${st.step}`, `step ${st.step} — ${lk.label || "look"} · viewed by ${lk.model || "default"}`);
+            if (lk.image) d.image(lk.image, `step-${st.step}`, `step ${st.step} — ${lk.label || "look"} · viewed by ${lk.model || "default"}`);
             if (lk.prompt) d.details("prompt sent", () => d.code(lk.prompt as string));
             if (lk.output) d.code(lk.output);
         }
@@ -757,6 +758,7 @@ function writeAgent(s: Session, d: Sink): void {
             if (st.feedback.via === "text" && st.feedback.prompt) d.details("prompt sent", () => d.code(st.feedback!.prompt as string));
             if (st.feedback.via === "text" && st.feedback.text) d.block("Description sent to the model", st.feedback.text);
         }
+        if (st.imageRefused) d.note(stepImageNote(st.imageRefused));
         // A page-transition marker after a SUCCESSFUL navigate step — the same run-log divider the sidebar
         // draws, so a run spanning pages reads the same in the export (skip a denied/errored nav — no change).
         if (st.tool === "navigate" && st.approval !== "denied" && st.result && !st.result.startsWith("Error")) {
