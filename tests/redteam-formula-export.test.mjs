@@ -8,6 +8,19 @@ import { JSDOM } from "jsdom";
 import { Marked } from "marked";
 import { NO_GFM, readAsGitHub } from "./gfm-reader.mjs";
 import "./stub-css.mjs";   // export.ts imports a bundled .css: stub it before the import below
+// The worker's chrome, as much of it as the scrub and the secret registry read (the record path's forStored).
+const sync = { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test-config-key" };
+globalThis.chrome = {
+    runtime: { id: "ext-id", lastError: undefined, onMessage: { addListener() {} }, getURL: (p) => p },
+    storage: {
+        local: { get: async (d) => ({ ...(d ?? {}) }), set: async () => {}, remove: async () => {} },
+        sync: { get: async (d) => ({ ...(d ?? {}), ...sync }), set: async () => {} },
+        session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+        onChanged: { listeners: [], addListener(f) { this.listeners.push(f); } },
+    },
+};
+const { _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+const { forStored } = await import("../src/sw/sw-scrub.ts");
 const { serializeSession, sessionToHtml } = await import("../src/sidebar/export/export.ts");
 const { serializeSessionJson } = await import("../src/sidebar/export/export-json.ts");
 const { fence, standsInSentence } = await import("../src/sidebar/export/export-text.ts");
@@ -248,23 +261,36 @@ test("no run of backticks or tildes in a formula ends its fence, as marked and a
 
 // --- a registered secret is masked before the typesetter ---
 
-// guards: src/sidebar/export/export.ts writeAnswer; src/sw/sw-scrub.ts forStored
-test("a secret in a stored cited formula is not written raw in either file, in either route", () => {
-    const SECRET = "sk-Zq9test-secret-0042";
+// guards: src/sw/sw-scrub.ts forStored — a value masked when recorded stays masked in both exports
+test("a secret registered before a formula's result is masked when recorded, and neither file holds the raw value", async () => {
+    const SECRET = "sk-Zq9test-secret-0042", NAME = "PW", MARK = `[REDACTED:${NAME}]`;
+    _setRegistryForTest([{ name: NAME, value: SECRET }]);
     const routes = [
-        ["auto-latex python-out", (v) => formulaCited(`ZZTOP ${CITED} ZZEND`, v)],
-        ["a `| latex` citation of an exec-out", (v) => cited(`ZZTOP ${LATEX} ZZEND`, { type: "exec-out", value: v }, v)],
-        ["a python-out with no value, its result", (v) => cited(`ZZTOP ${CITED} ZZEND`, { type: "python-out", latex: true }, v)],
-        ["a `| latex` citation with no value, its result", (v) => cited(`ZZTOP ${LATEX} ZZEND`, { type: "exec-out" }, v)],
+        ["auto-latex python-out", `ZZTOP ${CITED} ZZEND`, (raw) => ({ type: "python-out", latex: true, value: raw })],
+        ["a `| latex` citation of an exec-out", `ZZTOP ${LATEX} ZZEND`, (raw) => ({ type: "exec-out", value: raw })],
+        ["a python-out with no value, its result", `ZZTOP ${CITED} ZZEND`, () => ({ type: "python-out", latex: true })],
+        ["a `| latex` citation with no value, its result", `ZZTOP ${LATEX} ZZEND`, () => ({ type: "exec-out" })],
     ];
-    for (const [route, make] of routes) for (const v of [`\\frac{${SECRET}}{2}`, `\\text{${SECRET}}`]) {
-        const s = make(v);
+    for (const [route, said, renderOf] of routes) for (const raw of [`\\frac{${SECRET}}{2}`, `\\text{${SECRET}}`]) {
+        const label = `${route} ${JSON.stringify(raw.slice(0, 8))}`;
+        // The record path: the tool's render and result, the secret registered before them, through forStored.
+        const renderOut = await forStored(renderOf(raw)), result = await forStored(raw);
+        assert.ok(!JSON.stringify(renderOut).includes(SECRET) && !result.includes(SECRET), `control: the record path masked ${label}`);
+        assert.ok(JSON.stringify(renderOut).includes(MARK) || result.includes(MARK), `control: the marker is stored for ${label}`);
+        const s = run({ summary: said, steps: [{ step: 1, seq: 1, ts: 1, tool: "python_exec", token: "abc1234", arguments: {}, result, renderOut }] });
         const { md } = serializeSession(s), html = inPrint(s), doc = docOf(html);
-        assert.ok(md.includes("ZZTOP"), `${route}: control, the answer is exported`);
-        assert.ok(!md.includes(SECRET), `${route}: the Markdown file holds the raw secret`);
-        assert.ok(!html.includes(SECRET), `${route}: the print document markup holds the raw secret`);
-        assert.ok(!doc.body.textContent.includes(SECRET), `${route}: the print document text holds the raw secret`);
-        for (const e of doc.querySelectorAll("*")) for (const a of e.attributes) assert.ok(!a.value.includes(SECRET), `${route}: ${a.name} holds the raw secret`);
+        assert.ok(md.includes("ZZTOP"), `${label}: control, the answer is exported`);
+        assert.ok(!md.includes(SECRET), `${label}: the Markdown file holds the raw secret`);
+        assert.ok(!html.includes(SECRET), `${label}: the print document markup holds the raw secret`);
+        assert.ok(!doc.body.textContent.includes(SECRET), `${label}: the print document text holds the raw secret`);
+        for (const e of doc.querySelectorAll("*")) for (const a of e.attributes) assert.ok(!a.value.includes(SECRET), `${label}: ${a.name} holds the raw secret`);
+        // The masked marker is what the formula is written and drawn from.
+        const masked = raw.replace(SECRET, MARK);
+        assert.ok(typeset(masked, true) !== null, `control: the masked formula typesets for ${label}`);
+        assert.ok(md.includes(`\n\n${fence(masked, "math")}\n\n`), `${label}: the masked marker is a math fence`);
+        const kd = doc.querySelector(".katex-display");
+        assert.ok(kd && kd.textContent.includes("REDACTED") && kd.textContent.includes("PW"), `${label}: the masked marker typesets`);
+        assert.equal(doc.querySelectorAll(".katex-error").length, 0, label);
     }
 });
 
@@ -353,24 +379,22 @@ test("a session an old build stored is written with each cited formula in both f
     assert.equal(doc.querySelectorAll(".katex").length, 1);
 });
 
-// --- a plain formula alone in its paragraph is display size ---
+// --- a plain formula stands inline wherever it stands ---
 
-// guards: docs/dev/export.md — a paragraph formula is display size as the sidebar draws one that stands alone
-test("a plain formula alone in its paragraph is a display formula in both files; in a sentence it stays inline", () => {
+// pin: docs/dev/export.md — a plain ASCII formula stands in the sentence as `$…$`, also when it is the whole paragraph
+test("a plain formula is `$…$` in the Markdown file and an inline formula in print wherever it stands; every other formula is a display block", () => {
     for (const v of ["x_i", "x", "42"]) {
         assert.ok(standsInSentence(v) && /^[ -~]+$/.test(v), `control: ${v} stands in a sentence`);
-        for (const [name, said] of [["alone", `${CITED}`], ["its own paragraph", `ZZTOP\n\n${CITED}\n\nZZEND`]]) {
-            const s = formulaCited(said, v), { md } = serializeSession(s), doc = docOf(inPrint(s));
+        for (const [name, said] of [["alone", `${CITED}`], ["its own paragraph", `ZZTOP\n\n${CITED}\n\nZZEND`], ["in a sentence", `ZZTOP so ${CITED} ok ZZEND`]]) {
             const label = `${JSON.stringify(v)} ${name}`;
+            const s = formulaCited(said, v), { md } = serializeSession(s), doc = docOf(inPrint(s));
             const body = name === "alone" ? md : between(md);
-            assert.ok(body.includes(`\n\n${fence(v, "math")}\n\n`), `${label}: a math fence of its own, got ${JSON.stringify(body.slice(0, 120))}`);
-            assert.equal(doc.querySelectorAll(".katex-display").length, 1, `${label}: display size in the print document`);
+            assert.ok(body.includes(` $${v}$ `), `${label}: inline $…$ in the Markdown file, got ${JSON.stringify(body.slice(0, 120))}`);
+            assert.ok(!md.includes(fence(v, "math")), `${label}: no math fence`);
+            assert.equal(doc.querySelectorAll(".katex-display").length, 0, `${label}: not display size in the print document`);
+            assert.equal(doc.querySelectorAll(".katex").length, 1, `${label}: one inline formula`);
             assert.equal(doc.querySelectorAll(".katex-error").length, 0, label);
         }
-        const sentence = formulaCited(`ZZTOP so ${CITED} ok ZZEND`, v), { md: mdS } = serializeSession(sentence), docS = docOf(inPrint(sentence));
-        assert.ok(between(mdS).includes(` $${v}$ `), `${v} in a sentence stays inline, got ${JSON.stringify(between(mdS))}`);
-        assert.equal(docS.querySelectorAll(".katex-display").length, 0, `${v} in a sentence is not display size`);
-        assert.equal(docS.querySelectorAll(".katex").length, 1, v);
     }
     for (const v of ["x + y", "a + b = c", "f^*", "a < b", "x − y"]) for (const [name, said] of [["alone", `${CITED}`], ["its own paragraph", `ZZTOP\n\n${CITED}\n\nZZEND`], ["in a sentence", `ZZTOP so ${CITED} ok ZZEND`]]) {
         const s = formulaCited(said, v), { md } = serializeSession(s), doc = docOf(inPrint(s));
