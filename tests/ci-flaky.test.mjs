@@ -178,6 +178,7 @@ test("mapSome keeps the items' order, runs at most `atOnce` together, and starts
     assert.deepEqual(await mapSome([], 2, async () => assert.fail("no item")), []);
     const started = [];
     await assert.rejects(mapSome([1, 2, 3, 4, 5], 2, async (x) => { started.push(x); if (x === 1) throw new Error("one failed"); for (let i = 0; i < 5; i++) await null; }), /one failed/);
+    await new Promise((r) => setImmediate(r));   // the other worker has ended its item by now
     assert.deepEqual(started, [1, 2]);
 });
 
