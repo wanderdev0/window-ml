@@ -135,3 +135,41 @@ test("a cache that never answers does not hold a session on 'Loading…': it ope
     assert.equal(sessionMap.get("laptop:c4")?.turns.at(-1)?.assistant, "still here");
     s.close();
 });
+
+test("a start fetched on its own is in the copy, so a later launch with no runtime to ask draws the session", async () => {
+    const K = "laptop:r1", hash = "r1";
+    const base = (i) => ({ id: hash, ts: 1000 + i, save: true, session: { hash, turn: i } });
+    const events = [{ ...base(0), kind: "agent", task: "t", model: "m", maxSteps: 200, config: null }];
+    for (let i = 1; i <= 100; i++) events.push({ ...base(i), kind: "agent-step", step: i, seq: i, tool: "exec", arguments: { js: "1" }, result: `r${i}` });
+    const host = new FakeHost({ runtimes: [{ ...rt, grants: [{ scope: "view" }] }], sessions: [{ summary: summary(hash), events }] });
+    host.ringLimit = 5;
+    host.ringDropsStart = true;
+    // The start comes after the copy was already saved without it, so it has to be saved again.
+    const send = host.send.bind(host);
+    let asked = 0;
+    host.send = async (c) => {
+        if (c.type === "session.backfill" && !asked++) await flush(1000);
+        return send(c);
+    };
+    const st = mapStore();
+    st.save = async (c) => { st.m.set(c.key, structuredClone(c)); };   // as it was at the save, which is what a disk holds
+    const one = new ChatStore(host, { cache: st });
+    one.start();
+    await flush();
+    one.open(K);
+    await flush(2100);
+    assert.equal(sessionMap.get(K)?.steps.length, 5);
+    one.close();
+    one.dispose();
+
+    sessionMap.clear();
+    host.events = () => () => {};
+    host.send = async () => ({ ok: false, error: { code: "unavailable", message: "asleep" } });
+    const two = new ChatStore(host, { cache: st });
+    two.start();
+    await flush();
+    two.open(K);
+    await flush(50);
+    assert.equal(sessionMap.get(K)?.steps.length, 5, "the kept steps, under the start that was fetched");
+    two.dispose();
+});

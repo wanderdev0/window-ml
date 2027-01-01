@@ -67,7 +67,7 @@ export interface SessionIndexOptions {
     onPageTab?: (hash: string, tabId: number | undefined) => void;
 }
 
-const KNOWN_KINDS = new Set(["chat", "chat-result", "chat-error", "chat-stream", "agent", "agent-step", "agent-result", "agent-cap", "agent-spend", "agent-step-names", "agent-config", "agent-say", "agent-say-seen", "agent-stream", "agent-turn", "session-resumed", "agent-site", "agent-site-say", "agent-task-say", "agent-notice-say", "agent-task-ask", "agent-note"]);
+const KNOWN_KINDS = new Set(["chat", "chat-result", "chat-error", "chat-stream", "agent", "agent-step", "agent-result", "agent-cap", "agent-spend", "agent-step-names", "agent-config", "agent-say", "agent-say-seen", "agent-stream", "agent-turn", "session-resumed", "agent-site", "agent-site-say", "agent-task-say", "agent-notice-say", "agent-task-ask", "agent-note", "agent-step-views"]);
 /** The worker's marks of a run a SITE started (contract-debug.ts `SiteRunEvent`) the index keeps, so every transcript,
  *  the chat page's included, names the site on its turns (Q2a). Only the worker's own source may write them. */
 const WORKER_KINDS = new Set(["agent-site", "agent-site-say"]);
@@ -77,15 +77,17 @@ const WORKER_KINDS = new Set(["agent-site", "agent-site-say"]);
  *  `agent-notice-say` is a line the worker said to the model, and a page that could write one would speak as the worker;
  *  `agent-task-ask` is a state of a detached task's ask, and a page that could write one could draw a card the worker
  *  never raised, or show an ask answered that the person never answered;
+ *  `agent-step-views` is what a detached call compiled, and a page that could write one could have its own text drawn with
+ *  the copied-value mark;
  *  `agent-step-names` is which names a detached cell set, and a page that could write one could point the panel's jump at
  *  another cell;
  *  `agent-note` is one line the worker says about the session, and a page that could write one would speak as the
  *  extension;
  *  `agent-spend` is what the worker counted, and a page that could write one could set the run's spend to anything. */
-const WORKER_ONLY_KINDS = new Set(["agent-config", "agent-task-say", "agent-notice-say", "agent-task-ask", "agent-step-names", "agent-crashed", "agent-note", "agent-spend"]);
+const WORKER_ONLY_KINDS = new Set(["agent-config", "agent-task-say", "agent-notice-say", "agent-task-ask", "agent-step-names", "agent-crashed", "agent-note", "agent-spend", "agent-step-views"]);
 /** Kinds that describe a SESSION rather than a chat or a run. They never create one: a note about a session this
  *  index does not hold is not a session, and the kind-from-prefix rule below would have to guess what it was. */
-const SESSION_KINDS = new Set(["session-resumed", "agent-note", "agent-spend", "agent-step-names"]);
+const SESSION_KINDS = new Set(["session-resumed", "agent-note", "agent-spend", "agent-step-names", "agent-step-views"]);
 /** A row whose only change is `lastTs` is reported at most this often: a streaming run would otherwise upsert its row
  *  on every delta, and a list needs recency, not the millisecond. */
 const LAST_TS_REPORT_MS = 5000;
@@ -193,6 +195,11 @@ export class SessionIndex {
     /** One session's row, or null. */
     get(hash: string): SessionSummary | null {
         return this.sessions.get(hash)?.summary ?? null;
+    }
+
+    /** The newest stamp (`ts`) on the events held for a session, 0 with none held: what a later record is stamped no earlier than. */
+    lastStamp(hash: string): number {
+        return (this.sessions.get(hash)?.ring ?? []).reduce((m, e) => (Number.isFinite(e.event.ts) ? Math.max(m, e.event.ts) : m), 0);
     }
 
     /** The tab a session is bound to, and who hosts its loop. */
@@ -358,6 +365,8 @@ export class SessionIndex {
         if ((ev as { kind: string }).kind === "agent-spend") return s.ring.some((e) => (e.event as { kind: string }).kind === "agent-spend" && ((e.event as { subUsage?: { calls?: number } }).subUsage?.calls ?? 0) >= ((ev as { subUsage?: { calls?: number } }).subUsage?.calls ?? 0));
         // So is a line the worker said about the session.
         if ((ev as { kind: string }).kind === "agent-note") return s.ring.some((e) => (e.event as { kind: string }).kind === "agent-note" && e.event.ts === ev.ts && (e.event as { text?: unknown }).text === (ev as { text?: unknown }).text);
+        // A detached call's views are sent once, with its task's end: a second event for the step is a replay of it.
+        if ((ev as { kind: string }).kind === "agent-step-views") return s.ring.some((e) => (e.event as { kind: string }).kind === "agent-step-views" && (e.event as { seq?: unknown }).seq === (ev as { seq?: unknown }).seq);
         // A task ask's record replayed whole is the same event. Its WHOLE record is the key, not its id and state: the task's
         // closing record past its ask limit is re-emitted under one id and state with a grown `refusedCount` (sw-asks.ts
         // `pastLimit`), and a key that dropped that would keep the first count for good.
@@ -401,6 +410,8 @@ export class SessionIndex {
         if ((ev as { kind: string }).kind === "agent-task-say") { s.ended = false; s.interrupted = false; return; }
         // A line the worker said is read inside a live turn's step: it changes no state of the session.
         if ((ev as { kind: string }).kind === "agent-notice-say") return;
+        // So do the views of a call that ended after its step: they belong to a step the session already has.
+        if ((ev as { kind: string }).kind === "agent-step-views") return;
         // Nor does a line it said about the session: a finished run stays finished.
         if ((ev as { kind: string }).kind === "agent-note") return;
         // Nor do the names a detached cell set: they belong to a step that is final.
