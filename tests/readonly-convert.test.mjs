@@ -379,6 +379,16 @@ test("an option is the script's own field, never one a prototype holds", async (
         }
     } finally { for (const f of fields) delete Object.prototype[f]; }
     assert.deepEqual(seen, []);
+    // Nor is it applied: the answer is the one without it, while the same option as the script's own field changes the answer.
+    const set = { string: ["'a'", "'A', ", "sensitivity", "base"], number: ["(5.5)", "", "minimumFractionDigits", 3], date: ["new Date(0)", "", "year", "2-digit"] };
+    for (const [kind, m] of TAKES_OPTIONS) {
+        const [on, first, field, value] = set[kind], answer = async (opts) => (await run(`return ${on}.${m}(${first}'en'${opts})`)).value;
+        const without = await answer(""), got = [];
+        Object.defineProperty(Object.prototype, field, { value, configurable: true, writable: true });
+        try { for (const opts of [", {}", ", []", ", 5"]) got.push(await answer(opts)); } finally { delete Object.prototype[field]; }
+        assert.deepEqual(got, [without, without, without], `${kind}.${m}`);
+        for (const own of [`{ ${field}: ${JSON.stringify(value)} }`, `Object.assign([], { ${field}: ${JSON.stringify(value)} })`]) assert.notEqual(await answer(`, ${own}`), without, `${kind}.${m} ${own}`);
+    }
 });
 
 test("JSON.stringify, a printed value and a returned one refuse a String or Number object with a conversion of its own", async () => {
