@@ -14,7 +14,7 @@ const PYODIDE_DIR = path.join(ROOT, "dist", "pyodide");
 const skip = fs.existsSync(path.join(PYODIDE_DIR, "pyodide.mjs")) ? false : "no dist/pyodide — run `npm run fetch-pyodide` to enable";
 
 /** The shared surface: each is a member of MlApi. */
-const SHARED = ["current", "fetch", "sh", "fs", "tasks"];
+const SHARED = ["current", "fetch", "sh", "fs", "tasks", "vars"];
 
 const HARD = ["False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield"];
 const SOFT = ["_", "case", "match", "type"];

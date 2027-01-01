@@ -936,7 +936,7 @@
           "type": "string"
         },
         "imageRefused": {
-          "description": "On a message with `task`: the model was given a picture with this result that `images` does not hold, because it is not a picture format a transcript draws (\"type\") or is too large (\"size\").",
+          "description": "On a message with `task`: a picture came with this result and is left out, because it is not a picture format a transcript draws (\"type\") or is too large (\"size\").",
           "type": "string",
           "enum": [
             "type",
@@ -4713,6 +4713,11 @@
         "python": {
           "description": "What the run's Python namespace kept, as the divider says it (\"Python: kept 12 names\", \"Python: started fresh at <ISO>, because …\"). Absent when the run has no Python, or the resume was recorded before this was.",
           "type": "string"
+        },
+        "tabMoved": {
+          "description": "True when it resumed with no tab because its tab, still open, shows another page. Absent otherwise.",
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [

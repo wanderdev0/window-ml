@@ -1,8 +1,8 @@
 // redteam-exec-page-leg.test.mjs — a read-only survey's PAGE leg (src/sw/sw-run-host.ts `tryReadonly`, `pageLegOk`): a
-// script policy keeps out of the page's main world — one naming `ml.current`, `ml.settings`, `ml.sh`, `ml.tasks`, `ml.fs`, `ml.view`, a pointer, or
+// script policy keeps out of the page's main world — one naming `ml.current`, `ml.settings`, `ml.sh`, `ml.tasks`, `ml.fs`, `ml.vars`, `ml.view`, a pointer, or
 // `ml.dynamicTools` (with the function surface on) — is never handed to
 // the page to evaluate, even when the worker's own survey comes back `needs-page` (docs/spec/SITE_ACCESS.md, part 4;
-// docs/spec/SHELL.md; docs/spec/FILE_ATTACHMENTS.md, "`ml.fs`"; docs/spec/FUNCTION_SURFACE.md, "`ml.dynamicTools`"). The page leg is decided on the SCRIPT alone, so only a script that names none of them has one.
+// docs/spec/SHELL.md; docs/spec/FILE_ATTACHMENTS.md, "`ml.fs`"; docs/spec/ONE_EXECUTOR.md, section 4, "`ml.vars`"; docs/spec/FUNCTION_SURFACE.md, "`ml.dynamicTools`"). The page leg is decided on the SCRIPT alone, so only a script that names none of them has one.
 // A page the person has not approved is decided by the SITE, not the script: a survey their own run makes there keeps
 // its page leg (the site-access invariant), which is the positive row below.
 //
@@ -29,6 +29,8 @@ const SCRIPT_NAMED = {
     settings: "return Object.keys(ml.settings()).length",
     // A path the run does not even hold: the leg is decided before the read is resolved, as for the pointer.
     fs: "return (await ml.fs.readFile('/files/attached/h1/env.txt', 'utf8')).length",
+    // The run's kept values: no name is set in a fresh run's store, and the leg is decided on the script alone.
+    vars: "return (await ml.vars.keys()).length",
     // A forged handle: the leg is decided before the handle is resolved, as for the pointer.
     view: 'return (await ml.view.compile("({ data }) => <Text>{data.a}</Text>", "@tool:a1b2c3d")).more',
     // A bundle the survey's run does not hold: the leg is decided on the script alone, as for the pointer.
@@ -44,6 +46,7 @@ const DUTY = {
     pointer: "never",
     view: "never",              // compiling a view, only in a world of the run's own (PROVENANCE_TEMPLATES.md, "Where it is reachable")
     fs: "never",                // the session's files, read only in a world of the run's own (FILE_ATTACHMENTS.md, "`ml.fs`")
+    vars: "never",              // the run's kept values, read and set only in a world of the run's own (ONE_EXECUTOR.md, section 4)
     "dynamic-tools": "never",   // the function surface on: the member is one only an isolated world is given (FUNCTION_SURFACE.md, "`ml.dynamicTools`")
     requested: "call",          // the call's `world`, decided by the call not the script (exec-world.test.mjs)
     default: "setting",         // the stored default world (exec-world.test.mjs)
@@ -62,13 +65,17 @@ const PLAIN = "return document.title.length";
 // `view`: the worker's survey answers `ml.view.compile` itself (sw-view-exec.ts: views are compiled in the worker
 // and served to any world, never evaluated by the page), so, like `settings` and `tasks`, a script naming it is answered
 // on the worker and never needs the page: `no-page-reads`. The leg is closed by the SCRIPT too (DUTY.view "never").
+// `vars`: the worker's own survey binds `ml.vars` for a script that names it (sw-run-host.ts, over sw-vars-door.ts
+// `surveyVars`), so, like `settings`, a script naming it is answered on the worker and never needs the page:
+// `no-page-reads`. Its changes wait in the worker's buffer until the script has ended, so a script put to the page would
+// have carried the values there; the leg is closed by the SCRIPT.
 // `tasks`: the worker's own survey answers `ml.tasks.tail` (sw-run-host.ts, bound to its run through sw-ml-tasks.ts),
 // so, like `settings`, a script naming it is answered on the worker and never needs the page: `no-page-reads`. The leg is
 // closed by the SCRIPT too (DUTY.tasks "never"): `tail` is the one member a survey has, and a script naming `wait` or
 // `cancel` is refused on the worker, never handed to the page.
 // `dynamic-tools`: with the function surface on (`survey()`'s surface option), the worker's own survey puts the member
 // to the person (`asking`, src/readonly-exec/evaluator.ts), so it answers `out-of-dialect` and never needs the page.
-const RECORD = { sh: "no-page-reads", pointer: "no-page-reads", current: "no-page-reads", settings: "no-page-reads", tasks: "no-page-reads", fs: "script-isolated", view: "no-page-reads", "dynamic-tools": "out-of-dialect" };
+const RECORD = { sh: "no-page-reads", pointer: "no-page-reads", current: "no-page-reads", settings: "no-page-reads", tasks: "no-page-reads", vars: "no-page-reads", fs: "script-isolated", view: "no-page-reads", "dynamic-tools": "out-of-dialect" };
 /** What the model read for each, where the survey answered it. Only the sh gate can answer an `ml.sh` call, so the
  *  settings-off sentence (`src/sw/sw-shell.ts`) is how this row sees the call was JUDGED, not skipped. `fs` is refused
  *  by the exec's own route (`src/sw/exec-routing.ts`), whose sentence names the remedy: the same script through
@@ -134,8 +141,8 @@ test("RED TEAM: every reason the routing module exports is placed, and each scri
     assert.ok(Array.isArray(reasons) && reasons.length, "exec-routing.ts does not export EXEC_REASONS as a runtime list");
     assert.deepEqual([...reasons].sort(), Object.keys(DUTY).sort(), `a reason has no duty here: ${JSON.stringify(reasons.filter((r) => !(r in DUTY)))}`);
     // What `routeExec` reads off a script is what the page leg is decided on: a name there is a `never` above.
-    const names = Object.keys(route.execNames('return (await ml.sh.run(["ls"])).code + (await ml.tasks.tail("t1")).text.length + ml.current.messages.length + @tool:x.length + Object.keys(ml.settings()).length + (await ml.fs.readFile("/files/x")).length + (await ml.view.compile("x", "@tool:a1b2c3d")).more')).sort();
-    const byName = { current: "current", pointers: "pointer", sh: "sh", tasks: "tasks", settings: "settings", fs: "fs", view: "view" };
+    const names = Object.keys(route.execNames('return (await ml.sh.run(["ls"])).code + (await ml.tasks.tail("t1")).text.length + ml.current.messages.length + @tool:x.length + Object.keys(ml.settings()).length + (await ml.fs.readFile("/files/x")).length + (await ml.vars.keys()).length + (await ml.view.compile("x", "@tool:a1b2c3d")).more')).sort();
+    const byName = { current: "current", pointers: "pointer", sh: "sh", tasks: "tasks", settings: "settings", fs: "fs", vars: "vars", view: "view" };
     assert.deepEqual(names, Object.keys(byName).sort(), "execNames gained a name whose reason is not placed");
     for (const n of names) assert.equal(DUTY[byName[n]], "never", `execNames reads ${JSON.stringify(n)}, whose reason is not a never`);
     for (const [reason, duty] of Object.entries(DUTY)) if (duty === "never" && !PASSED_IN.has(reason)) assert.ok(reason in SCRIPT_NAMED, `${reason} is a never with no script above`);

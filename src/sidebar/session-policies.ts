@@ -25,7 +25,11 @@ export function readSessionPolicies(hash: string): Promise<PolicyRow[] | null> {
  * @returns the unsubscribe
  */
 export function onPoliciesChanged(fn: () => void): () => void {
-    const heard = (msg: { type?: unknown } | undefined): boolean => { if (msg?.type === POLICIES_CHANGED) fn(); return false; };
+    const heard = (msg: { type?: unknown } | undefined, sender: chrome.runtime.MessageSender): boolean => {
+        if (sender.id !== chrome.runtime.id || sender.tab) return false;   // the service worker's word only
+        if (msg?.type === POLICIES_CHANGED) fn();
+        return false;
+    };
     chrome.runtime.onMessage.addListener(heard);
     return () => chrome.runtime.onMessage.removeListener(heard);
 }

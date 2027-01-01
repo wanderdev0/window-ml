@@ -578,6 +578,8 @@ export interface DebugSessionResumed extends DebugBase {
     /** What the run's Python namespace kept (TABLESS_RUN.md, "As built, part 6"). Absent when the run does not offer
      *  `python_exec` or never called it, or the event was written by older code: never "nothing kept". */
     python?: SessionResumedPython;
+    /** Resumed with no tab because the tab it ran on, still open, shows another page. That page is never named. */
+    tabMoved?: true;
 }
 
 /**
@@ -589,6 +591,14 @@ export type SessionResumedPython =
     | { kept: { count?: number } }
     | { reset: { at: number; reason: string; names?: string[]; total?: number } }
     | { gone: true };
+
+/**
+ * What the divider and the exports say of a resume with NO tab, and why when it was not that the tab closed.
+ * @param r the resume
+ * @returns the line, naming no page
+ */
+export const noTabResumeText = (r: { tabMoved?: boolean }): string =>
+    r.tabMoved ? "resumed with no tab: its tab is now on another page" : "resumed with no tab";
 
 /** The event stream injected.js emits over window.postMessage for the sidebar.
  *
@@ -626,8 +636,8 @@ export interface DebugAgentTaskSay extends DebugBase {
     /** The picture the model was given with `text`, as it was given: a raster `data:image` URL (`rasterDataUrl`,
      *  raster.ts). Absent when the model was given none, or one that is not a raster data URL. Set by the worker only. */
     image?: string;
-    /** The model was given a picture with `text` that `image` does not carry, and why the check refused it
-     *  (`rasterRefusal`, raster.ts): not a picture format it draws, or too large. Never beside `image`. Set by the worker only. */
+    /** A picture came with the result and is left out, and why the check refused it (`rasterRefusal`, raster.ts): not a
+     *  picture format a transcript draws, or too large. Never beside `image`. Set by the worker only. */
     imageRefused?: "type" | "size";
 }
 

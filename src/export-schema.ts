@@ -237,6 +237,8 @@ export interface ExportResume {
     /** What the run's Python namespace kept, as the divider says it ("Python: kept 12 names", "Python: started fresh at
      *  <ISO>, because …"). Absent when the run has no Python, or the resume was recorded before this was. */
     python?: string;
+    /** True when it resumed with no tab because its tab, still open, shows another page. Absent otherwise. */
+    tabMoved?: true;
 }
 
 /** One line the runtime said about a session, with registered secrets masked. */
@@ -343,8 +345,8 @@ export interface ExportMessage {
     /** User role only: this message is a detached call's result (its task id, docs/spec/ASYNC_CALLS.md), which the run
      *  inbox carried to the model. No person typed it. */
     task?: string;
-    /** On a message with `task`: the model was given a picture with this result that `images` does not hold, because it
-     *  is not a picture format a transcript draws ("type") or is too large ("size"). */
+    /** On a message with `task`: a picture came with this result and is left out, because it is not a picture format a
+     *  transcript draws ("type") or is too large ("size"). */
     imageRefused?: "type" | "size";
     /** User role only: this message is a line the worker said to the model (`agent-notice-say`), and which: "files" for
      *  files the run was writing that were discarded unsaved; a reader may meet a source it does not know. No person typed it. */
