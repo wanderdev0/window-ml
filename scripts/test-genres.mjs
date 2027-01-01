@@ -835,6 +835,7 @@ const GENRES = {
         "redteam-python-hold.test.mjs",
         "redteam-python-inside.test.mjs",
         "redteam-python-kernel-death.test.mjs",
+        "redteam-python-leftovers.test.mjs",
         "redteam-python-lockdown.test.mjs",
         "redteam-python-ml-points.test.mjs",
         "redteam-python-os-subset.test.mjs",
