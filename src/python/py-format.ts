@@ -61,7 +61,12 @@ export function tokenizePy(src: string): Tok[] | null {
             let j = i + m[0].length;
             for (;;) {
                 if (j >= src.length) return null;                 // unterminated: not ours to guess at
-                if (src[j] === "\\") { j += 2; continue; }
+                if (src[j] === "\\") {
+                    // What it escapes is skipped, and a line break among it is still a line of the source.
+                    const past = j + (src.startsWith("\r\n", j + 1) ? 3 : 2);
+                    if (src[past - 1] === "\n") line++;
+                    j = past; continue;
+                }
                 if (src.startsWith(q, j)) { j += q.length; break; }
                 if (src[j] === "\n" && q.length === 1) return null;  // a single-quoted string cannot span lines
                 if (src[j] === "\n") line++;
@@ -117,6 +122,41 @@ function readsAttribute(before: Tok | undefined, t: Tok): boolean {
     if (t.kind !== "word" || !/^\.[^\d.]/.test(t.text) || !before) return false;
     if (before.kind === "word") return !/^\.?\d/.test(before.text) && before.text !== "from";
     return before.kind === "str" || (before.kind === "op" && CLOSE.includes(before.text));
+}
+
+/** The code's tokens as a comparison reads them: spaces, line breaks and comments set aside, and an attribute's `.name`
+ *  joined to the word before it, which a reflow may do. Null when the code does not tokenize. */
+function ownTokens(src: string): string[] | null {
+    const toks = tokenizePy(src);
+    if (!toks) return null;
+    const out: string[] = [];
+    let before: Tok | undefined;
+    for (const t of toks) {
+        if (t.kind === "space" || t.kind === "nl" || t.kind === "comment") continue;
+        if (before?.kind === "word" && readsAttribute(before, t)) { out[out.length - 1] += t.text; before = { ...before, text: before.text + t.text }; continue; }
+        out.push(t.text);
+        before = t;
+    }
+    return out;
+}
+
+/** The source as written, with every line mapped to itself. ONE-BASED, like every line number in a traceback. */
+function asWritten(src: string): PyFormatted {
+    const map: number[] = [];
+    for (let n = 1; n <= src.split("\n").length; n++) map[n] = n;
+    return { text: src, map, changed: false };
+}
+
+/**
+ * The rule every reflow answers to: the Python drawn for a cell has the cell's own tokens, or the cell is drawn as written.
+ * @param src the cell
+ * @param drawn what the reflow made of it
+ * @returns `drawn` when its tokens are the source's, in order; else the source with an identity map
+ */
+export function drawnOrSource(src: string, drawn: PyFormatted): PyFormatted {
+    if (drawn.text === src) return drawn;
+    const own = ownTokens(src), shown = ownTokens(drawn.text);
+    return own && shown && own.length === shown.length && own.every((t, i) => t === shown[i]) ? drawn : asWritten(src);
 }
 
 /** Render tokens back to one line, with PEP8-ish spacing. Whitespace only — every token is emitted verbatim,
@@ -212,15 +252,13 @@ function breakLine(toks: Tok[], indent: string, width: number, depth = 0, enclos
  *  `width` is where a line is considered worth breaking. Deliberately generous: this is for a panel, not a
  *  style guide, and re-breaking a line that was readable would move numbers for nothing. */
 export function pyFormat(src: string, { width = 88 }: { width?: number } = {}): PyFormatted {
-    // ONE-BASED, like every line number in a traceback and like the map built below. Built from a 0-indexed
-    // `map()` it was off by one, so declining to format — the safe path — silently mis-mapped every line.
-    const identity = (): PyFormatted => {
-        const map: number[] = [];
-        for (let n = 1; n <= src.split("\n").length; n++) map[n] = n;
-        return { text: src, map, changed: false };
-    };
+    return drawnOrSource(src, reflow(src, width));
+}
+
+/** The reflow itself, before {@link drawnOrSource} reads it. */
+function reflow(src: string, width: number): PyFormatted {
     const toks = tokenizePy(src);
-    if (!toks) return identity();
+    if (!toks) return asWritten(src);
     // A bracket that never closes makes every following line part of one logical line, which JOINS them —
     // `b = f(1, 2` + `c = 3` came out as `b = f(1, 2c = 3`, which is not the user's program. Nothing here is
     // salvageable by guessing where the author meant to close it, so decline.
@@ -229,11 +267,11 @@ export function pyFormat(src: string, { width = 88 }: { width?: number } = {}): 
         if (t.kind !== "op") continue;
         if (OPEN.includes(t.text)) depth++;
         else if (CLOSE.includes(t.text)) depth--;
-        if (depth < 0) return identity();
+        if (depth < 0) return asWritten(src);
     }
-    if (depth !== 0) return identity();
+    if (depth !== 0) return asWritten(src);
     let logicals: Logical[];
-    try { logicals = logicalLines(toks); } catch { return identity(); }
+    try { logicals = logicalLines(toks); } catch { return asWritten(src); }
 
     const outLines: string[] = [];
     const map: number[] = [];
