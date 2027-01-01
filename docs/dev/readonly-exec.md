@@ -1165,7 +1165,8 @@ carrying one, whoever wrote it, since what it returns would be serialised unwalk
 `for…of` over a page iterable, and a redefined prototype method, which is every built-in call. Accepted, as above: it is the page's
 world and the page leg holds nothing of the run's. A conversion is not among them: what a host call or an operator would
 convert is judged first, so a page object's `valueOf`, `toString` and `Symbol.toPrimitive` do not run (`converts`, below). A method the script calls by name on a page's value
-(`o.toString()`, `o.join(',')`) is a call, not a conversion, and is the page's if the page redefined it.
+(`o.toString()`, `o.join(',')`) is a call, not a conversion, and is the page's if the page redefined it. So is what a search calls on a page's regex: its `exec`, its `Symbol.match` and the like.
+The same holds for what is written as JSON, for the fields of an options object, and for a String object that is walked.
 The collection constructors, `Array.from` and `Object.fromEntries` take no iterator from a page. `tests/readonly-soundness.test.mjs` pins that a getter runs and that
 the page realm has no `ml.current`. The worker realm reads only copies of data (`ml.current`, deep-copied; pointer values,
 strings and tables), and the expansion walk added here reads members as data, never running a getter. Network: none.
@@ -1307,7 +1308,7 @@ unsafely" — new tests prove the new surface keeps that.
 - **Whatever a host call or an operator CONVERTS is judged once, by provenance** (`evaluator.ts` `converts`). A host method converts an
   object argument with ToString or ToNumber, which runs the object's own `toString`/`valueOf`, so each converting position
   (`CONVERTS` in `policy.ts`, by receiver kind and method: the string, array-index, number, Math, `Number.parse*`, `Date.parse`/`UTC`,
-  `JSON.parse`, DOM finder, `getAttribute`/`matches`/`closest`, `getPropertyValue`/`item` and locale-options positions), the converting
+  `JSON.parse`, DOM finder, `getAttribute`/`matches`/`closest`, `getPropertyValue`/`item`, regex-search and locale-options positions, the last by each field too: `READS_FIELDS`, the host being handed a copy of the judged fields), the converting
   bare roots (`String`, `Number`, `parseInt`, `parseFloat`, `isNaN`, `isFinite`, `getComputedStyle`'s pseudo-element), the converting constructors (`CTOR_CONVERTS`: `new Date`, `new String`, `new Number`, `new RegExp`, `new Error`; a collection constructor's iterable is judged by `iterates`: only a string, an array, a Set or a Map with no `Symbol.iterator` of its own, since the host would call a page's iterator (one whose class or realm answers another iterator is given as a list of its contents, read by the intrinsic `forEach` or as own data), and `Array.from`'s first argument by the same rule plus a DOM collection or a script-built array-like; `Object.fromEntries`'s argument by the collection rule or as the script's own `matchAll`, each pair an array read as own data and each key judged as converted; `JSON.stringify`'s space is `CONVERTS` position 2; `NO_CTOR_CONVERSION` holds the rest, and a test enumerates `SAFE_CONSTRUCTORS`), and every operand
   of an operator, a template and a computed key goes through it. It answers the value to USE: a primitive is itself; a String object is
   its primitive, read by the intrinsic's slot, so its own `toString`/`valueOf`/`split` and a Proxy around it are never looked up (a
@@ -1315,8 +1316,8 @@ unsafely" — new tests prove the new surface keeps that.
   SCRIPT built (`owned`) passes only if its own `toString`/`valueOf`/`Symbol.toPrimitive` are arrows the script wrote and it has no own
   `Symbol.toStringTag` and only intrinsic prototypes (`convertsByIntrinsics`); anything else, a page's object included, is
   `NotInDialect` naming the method or operator and never the value (the survey asks). Every value judged for a host call or an operator is held
-  until it ends (`judged`, `letGo`), so a script's arrow that the conversion runs and that writes into one of them is refused. `++` and `--`, a `sort` comparator's answer and the members of
-  `ml` that convert an argument (`ML_CONVERTS`) go through the same predicate. The keys of one `Object.fromEntries` are charged as they are read and share one `MAX_EXPANDED`. Never decided by inspecting a page's object, since
+  until it ends (`judged`, `letGo`), so a script's arrow that the conversion runs and that writes into one of them is refused. `++` and `--`, a `sort` comparator's and a replacer's answer, a regex's `lastIndex` and the members of
+  `ml` that convert an argument (`ML_CONVERTS`) go through the same predicate. A String or Number object that is written as JSON (`JSON.stringify`, a replacer's answer included, a printed value and the returned one) must find this realm's own conversions, as an array must (`boxWritesByIntrinsics`), or the survey asks. A String object that is walked (`for…of`, a spread, destructuring, `Promise.all`, `allSettled`) is walked as its primitive (`walked`), since the String iterator converts it. The keys of one `Object.fromEntries` are charged as they are read and share one `MAX_EXPANDED`. Never decided by inspecting a page's object, since
   inspection can itself run its traps. A function converts through its own `toString` too, so only an arrow the script wrote (or the inert method reference) passes; any other function is `NotInDialect` (a callback position is also `onlyOurFunctions`'s). **Every admitted method is in
   `CONVERTS` or `NO_CONVERSION`** (with a reason); `tests/readonly-convert.test.mjs` walks `METHODS_BY_KIND` and fails for a method in
   neither, so a method added to the whitelist is decided. An operand String object is still charged its length (`expands` runs on the original before it is unboxed). A page's `Date` or element used as an operand now asks (a `new Date` the script made

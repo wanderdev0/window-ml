@@ -214,7 +214,9 @@ export const CONVERTS: Readonly<Record<string, Readonly<Record<string, Positions
         substring: "all", substr: "all", slice: "all", at: "all", charAt: "all", charCodeAt: "all", codePointAt: "all",
         repeat: "all", padStart: "all", padEnd: "all", normalize: "all", includes: "all", indexOf: "all", lastIndexOf: "all",
         startsWith: "all", endsWith: "all", concat: "all", localeCompare: "all", split: "all", replace: "all", replaceAll: "all",
+        match: [0], matchAll: [0], search: [0],
     },
+    regexp: { test: [0], exec: [0] },
     array: { flat: [0], slice: [0, 1], at: [0], splice: [0, 1], fill: [1, 2], includes: [1], indexOf: [1], lastIndexOf: [1] },
     number: pos(all("toFixed", "toPrecision", "toLocaleString"), { toString: [0] }),
     date: pos(all("toLocaleString", "toLocaleDateString", "toLocaleTimeString")),
@@ -235,6 +237,14 @@ export const CONVERTS: Readonly<Record<string, Readonly<Record<string, Positions
 /** The same for the members of `ml` itself, which is no receiver kind: a count, a pointer, a URL, a model's name, a selector. */
 export const ML_CONVERTS: Readonly<Record<string, Positions>> = { range: "all", dereference: [0], fetch: [0], capabilities: [0], queryAll: [0] };
 
+/** The arguments of an admitted method that the host reads as OPTIONS or as a list of locales: it converts the FIELDS of an object there, so each
+ *  field must hold a value `converts` accepts too. */
+export const READS_FIELDS: Readonly<Record<string, Readonly<Record<string, readonly number[]>>>> = {
+    string: { localeCompare: [1, 2] },
+    number: { toLocaleString: [0, 1] },
+    date: { toLocaleString: [0, 1], toLocaleDateString: [0, 1], toLocaleTimeString: [0, 1] },
+};
+
 const NONE = "takes no argument";
 const DATA = "its arguments are values compared or stored as data, never converted";
 /** The admitted methods that convert NO argument, each with the reason. A method here that gains a converting position is a bug the
@@ -245,13 +255,11 @@ export const NO_CONVERSION: Readonly<Record<string, Readonly<Record<string, stri
         findIndex: "callback", findLast: "callback", findLastIndex: "callback", some: "callback", every: "callback", flatMap: "callback",
         sort: "callback or none", join: "its separator is judged by joinsData and the string-separator check",
         concat: DATA, reverse: NONE, push: DATA, pop: NONE, shift: NONE, unshift: DATA, keys: NONE, values: NONE, entries: NONE },
-    string: { toLowerCase: NONE, toUpperCase: NONE, trim: NONE, trimStart: NONE, trimEnd: NONE,
-        match: "a non-string non-regex pattern already refuses (redteam-coercion)", matchAll: "as match", search: "as match" },
+    string: { toLowerCase: NONE, toUpperCase: NONE, trim: NONE, trimStart: NONE, trimEnd: NONE },
     date: { getTime: NONE, getTimezoneOffset: NONE, valueOf: NONE, toISOString: NONE, toJSON: NONE, toString: NONE, toDateString: NONE,
         toTimeString: NONE, toUTCString: NONE, getFullYear: NONE, getMonth: NONE, getDate: NONE, getDay: NONE, getHours: NONE,
         getMinutes: NONE, getSeconds: NONE, getMilliseconds: NONE, getUTCFullYear: NONE, getUTCMonth: NONE, getUTCDate: NONE,
         getUTCDay: NONE, getUTCHours: NONE, getUTCMinutes: NONE, getUTCSeconds: NONE, getUTCMilliseconds: NONE },
-    regexp: { test: "a non-string argument already refuses (redteam-coercion)", exec: "as test" },
     set: { has: DATA, add: DATA, delete: DATA, clear: NONE, forEach: "callback", keys: NONE, values: NONE, entries: NONE },
     map: { has: DATA, get: DATA, set: DATA, delete: DATA, clear: NONE, forEach: "callback", keys: NONE, values: NONE, entries: NONE },
     promise: {},
@@ -480,24 +488,39 @@ export function walksByIntrinsic(o: object): boolean {
 }
 
 /** What the host looks up on an array to convert it to a primitive, with this realm's own answer for each. */
-const ARRAY_CONVERSION: readonly (readonly [PropertyKey, unknown])[] = [["toString", Array.prototype.toString], ["join", Array.prototype.join], ["valueOf", Object.prototype.valueOf], [Symbol.toPrimitive, undefined]];
+type Conversion = readonly (readonly [PropertyKey, unknown])[];
+const ARRAY_CONVERSION: Conversion = [["toString", Array.prototype.toString], ["join", Array.prototype.join], ["valueOf", Object.prototype.valueOf], [Symbol.toPrimitive, undefined]];
+const STRING_CONVERSION: Conversion = [["toString", String.prototype.toString], ["valueOf", String.prototype.valueOf], [Symbol.toPrimitive, undefined]];
+const NUMBER_CONVERSION: Conversion = [["toString", Number.prototype.toString], ["valueOf", Number.prototype.valueOf], [Symbol.toPrimitive, undefined]];
 
-/** Does converting this array to text or a number call only this realm's own functions? Found by descriptors up the prototypes,
- *  so no getter is run. An array or a class with a conversion of its own, and another realm's array, answer no. `protos`
- *  remembers the answer for each prototype, for a caller that asks about many arrays at once. */
-export function arrayConvertsByIntrinsics(a: object, protos: Map<object | null, boolean>): boolean {
+/** Does converting `a` call only the functions `table` names? Found by descriptors up the prototypes, so no getter is run. `protos`
+ *  remembers the answer for each prototype, for a caller that asks about many values at once. */
+function convertsAs(table: Conversion, a: object, protos: Map<object | null, boolean>): boolean {
     const proto = Object.getPrototypeOf(a) as object | null;
-    const from = (start: object | null): boolean => ARRAY_CONVERSION.every(([k, want]) => {
+    const from = (start: object | null): boolean => table.every(([k, want]) => {
         for (let at = start; at !== null; at = Object.getPrototypeOf(at)) {
             const d = Object.getOwnPropertyDescriptor(at, k);
             if (d !== undefined) return "value" in d && d.value === want;
         }
         return want === undefined;
     });
-    if (ARRAY_CONVERSION.some(([k]) => Object.hasOwn(a, k))) return from(a);
+    if (table.some(([k]) => Object.hasOwn(a, k))) return from(a);
     let known = protos.get(proto);
     if (known === undefined) protos.set(proto, known = from(proto));
     return known;
+}
+
+/** Does converting this array to text or a number call only this realm's own functions? An array or a class with a conversion of its
+ *  own, and another realm's array, answer no. */
+export function arrayConvertsByIntrinsics(a: object, protos: Map<object | null, boolean>): boolean { return convertsAs(ARRAY_CONVERSION, a, protos); }
+
+/** Does writing this String or Number object as JSON call only this realm's own functions? `JSON.stringify` converts either to its primitive;
+ *  a Boolean or a BigInt object it reads by its slot, so those, and anything that is no such object, answer yes. */
+export function boxWritesByIntrinsics(o: object, protos: { string: Map<object | null, boolean>; number: Map<object | null, boolean> }): boolean {
+    if (isStringObject(o)) return convertsAs(STRING_CONVERSION, o, protos.string);
+    if (!isBoxedPrimitive(o)) return true;
+    try { Number.prototype.valueOf.call(o); } catch { return true; }
+    return convertsAs(NUMBER_CONVERSION, o, protos.number);
 }
 
 const ITERATOR_NEXTS = [[], new Set(), new Map()].map((c) => Object.getPrototypeOf((c as Iterable<unknown>)[Symbol.iterator]()).next as (this: unknown) => IteratorResult<unknown>);

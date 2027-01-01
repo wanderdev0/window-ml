@@ -8,7 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert";
 import { JSDOM } from "jsdom";
 import { evalPolicy, evalReadonly } from "../src/readonly-exec.ts";
-import { METHODS_BY_KIND, CONVERTS, ML_CONVERTS, ROOT_CONVERTS, NO_CONVERSION, SAFE_CONSTRUCTORS, CTOR_CONVERTS, CTOR_ITERABLES, NO_CTOR_CONVERSION } from "../src/readonly-exec/policy.ts";
+import { METHODS_BY_KIND, CONVERTS, ML_CONVERTS, READS_FIELDS, ROOT_CONVERTS, NO_CONVERSION, SAFE_CONSTRUCTORS, CTOR_CONVERTS, CTOR_ITERABLES, NO_CTOR_CONVERSION } from "../src/readonly-exec/policy.ts";
 
 const doc = () => new JSDOM("<!doctype html><body><p class=\"x\">hi</p></body>").window.document;
 const handed = (...vs) => { const q = [...vs]; return { models: async () => q.shift() }; };
@@ -137,7 +137,7 @@ test("a script's object with an own toStringTag or an accessor conversion is ref
 
 /** An expression whose value is the receiver, for every kind in CONVERTS; null where a script here has no such receiver. */
 const RECEIVERS = {
-    string: "'abc'", array: "[1, 2, 3]", number: "(5)", date: "new Date(0)", Math: "Math", JSON: "JSON", NumberCtor: "Number", DateCtor: "Date",
+    string: "'abc'", array: "[1, 2, 3]", number: "(5)", date: "new Date(0)", regexp: "/a/", Math: "Math", JSON: "JSON", NumberCtor: "Number", DateCtor: "Date",
     element: "document.querySelector('p')", document: "document", tokenlist: "document.querySelector('p').classList", style: "getComputedStyle(document.querySelector('p'))",
     collection: null, table: null,   // a DOM collection reaches a script as an array; a table is a pointer's or a cell's
 };
@@ -244,6 +244,112 @@ test("a collection read by its contents is bounded and charged before it is copi
         await assert.rejects(size(v, 4_000), (e) => e.name === "ResourceStop");
         assert.equal((await size(v, 5_000)).value, 200_000);
     }
+});
+
+/** What a page hands a script, each with conversions of its own that note they ran: an object, a String, a Number, an array and a function. */
+const armed = (ran) => {
+    const own = (v, name) => { for (const k of ["toString", "valueOf", Symbol.toPrimitive]) Object.defineProperty(v, k, { value: () => { ran.push(`${name}.${String(k)}`); return "1"; } }); return v; };
+    return { o: own({}, "o"), s: own(new String("x"), "s"), n: own(new Number(3), "n"), a: own(["a"], "a"), f: own(() => 1, "f") };
+};
+const withArmed = async (e, root = shared) => {
+    const ran = [];
+    const end = await evalReadonly(`const { o, s, n, a, f } = await ml.models(); return ${e}`, root, ml(armed(ran)), undefined, {}).then(({ value }) => ({ value }), (error) => ({ error }));
+    return { ...end, ran };
+};
+
+test("no admitted method runs a conversion of the page's, whatever shape its argument has", async () => {
+    const before = { string: ["'a', ", "'en', ", "/a/, "], number: ["'en', "], date: ["'en', "], JSON: ["[1], ", "[1], null, "], array: ["0, ", "0, 1, "], ObjectCtor: ["{}, "], ArrayCtor: ["[1, 2], "] };
+    const on = { ...RECEIVERS, set: "new Set([1])", map: "new Map([[1, 2]])", ObjectCtor: "Object", ArrayCtor: "Array" };
+    // `f` arrives as the inert method reference; a page's function handed over whole has its own row below.
+    const shapes = ["o", "s", "n", "a", "f"].flatMap((x) => [x, `[${x}]`, `{ k: ${x} }`, `{ 0: ${x}, length: 1 }`, `{ year: ${x}, sensitivity: ${x}, minimumFractionDigits: ${x} }`, `() => ${x}`, `() => [${x}]`, `() => ({ k: ${x} })`]);
+    let calls = 0;
+    for (const [kind, names] of Object.entries(METHODS_BY_KIND)) if (on[kind]) for (const m of names) for (const shape of shapes) for (const first of ["", ...(before[kind] ?? [])]) {
+        const e = `${on[kind]}.${m}(${first}${shape})`;
+        calls++;
+        assert.deepEqual((await withArmed(e)).ran, [], e);
+    }
+    assert.ok(calls > 5_000, `${calls} calls`);
+});
+
+test("walking a String object reads its text, in every position that walks an iterable", async () => {
+    const walks = {
+        "for…of": "(() => { let t = ''; for (const c of X) t += c; return t; })()", "for…of with a pattern": "(() => { let t = ''; for (const [c] of [X]) t += c; return t; })()",
+        "array spread": "[...X].join('')", "argument spread": "'-'.concat(...X)", "a spread given to Math.max": "String(Math.max(...X))",
+        "destructuring": "(() => { const [c] = X; return c; })()", "a rest element": "(() => { const [...c] = X; return c.join(''); })()", "a destructured parameter": "(([c]) => c)(X)",
+        "Promise.all": "(await Promise.all(X)).join('')", "Promise.allSettled": "(await Promise.allSettled(X)).map((c) => c.value).join('')",
+        "Array.from": "Array.from(X).join('')", "new Set": "[...new Set(X)].join('')", "Object.fromEntries": "Object.keys(Object.fromEntries([X])).join('')", "new Map": "[...new Map([X]).keys()].join('')",
+    };
+    let calls = 0;
+    for (const [name, e] of Object.entries(walks)) {
+        const plain = await evalReadonly(`return ${e.replace("X", "'x'")}`, shared, null, undefined, {}).then((r) => r.value, (x) => x.message);
+        const { value, error, ran } = await withArmed(e.replace("X", "s"));
+        assert.deepEqual(ran, [], name);
+        // A pair that is a text is the host's to refuse, or the survey's: nothing of the page's runs either way.
+        if (!["Object.fromEntries", "new Map"].includes(name)) assert.deepEqual([value, error?.message], [plain, undefined], name);
+        calls++;
+    }
+    assert.ok(calls >= 14, `${calls} positions`);
+});
+
+test("a page's regex that redefines its own exec is called by the host, as a page's redefined method is", async () => {
+    // pin: an accepted limit (docs/dev/readonly-exec.md, threat question 5 and the regex paragraph), not a conversion.
+    const ran = [], re = /a/;
+    re.exec = () => { ran.push("exec"); return null; };
+    assert.equal((await handedTo("return o.test('a')", re)).value, false);
+    assert.deepEqual(ran, ["exec"]);
+});
+
+test("a search converts its argument as data: a String object is its text, and a page's lastIndex is not converted", async () => {
+    for (const [e, want] of [["'axa'.match(s)[0]", "x"], ["[...'axa'.matchAll(s)].length", 1], ["'axa'.search(s)", 1], ["/x/.test(s)", true], ["/x/.exec(s)[0]", "x"],
+        ["'axa'.match('x').index", 1], ["'axa'.search(/x/)", 1], ["[...'axa'.matchAll(/a/g)].length", 2], ["/5/.test(5)", true]]) {
+        const { value, error, ran } = await withArmed(e);
+        assert.deepEqual([value, error?.message, ran], [want, undefined, []], e);
+    }
+    for (const e of ["o.test('a')", "o.exec('a')", "'a'.match(o)", "'a'.replace(o, 'b')", "[...'a'.matchAll(o)]", "'a'.replaceAll(o, 'b')", "'a'.split(o)", "'a'.search(o)"]) for (const flags of ["", "g"]) {
+        const ran = [], re = new RegExp("a", flags);
+        re.lastIndex = page(ran);
+        await assert.rejects(handedTo(`return ${e}`, re), (x) => refused(x) || x.name === "Denied", e);
+        assert.deepEqual(ran, [], e);
+    }
+});
+
+test("a replacer's answer that is a String object is its text", async () => {
+    for (const e of ["'abc'.replace('a', () => s)", "'abc'.replace(/a/, () => s)", "'abc'.replaceAll('a', () => s)"]) {
+        const { value, ran } = await withArmed(e);
+        assert.deepEqual([value, ran], ["xbc", []], e);
+    }
+    assert.equal((await run("return 'abc'.replace('a', () => 7) + 'abc'.replace('b', (m) => m + m)")).value, "7bcabbc");
+});
+
+test("the fields of an options object and of a list of locales are judged like any converted value", async () => {
+    const on = { string: "'a'", number: "(5)", date: "new Date(0)" };
+    let calls = 0;
+    for (const [kind, methods] of Object.entries(READS_FIELDS)) for (const [m, at] of Object.entries(methods)) for (const i of at) for (const x of ["o", "n", "a", "[o]", "{ k: o, toString: o }"]) for (const field of ["0", "year", "sensitivity", "minimumFractionDigits"]) {
+        const e = `${on[kind]}.${m}(${[...(kind === "string" ? ["'b'"] : []), ...Array(i - (kind === "string" ? 1 : 0)).fill("'en'"), `{ ${field}: ${x}, length: 1 }`].join(", ")})`;
+        const { error, ran } = await withArmed(e);
+        assert.ok(refused(error), `${e}: ${error?.message}`);
+        assert.deepEqual(ran, [], e);
+        calls++;
+    }
+    assert.ok(calls >= 190, `${calls} calls`);
+    for (const [e, want] of [["(5).toLocaleString('en', { minimumFractionDigits: 2 })", "5.00"], ["(5).toLocaleString('en', { minimumFractionDigits: { valueOf: () => 2 } })", "5.00"], ["(5).toLocaleString(['en'], { style: 'percent' })", "500%"],
+        ["new Date(0).toLocaleDateString('en', { year: 'numeric', timeZone: 'UTC' })", "1970"], ["'a'.localeCompare('A', 'en', { sensitivity: 'base' })", 0], ["'a'.localeCompare('A', 'en', { sensitivity: new String('base') })", 0]])
+        assert.equal((await run(`return ${e}`)).value, want, e);
+});
+
+test("JSON.stringify, a printed value and a returned one refuse a String or Number object with a conversion of its own", async () => {
+    await assert.rejects(handedTo("return JSON.stringify(o)", armed([]).s), (e) => e.message === "a String or Number object with a conversion of its own, which a serialisation would call: it needs approval");
+    for (const x of ["s", "n"]) for (const e of ["JSON.stringify(X)", "JSON.stringify([X])", "JSON.stringify({ k: X })", "JSON.stringify({ a: 1 }, () => X)", "JSON.stringify({ a: { b: 1 } }, (k, v) => k === 'b' ? X : v)", "JSON.stringify({ a: 1 }, (k, v) => k === 'a' ? [X] : v)", "console.log(X)", "console.log({ k: X })", "X", "({ k: X })"]) {
+        const js = e.replace("X", x), { error, ran } = await withArmed(js);
+        assert.match(String(error?.message), /a String or Number object with a conversion of its own/, js);
+        assert.deepEqual(ran, [], js);
+    }
+    const ran = [], ofClass = (Base, v) => new (class Page extends Base { toString() { ran.push("toString"); return "1"; } valueOf() { ran.push("valueOf"); return 1; } })(v);
+    for (const v of [ofClass(String, "x"), ofClass(Number, 3)]) await assert.rejects(handedTo("return JSON.stringify({ k: o })", v), /a String or Number object with a conversion of its own/);
+    assert.deepEqual(ran, []);
+    class Text extends String { get text() { return String(this); } }   // as a pointer's text is: a class with no conversion of its own
+    for (const [v, want] of [[new Text("t"), '["t"]'], [new Number(3), "[3]"], [new Boolean(false), "[false]"]]) assert.equal((await handedTo("return JSON.stringify([o])", v)).value, want);
+    assert.equal((await run("return JSON.stringify([new String('a'), new Number(2)]) + JSON.stringify({ a: 1 }, (k, v) => k === 'a' ? new String('b') : v)")).value, '["a",2]{"a":"b"}');
 });
 
 test("a policy's null fact among the pairs of Object.fromEntries is a read of it", () => {

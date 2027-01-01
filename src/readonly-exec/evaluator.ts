@@ -11,7 +11,7 @@ import { Node } from "./read-script";
 import { regexSteps } from "./regex-cost";
 import { buildsResult } from "./result-marks";
 import { replaceSize, replaceWorstCase } from "./replace-size";
-import { isSet, isMap, isError, isStringObject, isRegExpObject, regexKeepsPlace, drainIterator, walksByIntrinsic, arrayConvertsByIntrinsics, isWritableTarget, ReadonlyRealm, DENIED_PROPS, isDomCollection, tokenListBrand, SAFE_CONSTRUCTORS, ANSWER_METHODS, SH_READONLY_METHODS, TASKS_READONLY_METHODS, VIEW_READONLY_METHODS, VARS_READONLY_METHODS, FS_READONLY_METHODS, fsAsks, tasksAsks, methodAllowed, kindOf, MUTATING_METHODS, CALLABLE_ROOTS, INTRINSIC_CALLBACKS, INTRINSIC_ROOTS, COERCING_CALLBACKS, convertingArgs, ROOT_CONVERTS, CTOR_CONVERTS, CTOR_ITERABLES, convertsByIntrinsics, argWrites, isBoxedPrimitive } from "./policy";
+import { isSet, isMap, isError, isStringObject, isRegExpObject, regexKeepsPlace, drainIterator, walksByIntrinsic, arrayConvertsByIntrinsics, boxWritesByIntrinsics, READS_FIELDS, isWritableTarget, ReadonlyRealm, DENIED_PROPS, isDomCollection, tokenListBrand, SAFE_CONSTRUCTORS, ANSWER_METHODS, SH_READONLY_METHODS, TASKS_READONLY_METHODS, VIEW_READONLY_METHODS, VARS_READONLY_METHODS, FS_READONLY_METHODS, fsAsks, tasksAsks, methodAllowed, kindOf, MUTATING_METHODS, CALLABLE_ROOTS, INTRINSIC_CALLBACKS, INTRINSIC_ROOTS, COERCING_CALLBACKS, convertingArgs, ROOT_CONVERTS, CTOR_CONVERTS, CTOR_ITERABLES, convertsByIntrinsics, argWrites, isBoxedPrimitive } from "./policy";
 import { PrintSwap, abridgeRow, asIs, diffSwap, jsonPathKey } from "./print";
 
 /** Per-frame set of names declared `const`, kept off the frame's own enumerable keys. */
@@ -133,6 +133,8 @@ const DATA_MEMBERS = new Set(["pipe", "jsonPath", "embed"]);
 
 /** Marks, on the walk's stack, that the container below it is being left. */
 const LEAVE = Symbol("leave");
+/** What `writesAsData` remembers of the prototypes it has read, for one walk. */
+const boxProtos = () => ({ string: new Map<object | null, boolean>(), number: new Map<object | null, boolean>() });
 /** Whether `JSON.stringify` takes `r` as a replacer: a function or a list of names. It ignores anything else. */
 const replaces = (r: unknown): boolean => typeof r === "function" || Array.isArray(r);
 /** How many characters `JSON.stringify` indents a level by for its third argument: ten at most, which an object is taken for. */
@@ -179,8 +181,8 @@ export class Evaluator {
     private depth = 0;
     /** The call depth of a host call in progress that coerces what its callbacks return (COERCES_CALLBACK), or -1. */
     coercingAt = -1;
-    /** Is that call a `sort`, whose comparator's answer the host makes a number of? */
-    private comparing = false;
+    /** The method of that call: the host makes a number of what a `sort` comparator answers, and writes what a `stringify` replacer does. */
+    private coercingFor = "";
     /** A `replace` in progress whose replacer is a script arrow: the call depth, and the characters it has built so far
      *  (the receiver's, plus what each call returned). Each return is counted before the host adds it to the result. */
     private replacing: { depth: number; chars: number } | null = null;
@@ -231,8 +233,8 @@ export class Evaluator {
     }
     /** `Array.from` of an iterable a pattern destructures, charged its size first: a string's characters, a Set's or a
      *  Map's members. Destructuring a 10-million-character string in a loop was one step an iteration. */
-    private copied(val: unknown): unknown[] {
-        this.iteratorIsOurs("destructuring", val);
+    private copied(from: unknown): unknown[] {
+        const val = this.walked("destructuring", from);
         const n = typeof val === "string" ? val.length / HOST_SCAN_CHARS_PER_STEP
             // A pair array is built for each entry of a Map.
             : (isSet(val) || isMap(val)) ? (val as Set<unknown>).size / (isMap(val) ? HOST_NAMED_ELEMENTS_PER_STEP : HOST_COPY_ELEMENTS_PER_STEP)
@@ -332,15 +334,16 @@ export class Evaluator {
         throw new NotInDialect("a replacement that is not a string or a function");
     }
     /** What a replacer arrow returned for one match, counted before the host adds it to the result (`replacing`): the
-     *  result so far grows by the return and loses the match it replaces. */
-    private replaced(rep: { chars: number }, ret: unknown, match: unknown): void {
-        if (typeof ret === "function") this.converts("a replacer's answer", ret);
-        if (ret !== null && typeof ret === "object" && kindOf(ret, this.isTokenList) !== "string")
+     *  result so far grows by the return and loses the match it replaces. Answers what the host is given: a String object's primitive. */
+    private replaced(rep: { chars: number }, answer: unknown, match: unknown): unknown {
+        if (answer !== null && typeof answer === "object" && !isStringObject(answer))
             throw new NotInDialect("a replacer that returns an object, which the host would turn into text by running its toString");
+        const ret = this.converts("a replacer's answer", answer);
         const len = String(ret).length;
         rep.chars += len - String(match).length;
         if (rep.chars > MAX_STRING) tooMuchReplaced();
         this.tick(Math.floor(len / HOST_CHARS_PER_STEP));
+        return ret;
     }
     /** How many parts `v` expands to when walked whole, counting a part as often as a walk would visit it (so an array
      *  that shares its parts counts at its expanded size), and how many characters its strings hold. Throws past
@@ -369,7 +372,7 @@ export class Evaluator {
         // members it never reads. A cycle below one may never be met.
         const answersItself = new Set<object>();
         // A value, or LEAVE followed by the container being left (popped in that order).
-        const stack: unknown[] = [v];
+        const stack: unknown[] = [v], boxes = boxProtos();
         while (stack.length) {
             const x = stack.pop();
             if (x === LEAVE) { const left = stack.pop() as object; onPath.delete(left); answersItself.delete(left); continue; }
@@ -378,6 +381,7 @@ export class Evaluator {
             const plain = Array.isArray(x) || isWritableTarget(x), coll = !plain && (isSet(x) || isMap(x));
             if (!plain && !coll) {
                 // A String object (a pointer's text) is its characters; anything else is one part, read no further.
+                if (serialises) this.writesAsData(x, boxes);
                 if (isStringObject(x)) { chars += String.prototype.valueOf.call(x).length; continue; }
                 if (serialises && isBoxedPrimitive(x)) continue;
                 const items = elements ? typedLength(x) : 0;
@@ -421,6 +425,11 @@ export class Evaluator {
         }
         if (chars > MAX_EXPANDED_CHARS) throw new ResourceStop("expanded-chars");
         return { parts, named, chars };
+    }
+    /** Refuse a String or Number object that `JSON.stringify` would convert by a function of its own ({@link boxWritesByIntrinsics}). */
+    private writesAsData(v: unknown, protos: ReturnType<typeof boxProtos>): void {
+        if (v !== null && typeof v === "object" && !boxWritesByIntrinsics(v, protos))
+            throw new NotInDialect("a String or Number object with a conversion of its own, which a serialisation would call: it needs approval");
     }
     /** Characters the walks of this call have charged already, of what it is about to write as JSON. The call's own: it ends
      *  with the call however the call ends, and one inside another neither spends nor clears the outer one's. */
@@ -545,10 +554,16 @@ export class Evaluator {
     /** Every converting argument of a host call (`CONVERTS`) judged by {@link converts} and replaced by the value to use (a String
      *  object by its primitive), in place. */
     private convertingArgsAreData(kind: ReturnType<typeof kindOf> | "ml", key: string, args: unknown[]): void {
-        const pattern = kind === "string" && (key === "split" || key === "replace" || key === "replaceAll");
+        const pattern = kind === "string" && REGEX_STRING.has(key);
         for (const i of convertingArgs(kind, key, args.length)) args[i] = this.converts(key, args[i], pattern && i === 0);
+        // The host is handed a copy whose fields are the values that were judged.
+        for (const i of (kind !== null && Object.hasOwn(READS_FIELDS, kind) && Object.hasOwn(READS_FIELDS[kind], key) ? READS_FIELDS[kind][key] : [])) {
+            const o = args[i];
+            if (o === null || typeof o !== "object" || Array.isArray(o)) continue;
+            args[i] = Object.fromEntries(Object.keys(o).map((k) => { this.tick(1); return [k, this.converts(key, Object.getOwnPropertyDescriptor(o, k)?.value)]; }));
+        }
         if (kind === "ArrayCtor" && key === "from" && args.length) args[0] = this.iterates("Array.from", args[0], true);
-        if (kind === "PromiseCtor" || (kind === "ObjectCtor" && key === "fromEntries")) this.iteratorIsOurs(key, args[0]);
+        if (kind === "PromiseCtor" || (kind === "ObjectCtor" && key === "fromEntries")) args[0] = this.walked(key, args[0]);
         if (kind === "ObjectCtor" && key === "fromEntries") args[0] = this.pairs(args[0]);
     }
     /** What `Object.fromEntries` is handed instead of the iterable it was given: a list of the same pairs, read once as data, with
@@ -778,15 +793,21 @@ export class Evaluator {
      *  `test`/`exec`, or as the pattern of `match`, `replace` or `replaceAll`. `matchAll` and `split` work on a copy and `search`
      *  puts `lastIndex` back, so those are free. The flags are read by the intrinsic accessors, never the object's own. */
     private regexIsOurs(kind: ReturnType<typeof kindOf>, obj: unknown, key: string, args: unknown[]): void {
+        // A search reads `lastIndex` as a number, whatever the flags: an object there would be converted.
+        for (const v of [kind === "regexp" ? obj : null, kind === "string" && REGEX_STRING.has(key) ? args[0] : null])
+            if (v !== null && typeof v === "object" && isRegExpObject(v)) this.converts(key, Object.getOwnPropertyDescriptor(v, "lastIndex")?.value);
         const re = kind === "regexp" && key !== "toString" ? obj : kind === "string" && MOVES_PATTERN.has(key) ? args[0] : null;
         if (!isRegExp(re) || !regexKeepsPlace(re) || this.owned.has(re) || this.made.has(re)) return;
         throw new Denied(`'${key}' would change the lastIndex of a regex the script did not build (it has the g or y flag): use a copy, new RegExp(re)`, { name: key });
     }
-    /** Refuse to walk an ITERATOR the script did not make: reading one uses it up, for whoever holds it. A collection is not
-     *  one: each walk of an array, a Set, a Map, a string or a DOM list starts an iterator of its own. */
-    private iteratorIsOurs(via: string, v: unknown): void {
-        if (v === null || typeof v !== "object" || Array.isArray(v) || isSet(v) || isMap(v) || isTable(v) || this.made.has(v)) return;
+    /** What a walk of `v` (`for…of`, a spread, destructuring, `Promise.all`) is given. An ITERATOR the script did not make is refused:
+     *  reading one uses it up, for whoever holds it. A collection is not one: each walk of an array, a Set, a Map, a string or a
+     *  DOM list starts an iterator of its own. A String object is its primitive, since the String iterator converts what it walks. */
+    private walked(via: string, v: unknown): unknown {
+        if (v === null || typeof v !== "object" || Array.isArray(v) || isSet(v) || isMap(v) || isTable(v) || this.made.has(v)) return v;
+        if (isStringObject(v)) return String.prototype.valueOf.call(v);
         if (typeof (v as { next?: unknown }).next === "function") throw new Denied(`${via} would use up an iterator the script did not build`);
+        return v;
     }
     private own<T>(v: T): T {
         if (v === null || typeof v !== "object" || isFrozenTablePart(v)) return v;   // a read-only table is never the script's
@@ -1258,14 +1279,13 @@ export class Evaluator {
                     return undefined;
                 }
                 case "ForOf": {
-                    const iterable = yield* this.eval(node.iter, scope);
+                    const iterable = this.walked("for…of", yield* this.eval(node.iter, scope));
                     // Must be iterable — a non-iterable throws a catchable TypeError, not a guard error. Every
                     // iterable reachable here is FINITE (arrays, NodeLists, strings, Array(n).keys()…): no
                     // generator syntax, and `Symbol` isn't in scope, so no infinite iterator can be built — the
                     // same termination property spread already relies on. The body is mediated like any code.
                     if (iterable == null || typeof (iterable as { [Symbol.iterator]?: unknown })[Symbol.iterator] !== "function")
                         throw new TypeError("for…of over a non-iterable value");
-                    this.iteratorIsOurs("for…of", iterable);
                     // HELD for the loop's whole life, released however it ends (return, throw, a closed generator):
                     // the body may read the collection but not change it, so the iteration cannot outrun itself.
                     this.hold(iterable);
@@ -1364,8 +1384,9 @@ export class Evaluator {
                         try { ret = runSync(self.callArrow(node, scope, args)); } finally { self.chargeTo = host; }
                         if (coerced) self.expands(ret);
                         const rep = self.replacing;
-                        if (rep !== null && rep.depth === self.depth) self.replaced(rep, ret, args[0]);
-                        return coerced && self.comparing ? self.toNumber("a sort comparator", ret) : ret;
+                        if (rep !== null && rep.depth === self.depth) ret = self.replaced(rep, ret, args[0]);
+                        if (coerced && self.coercingFor === "stringify") self.writesAsData(ret, boxProtos());
+                        return coerced && self.coercingFor === "sort" ? self.toNumber("a sort comparator", ret) : ret;
                     };
                     this.ourFns.set(fn, { node, scope });
                     return fn;
@@ -1545,8 +1566,8 @@ export class Evaluator {
     }
 
     // Evaluate call arguments, expanding spread (`f(...args)`).
-    /** What `...v` walks, refused when it is an iterator that is not the script's ({@link iteratorIsOurs}). */
-    private spreads(v: unknown): Iterable<unknown> { this.iteratorIsOurs("a spread", v); return v as Iterable<unknown>; }
+    /** What `...v` walks, refused when it is an iterator that is not the script's ({@link walked}). */
+    private spreads(v: unknown): Iterable<unknown> { return this.walked("a spread", v) as Iterable<unknown>; }
     private *evalArgs(args: Node[], scope: any): Ev<unknown[]> {
         const out: unknown[] = [];
         for (const a of args) {
@@ -1721,8 +1742,8 @@ export class Evaluator {
                     ? [obj, key === "from" ? args[0] : undefined] : [];
                 for (const h of held) this.hold(h);
                 const wasCoercing = this.coercingAt;
-                const wasComparing = this.comparing;
-                if (COERCES_CALLBACK.has(key)) { this.coercingAt = this.depth; this.comparing = key === "sort"; }
+                const wasFor = this.coercingFor;
+                if (COERCES_CALLBACK.has(key)) { this.coercingAt = this.depth; this.coercingFor = key; }
                 const wasReplacing = this.replacing;
                 if ((key === "replace" || key === "replaceAll") && typeof args[1] === "function" && (typeof obj === "string" || kindOf(obj, this.isTokenList) === "string"))
                     this.replacing = { depth: this.depth, chars: String(obj).length };
@@ -1735,7 +1756,7 @@ export class Evaluator {
                 }
                 const given = kind === "JSON" && key === "stringify" && this.looped && !replaces(args[1]) ? [args[0], asIs, args[2]] : args;
                 if (key === "stringify") this.looped = false;
-                try { out = fn.apply(obj, given); } finally { for (const h of held) this.release(h); this.coercingAt = wasCoercing; this.comparing = wasComparing; this.replacing = wasReplacing; }
+                try { out = fn.apply(obj, given); } finally { for (const h of held) this.release(h); this.coercingAt = wasCoercing; this.coercingFor = wasFor; this.replacing = wasReplacing; }
                 // A Map, Set or Array ITERATOR is materialised into an array when a host call returns one: a walk cannot see
                 // through an iterator without consuming it, and a Map's could carry a shared-part key into `Object.fromEntries`.
                 // Only one the call MADE: `[it].at(0)` hands back an iterator somebody else holds, and draining it would use it up.
