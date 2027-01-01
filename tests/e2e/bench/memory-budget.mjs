@@ -230,6 +230,9 @@ export function ledgerOut(entries, table = processTable(), read = compressedTabl
 
 /** Whether a process with this pid exists (one we may not signal counts). */
 export const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
+/** Whether `pid` has ended and waits only for its parent to collect it: `alive` still finds it, and it runs nothing more.
+ *  False when `ps` cannot say. */
+const uncollected = (pid) => { try { return execFileSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5_000 }).trim().startsWith("Z"); } catch { return false; } };
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const readRaw = (file) => { try { const l = JSON.parse(fs.readFileSync(file, "utf8")); return Array.isArray(l) ? l : []; } catch { return []; } };
 function writeRaw(file, list) {
@@ -252,6 +255,8 @@ export function withLedger(fn, file = LEDGER_FILE) {
     });
 }
 
+/** How long a waiter takes a holder's pid at its word before it asks `ps` whether that process has ended, and how often. */
+const ASK_PS_MS = 1_000;
 /** The file a lock directory keeps naming the process holding it. */
 const HOLDER = "holder.json";
 /** Takeover claims are numbered per process, so two waiters of one lock never claim the same name. */
@@ -263,12 +268,14 @@ const holderOf = (lock) => { try { const h = JSON.parse(fs.readFileSync(path.joi
 
 /** Take the lock directory away from a holder PROVABLY gone: move its record to a name only this process can claim
  *  (the rename is atomic, so one waiter wins, and a live holder's record is never removed unread), then check what was
- *  claimed — a live holder's record is put back, anything else is deleted. False when someone else claimed it first. */
-export function take(lock) {
+ *  claimed — a live holder's record is put back, anything else is deleted. False when someone else claimed it first.
+ *  `endedPid` is a holder the caller has found ended though its pid is still there. It is judged before the call: while
+ *  the record is moved away the lock names nobody, so nothing slow may run here. */
+export function take(lock, endedPid = null) {
     const claim = `${lock}.claim-${process.pid}-${++claims}`;
     try { fs.renameSync(path.join(lock, HOLDER), claim); } catch { return false; }
     let h = null; try { h = JSON.parse(fs.readFileSync(claim, "utf8")); } catch { /* gone */ }
-    if (h && Number.isInteger(h.pid) && alive(h.pid)) {
+    if (h && Number.isInteger(h.pid) && alive(h.pid) && h.pid !== endedPid) {
         try { fs.renameSync(claim, path.join(lock, HOLDER)); } catch { fs.rmSync(claim, { force: true }); }
         return false;
     }
@@ -279,13 +286,15 @@ export function take(lock) {
 
 /** Run `fn()` holding the lock directory `lock` across processes, and return what it returns. The lock names its holder,
  *  and is taken from that holder only when its pid is GONE — at once, better than the old 10 s. A LIVE holder is waited
- *  for, however long. Until 2026-12-07 a lock past 10 s (a slow `fn`), or one still held after 5 s of waiting, was
+ *  for, however long. A holder that was killed and not yet collected by its parent is gone too, and is asked about once a
+ *  second: the parent can be the very process waiting here, which collects nothing while it waits. Until 2026-12-07 a lock past 10 s (a slow `fn`), or one still held after 5 s of waiting, was
  *  taken anyway, and both holders then wrote the ledger from one reading: a lost update. A lock with no record — from a
  *  copy before the record, or a crash between the mkdir and the write — is judged by the directory's age alone (10 s),
  *  which is all a live holder of that shape could be judged by. The ledger's lock, and the test queue's
  *  (scripts/test-slot.mjs): a wedged-but-alive holder blocks its readers rather than two of them writing at once. */
 export function withFileLock(lock, fn, { staleMs = 10_000 } = {}) {
     fs.mkdirSync(path.dirname(lock), { recursive: true });
+    let askAt = Date.now() + ASK_PS_MS;
     for (;;) {
         try {
             fs.mkdirSync(lock);
@@ -296,8 +305,14 @@ export function withFileLock(lock, fn, { staleMs = 10_000 } = {}) {
         } catch (e) {
             if (e.code !== "EEXIST") throw e;
             const h = holderOf(lock);
-            if (h && alive(h.pid)) { sleep(20); continue; }
-            if (h) { take(lock); continue; }   // a dead holder: a lost claim means another waiter took it
+            let endedPid = null;
+            if (h && alive(h.pid)) {
+                if (Date.now() < askAt) { sleep(20); continue; }
+                askAt = Date.now() + ASK_PS_MS;
+                if (!uncollected(h.pid)) continue;
+                endedPid = h.pid;
+            }
+            if (h) { take(lock, endedPid); continue; }   // a dead holder: a lost claim means another waiter took it
             // No record: a copy from before it existed, or a crash between the mkdir and the write.
             let old = false;
             try { old = Date.now() - fs.statSync(lock).mtimeMs > staleMs; } catch { continue; }

@@ -268,9 +268,9 @@ reached the tab's ledger for a worker-hosted run. The remember button never help
 
 ## Traps
 
-- A policy has no `while` or `do…while`: the loop forms are for exec scripts only (docs/dev/readonly-exec.md), and a
-  policy containing one is broken when it is parsed (`not allowed in a policy`). They will stay out of policies when
-  `break`, `continue` and the classic `for` join the exec dialect. A policy loops with `for (const x of …)`.
+- A policy has no `while`, `do…while`, `for (;;)`, `break` or `continue`: they are for exec scripts only
+  (docs/dev/readonly-exec.md), and a policy containing one, reached or not, is broken when it is parsed (`not allowed in a
+  policy`). A policy loops with `for (const x of …)`.
 - A string in a script or a policy is read as JavaScript reads it, or the script asks and the policy is broken
   (docs/dev/readonly-exec.md, "The reader").
 - A policy is a function expression, `const` declarations and then one, or `const` declarations and then exactly one

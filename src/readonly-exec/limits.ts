@@ -90,7 +90,7 @@ function stopText(kind: StopKind, o: { budget?: number; left?: number; shell?: b
         case "expanded-chars": return `Stopped: the script used a value whose strings expand to over ${num(MAX_EXPANDED_CHARS)} characters, the most one step may walk, ${KEPT}. Narrow the selection or work in pieces.`;
         case "cells": return `Stopped: the script read over ${num(MAX_STORED_CELLS)} cells of stored tables, the most one script may read, ${KEPT}. Read fewer rows or columns, or work in pieces.`;
         case "depth": return `Stopped: the script's own functions nested past the depth limit (${MAX_CALL_DEPTH} calls) ${KEPT}. Write the recursion as a loop.`;
-        case "loop": return "Not run: the loop has a test that is always true and no `return` in its body, so it never ends. Add a `return` or give it a test that can turn false.";
+        case "loop": return "Not run: the loop has no test, or one that is always true, and no `return` or `break` in its body, so it never ends. Add one, or give it a test that can turn false.";
     }
 }
 
@@ -139,8 +139,8 @@ export const EMBED_CALL_INPUTS = 512;
 export const MAX_STRING = 10_000_000;
 
 /** How deep calls may nest. Recursion is allowed, the way `ml.range` allows a loop: bounded. Deep enough to walk
- *  any real DOM or JSON tree, and far below where the JS stack itself would overflow, so the cap is what stops a
- *  runaway rather than a RangeError a dialect `try` could catch. */
+ *  any real DOM or JSON tree. The engine's own stack limit can end a runaway recursion first, as a RangeError a script's
+ *  `catch` can catch; the step budget ends the script either way. */
 export const MAX_CALL_DEPTH = 256;
 
 /** Characters of pipe INPUT that cost one step. `ml.pipe` is one host call doing work proportional to its input, which
