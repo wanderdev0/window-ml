@@ -1820,15 +1820,17 @@ for (const url of ["chrome-extension://test/chat.html", "chrome://extensions/", 
 for (const [level, lists] of [["off", {}], ["one that can ask", { ml_site_visible: ["https://other.example"] }], ["denied", { ml_site_denied: ["https://other.example"] }], ["allowed (control)", null]]) test(`Q: a session brought to a site that is ${level} works on its page; the page's own calls are ${lists ? "refused" : "answered"}`, T, async () => {
     const local = lists ? { ml_site_always: ["https://vault.test", "https://site.example"], ...lists } : {};
     const tabs = SITE_TABS(), w = world({ tabs, local }), run = await w.settled(); shows(w, tabs, 8);
-    const pageAsks = async () => plain(await Promise.all(["LIST_MODELS", "MODEL_CAPS", "FETCH_LLM"].map(async (type) => !/may not use window\.ml|not approved|not allowed/i.test((await w.bg.send({ type, payload: {} }, shellOn(8, OTHER_DOC)))?.error ?? ""))));
+    const pageAsks = async (tab, url) => plain(await Promise.all(["LIST_MODELS", "MODEL_CAPS", "FETCH_LLM"].map(async (type) => !/may not use window\.ml|not approved|not allowed/i.test((await w.bg.send({ type, payload: {} }, shellOn(tab, url)))?.error ?? ""))));
     const answered = [!lists, !lists, !lists];
-    assert.deepEqual(await pageAsks(), answered, "before");
+    // The same calls from an allowed site's page are not refused: the refusal is that site's own.
+    const judged = async (when) => assert.deepEqual([await pageAsks(8, OTHER_DOC), await pageAsks(9, SITE)], [answered, [true, true, true]], when);
+    await judged("before");
     assert.deepEqual(await movePopup(w, run, (await listPopup(w)).data.token), { data: true });
     w.reset();
     const { body } = await w.followUp(run, [pageInfo], hudOn(8, OTHER_DOC));
     assert.equal(w.pageCallsTo(8).length, 1, "the run's page call reaches the tab");
     assert.ok(toolResults(body).some((r) => r.includes("PAGE-SECRET")), "and the model reads its answer");
-    assert.deepEqual(await pageAsks(), answered, "after");
+    await judged("after");
 });
 
 test("Q: with no normal window there is no list, and the popup's list leaves the HUD's own as it was", T, async () => {
