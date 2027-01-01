@@ -15,12 +15,16 @@ const refused = signal("");   // state: ui
 const asking = signal(false);   // state: ui
 let inflight: Promise<void> | null = null;   // state: plumbing
 
-/** Ask for the sessions that can be brought here. One at a time: each answer's token ends the one before it. */
-export function loadBring(): Promise<void> {
+/**
+ * Ask for the sessions that can be brought here. One at a time: each answer's token ends the one before it.
+ * @param follow given the site of the list that came, lets the card read its tab again before the list can be used
+ */
+export function loadBring(follow?: (site: string) => Promise<void>): Promise<void> {
     if (inflight) return inflight;
     asking.value = true;
-    inflight = send<PopupBringList>("LIST_BRINGABLE").then((r) => {
+    inflight = send<PopupBringList>("LIST_BRINGABLE").then(async (r) => {
         answer.value = r;
+        if (r.data) await follow?.(r.data.site);
         asking.value = false;
         inflight = null;
     });
@@ -28,16 +32,18 @@ export function loadBring(): Promise<void> {
 }
 
 /** Bring one session with the token of the list its row came from. A refusal asks for a new list. */
-async function move(runId: string, token: string): Promise<{ ok: true; queued?: string } | { error: string }> {
+async function move(runId: string, token: string, follow: (site: string) => Promise<void>): Promise<{ ok: true; queued?: string } | { error: string }> {
     refused.value = "";
     const r = await send<true | { queued?: string }>("MOVE_RUN", { runId, token });
     if (r.data) return { ok: true, ...(typeof r.data === "object" && typeof r.data.queued === "string" ? { queued: r.data.queued } : {}) };
     const error = r.error || "The session was not brought here.";
     refused.value = error;
-    void loadBring();
+    void loadBring(follow);
     return { error };
 }
 
+/** What is said when the list is not for the site the card shows, and nothing else says why there is none. */
+const ELSEWHERE = "The tab changed. Close this popup and open it again.";
 const NOTE = "A session you bring here may work on this page. The site itself still can't use window.ml.";
 
 /**
@@ -46,8 +52,9 @@ const NOTE = "A session you bring here may work on this page. The site itself st
  * @gallery none drawn with popup.html's own styles from the popup's signals; screenshot the built popup.
  * @param props.site the card's own origin: a list made for another one draws no rows
  * @param props.allowed the site may use window.ml; if not, the note says what bringing a session means
+ * @param props.reload reads the card's tab again: a tab that went to another site takes the card with it
  */
-export function SiteBring({ site, allowed }: { site: string; allowed: boolean }) {
+export function SiteBring({ site, allowed, reload }: { site: string; allowed: boolean; reload: () => Promise<void> }) {
     const [open, setOpen] = useState(false);
     // The list mounts at the first opening and stays, so that shutting it does not cancel a queued move's close.
     const [opened, setOpened] = useState(false);
@@ -56,6 +63,8 @@ export function SiteBring({ site, allowed }: { site: string; allowed: boolean })
     const list = a?.data && a.data.site === site ? a.data : null;
     // With no list drawn, a refused move's sentence has nowhere else to stay.
     const errors = list ? [] : [...new Set([refused.value, a?.error])].filter(Boolean);
+    if (a?.data && !list && !asking.value && !errors.length) errors.push(ELSEWHERE);
+    const follow = async (now: string): Promise<void> => { if (now !== site) await reload(); };
     const toggle = (): void => {
         setOpen(!open);
         setOpened(true);
@@ -73,7 +82,7 @@ export function SiteBring({ site, allowed }: { site: string; allowed: boolean })
                 {opened ? (
                     <div class="st-list" ref={body} inert={asking.value}>
                         {!a ? <div class="card-bring-empty">Loading sessions…</div>
-                            : list ? <BringHereList rows={list.sessions} bringHere={(hash) => move(hash, list.token)} onDone={() => window.close()} />
+                            : list ? <BringHereList rows={list.sessions} error={refused.value} bringHere={(hash) => move(hash, list.token, follow)} onDone={() => window.close()} />
                                 : errors.map((e) => <div class="card-cmp-err">{e}</div>)}
                     </div>
                 ) : null}

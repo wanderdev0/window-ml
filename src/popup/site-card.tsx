@@ -139,7 +139,7 @@ export function SiteCard() {
             </div>
             <AccessLine s={s} />
             <Collapse id="siteAgents" open={allowed && !!s.levels}>{allowed && s.levels ? <AgentsLine levels={s.levels} /> : null}</Collapse>
-            <SiteBring site={origin} allowed={allowed} />
+            <SiteBring site={origin} allowed={allowed} reload={loadSite} />
         </div>
     );
 }

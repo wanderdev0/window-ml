@@ -3,7 +3,7 @@
 // that". The unit has to change with the magnitude, because the reader's question does.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fmtDur, fmtAge } from "../src/sidebar/timestamps.ts";
+import { fmtDur, fmtAge, fmtAgeShort } from "../src/sidebar/timestamps.ts";
 
 test("fmtDur: the unit follows the magnitude", () => {
     // Under a second, milliseconds are the answer — a DOM tool call really does finish in 4ms.
@@ -27,6 +27,10 @@ test("fmtDur: the unit follows the magnitude", () => {
     assert.equal(fmtDur(172_800_000), "2d");
     // A negative extent is a clock disagreement, not a negative duration.
     assert.equal(fmtDur(-5), "0ms");
+});
+
+test("fmtAgeShort: the largest unit alone, rounded down", () => {
+    for (const [ms, says] of [[0, "0s"], [14_122, "14s"], [61_000, "1m"], [119_000, "1m"], [608_000, "10m"], [3_900_000, "1h"], [7_100_000, "1h"], [86_400_000 * 3.9, "3d"]]) assert.equal(fmtAgeShort(ms), says, String(ms));
 });
 
 test("fmtAge: the same scale, minus a precision an AGE cannot use", () => {

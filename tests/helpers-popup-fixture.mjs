@@ -112,6 +112,7 @@ export async function loadPopup(opts = {}) {
     const win = dom.window;
     const syncStore = { ...preset.sync, ...opts.sync };
     const sent = [];
+    let shown = tabUrl;   // `goTo` changes it: the tab under the open popup went elsewhere
     const calls = { tabsQueried: [], tabsCreated: [], tabsUpdated: [], sidePanelOpened: [], permRequested: [], permRemoved: [], windowsUpdated: [] };
     const timers = [];
     const granted = new Set(origins);
@@ -161,7 +162,7 @@ export async function loadPopup(opts = {}) {
             remove: async (o) => { calls.permRemoved.push(structuredClone(o)); for (const x of o.origins || []) granted.delete(x); return true; },
         },
         tabs: {
-            query: async (q) => { calls.tabsQueried.push(structuredClone(q)); return [{ id: 1, url: tabUrl }]; },
+            query: async (q) => { calls.tabsQueried.push(structuredClone(q)); return [{ id: 1, url: shown }]; },
             create: async (o) => { calls.tabsCreated.push(structuredClone(o)); return {}; },
             update: async (id, o) => { calls.tabsUpdated.push({ id, ...structuredClone(o) }); return {}; },
         },
@@ -187,7 +188,8 @@ export async function loadPopup(opts = {}) {
     const setSystemDark = (on) => { systemDark = on; for (const f of [...schemeListeners]) f({ matches: on }); };
     /** The messages sent with this `type`, payloads only. */
     const payloads = (type) => sent.filter((m) => m.type === type).map((m) => m.payload);
-    return { win, doc: win.document, syncStore, sent, calls, timers, closed, flush, changed, changeSync, setSystemDark, payloads, granted, world: preset.world };
+    const goTo = (url) => { shown = url; };
+    return { win, goTo, doc: win.document, syncStore, sent, calls, timers, closed, flush, changed, changeSync, setSystemDark, payloads, granted, world: preset.world };
 }
 
 // --- where things are in the popup's DOM ---

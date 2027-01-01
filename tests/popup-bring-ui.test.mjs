@@ -57,6 +57,12 @@ test("popup bring: the row opens and shuts the list, and says which", async () =
     assert.equal(p.payloads("LIST_BRINGABLE").length, 1, "opening asks nothing new");
 });
 
+test("popup bring: a session's age is one unit", async () => {
+    const p = await open({ answers: { LIST_BRINGABLE: lists({ sessions: [{ ...ROWS[0], lastTs: Date.now() - 608_000 }] }) } });
+    await click(p, row(p));
+    assert.equal(body(p).querySelector(".card-bring-meta").textContent, "shop.example.com · 10m ago");
+});
+
 test("popup bring: the row is there for a denied site and an allowed one, and absent on a tab with no site", async () => {
     for (const decision of ["denied", "always", "session", "unknown"]) {
         const p = await open({ site: { decision } });
@@ -97,6 +103,23 @@ test("popup bring: a refused move shows the worker's sentence and asks for a new
     await click(p, pick(p, "Read the release"), 5);
     assert.deepEqual(p.payloads("MOVE_RUN").at(-1), { runId: "c3", token: "t2" });
     assert.equal(p.closed.value, true);
+});
+
+test("popup bring: when the tab went to another site, a refused move's card shows that site with its list, and the next move works", async () => {
+    let n = 0;
+    const NOW = "https://elsewhere.example", REFUSED = "The tab changed, so no session was brought here. Choose again.";
+    const p = await open({ answers: {
+        LIST_BRINGABLE: () => ({ data: { token: `t${++n}`, site: n > 1 ? NOW : ORIGIN, sessions: ROWS } }),
+        MOVE_RUN: (m) => ((m.payload ?? m).token === "t2" ? { data: true } : { error: REFUSED }),
+    } });
+    await click(p, row(p));
+    p.goTo(`${NOW}/x`);
+    await click(p, pick(p, "Summarise"), 12);
+    assert.equal(byId(p, "siteOrigin").textContent, NOW);
+    assert.equal(p.payloads("SITE_ACCESS").at(-1)?.origin, NOW, "its access is read again");
+    assert.deepEqual([err(p), titles(p), row(p).getAttribute("aria-expanded")], [[REFUSED], ROWS.map((r) => r.title), "true"]);
+    await click(p, pick(p, "Read the release"), 5);
+    assert.deepEqual(p.payloads("MOVE_RUN").at(-1), { runId: "c3", token: "t2" });
 });
 
 test("popup bring: while the new list is on its way nothing in the list can be used, and only one is asked for", async () => {
@@ -153,6 +176,7 @@ test("popup bring: a list made for another site draws no rows and no count", asy
     await click(p, row(p));
     assert.deepEqual(titles(p), []);
     assert.equal(count(p), "");
+    assert.deepEqual(err(p), ["The tab changed. Close this popup and open it again."]);
     sameNode(body(p).querySelector(".card-bring-list"), null);
 });
 

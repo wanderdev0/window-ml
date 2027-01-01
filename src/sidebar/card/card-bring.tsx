@@ -1,7 +1,7 @@
 // card-bring.tsx — the HUD composer's "bring a session here": this browser's settled sessions, and moving one to this tab.
 import { useEffect, useRef, useState } from "preact/hooks";
 import { services } from "../services";
-import { fmtAge } from "../timestamps";
+import { fmtAgeShort } from "../timestamps";
 import { cursorTipPlain } from "../ui-kit";
 import { markMatches, searchSessions, sessionHost, SESSION_SEARCH_FROM } from "../session-search";
 
@@ -41,18 +41,19 @@ function Marked({ text, query }: { text: string; query: string }) {
  * @gallery empty {"now": 1800000000000, "rows": []}
  * @group card
  * @param props.rows the list, from a host that has already fetched it (the popup, the gallery); omitted, it is fetched from the worker
+ * @param props.error what the last refusal said, for a list drawn anew after it
  * @param props.bringHere brings one session; omitted, the installed services do
  * @param props.now the clock the ages are read against, for the gallery
  * @param props.query the search box's starting text, for the gallery
  * @param props.onDone called once a session was brought here, or, for a running one, about 2.5 s after the worker queued its move
  * @param props.onBack back to the task input; omitted where something else switches back (the composer's header tabs), and then no Back link
  */
-export function BringHereList({ onDone, onBack, rows: given, now: clock, query: q0, bringHere }: { onDone: () => void; onBack?: () => void; rows?: Bringable[]; now?: number; query?: string; bringHere?: (hash: string) => Promise<{ ok: true; queued?: string } | { error: string }> }) {
+export function BringHereList({ onDone, onBack, rows: given, now: clock, query: q0, error, bringHere }: { onDone: () => void; onBack?: () => void; rows?: Bringable[]; now?: number; query?: string; error?: string; bringHere?: (hash: string) => Promise<{ ok: true; queued?: string } | { error: string }> }) {
     // A host that passes `rows` may replace them (the popup asks again after a refusal), so they are read, never copied.
     const [fetched, setRows] = useState<Bringable[] | null>(null);
     const rows = given ?? fetched;
     const [query, setQuery] = useState(q0 ?? "");
-    const [err, setErr] = useState("");
+    const [err, setErr] = useState(error ?? "");
     const [busy, setBusy] = useState("");
     const [info, setInfo] = useState("");
     useEffect(() => { if (given) return; void (services().bringable?.() ?? Promise.resolve([])).then(setRows); }, []);
@@ -93,7 +94,7 @@ export function BringHereList({ onDone, onBack, rows: given, now: clock, query: 
                                 disabled={!!busy} {...cursorTipPlain(s.running ? `Running: it moves here when its current step ends. ${s.url}` : s.url)} onClick={() => void bring(s.hash)}>
                                 <span class="cmp-model-row-name"><Marked text={s.title} query={q} /></span>
                                 {s.running ? <span class="dot pending card-bring-dot" role="img" aria-label="Running" /> : null}
-                                <span class="card-bring-meta"><Marked text={sessionHost(s.url)} query={q} /> · {fmtAge(Math.max(0, now - s.lastTs))} ago</span>
+                                <span class="card-bring-meta"><Marked text={sessionHost(s.url)} query={q} /> · {fmtAgeShort(Math.max(0, now - s.lastTs))} ago</span>
                             </button>
                         ))}
                     </div>}

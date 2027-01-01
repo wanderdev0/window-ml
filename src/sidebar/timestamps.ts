@@ -168,3 +168,6 @@ export function fmtDur(ms: number): string {
 export function fmtAge(ms: number): string {
     return ms < 1000 ? "0s" : fmtDur(ms).replace(/\.\d+/, "");
 }
+
+/** An age in its largest unit alone, rounded down ("10m", "1h"): for a list a reader scans, where the rest is noise. */
+export const fmtAgeShort = (ms: number): string => fmtAge(ms).split(" ")[0];
