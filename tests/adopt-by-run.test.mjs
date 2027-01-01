@@ -1664,7 +1664,7 @@ test("a file deleted while a resume was asking the tab stays deleted when the ta
 // its site from the list until the move. The message names neither.
 
 const POPUP = { id: "test", url: "chrome-extension://test/popup.html" };
-const CHOOSE_AGAIN = "The tab changed since this list was made. Choose again.", NOT_WEB = "A session can only move to an ordinary web page (http or https).";
+const CHOOSE_AGAIN = "The tab changed, so no session was brought here. Choose again.", NOT_WEB = "A session can only move to an ordinary web page (http or https).";
 /** The browser's windows as the popup's route asks for them: window 3 shows `show.tab`; `show.type` is what was focused last of all. */
 function shows(w, tabs, tab) {
     const show = { tab, asked: [] };

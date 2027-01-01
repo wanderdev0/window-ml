@@ -296,8 +296,8 @@ loop the page hosts ends with its page, and is unchanged.
   move is. The sender is the popup only when `sender.id` is this extension's, it has no tab, and the exact pathname of
   its address is `/popup.html`. Every other sender is refused this route: a popup.html opened in a tab, and the chat
   page, the side panel and the DevTools panel, included. The list carries a token and is held in worker memory with its
-  tab and that tab's site. The next `MOVE_RUN` brings the token back, and it is refused ("The tab changed since this
-  list was made. Choose again.") when the token is not the last list's, was used by a move that was made or queued, or
+  tab and that tab's site. The next `MOVE_RUN` brings the token back, and it is refused ("The tab changed, so no
+  session was brought here. Choose again.") when the token is not the last list's, was used by a move that was made or queued, or
   the tab picked now is another or shows another site. That site goes with the move, as the HUD's does. A tab named in
   the message is not read. A covered tab and a page that is not http or https get no list and no token.
   A popup.html inside another of the extension's pages could not be told apart, since the browser gives a frame's id only

@@ -7,7 +7,7 @@ import { NOT_A_WEB_PAGE, type MoveOutcome } from "./move-run";
 import { placementRefusal } from "./sw-privacy";
 
 /** What the person reads when the tab, its site or the list is no longer the one they chose from. */
-export const CHOOSE_AGAIN = "The tab changed since this list was made. Choose again.";
+export const CHOOSE_AGAIN = "The tab changed, so no session was brought here. Choose again.";
 
 /** What the last list was made for. `used`: a move with its token is being made, or was. */
 let made: { token: string; tabId: number; site: string; used: boolean } | null = null;
