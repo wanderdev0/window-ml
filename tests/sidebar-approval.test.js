@@ -1224,6 +1224,11 @@ for (const [surface, card] of SURFACES)
             assert.ok(lines.includes(localWords("192.168.1.1")), lines);
         });
 
+test("the transcript row: a waiting fetch states the pipe its page goes through", async () => {
+    const c = await waitingCall(false, "fetch_url", { url: "https://a.example/doc", pipe: "grep cats" }, { type: "action", verb: "fetch", target: "https://a.example/doc" });
+    assert.match(c.q(".r-action-pipe").textContent, /grep cats/);
+});
+
 test("the corner card: the outline is on the match the sentence names, for an index given as text", async () => {
     const c = await waitingCall(true, "click", { selector: "li a", index: "2" }, OTHER);
     assert.equal(c.statement(), "Agent wants to click li a (match 3).");

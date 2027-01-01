@@ -795,6 +795,12 @@ test("a page's name holding Markdown markup and several lines is one line of tex
     assert.doesNotMatch(md, /^# head|(?<!\\)<img>/m);
 });
 
+test("a direction character in a page's name prints by its code", () => {
+    const { md } = serializeSession(oneStep(clickStep({ type: "action", verb: "Click", selector: "#go", page: { name: "Pay\u202enow" } })));
+    const line = md.split("\n").find((l) => l.startsWith("> The page calls it"));
+    assert.match(line, /202E/i);
+});
+
 test("a fetch's address, question and pipe print from its arguments, and a navigate's divider its own address", () => {
     const fetched = oneStep({ tool: "fetch_url", arguments: { url: "https://a.example/doc", ask: "which?", pipe: "head -1" }, renderIn: { type: "action", verb: "post", target: "https://b.example/", ask: "other?", pipe: "cat", kind: "button" } });
     const { md } = serializeSession(fetched);

@@ -3,6 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { asksPageWords, callCard, pageWords, withPageWords, PAGE_WORD_MAX } from "../src/sw/call-card.ts";
+import { sameAddress } from "../src/sidebar/transcript/call-statement.ts";
 import { runOn } from "./isolated-harness.mjs";
 
 const plain = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
@@ -42,6 +43,13 @@ test("an argument of the wrong type still gives a card, and an address that read
     for (const args of [{}, { selector: 7, text: null, url: {} }, { selector: null, url: "http://[" }])
         for (const tool of ["click", "type", "navigate", "fetch_url", "python_exec", "other"]) assert.ok(callCard(tool, args).type, tool);
     assert.equal(callCard("navigate", { url: "http://[" }, { tabUrl: "https://site.example/" }).target, "http://[");
+});
+
+// --- the address a render gives for the call's own ---
+
+test("a resolved address stands for a relative one only when it has no user part", () => {
+    assert.equal(sameAddress("x", "https://b.example/x"), "https://b.example/x");
+    for (const offered of ["https://a.example@b.example/x", "https://a.example:p@b.example/x"]) assert.equal(sameAddress("x", offered), undefined, offered);
 });
 
 // --- what is read of a page's reply ---
