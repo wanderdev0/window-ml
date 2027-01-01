@@ -26,6 +26,14 @@ test("components are found through the code index, and the gallery's own are not
     assert.strictEqual(byName("ComponentTile"), undefined);
 });
 
+test("the whole manifest is built within 1.2 GB of heap: the checker is not given the tests", () => {
+    // A process of its own, as a heap that runs out ends the process. With the tests loaded it took over 2 GB.
+    const code = 'import("./scripts/gallery-gen.mjs").then((m) => console.log("components " + m.galleryManifest().components.length))';
+    const r = spawnSync(process.execPath, ["--max-old-space-size=1200", "-e", code], { cwd: ROOT, encoding: "utf8" });
+    assert.equal(r.status, 0, `status ${r.status}, signal ${r.signal}: ${r.stderr.slice(0, 600)}`);
+    assert.ok(Number(/^components (\d+)$/m.exec(r.stdout)?.[1]) > 300, r.stdout);
+});
+
 test("custom entry modules are found by their file name, the gradient's among them", () => {
     assert.ok(customEntryFiles().includes("src/gallery/gradient.gallery.ts"));
 });
