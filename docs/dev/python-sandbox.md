@@ -529,10 +529,10 @@ a Stop; before, it queued behind a runaway run on the worker's chain.
   on the next bytecode the worker runs: the next script's (measured). `clearInterrupt` runs before a run touches the
   interpreter and again when it ends (`tests/python-bench-stop.test.mjs`, red without it).
 - **A Stop sent while a cell runs is not erased by the interpreter's own check.** Pyodide's check reads the slot and then
-  stored 0 whatever it had read, so a Stop written between the two was lost: the cell ran on, and the grace ended its
-  sandbox and its names. The build changes that one statement (`scripts/stop-glue.mjs`) to store 0 only over a signal it
-  read (`tests/python-stop-glue.test.mjs` puts a Stop in that gap). Writing the Stop again until the cell ends loses none
-  either, but it cut off every `finally` or `except KeyboardInterrupt` block of 10 ms and more.
+  stores 0 whatever it read, so a Stop written between the two would be lost: the cell would run on, and the grace would
+  end its sandbox and its names. The build changes that one statement (`scripts/stop-glue.mjs`) to store 0 only over a
+  signal it read (`tests/python-stop-glue.test.mjs` puts a Stop in that gap). Writing the Stop again until the cell ends
+  loses none either, but it cuts off every `finally` or `except KeyboardInterrupt` block of 10 ms and more.
   Three things can still go wrong: a Stop Python reads where it cannot raise (a finalizer, a callback) goes to
   `sys.unraisablehook` and the cell runs on; a Stop during an `ml.table` wait can end the Python worker; and so can a
   later cell, after hundreds of Stops in waits of `asyncio.run`. The next cell then starts a new worker and says its
