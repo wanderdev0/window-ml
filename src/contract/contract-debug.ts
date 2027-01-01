@@ -626,8 +626,8 @@ export interface DebugAgentTaskSay extends DebugBase {
     /** The picture the model was given with `text`, as it was given: a raster `data:image` URL (`rasterDataUrl`,
      *  raster.ts). Absent when the model was given none, or one that is not a raster data URL. Set by the worker only. */
     image?: string;
-    /** The model was given a picture with `text` that `image` does not carry, and why the check refused it
-     *  (`rasterRefusal`, raster.ts): not a picture format it draws, or too large. Never beside `image`. Set by the worker only. */
+    /** A picture came with the result and is left out, and why the check refused it (`rasterRefusal`, raster.ts): not a
+     *  picture format a transcript draws, or too large. Never beside `image`. Set by the worker only. */
     imageRefused?: "type" | "size";
 }
 
