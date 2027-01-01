@@ -871,6 +871,9 @@ and each handler checks the sender itself. `tests/redteam.test.js` (section "UNG
 - `VALUE_COLUMNS`: the run's own tab, and for a worker-hosted run only a key sent with its in-flight call (part 1c).
   `DEREF_TOKEN` is gone.
 
+The live resource feed is sent only to the extension's own pages; an approved page reads recent frames through
+`ml.__events()`. An extension page answers a message only from the extension's own worker and pages.
+
 ## Read-only surveys of a run the worker hosts
 
 A survey is evaluated in the worker first (`tryReadonly` in `sw-run-host.ts`), where the run's pointers and

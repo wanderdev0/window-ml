@@ -1854,6 +1854,8 @@ chrome.runtime.onConnect.addListener((port) => {
 // worker cost latency rather than history.
 chrome.runtime.onConnect.addListener((port) => {
     if (port.name !== "ml-resource") return;
+    // The extension's own pages alone, the sidebar's frame inside a tab included (so by its URL, not by having no tab).
+    if (!isExtensionSender(port.sender)) { port.disconnect(); return; }
     subscribeResourceEvents(port);
 });
 

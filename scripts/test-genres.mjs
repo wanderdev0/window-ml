@@ -440,6 +440,7 @@ const GENRES = {
             "resource-events.test.mjs",
             "resource-model.test.mjs",
             "resource-ownership.test.mjs",
+            "resource-port.test.mjs",
         ],
     },
     // Everything named `fetch-*`, which is two subjects the filename prefix alone joins: the page's fetch
