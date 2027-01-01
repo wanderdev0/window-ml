@@ -24,6 +24,12 @@ test("each tool's card holds the call's own values", () => {
     assert.deepEqual(plain(callCard("search", {}, { server: "web" })), { type: "action", verb: "Run", kind: "server tool", target: "search", offMachine: "web" });
 });
 
+test("a card states the match the tool acts on, however the index is written", () => {
+    for (const [index, want] of [[2, 2], ["2", 2], [" 2", 2], [[2], 2], [["2"], 2], ["1e0", 1], [true, 1], [0, undefined], ["0", undefined], [null, undefined], [undefined, undefined],
+        [-1, undefined], ["1.5", undefined], ["x", undefined], [{}, undefined], [[], undefined], [[1, 2], undefined], [{ valueOf: 1, toString: 1 }, undefined]])
+        for (const tool of ["click", "type"]) assert.equal(callCard(tool, { selector: "li a", index }).index, want, `${tool} ${JSON.stringify(index)}`);
+});
+
 test("a fetch runs as the person only for the credentials values that ask for it", () => {
     for (const [credentials, own] of [[undefined, false], [false, false], [null, false], ["omit", false], [true, true], ["include", true], ["other", true]]) {
         const card = callCard("fetch_url", { url: "https://a.example/x", credentials });

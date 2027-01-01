@@ -11,6 +11,7 @@ import { IconWarn } from "../icons";
 import { VisibleText } from "../visible-text";
 import { localHostOf } from "../../local-address";
 import { asPerson } from "../../fetch-credentials";
+import { matchIndex } from "../../match-index";
 import type { PageWords, RenderDescriptor } from "../../contract/contract-render";
 import { WORKER_CARD_TOOLS, fetchNote, navigateStated, ownCard, pageWordsOf, statedAddress } from "./call-statement";
 import { NOTES_SCHEMA, notesMessages, parseNotes, type LineNote } from "../code/annotate";
@@ -286,15 +287,15 @@ export function intentFor(st: AgentStep): Intent | null {
     if (ci) return { verb: ci.verb, kind: ci.kind, code: true, page };
     const str = (x: unknown): string => (typeof x === "string" ? x : x == null ? "" : String(x));
     if (tool === "click" || tool === "type") {
-        const index = typeof args.index === "number" && args.index > 0 ? args.index : undefined;
+        const index = matchIndex(args.index) || undefined;
         return { verb: tool === "click" ? "Click" : "Type", element: true, selector: str(args.selector).trim(), index, page,
             ...(tool === "type" ? { input: str(args.text), submit: !!args.submit } : {}) };
     }
     if (tool === "navigate") return { ...navigateStated(args, st.renderIn), target: statedAddress(tool, args, st.renderIn), link: true, page };
     if (tool === "fetch_url") {
-        const url = str(args.url);
-        return { verb: "fetch", target: statedAddress(tool, args, st.renderIn), link: true, note: fetchNote(args), page,
-            ...(asPerson(args.credentials) ? { asYou: hostOf(url, "that site") } : {}), local: localHostOf(url) || undefined };
+        const target = statedAddress(tool, args, st.renderIn);   // the lines beside it name this address too
+        return { verb: "fetch", target, link: true, note: fetchNote(args), page,
+            ...(asPerson(args.credentials) ? { asYou: hostOf(target, "that site") } : {}), local: localHostOf(target) || undefined };
     }
     const off = st.renderIn?.type === "action" && typeof st.renderIn.offMachine === "string" ? st.renderIn.offMachine : undefined;
     return { verb: "run", tool, offMachine: off, page };

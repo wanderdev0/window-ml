@@ -7,6 +7,7 @@
 import type { PageWords, RenderDescriptor } from "../contract/contract-render";
 import { INVISIBLE } from "../agent/security";
 import { asPerson } from "../fetch-credentials";
+import { matchIndex } from "../match-index";
 
 /** The longest of a page's words a card draws, in characters. */
 export const PAGE_WORD_MAX = 120;
@@ -90,7 +91,7 @@ export function callCard(tool: string, args: Record<string, unknown>, facts: Cal
         const selector = text(args.selector).trim();
         return {
             type: "action", verb: tool === "click" ? "Click" : "Type", ...(selector ? { selector } : {}),
-            ...(typeof args.index === "number" && args.index ? { index: args.index } : {}), ...(tool === "type" ? { input: text(args.text) } : {}),
+            ...(matchIndex(args.index) ? { index: matchIndex(args.index) } : {}), ...(tool === "type" ? { input: text(args.text) } : {}),
         };
     }
     return { type: "action", verb: "Run", kind: "tool", target: tool };

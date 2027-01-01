@@ -1113,6 +1113,8 @@ const STATED = [
     ["a click by region", "click", { selector: "@box:cd34" }, "Agent wants to click the region @box:cd34."],
     ["a click of the focused element", "click", { selector: "@focus" }, "Agent wants to click the focused element."],
     ["a click with an index", "click", { selector: "li a", index: 2 }, "Agent wants to click li a (match 3)."],
+    ["a click with an index given as text", "click", { selector: "li a", index: "2" }, "Agent wants to click li a (match 3)."],
+    ["a type with an index given in a list", "type", { selector: "li input", index: [1], text: "cats" }, "Agent wants to type “cats” into li input (match 2)."],
     ["a type with submit", "type", { selector: "input[name=q]", text: "cats", submit: true }, "Agent wants to type “cats” into input[name=q] and submit it."],
     ["a type with no selector", "type", { text: "cats" }, "Agent wants to type “cats” into the focused element."],
     ["a navigate", "navigate", { url: "https://a.example/account" }, "Agent wants to go to https://a.example/account."],
@@ -1210,6 +1212,22 @@ test("the corner card: a closed Arguments fold holds the raw call, and the outli
     assert.deepEqual(JSON.parse(fold.querySelector("code").textContent), { selector: "li a", index: 1 });
     const hl = c.posted.filter((m) => m.__mlHighlight).map((m) => m.__mlHighlight);
     assert.deepEqual(hl.map((h) => [h.selector, h.index, h.kind]), [["li a", 1, "approve"]]);
+});
+
+for (const [surface, card] of SURFACES)
+    test(`${surface}: a fetch stated by its resolved address names that address's host in its lines`, async () => {
+        const c = await waitingCall(card, "fetch_url", { url: "//192.168.1.1/x", credentials: true }, { type: "action", verb: "fetch", target: "https://192.168.1.1/x", asYou: "192.168.1.1" });
+        assert.equal(c.statement(), "Agent wants to fetch https://192.168.1.1/x.");
+        const lines = [...c.whole().querySelectorAll(".action-xorigin")].map((el) => el.textContent).join("\n");
+        assert.match(lines, /your cookies for 192\.168\.1\.1/);
+        assert.ok(lines.includes(localWords("192.168.1.1")), lines);
+    });
+
+test("the corner card: the outline is on the match the sentence names, for an index given as text", async () => {
+    const c = await waitingCall(true, "click", { selector: "li a", index: "2" }, OTHER);
+    assert.equal(c.statement(), "Agent wants to click li a (match 3).");
+    const hl = c.posted.filter((m) => m.__mlHighlight).map((m) => m.__mlHighlight);
+    assert.deepEqual(hl.map((h) => [h.selector, h.index]), [["li a", 2]]);
 });
 
 test("a navigate to a relative address shows the render's resolution of it, and its own spelling when that does not match", async () => {

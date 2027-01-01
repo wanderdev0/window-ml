@@ -27,6 +27,7 @@ import { annotate, formatBox, letterboxToSquare, projectFromSquare, drawGrid, gr
 import { OpaqueKind, canvasAt, reservedSurfaceAt, pageVisionHost } from "../dom/page-geometry";
 import type { VisionHost, Geometry, GeoMark } from "./vision-host";
 import { syntheticClickPlan, keyPress, keyInit } from "../input-dispatch";
+import { matchIndex } from "../match-index";
 
 /** The delimiters locate quotes a mark's name with ("…"), and the legend's « » and `, folded inside a page's name. */
 const MARK_DELIMS = "\"«»`";
@@ -108,7 +109,7 @@ export const actionRender = (verb: string, args: Record<string, unknown>, extra?
         return { type: "action", verb, kind: "focus", input: extra?.input, note: extra?.note };
     }
     if (!sel) return null;
-    const idx = typeof args.index === "number" ? args.index : 0;
+    const idx = matchIndex(args.index);
     let kind: string | undefined; let target: string | undefined; let crossOrigin: string | undefined;
     if (/^@pt:/.test(sel)) {
         kind = "point";
