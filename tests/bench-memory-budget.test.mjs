@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, utimesSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, utimesSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseSize, fmtBytes, autoLimit, parseMemoryLevel, parseVmStat, parseMeminfo, processTable, treeRss, treeFootprint, parseFootprint, footprintTable, parseSwapUsage, parseCompressed, ledgerOut, withLedger, withFileLock, take, ledger, register, update, unregister, measureLedger,
@@ -183,6 +183,25 @@ test("take puts a live holder's record back: the lock stays, its record stays, a
     assert.deepEqual(readdirSync(path.dirname(lock)).filter((n) => n.includes(".claim-")), [], "and the claim was renamed back, not left beside it");
 });
 
+/** Run `fn` with `dir` as the whole PATH of what this process starts. */
+const withPath = (dir, fn) => { const was = process.env.PATH; process.env.PATH = dir; try { return fn(); } finally { process.env.PATH = was; } };
+
+// While take has the record, the lock names nobody: a slow question there gives another process time to take the lock,
+// and the record put back then names the wrong holder.
+test("take told of an ended holder puts back a live one that came after it, and asks ps nothing", () => {
+    const f = tmpLedger(), lock = `${f}.lock`, bin = `${f}.bin`, asked = `${f}.asked`;
+    mkdirSync(lock);
+    mkdirSync(bin);
+    writeFileSync(path.join(bin, "ps"), `#!/bin/sh\n: > '${asked}'\necho Z\n`);
+    chmodSync(path.join(bin, "ps"), 0o755);
+    writeFileSync(path.join(lock, "holder.json"), JSON.stringify({ pid: process.pid }));
+    assert.equal(withPath(bin, () => take(lock, deadPid())), false, "the lock names a live holder now");
+    assert.deepEqual(JSON.parse(readFileSync(path.join(lock, "holder.json"), "utf8")), { pid: process.pid }, "its record is back");
+    assert.equal(existsSync(asked), false, "ps was started while the record was away");
+    withPath(bin, () => spawnSync("ps"));
+    assert.equal(existsSync(asked), true, "the stand-in is what a ps call here starts");
+});
+
 // A LIVE HOLDER IS NEVER BROKEN IN ON. Until 2026-12-07 the lock was taken from its holder after 10 s of age or 5 s of
 // waiting with the holder alive, and both then wrote from one reading: a lost update, in the ledger and in the queue.
 // The old mtime here is what a slow `fn` (or a clock-skewed copy) looks like to the waiter.
@@ -217,16 +236,22 @@ test("a killed holder whose parent is the one waiting is taken from, though its 
     assert.equal(existsSync(lock), false, "and the lock is let go");
 });
 
-test("a live holder is waited for past the moment the waiter asks whether it has ended", async () => {
-    const f = tmpLedger(), lock = `${f}.lock`, held = `${f}.held`, ended = `${f}.ended`;
-    const mod = new URL("../tests/e2e/bench/memory-budget.mjs", import.meta.url).href;
-    const kid = spawn(process.execPath, ["--input-type=module", "-e", `const fs = await import("node:fs"); const m = await import(${JSON.stringify(mod)}); m.withFileLock(${JSON.stringify(lock)}, () => { fs.writeFileSync(${JSON.stringify(held)}, ""); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2500); fs.writeFileSync(${JSON.stringify(ended)}, ""); });`]);
-    await until(() => existsSync(held), 5000, "the holder's start mark");
-    let after = null;
-    withFileLock(lock, () => { after = existsSync(ended); });
-    assert.equal(after, true, "the waiter entered before the live holder's end");
-    kid.kill();
-});
+for (const [what, noPs] of [["", false], [", and with no ps to ask", true]]) {
+    test(`a live holder is waited for past the moment the waiter asks whether it has ended${what}`, async () => {
+        const f = tmpLedger(), lock = `${f}.lock`, held = `${f}.held`, ended = `${f}.ended`, empty = `${f}.bin`;
+        mkdirSync(empty);
+        const mod = new URL("../tests/e2e/bench/memory-budget.mjs", import.meta.url).href;
+        const kid = spawn(process.execPath, ["--input-type=module", "-e", `const fs = await import("node:fs"); const m = await import(${JSON.stringify(mod)}); m.withFileLock(${JSON.stringify(lock)}, () => { fs.writeFileSync(${JSON.stringify(held)}, ""); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2500); fs.writeFileSync(${JSON.stringify(ended)}, ""); });`]);
+        await until(() => existsSync(held), 5000, "the holder's start mark");
+        let after = null;
+        withPath(noPs ? empty : process.env.PATH, () => {
+            if (noPs) assert.equal(spawnSync("ps").error?.code, "ENOENT", "no ps is found");
+            withFileLock(lock, () => { after = existsSync(ended); });
+        });
+        assert.equal(after, true, "the waiter entered before the live holder's end");
+        kid.kill();
+    });
+}
 
 test("a live holder's own write is not lost under a waiter that finds the lock old", async () => {
     const f = tmpLedger(), mod = new URL("../tests/e2e/bench/memory-budget.mjs", import.meta.url).href;

@@ -268,12 +268,14 @@ const holderOf = (lock) => { try { const h = JSON.parse(fs.readFileSync(path.joi
 
 /** Take the lock directory away from a holder PROVABLY gone: move its record to a name only this process can claim
  *  (the rename is atomic, so one waiter wins, and a live holder's record is never removed unread), then check what was
- *  claimed — a live holder's record is put back, anything else is deleted. False when someone else claimed it first. */
-export function take(lock) {
+ *  claimed — a live holder's record is put back, anything else is deleted. False when someone else claimed it first.
+ *  `endedPid` is a holder the caller has found ended though its pid is still there. It is judged before the call: while
+ *  the record is moved away the lock names nobody, so nothing slow may run here. */
+export function take(lock, endedPid = null) {
     const claim = `${lock}.claim-${process.pid}-${++claims}`;
     try { fs.renameSync(path.join(lock, HOLDER), claim); } catch { return false; }
     let h = null; try { h = JSON.parse(fs.readFileSync(claim, "utf8")); } catch { /* gone */ }
-    if (h && Number.isInteger(h.pid) && alive(h.pid) && !uncollected(h.pid)) {
+    if (h && Number.isInteger(h.pid) && alive(h.pid) && h.pid !== endedPid) {
         try { fs.renameSync(claim, path.join(lock, HOLDER)); } catch { fs.rmSync(claim, { force: true }); }
         return false;
     }
@@ -303,12 +305,14 @@ export function withFileLock(lock, fn, { staleMs = 10_000 } = {}) {
         } catch (e) {
             if (e.code !== "EEXIST") throw e;
             const h = holderOf(lock);
+            let endedPid = null;
             if (h && alive(h.pid)) {
                 if (Date.now() < askAt) { sleep(20); continue; }
                 askAt = Date.now() + ASK_PS_MS;
                 if (!uncollected(h.pid)) continue;
+                endedPid = h.pid;
             }
-            if (h) { take(lock); continue; }   // a dead holder: a lost claim means another waiter took it
+            if (h) { take(lock, endedPid); continue; }   // a dead holder: a lost claim means another waiter took it
             // No record: a copy from before it existed, or a crash between the mkdir and the write.
             let old = false;
             try { old = Date.now() - fs.statSync(lock).mtimeMs > staleMs; } catch { continue; }
