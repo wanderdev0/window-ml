@@ -367,7 +367,7 @@ for (const by of ["pointer", "key"]) {
     });
 }
 pressRows([
-    { name: "a manifest's Add (MANIFESTS)", world: async () => { const u = await advanced(); await u.type(await u.el(".man-source"), "{\"program\": \"git\"}"); return u; },
+    { name: "a manifest's Add (MANIFESTS)", world: async () => { const u = await advanced(); (await u.el(".man-add .raw-btn")).click(); await u.type(await u.el(".man-source"), "{\"program\": \"git\"}"); return u; },
         control: (u) => u.el(".man-source ~ button, .man-source + button, .man-source ~ * button"), msg: decides("MANIFESTS", (p) => p.op) },
     { name: "a stored secret's Remove (SECRET_REGISTRY)", world: advanced, control: (u) => u.el("button[aria-label='Remove the secret TOKEN']"), msg: decides("SECRET_REGISTRY", (p) => p.op) },
     { name: "a library's Remove (LIBRARIES)", world: advanced, control: (u) => u.el("button[aria-label='Remove the library stats_lib']"), msg: decides("LIBRARIES", (p) => p.op) },

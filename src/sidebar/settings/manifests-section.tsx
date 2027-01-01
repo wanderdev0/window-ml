@@ -4,7 +4,7 @@
 // docs/spec/PROGRAM_MANIFEST.md, "Registering a program": one page lists them, like the policy page: shipped, the
 // person's, the model's, each with its source, its pin and the measured evidence. What it adds is the person's; the
 // worker has the host resolve it and pins it (`MANIFESTS`, background.ts), so nothing here names a fingerprint or hash.
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { SCRIPT_RUNS_CODE_WARNING, scriptLacksRunsCode } from "../../shell/program-manifest";
 import type { StoredManifest } from "../../shell/stored-manifests";
 import { cursorTipOn, cursorTipPlain } from "../ui-kit";
@@ -26,6 +26,9 @@ const MANIFEST_STARTER = JSON.stringify({ program: "mytool", version: { range: "
 /** How many rows of a manifest's tree start open: a small one whole, a large one (`gh`'s is thousands) by its top
  *  levels. What holds a marked character opens whatever this says (`jtOpenSet`). */
 const MANIFEST_ROWS = 48;
+
+/** How the words of a refusal to parse the add form's text begin. */
+const NOT_JSON = "Not JSON: ";
 
 /**
  * Ask the worker for the stored manifests (`MANIFESTS`), applying an add or remove first when one is given.
@@ -113,7 +116,8 @@ export function ManifestRow({ entry, onRemove }: { entry: StoredManifest; onRemo
 }
 
 /**
- * The page's body: the shipped programs, the global manifests with the add form, and each workspace's.
+ * The page's body: the shipped programs, the global manifests with the add form, and each workspace's. The form's JSON is
+ * drawn as a tree until Edit swaps it for its source.
  * @gallery {"roots": ["/Users/me/src/proj"], "initial": {"global": [{"id": "man-1", "scope": "global", "manifest": {"program": "mytool", "version": {"range": "*", "args": [], "pattern": ""}, "command": {"effects": ["read"], "paths": "operands", "flags": {}}}, "origin": "person", "created": 1760000000000, "pin": {"path": "/opt/homebrew/bin/mytool", "fingerprint": "16777232:4242:183920:1760000000", "inRoot": false}}], "workspace": [], "shipped": ["cat", "git", "grep", "ls", "rm"]}}
  * @group settings
  * @param roots the configured workspace folders, as given in Settings
@@ -125,6 +129,17 @@ export function ManifestsSectionBody({ roots, initial }: { roots: readonly strin
     const [note, setNote] = useState("");
     const [scope, setScope] = useState("global");
     const [text, setText] = useState(MANIFEST_STARTER);
+    // What the add form's tree draws: the value `text` parsed to, or null while the source is being edited.
+    const [tree, setTree] = useState<{ value: unknown } | null>(() => ({ value: JSON.parse(MANIFEST_STARTER) }));
+    const opened = useMemo(() => tree ? jtOpenSet(tree.value, MANIFEST_ROWS) : undefined, [tree]);
+    const source = useRef<HTMLTextAreaElement>(null);
+    const focusSource = useRef(false);
+    useLayoutEffect(() => {
+        const box = source.current;
+        // The caret goes to the start first: focusing a box whose caret is at its end scrolls to the last line.
+        if (focusSource.current && box) { box.setSelectionRange(0, 0); box.focus(); }
+        focusSource.current = false;
+    }, [tree]);
     useEffect(() => {
         if (initial) return;
         const read = (): void => { void askManifests({}).then((r) => { if (r?.view) setView(r.view); }); };
@@ -139,11 +154,22 @@ export function ManifestsSectionBody({ roots, initial }: { roots: readonly strin
         setErr(r?.error ?? "The extension could not be reached.");
         return false;
     });
+    const parse = (): { value: unknown } | null => {
+        try { return { value: JSON.parse(text) }; } catch (e) { setErr(`${NOT_JSON}${(e as Error).message}`); return null; }
+    };
     const add = (): void => {
-        let manifest: unknown;
-        try { manifest = JSON.parse(text); } catch (e) { setErr(`Not JSON: ${(e as Error).message}`); return; }
+        const parsed = parse();
+        if (!parsed) return;
+        const manifest = parsed.value;
         const payload = scope === "global" ? { op: "add", scope, manifest } : { op: "add", scope: "workspace", root: scope, manifest };
-        void send(payload).then((ok) => { if (ok) setText(MANIFEST_STARTER); });
+        void send(payload).then((ok) => { if (ok) { setText(MANIFEST_STARTER); setTree({ value: JSON.parse(MANIFEST_STARTER) }); } });
+    };
+    const toggleSource = (): void => {
+        if (tree) { focusSource.current = true; setTree(null); return; }
+        const parsed = parse();
+        if (!parsed) return;
+        setErr((said) => said.startsWith(NOT_JSON) ? "" : said);
+        setTree(parsed);
     };
     const rows = (list: StoredManifest[]) => list.map((s) => <ManifestRow key={s.id} entry={s} onRemove={() => { void send({ op: "remove", id: s.id }); }} />);
     return (
@@ -170,8 +196,13 @@ export function ManifestsSectionBody({ roots, initial }: { roots: readonly strin
                     <option value="global">every workspace</option>
                     {roots.map((r) => <option key={r} value={r}>{r}</option>)}
                 </select>
-                <label class="perm-label" for="man-add-json">Manifest (JSON)</label>
-                <textarea id="man-add-json" class="pol-source-input man-source" rows={8} spellcheck={false} value={text} onInput={(e: any) => setText(e.target.value)} />
+                <div class="man-json-head">
+                    {tree ? <span class="perm-label" id="man-add-json-label">Manifest (JSON)</span> : <label class="perm-label" for="man-add-json">Manifest (JSON)</label>}
+                    <button type="button" class="raw-btn" onClick={toggleSource}>{tree ? "Edit" : "Show as tree"}</button>
+                </div>
+                {tree
+                    ? <div class="pol-tree" role="group" aria-labelledby="man-add-json-label"><JsonNode key={text} v={tree.value} opened={opened} inert /></div>
+                    : <textarea ref={source} id="man-add-json" class="pol-source-input man-source" rows={8} spellcheck={false} value={text} onInput={(e: any) => setText(e.target.value)} />}
                 <button class="test-btn" onClick={add}>Add</button>
             </div>
         </>
