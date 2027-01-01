@@ -6185,28 +6185,46 @@ test("files viewer: previous and next are left of the name and neither moves fro
     await page.close();
 });
 
-test("files viewer: the ⋮ holds the same items as the file's row in the files panel, for a file of the agent's and an attached one", async () => {
-    for (const attached of [false, true]) {
+test("files viewer: the ⋮ holds the same items as the file's row in the files panel, for a file of the agent's and an attached one, on every kind of runtime", async () => {
+    const ALL = ["Hide from the model", "Rename…", "Move to…", "Download", "Delete…"];
+    // what the runtime may do, and the whole list for each file; no list is no button, in the row and in the viewer
+    const shapes = [
+        { what: "it manages and reads files", caps: {}, agent: ALL, attached: ["Hide from the model", "Download", "Delete…"] },
+        { what: "it manages no files", caps: { manageFiles: false }, agent: ["Hide from the model", "Download"], attached: ["Hide from the model", "Download"] },
+        { what: "it neither manages nor reads files", caps: { manageFiles: false, readFiles: false }, agent: ["Hide from the model"], attached: ["Hide from the model"] },
+        { what: "it lists without detail, as over a hub", caps: {}, hub: true, agent: null, attached: null },
+    ];
+    for (const shape of shapes) for (const folder of ["agent", "attached"]) await test.step(`${shape.what}: ${folder}`, async () => {
         const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
+        await page.evaluate(([caps, hub]) => {
+            const fake = globalThis.__chatFake;
+            fake.setRuntime("laptop", { capabilities: { ...fake._runtimes.find((r) => r.id === "laptop").capabilities, ...caps } });
+            if (hub) fake.filesDetail = false;
+        }, [shape.caps, !!shape.hub]);
         await openFilesPanel(page);
-        const file = attached ? "notes.txt" : "out.json";
-        await page.locator(".fp-body [data-sel='" + (attached ? "attached" : "agent") + "'] .tri").click();
-        const row = page.locator(".fp-body .fp-row-wrap", { hasText: file });
-        await row.hover();
-        await row.locator(".fp-more-btn").click();
-        await expect(menuItems(page).first()).toBeVisible();
-        const inRow = await menuItems(page).allTextContents();
-        const label = await row.locator(".fp-more-btn").getAttribute("aria-label");
-        await page.keyboard.press("Escape");
-        await page.locator(".fp-row", { hasText: file }).dblclick();
+        const file = folder === "attached" ? "notes.txt" : "out.json", expected = shape[folder];
+        await page.locator(`.fp-body [data-sel='${folder}'] .tri`).click();
+        const button = page.locator(".fp-row", { hasText: file }), row = page.locator(".fp-body .fp-row-wrap", { hasText: file });
+        await button.hover();
+        let label = null;
+        if (expected) {
+            await row.locator(".fp-more-btn").click();
+            await expect(menuItems(page)).toHaveText(expected);
+            label = await row.locator(".fp-more-btn").getAttribute("aria-label");
+            await page.keyboard.press("Escape");
+        } else await expect(page.locator(".fp-more-btn")).toHaveCount(0);
+        await button.dblclick();
+        await expect(page.locator(".chat-overlay-named .chat-overlay-name")).toHaveText(file);
+        await expect(page.locator(".chat-overlay-named .chat-overlay-body")).not.toBeEmpty();
         const more = page.locator(".chat-overlay-more button");
-        await expect(more).toHaveAttribute("aria-label", label);
-        await more.click();
-        await expect(menuItems(page)).toHaveText(inRow);
-        expect(inRow.length).toBeGreaterThan(1);
+        if (expected) {
+            await expect(more).toHaveAttribute("aria-label", label);
+            await more.click();
+            await expect(menuItems(page)).toHaveText(expected);
+        } else await expect(more).toHaveCount(0);
         expect(errors).toEqual([]);
         await page.close();
-    }
+    });
 });
 
 test("files viewer: Rename and Move from the ⋮ keep the viewer on the file under its new name and place", async () => {
