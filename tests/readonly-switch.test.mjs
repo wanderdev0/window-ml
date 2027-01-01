@@ -159,6 +159,24 @@ test("a rest and a spread give one answer on a Proxy of the page's, whatever its
     for (const src of ["const { ...r } = p; return r", "return { ...p }"]) await assert.rejects(withPage(src, hostile()), /no/, src);
 });
 
+test("a spread and a rest take a source's names once and ask for each again at its turn, as V8 does", async () => {
+    const def = (o, k, enumerable) => Object.defineProperty(o, k, { value: k, enumerable, configurable: true });
+    const SOURCES = {
+        "deletes a later key": () => { const p = { ran: [], get a() { delete p.b; return 1; }, get b() { p.ran.push("b"); return 2; }, c: 3 }; return p; },
+        "adds a key": () => { const p = { ran: [], get a() { p.z = 9; return 1; }, b: 2 }; return p; },
+        "hides a later key": () => { const p = { ran: [], get a() { def(p, "b", false); return 1; }, b: 2 }; return p; },
+        "shows a hidden key": () => { const p = def({ ran: [], get a() { def(p, "b", true); return 1; } }, "b", false); return p; },
+        "deletes and adds one again": () => { const p = { ran: [], get a() { delete p.b; p.b = "new"; return 1; }, b: 2, c: 3 }; return p; },
+        "a Proxy that gives a name it has no property for": () => new Proxy({ a: 1, b: 2, c: 3 }, { getOwnPropertyDescriptor: (t, k) => k === "b" ? undefined : Reflect.getOwnPropertyDescriptor(t, k) }),
+    };
+    const COPIES = [["return { ...p }", (p) => ({ ...p })], ["const { ...r } = p; return r", ({ ...r }) => r], ["const { c, ...r } = p; return r", ({ c, ...r }) => r], ["const { a, ...r } = p; return r", ({ a, ...r }) => r]];
+    for (const [what, make] of Object.entries(SOURCES)) for (const [src, native] of COPIES) for (const realm of REALMS) {
+        const ours = make(), theirs = make(), want = native(theirs), got = await withPage(src, ours, realm);
+        assert.deepEqual(Object.entries(got).filter(([k]) => k !== "ran"), Object.entries(want).filter(([k]) => k !== "ran"), `${realm}, ${what}: ${src}`);
+        assert.deepEqual(ours.ran, theirs.ran, `${realm}, ${what}: ${src}`);
+    }
+});
+
 test("a rest is charged a step for each property, the ones left out too", async () => {
     const big = Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`k${i}`, i]));
     await assert.rejects(withPage("let n = 0; while (n >= 0) { const { k1, ...r } = p; n++; }", big), (e) => e instanceof ResourceStop && e.kind === "steps");

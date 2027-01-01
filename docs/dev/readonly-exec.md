@@ -195,6 +195,7 @@ What each statement JavaScript ends at a line break, and each statement keyword 
   In braces a `const` or `let` is read.
 - `{ a, ...rest }`: `rest` is a new object of the script's own, holding the source's own enumerable properties that the pattern does not name, each
   read through the member-read guard and charged a step, as `{ ...o }` copies them (`copyFields`): a source with an own `__proto__` key asks in both.
+  Both take the source's names once and ask for each again at its turn: a key an earlier getter deleted is not in the copy, nor is one it added.
   With a rest, `null` and `undefined` throw a TypeError, as in JavaScript.
 - `Object.groupBy(items, f)`: the items are judged as `Array.from`'s are, `f`'s answer as a key of an object is, and the result and its groups are the
   script's own; a group named `__proto__` is an own key of an object that has no prototype. `toSorted(f)` is judged and charged as `sort` is, and builds

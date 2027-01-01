@@ -1143,7 +1143,9 @@ export class Evaluator {
      *  @param but the names left out */
     private copyFields(src: unknown, into: Record<string, unknown>, but?: ReadonlySet<string>): Record<string, unknown> {
         const named = this.credentialRead;
-        if (src != null) for (const k of Object.keys(Object(src))) { this.tick(); if (!but?.has(k)) into[k] = this.prop(src, k); }
+        const from = Object(src);   // nothing of null and undefined
+        // The names are taken once, and each is asked for again at its turn: a getter read before it may have deleted it.
+        for (const k of Object.getOwnPropertyNames(from)) { this.tick(); if (!but?.has(k) && Object.prototype.propertyIsEnumerable.call(from, k)) into[k] = this.prop(src, k); }
         this.credentialRead = named;   // it takes every field and names none
         return into;
     }
