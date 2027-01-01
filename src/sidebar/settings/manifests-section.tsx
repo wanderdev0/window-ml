@@ -24,7 +24,7 @@ const MANIFEST_STORAGE_KEYS = ["ml_manifests_global", "ml_manifests_workspace"];
 const MANIFEST_STARTER = JSON.stringify({ program: "mytool", version: { range: "*", args: [], pattern: "" }, command: { effects: ["read"], paths: "operands", flags: {} } }, null, 2);
 
 /** How many rows of a manifest's tree start open: a small one whole, a large one (`gh`'s is thousands) by its top
- *  levels. What holds a marked character opens whatever this says (`jtOpenSet`). */
+ *  levels. What holds a marked character opens whatever this says, down to `JT_LEVELS` levels (`jtOpenSet`). */
 const MANIFEST_ROWS = 48;
 
 /**

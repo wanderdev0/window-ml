@@ -216,7 +216,9 @@ test("ValueOut's tree is not inert: a hover card for a string with escapes, its 
     const host = doc.createElement("div");
     doc.body.appendChild(host);
     const text = JSON.stringify({ a: "window-ml:settings/x https://e.example/x @tool:t", b: "x\u202ey\nz", c: { d: 1, e: 2 } });
-    render(h(ValueOut, { text, treeFirst: true }), host);
+    render(h(ValueOut, { text }), host);
+    // The tree asked for over the text starts folded; one drawn first opens a value this short in full.
+    (await until(() => [...host.querySelectorAll("button.code-tool")].find((b) => b.textContent === "tree"), "the toggle")).click();
     const node = await until(() => host.querySelector(".jt-node"), "the tree");
     assert.equal(host.querySelectorAll("a,[href]").length, 0, "an address is no link there either");
     const esc = host.querySelectorAll(".hc");

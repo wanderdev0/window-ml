@@ -271,7 +271,10 @@ const treeText = JSON.stringify({
 });
 
 test("the returned value's tree marks a key, a string, a preview, a nested key, a cut string and the hover card", async () => {
-    await value({ text: treeText, treeFirst: true }, async (root) => {
+    await value({ text: treeText }, async (root) => {
+        // Asked for over the text, so it starts folded and has a preview to read.
+        clickAt([...root.querySelectorAll("button.code-tool")].find((b) => b.textContent === "tree"));
+        await settled();
         const tree = () => root.querySelector(".jt-value");
         markedIn(tree(), "the tree");
         assert.ok(tree().textContent.includes(`"${badJson("key")}"`), "the key, in the JSON form");
@@ -291,6 +294,17 @@ test("the returned value's tree marks a key, a string, a preview, a nested key, 
         const card = hc.querySelector(".hc-text");
         markedIn(card, "the hover card");
         assert.ok(card.textContent.startsWith(shownBad("card")), "the card reads as prose");
+    });
+});
+
+test("the returned value's tree drawn first, open in full, marks its keys, its nested key and its strings", async () => {
+    await value({ text: treeText, treeFirst: true }, async (root) => {
+        markedIn(root.querySelector(".jt-value"), "the tree");
+        assert.equal(root.querySelectorAll(".jt-preview").length, 0, "nothing is folded");
+        const at = (sel, word) => [...root.querySelectorAll(sel)].find((e) => e.textContent.includes(word));
+        markedIn(at(".jt-key-text", "key"), "the key");
+        markedIn(at(".jt-key-text", "nested"), "the nested key");
+        for (const word of ["str", "long", "card"]) markedIn(at(".jt-val", word), `the string ${word}`);
     });
 });
 

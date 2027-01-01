@@ -126,10 +126,12 @@ function tokenRender(d: RenderDescriptor | undefined, rawText: string, ctx?: Cod
             if (d.image) return { node: <ClickableImg src={d.image} alt="output" />, block: true };
             rawText = d.value ?? d.stdout ?? rawText; break;
     }
+    // A cited object or array opens as the tree in every view (a value that is not JSON has no tree and stays text).
     const j = tryPrettyJson(rawText);
-    if (j) return { node: <ValueOut text={j} />, block: true };
+    if (j) return { node: <ValueOut text={j} treeFirst />, block: true };
     const block = !!rawText && (rawText.length > 80 || /\n/.test(rawText));
-    return { node: block ? <ValueOut text={rawText} /> : <code class="tok-val"><LinkedLine line={rawText} visible="prose" /></code>, block };
+    // `treeFirst` here too: JSON cut off for the UI does not pretty-print, and still has a tree.
+    return { node: block ? <ValueOut text={rawText} treeFirst /> : <code class="tok-val"><LinkedLine line={rawText} visible="prose" /></code>, block };
 }
 
 // One embedded @tool citation, resolved to the step it cites — rendered as the ACTUAL (focused) output, with a

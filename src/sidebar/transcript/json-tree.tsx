@@ -25,6 +25,10 @@ export const JT_SEEN: object = Object.freeze({});
  *  mount 50,000 rows the moment you expand it. */
 export const JT_PAGE = 200;
 
+/** How many levels deep a tree looks for a marked character or the cut, and opens by itself: each open level is a component
+ *  inside the last one, and a value can be nested thousands deep. What is below stays folded until it is clicked. */
+export const JT_LEVELS = 256;
+
 /** How many characters of a string a tree row shows before "show all", as the browser console cuts a long string. */
 export const JT_STR_CUT = 240;
 
@@ -76,7 +80,7 @@ const HLJS_OF: Record<string, string> = { string: "hljs-string", number: "hljs-n
 /** Does the cut marker sit anywhere under `v`? It is always a LAST member, so only the chain of last members is walked,
  *  and a folded container can say "cut" in its preview without drawing its children. */
 function holdsCut(v: unknown): boolean {
-    for (let n = v, i = 0; n && typeof n === "object" && i < 256; i++) {
+    for (let n = v, i = 0; n && typeof n === "object" && i < JT_LEVELS; i++) {
         const vals = Array.isArray(n) ? n : Object.values(n);
         const last = vals[vals.length - 1];
         if (last === JT_CUT) return true;
@@ -88,28 +92,28 @@ function holdsCut(v: unknown): boolean {
 /** Does the tree draw a marker for this text: a key or a string, as the JSON text it is shown as. */
 const drawsMark = (s: string): boolean => markedParts(JSON.stringify(s), "json").some((p) => p.mark);
 
-/** Does a value, or anything under it (keys included), draw a marker. */
-const holdsMark = (v: unknown): boolean => typeof v === "string" ? drawsMark(v)
-    : !!v && typeof v === "object" && Object.entries(v).some(([k, x]) => (!Array.isArray(v) && drawsMark(k)) || holdsMark(x));
+/** Does a value, or anything within `levels` levels under it (keys included), draw a marker. */
+const holdsMark = (v: unknown, levels = JT_LEVELS): boolean => typeof v === "string" ? drawsMark(v)
+    : levels > 0 && !!v && typeof v === "object" && Object.entries(v).some(([k, x]) => (!Array.isArray(v) && drawsMark(k)) || holdsMark(x, levels - 1));
 
 /**
  * Which containers of a value a tree starts with open, so that it reads without being a wall: level by level from the
  * root while the tree stays within `rows` rows, and every container with a marked character somewhere in it, however
- * deep and however long that makes the tree. Given to {@link JsonNode} as `opened`.
+ * long that makes the tree. Neither opens more than {@link JT_LEVELS} levels. Given to {@link JsonNode} as `opened`.
  * @param v the value the tree draws
  * @param rows how many rows the unmarked part may take; the root opens whatever its size
  */
 export function jtOpenSet(v: unknown, rows: number): WeakSet<object> {
     const open = new WeakSet<object>();
-    const queue: object[] = v && typeof v === "object" ? [v] : [];
+    const queue: [node: object, level: number][] = v && typeof v === "object" ? [[v, 1]] : [];
     let used = 1;
     for (let i = 0; i < queue.length; i++) {
-        const node = queue[i], members = Object.values(node);
+        const [node, level] = queue[i], members = Object.values(node);
         // An open container adds its members and its closing row to the one row it had closed.
-        if (i > 0 && used + members.length + 1 > rows && !holdsMark(node)) continue;
+        if (i > 0 && used + members.length + 1 > rows && !holdsMark(node, JT_LEVELS - level + 1)) continue;
         open.add(node);
         used += members.length + 1;
-        for (const x of members) if (x && typeof x === "object" && Object.keys(x).length) queue.push(x);
+        if (level < JT_LEVELS) for (const x of members) if (x && typeof x === "object" && Object.keys(x).length) queue.push([x, level + 1]);
     }
     return open;
 }
@@ -171,8 +175,8 @@ const copyMenu = (v: unknown, path: string): CtxItem[] => [
 
 /** A JSON TREE — the raw args, a tool's parameter schema. Control, direction and invisible characters in its keys, strings,
  *  previews and hover card are shown (visible-text.tsx); what a menu copies is the exact value. Collapsible by default; `allOpen` makes it
- *  non-collapsible at EVERY depth, which is what the raw In view passes so nothing can be folded away
- *  from a Ctrl+F. Keys carry their schema `description` as a tooltip, and one not in the schema is
+ *  non-collapsible down to {@link JT_LEVELS} levels, which is what the raw In view passes so nothing in them can be folded
+ *  away from a Ctrl+F; a container below that starts folded and opens on a click. Keys carry their schema `description` as a tooltip, and one not in the schema is
  *  flagged as a likely hallucinated argument.
  *
  *  @gallery empty root array {"v": []}
@@ -198,10 +202,14 @@ export function JsonNode({ k, v, depth = 0, defaultOpen, opened, schema, desc, u
     menuExtra?: (path: string, v: unknown) => CtxItem[] }) {
     const branch = !!v && typeof v === "object";
     const menu = path != null && v !== JT_CUT && v !== JT_SEEN ? (e: MouseEvent) => { e.stopPropagation(); openCtxMenu(e, [...copyMenu(v, path), ...(menuExtra?.(path, v) ?? [])], { mark: e.currentTarget as Element }); } : undefined;
-    const [open, setOpen] = useState(allOpen || (opened ? branch && opened.has(v as object) : defaultOpen ?? depth < 1));   // allOpen → expanded at EVERY depth (the raw In view)
+    // Past JT_LEVELS nothing opens by itself, whatever the caller asked for: a container there is folded until it is clicked.
+    const byItself = depth < JT_LEVELS;
+    const [open, setOpen] = useState(byItself && (allOpen || (opened ? branch && opened.has(v as object) : defaultOpen ?? depth < 1)));   // allOpen → expanded at every depth up to the limit (the raw In view)
     // With `opened`, the first page runs on to the last member that holds a mark.
     const [shown, setShown] = useState(() => !opened || !branch ? JT_PAGE : Object.entries(v as object).reduce((n, [mk, x], i) => (drawsMark(mk) || holdsMark(x) ? Math.max(n, i + 1) : n), JT_PAGE));
-    const pad = { paddingLeft: `${depth * 13}px` };
+    // Two characters a level, as `JSON.stringify(v, null, 2)` writes it, in the row's own font.
+    const indent = (d: number) => ({ paddingLeft: `${d * 2}ch` });
+    const pad = indent(depth);
     // Where the text was cut. Its own row, in the container that was still open, so the reader sees exactly
     // which member is the last one that arrived. `cut` is the sentence; the tree's caller writes it.
     const dimCls = dim ? " jt-unsent" : "";
@@ -241,7 +249,7 @@ export function JsonNode({ k, v, depth = 0, defaultOpen, opened, schema, desc, u
     const props = !arr && schema?.properties && typeof schema.properties === "object" ? schema.properties as Record<string, unknown> : null;
     // allOpen (the raw In view) is non-collapsible → drop the chevron, so the opening brace isn't pushed
     // right of the closing one and keys indent cleanly under it.
-    const collapsible = !allOpen;
+    const collapsible = !allOpen || !byItself;
     const from = unsent?.get(v as object);
     // The last REAL member takes no comma; a marker (JT_CUT, JT_SEEN) is a row of its own and never takes one.
     let lastReal = entries.length - 1;
@@ -258,7 +266,7 @@ export function JsonNode({ k, v, depth = 0, defaultOpen, opened, schema, desc, u
             {trail}
         </div>
         {open ? <>
-            {/* allOpen (the raw In view) draws every member: it exists so Ctrl+F can reach all of them. */}
+            {/* allOpen (the raw In view) draws every member: it exists so Ctrl+F can reach them. */}
             {(allOpen ? entries : entries.slice(0, shown)).map(([ek, ev], i) => {
                 const mark = ev === JT_CUT || ev === JT_SEEN;
                 return <JsonNode key={ek} k={arr || mark ? undefined : ek} v={ev} depth={depth + 1} schema={childOf(ek)} desc={arr ? undefined : childOf(ek)?.description} unknown={!!props && !mark && !(ek in props)} allOpen={allOpen} cut={cut} inert={inert} opened={opened} closedName={mark ? undefined : memberName?.(ev)}
@@ -266,7 +274,7 @@ export function JsonNode({ k, v, depth = 0, defaultOpen, opened, schema, desc, u
                     unsent={unsent} dim={from != null && i >= from} path={path != null && !mark ? childPath(path, ek, arr) : undefined} times={times} menuExtra={menuExtra} comma={!mark && i < lastReal} />;
             })}
             {!allOpen && entries.length > shown
-                ? <div class="jt-row" style={{ paddingLeft: `${(depth + 1) * 13}px` }}><button class="jt-more" onClick={() => setShown(n => n + JT_PAGE)}>show {Math.min(JT_PAGE, entries.length - shown)} more of {entries.length - shown}</button></div>
+                ? <div class="jt-row" style={indent(depth + 1)}><button class="jt-more" onClick={() => setShown(n => n + JT_PAGE)}>show {Math.min(JT_PAGE, entries.length - shown)} more of {entries.length - shown}</button></div>
                 : null}
             <div class="jt-row" style={pad}><span class="jt-brace">{arr ? "]" : "}"}</span>{sep}</div>
         </> : null}

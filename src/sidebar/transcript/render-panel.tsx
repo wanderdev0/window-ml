@@ -34,7 +34,7 @@ import { codeNotes, notesState, notesHidden, fetchLineNotes, toggleLineNotes, Lo
 import { localHostOf } from "../../local-address";
 import { Prose } from "./prose";
 import { stepBefore } from "../../pointers/answer-tokens";
-import { JsonNode, JT_CUT, JT_SEEN } from "./json-tree";
+import { JsonNode, jtOpenSet, JT_CUT, JT_SEEN } from "./json-tree";
 import { parseLooseJson } from "../../json-repair";
 import { notesByLine } from "../code/annotate";
 import { templateSites, templateSources } from "../code/code-templates";
@@ -1232,7 +1232,7 @@ function clearFindPaint(): void {
  *     it holds still so you can read, and resumes following the moment you return to the bottom.
  *  Deliberately children-based (not a section schema): each tool's sections legitimately differ (python has a
  *  DataFrame/LaTeX/image; exec has a console), while the CONTAINER behaviour is what's worth sharing. */
-export function OutputCell({ children, text, corner, fill, tail }: { children: ComponentChildren; text?: boolean; corner?: ComponentChildren; fill?: boolean; tail?: boolean }) {
+export function OutputCell({ children, text, corner, fill, tail, cls }: { children: ComponentChildren; text?: boolean; corner?: ComponentChildren; fill?: boolean; tail?: boolean; /** a further class on the cell */ cls?: string }) {
     const box = useRef<HTMLDivElement>(null);
     const follow = useRef(true);                       // tail-follow armed? (parked at the bottom)
     const drawn = useRef(false);                       // has the first effect run? (the first draw decides where the cell opens)
@@ -1282,7 +1282,7 @@ export function OutputCell({ children, text, corner, fill, tail }: { children: C
         followDrag(e, (ev) => setDragH(Math.max(60, Math.round(start + (ev.clientY - startY)))));
     };
     return (
-        <div class={`r-outcell${fill ? " fill" : ""}`}>
+        <div class={`r-outcell${fill ? " fill" : ""}${cls ? ` ${cls}` : ""}`}>
             {/* Ctrl/Cmd+F opens an in-cell find (the cell is focusable so the shortcut is scoped to it, not the page). */}
             {find.bar}
             {/* `text` marks a cell whose content is PLAIN OUTPUT — a console stream, a traceback — as opposed
@@ -2028,13 +2028,18 @@ function markSeen(value: object, seenText: string): WeakMap<object, number> | un
     return unsent;
 }
 
+/** How many rows a returned value's tree may start with where the tree is what is drawn first ({@link ValueOut}). */
+const VALUE_TREE_ROWS = 20;
+
 /** A tool's returned VALUE (exec, python_exec): the JSON text exactly as the model got it, plus a corner button that
  *  draws it as a collapsible JSON TREE whenever it is an object or array. A value clipped for the UI (the
  *  `… [first K of M chars]` note) still gets its tree: the part that arrived whole, closed at the cut, with a row
- *  saying where the cut was. Text is the default, since it is what the model read and what Ctrl+F searches; the calm
- *  view (`treeFirst`) opens a JSON value as the tree instead, with "text" one click away. */
+ *  saying where the cut was. Text is the default in a step's own output, since it is what the model read and what
+ *  Ctrl+F searches; `treeFirst` (the calm view, and a value cited in an answer) opens a JSON value as the tree
+ *  instead, with "text" one click away. That tree starts open level by level while it stays within
+ *  {@link VALUE_TREE_ROWS} rows, so a short value reads in full; one asked for over the text starts folded, as its outline. */
 export function ValueOut({ text, fill, seen, after, treeFirst }: { text: string; fill?: boolean; /** chars the model received; absent → all */ seen?: number;
-    /** open as the tree rather than the text, when the value is JSON (the calm view's default; the toggle still flips it) */ treeFirst?: boolean;
+    /** open as the tree rather than the text, when the value is JSON (the toggle still flips it) */ treeFirst?: boolean;
     /** drawn inside the cell, after the value (an exec's print notes), so it scrolls and is found with it */
     after?: ComponentChildren }) {
     const partial = seen != null && seen < text.length;
@@ -2046,7 +2051,7 @@ export function ValueOut({ text, fill, seen, after, treeFirst }: { text: string;
         const fresh = parseLooseJson(text)!;
         const value = fresh.cutPath ? markCut(fresh.value, fresh.cutPath) : fresh.value;
         // The seen marker goes in AFTER the cut marker: both are placed by position, and the cut is always at the end.
-        return { value, unsent: partial ? markSeen(value, text.slice(0, seen)) : undefined };
+        return { value, opened: treeFirst ? jtOpenSet(value, VALUE_TREE_ROWS) : undefined, unsent: partial ? markSeen(value, text.slice(0, seen)) : undefined };
     }, [asTree, text, seen]);
     // A value that is not JSON but holds an http(s) address draws as plain output, so the address is a link (an embedded
     // sign-in link is the case). JSON keeps its highlighting.
@@ -2062,11 +2067,11 @@ export function ValueOut({ text, fill, seen, after, treeFirst }: { text: string;
     // copies the TEXT whichever view is showing, since a tree is a way of reading the same thing.
     const corner = <>
         <CopyBtn text={text} tip="copy the value" />
-        <button class={`code-tool${asTree ? " on" : ""}`} aria-pressed={asTree} {...cursorTipPlain(tip)} onClick={() => setAsTree(v => !v)}>{asTree ? "text" : "tree"}</button>
+        <button class="code-tool" aria-pressed={asTree} {...cursorTipPlain(tip)} onClick={() => setAsTree(v => !v)}>{asTree ? "text" : "tree"}</button>
     </>;
     return (
-        <OutputCell fill={fill} corner={corner}>
-            {tree ? <div class="jt-value"><JsonNode v={tree.value} defaultOpen cut={cut} unsent={tree.unsent} /></div> : asText}
+        <OutputCell cls="r-valcell" fill={fill} corner={corner}>
+            {tree ? <div class="code jt-value"><JsonNode v={tree.value} defaultOpen opened={tree.opened} cut={cut} unsent={tree.unsent} /></div> : asText}
             {after}
         </OutputCell>
     );
