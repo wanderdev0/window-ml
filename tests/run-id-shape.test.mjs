@@ -77,8 +77,12 @@ test("a page's START_RUN makes a run under a minted id, and under no other", T, 
     assert.equal(good.asked.length, 1, "control: the minted id's run asked the model");
 
     const { bg, asked, listed } = worker();
-    for (const id of [WEAK, "f".repeat(31), "f".repeat(33), MINTED.toUpperCase(), `${MINTED.slice(1)}g`, `${MINTED}\n`, "", undefined, null, 7, {}]) {
+    for (const id of [WEAK, "f".repeat(31), "f".repeat(33), MINTED.toUpperCase(), `${MINTED.slice(1)}g`]) {
         assert.equal((await answered(bg.send(start(id), tab())))?.error, RUN_ID_SHAPE_REFUSED, JSON.stringify(id));
+    }
+    // What is no id at all is the payload check's to refuse, and it says so.
+    for (const id of ["", `${MINTED}\n`, undefined, null, 7, {}]) {
+        assert.match((await answered(bg.send(start(id), tab())))?.error ?? "", /^START_RUN refused: .*runId/, JSON.stringify(id));
     }
     await flush();
     assert.equal(asked.length, 0);
