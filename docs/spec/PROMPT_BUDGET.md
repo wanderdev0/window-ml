@@ -59,6 +59,10 @@ worker built is sent a description of 2,206 characters, 2,057 before. Read from 
 (src/python/ml-points.ts), only in a result whose search for `ml.Point` and `ml.Box` stopped early; nothing is added to a
 call that has none. It ends with what to do: return the points in a smaller value. Not measured against a bench.
 
+**2027-01-01: `exec`'s short description says which read-only code runs without asking in fewer words, −24
+characters a call.** It had listed `.push`, `+=` and `for(;;)` as code that asks; a change to a list or a name the script
+made, and every loop but `for…in`, run without asking. Not measured against a bench.
+
 **2026-12-26: JavaScript names persist, +74 characters a call in a run the worker drives with `exec`.** exec's sentence on `state` (121
 characters) becomes one on names (130), and the lifetimes list gains one entry (65; 42 when the idle time is 0). The
 details paragraph is paid only when read ([`ONE_EXECUTOR.md`](ONE_EXECUTOR.md), section 9). Not measured against a bench.
@@ -677,7 +681,7 @@ the shell on; the size texts never carry it.
 | expanded-chars | 205 | 51 | Stopped: the script used a value whose strings expand to over 100,000,000 characters, the most one step may walk, and nothing it computed, printed or added was kept. Narrow the selection or work in pieces. |
 | cells | 192 | 48 | Stopped: the script read over 5,000,000 cells of stored tables, the most one script may read, and nothing it computed, printed or added was kept. Read fewer rows or columns, or work in pieces. |
 | depth | 158 | 40 | Stopped: the script's own functions nested past the depth limit (256 calls) and nothing it computed, printed or added was kept. Write the recursion as a loop. |
-| loop | 149 | 37 | Not run: the loop has a test that is always true and no `return` in its body, so it never ends. Add a `return` or give it a test that can turn false. |
+| loop | 164 | 41 | Not run: the loop has no test, or one that is always true, and no `return` or `break` in its body, so it never ends. Add one, or give it a test that can turn false. |
 
 Paid only by a call that stops, once; nothing is added to any prompt. "Nothing it computed, printed or added was kept"
 is true of the interpreter (the answer set is restored, no value or log comes with the error); a program `ml.sh`
@@ -1071,3 +1075,9 @@ asked for. Not measured against a bench.
 The clause every run with no tab and `exec` carries now says a read-only script also reads files (`ml.fs`): 17 more
 characters. An `exec` that names `ml.fs` and is not read-only is refused with a text of its own, paid once by the call it
 answers: 95 characters, 131 with the `python_exec` sentence. Not measured against a bench.
+
+## 2027-01-01: a cell that waits for a restart after a library was removed (`src/sw/sw-python.ts`)
+
+Nothing is added to a request. When the sandboxes could not be restarted after a library was removed, a cell that is not
+sent for it answers "Not run: the Python sandbox could not be restarted after a library was removed. The next cell tries
+again." (106 characters), paid only by that call. Nothing standing. Not measured against a bench.

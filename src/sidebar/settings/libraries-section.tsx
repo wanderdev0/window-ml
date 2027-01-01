@@ -13,8 +13,8 @@ import { Disclosure } from "../disclosure";
 import { saysMade } from "../made";
 import { RowHead } from "./settings-row";
 
-/** What the worker's `LIBRARIES` answers: the stored libraries, and after a remove how many sandboxes it restarted. */
-export interface LibrariesView { libraries: StoredLibrary[]; restarted?: number }
+/** What the worker's `LIBRARIES` answers: the stored libraries, and after a remove how many sandboxes it restarted, or that the restart could not be sent. */
+export interface LibrariesView { libraries: StoredLibrary[]; restarted?: number; restartFailed?: true }
 /** The storage key the store lives under, re-read on change. Defined as LIBRARIES_KEY in src/sw/sw-libraries.ts (worker code, not imported into this bundle). */
 const LIBRARIES_STORAGE_KEY = "ml_libraries_global";
 
@@ -28,7 +28,7 @@ function askLibraries(payload: Record<string, unknown>): Promise<{ view?: Librar
         try {
             chrome.runtime.sendMessage({ type: "LIBRARIES", payload, ...saysMade() }, (res: { data?: LibrariesView; error?: string } | undefined) => {
                 void chrome.runtime.lastError;
-                if (res?.data) resolve({ view: { libraries: res.data.libraries ?? [], restarted: res.data.restarted } });
+                if (res?.data) resolve({ view: { libraries: res.data.libraries ?? [], restarted: res.data.restarted, ...(res.data.restartFailed ? { restartFailed: true as const } : {}) } });
                 else resolve(res?.error ? { error: res.error } : null);
             });
         } catch { resolve(null); }
@@ -88,7 +88,7 @@ export function LibrariesSectionBody({ initial }: { initial?: LibrariesView }) {
             setView(r.view);
             setErr("");
             const n = r.view.restarted ?? 0;
-            setNote(`Removed ${s.module}. ${n ? `${n} Python sandbox${n === 1 ? "" : "es"} restarted, so no cell can still import it.` : "No Python sandbox had loaded a library, so none restarted."}`);
+            setNote(`Removed ${s.module}. ${r.view.restartFailed ? "The Python sandboxes could not be restarted. The extension tries again before the next Python cell and when it next starts; until then no new cell runs." : n ? `${n} Python sandbox${n === 1 ? "" : "es"} restarted, so no cell can still import it.` : "No Python sandbox had loaded a library, so none restarted."}`);
         });
     };
     return (
