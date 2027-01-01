@@ -118,6 +118,17 @@ test("a date becomes a number only where JavaScript makes it its time, and never
     for (const body of ['[new Date(1)].join() === ""', '[[new Date(1)]].flat().toString() === ""', "[new Date(2), new Date(1)].sort().length === 2", "({ [new Date(1)]: 1 }).x === 1"]) refused(body, /^not allowed/);
 });
 
+test("a date is refused wherever the host would convert it: a callback's answer, an argument, a field of the options", () => {
+    for (const body of ["[2, 1].sort(() => new Date(1)).length === 2", "-new Date(1) === -1", "`${new Date(1)}` === 'b'", '"a".localeCompare(new Date(1)) === 1', "'a'.localeCompare('b', 'en', new Date(1)) === -1", "(5).toLocaleString('en', { minimumFractionDigits: new Date(2) }) === '5.00'"])
+        refused(body, /was given a date; use its getTime\(\)/);
+    refused('"a".replace("a", () => new Date(1)) === "b"', /a replacer that returns an object/);
+    refused("JSON.stringify({ a: 1 }, [new Date(1)]) === '{}'", /an object in its list of names/);
+    // A replacer of JSON.stringify is not such a place: what it answers is written as an object is, in JavaScript too.
+    const written = "JSON.stringify({ a: 1 }, (k, v) => k === 'a' ? new Date(1) : v) === '{\"a\":{}}'";
+    assert.equal(runExpression(written), true);
+    holds(written);
+});
+
 test("a date is no pair's key in Object.fromEntries, whatever holds the pairs, and may be a pair's value", () => {
     for (const pairs of ["[[new Date(1), 1]]", "new Map([[new Date(1), 1]])", "new Set([[new Date(1), 1]])", "new Map([[new Date(1), 1]]).entries()", "[['a', 1], [new Date(1), 1]]"])
         refused(`Object.keys(Object.fromEntries(${pairs})).join() === "1"`, /Object.fromEntries was given a date; use its getTime\(\)/);
