@@ -93,7 +93,11 @@ const store = (): ValueStore => values ??= new ValueStore({
 // what a session's runs write under `agent/` (agent-files.ts), its quota asked of the worker at each file opened for
 // writing. A file discarded unwritten is noted in the store and in the run log.
 const filesHide = makeHideRule(async (session) => ((await chrome.runtime.sendMessage({ type: "FILES_HIDE_LIST", session })) as { entries?: HideEntry[] | null } | undefined)?.entries ?? null);   // state: plumbing — one rule for the one reader
-chrome.runtime.onMessage.addListener((msg: { type?: unknown } | undefined) => { if (msg?.type === "FILES_HIDE_CHANGED") filesHide.forget(); return false; });
+chrome.runtime.onMessage.addListener((msg: { type?: unknown } | undefined, sender) => {
+    if (sender.id !== chrome.runtime.id || sender.tab) return false;
+    if (msg?.type === "FILES_HIDE_CHANGED") filesHide.forget();
+    return false;
+});
 const agentFiles = new AgentFiles();   // state: plumbing — a handle to the ml-agent-files database, declared as session.files
 const filesSource = createFilesSource({ store, send: (m) => chrome.runtime.sendMessage(m) });   // state: plumbing — the shelf the one reader reads
 const filesReader = new RangedReader({ hidden: filesHide.rule, hiddenWhy: filesHide.why, hiddenAt: filesHide.at,   // state: plumbing — the one reader, a channel per worker
@@ -1001,7 +1005,7 @@ function ensureArchiveWorker(): Worker {
 chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     // Only the service worker asks (sw-image-compact.ts), and only ever about a PNG data URL: the worker FETCHES the
     // URL to decode it, so anything else would make it a fetcher.
-    if (msg?.type === "IMAGE_COMPACT" && !sender.tab && typeof msg.url === "string" && PNG_DATA_URL.test(msg.url)) {
+    if (msg?.type === "IMAGE_COMPACT" && sender.id === chrome.runtime.id && !sender.tab && typeof msg.url === "string" && PNG_DATA_URL.test(msg.url)) {
         void imageWorkers.compact({ url: msg.url }).then(sendResponse);
         return true;
     }
@@ -1073,6 +1077,7 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
 });
 
 chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
+    if (sender.id !== chrome.runtime.id || sender.tab) return undefined;
     // Start the runtime ahead of a run that is likely to need it (see the background's PYTHON_PREWARM). No
     // watchdog: nothing waits on it, and a run that later waits on a start that hangs arms its own. Prewarm
     // carries the same principal + mode as the run it is warming for, so it warms THAT principal's worker.
