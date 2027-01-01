@@ -22,8 +22,7 @@ export interface PyFormatted {
     /** The reflowed source. Identical to the input when nothing could be improved (or understood). */
     text: string;
     /** Original 1-based line → displayed 1-based line. A logical line broken across several displayed lines
-     *  maps every one of its original lines to where that statement STARTS, which is the line a traceback
-     *  means for a multi-line statement anyway. */
+     *  maps every one of its original lines to where that statement STARTS. */
     map: number[];
     /** Whether anything actually moved. A caveat on an unchanged line ("this may have looked different") is
      *  noise that undermines the times it is true, so surfaces check per line, not per file. */
@@ -34,6 +33,43 @@ type Tok = { kind: "str" | "comment" | "op" | "word" | "space" | "nl"; text: str
 
 const OPEN = "([{", CLOSE = ")]}";
 const CLOSER: Record<string, string> = { "(": ")", "[": "]", "{": "}" };
+
+/** A control character other than a tab and a line break. */
+const CONTROL = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/;
+
+/** The source with the line breaks Python reads: a lone carriage return is one, and a browser would draw it as a space. */
+export const pyLines = (src: string): string => src.replace(/\r(?!\n)/g, "\n");
+
+/** Whether every `{…}` field of an f-string or t-string is closed in `body`, the text up to the first quote of its own
+ *  kind: then that quote ends it. A quote inside a field begins a string there, so a field still open means it does not.
+ *  False also for what this does not read: a comment or a backslash in a field, a quote or a line break in a format spec. */
+function fieldsClose(body: string): boolean {
+    const open: { spec: boolean; depth: number }[] = [];
+    for (let i = 0; i < body.length; i++) {
+        const c = body[i], field = open[open.length - 1];
+        if (!field) {
+            if (c === "{" || c === "}") {   // doubled it is text; a backslash before it escapes nothing
+                if (body[i + 1] === c) i++;
+                else if (c === "{") open.push({ spec: false, depth: 0 });
+                else return false;
+            }
+        } else if (field.spec) {
+            if (c === "{") open.push({ spec: false, depth: 0 });
+            else if (c === "}") open.pop();
+            else if (/['"\\\r\n]/.test(c)) return false;
+        } else if (c === "'" || c === '"') {
+            const q = body.startsWith(c.repeat(3), i) ? c.repeat(3) : c, from = i + q.length;
+            let end = from;
+            while (end < body.length && !body.startsWith(q, end)) end += body[end] === "\\" ? 2 : 1;
+            if (/[ft][a-z]*$/i.test(body.slice(Math.max(0, i - 3), i)) && !fieldsClose(body.slice(from, end))) return false;
+            i = end + q.length - 1;   // past the end when nothing closes it, and the field stays open
+        } else if (c === "\\" || c === "#") return false;
+        else if (OPEN.includes(c)) field.depth++;
+        else if (CLOSE.includes(c)) { if (field.depth) field.depth--; else if (c === "}") open.pop(); else return false; }
+        else if (c === ":" && !field.depth) field.spec = true;
+    }
+    return !open.length;
+}
 
 /** Split Python into tokens. Only enough structure to know what must not be touched (strings, comments) and
  *  where the brackets are — this is not a parser and does not need to be. Returns null on anything it cannot
@@ -55,8 +91,8 @@ export function tokenizePy(src: string): Tok[] | null {
         }
         // A string, with any prefix (r, b, f, rb, …). The prefix is part of the token so nothing can be
         // inserted between it and the quote.
-        const m = /^(?:[rRbBuUfF]{0,3})?('''|"""|'|")/.exec(src.slice(i));
-        if (m && /^[rRbBuUfF]*$/.test(m[0].slice(0, m[0].length - m[1].length))) {
+        const m = /^(?:[rRbBuUfFtT]{0,3})?('''|"""|'|")/.exec(src.slice(i));
+        if (m && /^[rRbBuUfFtT]*$/.test(m[0].slice(0, m[0].length - m[1].length))) {
             const q = m[1], start = i;
             let j = i + m[0].length;
             for (;;) {
@@ -73,6 +109,8 @@ export function tokenizePy(src: string): Tok[] | null {
                 j++;
             }
             const text = src.slice(start, j);
+            // A quote inside a field ends nothing, so where this string ends is not known here.
+            if (/^[a-z]*[ft]/i.test(m[0]) && !fieldsClose(text.slice(m[0].length, -q.length))) return null;
             // A triple-quoted string carries its own newlines; record the line it STARTED on.
             toks.push({ kind: "str", text, line: line - (text.match(/\n/g)?.length ?? 0) });
             i = j; continue;
@@ -154,7 +192,7 @@ function asWritten(src: string): PyFormatted {
  * @returns `drawn` when its tokens are the source's, in order; else the source with an identity map
  */
 export function drawnOrSource(src: string, drawn: PyFormatted): PyFormatted {
-    if (drawn.text === src) return drawn;
+    if (drawn.text === src) return asWritten(src);
     const own = ownTokens(src), shown = ownTokens(drawn.text);
     return own && shown && own.length === shown.length && own.every((t, i) => t === shown[i]) ? drawn : asWritten(src);
 }
@@ -252,13 +290,18 @@ function breakLine(toks: Tok[], indent: string, width: number, depth = 0, enclos
  *  `width` is where a line is considered worth breaking. Deliberately generous: this is for a panel, not a
  *  style guide, and re-breaking a line that was readable would move numbers for nothing. */
 export function pyFormat(src: string, { width = 88 }: { width?: number } = {}): PyFormatted {
-    return drawnOrSource(src, reflow(src, width));
+    const read = pyLines(src), drawn = drawnOrSource(read, reflow(read, width));
+    return read === src ? drawn : { ...drawn, changed: true };
 }
 
 /** The reflow itself, before {@link drawnOrSource} reads it. */
 function reflow(src: string, width: number): PyFormatted {
+    // Python gives a form feed in an indent a meaning of its own, and a reader sees none of the others.
+    if (CONTROL.test(src)) return asWritten(src);
     const toks = tokenizePy(src);
     if (!toks) return asWritten(src);
+    // A backslash outside a string continues a line only when the line ends right there. Not read here, so not reflowed.
+    if (toks.some((t) => t.kind === "op" && t.text === "\\")) return asWritten(src);
     // A bracket that never closes makes every following line part of one logical line, which JOINS them —
     // `b = f(1, 2` + `c = 3` came out as `b = f(1, 2c = 3`, which is not the user's program. Nothing here is
     // salvageable by guessing where the author meant to close it, so decline.

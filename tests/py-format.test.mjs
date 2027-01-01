@@ -188,6 +188,66 @@ test("a dot that is no attribute's is a token of its own", () => {
     }
 });
 
+/** A line the reflow opens up, beside each cell below: a cell drawn as written leaves it alone. */
+const DENSE = "z={'a':1}";
+
+test("a cell with a backslash outside its strings is drawn as written", () => {
+    for (const first of ["x = (1 + \\\n2)", "x = 1 + \\\n    2", "x = 1 + \\ \n2", "x = f(a, \\\r\n  b)", "x = \\", "x = [a,\\b]"]) {
+        const src = `${first}\n${DENSE}`, r = pyFormat(src);
+        assert.equal(r.text, src);
+        assert.equal(r.changed, false);
+        assert.deepEqual(r.map.slice(1), src.split("\n").map((_, n) => n + 1));
+    }
+    assert.ok(pyFormat(`x = 'a\\b'  # \\\n${DENSE}`).changed, "one in a string or a comment is no such backslash");
+});
+
+test("an f-string or t-string is read to the quote that ends it, or the cell is drawn as written", () => {
+    const written = ['f"{d["a,b"]}"', 't"{d["a,b"]}"', 'rf"{d["a#b"]}"', "f'{d['a']}'", 'f"\\{d["a,b"]}"', 'f"{{{d["a,b"]}}}"', 'f"{x:{d["a,b"]}}"', "f\"{x:'>3}{d['}\"a,b\"']}\"",
+        "f\"{f'{d['a,b']}'}\"", 'f"{a', 'f"}"', 'f"{a)}"', 'f"{a\\}"', 'f"""{a # b\n}"""', 'f"""{a:\n}"""', 'f"{(a}"'];
+    for (const lit of written) {
+        const src = `x = ${lit}\n${DENSE}`, r = pyFormat(src);
+        assert.equal(r.text, src);
+        assert.equal(r.changed, false);
+    }
+    const read = ["f'a'", 'f"{a}"', "f\"{d['a,b']}\"", "f\"{d['}']}\"", 'f"{{a}}"', 'f"{{"', 'f"{ {1:2}[1] }"', 'f"{a:>{w}}"', 'f"{a!r:>3}"', 'f"{f(a,b)[1:2]}"', 'f"\\N{BULLET}"', 'f"\\"{a}"', 'f"\\{a}"', 'f"""{d["a,b"]}"""',
+        "f\"{f'{a}'}\"", "t\"{d['a']}\"", '"{"', 'b"}"', "f\"{'{'}\"", "f\"{'''a,b'''}\"", "f\"{'''it's'''}\"", "f\"{'\\'}'}\""];
+    for (const lit of read) assert.equal(pyFormat(`x = ${lit}\n${DENSE}`).text, `x = ${lit}\nz={'a': 1}`);
+});
+
+test("a cell with a control character other than a tab and a line break is drawn as written", () => {
+    const controls = [...Array(32).keys(), 127].map((n) => String.fromCharCode(n)).filter((c) => !"\t\n\r".includes(c));
+    assert.equal(controls.length, 30);
+    for (const c of controls) for (const first of [`x =${c} 1`, `if a:\n    b\n${c}    x = 1`, `if a:\n${c}\tx = 1`, `    ${c}x = 1`, `x = 'p${c}q'`, `x = """p\n${c}q"""`, `x = 1  # ${c}`]) {
+        const src = `${first}\n${DENSE}`, r = pyFormat(src);
+        assert.equal(r.text, src, JSON.stringify(src));
+        assert.equal(r.changed, false);
+        assert.deepEqual(r.map.slice(1), src.split("\n").map((_, n) => n + 1));
+    }
+    assert.ok(pyFormat(`if a:\r\n\tx = 1\r\n${DENSE}`).changed, "a tab and a line break are read");
+});
+
+test("a lone carriage return is the line break Python reads, in code and in a string", () => {
+    for (const [src, want, map] of [
+        ["a = 1\rb = 2", "a = 1\nb = 2", [1, 2]],
+        ["a = 1  # note\rb = 2", "a = 1  # note\nb = 2", [1, 2]],
+        ['x = """p\rq"""\nraise a\nz=[1,2]', 'x = """p\nq"""\nraise a\nz=[1, 2]', [1, 2, 3, 4]],
+        ["x = 'p\\\rq'; a\rb", "x = 'p\\\nq'; a\nb", [1, 2, 3]],
+    ]) {
+        const r = pyFormat(src);
+        assert.equal(r.text, want);
+        assert.deepEqual(r.map.slice(1), map);
+        assert.equal(r.changed, true);
+    }
+});
+
+test("a reflow that gives the cell back has each line mapped to itself", () => {
+    const src = `out = f(\n    ${"a".repeat(50)},\n    ${"b".repeat(50)}\n)`;
+    const r = pyFormat(src);
+    assert.equal(r.text, src);
+    assert.equal(r.changed, false);
+    assert.deepEqual(r.map.slice(1), [1, 2, 3, 4]);
+});
+
 test("pyFormat itself answers through that check", () => {
     const src = `f(${"a".repeat(50)}, , ${"b".repeat(50)})`;
     const r = pyFormat(src);
