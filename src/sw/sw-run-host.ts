@@ -126,7 +126,7 @@ import { EMPTY_TEXT } from "../tools/tool-answer";
 import { GATED_BUILTINS, pageRealm } from "../tools/tool-registry";
 import { runJsCell, endJsRun } from "./sw-js-run";
 import { formatReadonlyExec } from "../agent/approval";
-import { isNoTab, needsPage, noPageText, NO_TAB, offNoTab, missingInSandbox, namesPage, noTabExecMissing, noTabExecNoPage, noTabExecOnly as noTabExecOnlyWrap, type NoTabExecOffer, type NoTabSurvey } from "./no-tab";
+import { isNoTab, needsPage, noPageText, NO_TAB, offNoTab, missingInSandbox, namesPage, noTabExecFsReads, noTabExecMissing, noTabExecNoPage, noTabExecOnly as noTabExecOnlyWrap, type NoTabExecOffer, type NoTabSurvey } from "./no-tab";
 import { refreshTaskRow } from "./sw-task-rows";
 import { navigateFromNoTab, NO_TAB_RELATIVE, noTabNavRender, noTabNavTarget } from "./no-tab-nav";
 import { checkVerifyRequest, verifyAsked, verifyVerb, withoutPageVision, workerVerify, VERIFY_REFUSED, VERIFY_WITHHELD, type VerifyOutcome, type WorkerVerify } from "./worker-verify";
@@ -1981,9 +1981,14 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     if (!turnStopped()) recordRunLog(runId, { subsystem: "routing", kind: "no-tab-missing-name", reason: "sandbox-lacks", detail: { tool: name, names: missing.length } });
                     return { result: text, renderIn: execIn(args.js as string, byWorker()), renderOut: { type: "exec-out", error: text.replace(/^Error: /, "") } };
                 }
-                // Outside the dialect: to the gate, with a tab or without (with none, approved, it runs in the JS sandbox). But that
-                // sandbox has no `ml.fs`, so with no tab nothing is put to the person for a script that names it.
-                return files && isNoTab(tabId) ? noTabAnswer({ kind: "needs-page" }, args) : null;
+                // That sandbox has no `ml.fs` either, so nobody is asked about a script that names it.
+                if (files && isNoTab(tabId)) {
+                    const text = noTabExecFsReads(noTabExecOffer());
+                    if (!turnStopped()) recordRunLog(runId, { subsystem: "routing", kind: "no-tab-fs", reason: "sandbox-lacks", detail: { tool: name } });
+                    return { result: text, renderIn: execIn(args.js as string, byWorker()), renderOut: { type: "exec-out", error: text.replace(/^Error: /, "") } };
+                }
+                // Outside the dialect: to the gate, with a tab or without.
+                return null;
             }
             // Nor a page leg with no tab.
             if (isNoTab(tabId)) return noTabAnswer({ kind: "needs-page" }, args);

@@ -8,6 +8,7 @@ import { evalReadonly, NotInDialect, Denied, NeedsPage } from "../src/readonly-e
 import { STEP_BUDGET, FS_CALL_STEPS, FS_PAGE_STEPS, FS_BYTES_PER_STEP, ResourceStop } from "../src/readonly-exec/limits.ts";
 import { FS_READONLY_METHODS, FS_READONLY_ROOTS } from "../src/readonly-exec/policy.ts";
 import { surveyFs } from "../src/sw/sw-fs-survey.ts";
+import { noTabExecFsReads } from "../src/sw/no-tab.ts";
 import { fsOver } from "./ml-fs-harness.mjs";
 import { runOn } from "./isolated-harness.mjs";
 import { readFileSync } from "node:fs";
@@ -264,11 +265,29 @@ test("with no tab, a script that tries one folder after another and keeps each e
     assert.equal(w.state.cards, 0);
 });
 
-test("with no tab the reads are answered, and a script that also writes is refused with no card and no write", HT, async () => {
-    const w = await runs([`return (await ml.fs.readFile("${NOTES}", "utf8")).length;`, `await ml.fs.writeFile("/files/agent/a.txt", "x"); return 1;`], { between: (i, { bg }) => { if (i === 0) bg.closeTab(7); } });
+const closesTab = { between: (i, { bg }) => { if (i === 0) bg.closeTab(7); } };
+const ONLY_READS = "Error: this run has no tab, so `ml.fs` only reads, and only in a read-only script. Nothing ran.";
+
+test("with no tab the reads are answered, and a script that writes or is outside the dialect is told why, with no card, no write and one record", HT, async () => {
+    const outside = [`await ml.fs.writeFile("/files/agent/a.txt", "x"); return 1;`, `class A {} return (await ml.fs.readFile("${NOTES}", "utf8")).length;`];
+    const w = await runs([`return (await ml.fs.readFile("${NOTES}", "utf8")).length;`, ...outside], closesTab);
     assert.doesNotMatch(w.results[0], /Error/);
     assert.match(w.results[0], /\d/);
-    assert.match(w.results[1], /^Error: this run has no tab/);
+    assert.deepEqual(w.results.slice(1), outside.map(() => `${ONLY_READS} To write a file, use \`python_exec\`.`));
     assert.equal(w.state.cards, 0);
     assert.ok(w.msgs.every((m) => m.type === "FS_END" || !["begin", "openWrite"].includes(m.op)));
+    assert.deepEqual(w.log.filter((r) => r.kind === "no-tab-fs").map((r) => [r.reason, r.detail]), outside.map(() => ["sandbox-lacks", { tool: "exec" }]));
+});
+
+test("with no tab, a script that names ml.fs and also the page, or a name the sandbox lacks, keeps the text for that", HT, async () => {
+    const write = `await ml.fs.writeFile("/files/agent/a.txt", "x");`;
+    const w = await runs(["return 1;", `${write} return document.title;`, `${write} return new URL("https://a.example/").host;`], closesTab);
+    assert.match(w.results[1], /^Error: this run has no tab, so a script here has no `document` or page/);
+    assert.match(w.results[2], /^Error: this run has no tab, so this script would run in a sandbox that has no `URL`/);
+    assert.equal(w.state.cards, 0);
+});
+
+test("the text names python_exec only for a run that has it, and is not padded", () => {
+    assert.equal(noTabExecFsReads({ python: false }), ONLY_READS);
+    for (const python of [true, false]) assert.doesNotMatch(noTabExecFsReads({ python }), / {2}/);
 });

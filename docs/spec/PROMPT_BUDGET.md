@@ -1065,3 +1065,9 @@ The read-only dialect has `ml.fs`'s reads, so an unattended run whose only code 
 is told how to link one: its default prompt goes from 4,425 characters to 4,522 (`composeSystemPrompt`), 97 more. Every other
 run's prompt is unchanged. `agent_api_docs`' entry for `ml.fs` says which members need no approval, paid only when it is
 asked for. Not measured against a bench.
+
+## What a no-tab script reads names files (`noTabExecClause`, `src/sw/no-tab.ts`)
+
+The clause every run with no tab and `exec` carries now says a read-only script also reads files (`ml.fs`): 17 more
+characters. An `exec` that names `ml.fs` and is not read-only is refused with a text of its own, paid once by the call it
+answers: 95 characters, 131 with the `python_exec` sentence. Not measured against a bench.
