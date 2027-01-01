@@ -13,7 +13,7 @@
 // Pure: no DOM, no chrome, no I/O.
 
 import { runPipe, splitStages, type PipeLimits } from "./text-pipe";
-import type { TokenKind } from "../contract/contract-render";
+import type { TokenKind, TokenRender } from "../contract/contract-render";
 import { type TableLike } from "../table/table-data";
 export type { DerefRead, DerefMeta } from "../contract/contract-pointers";
 import { isTokenShape, TOOL_NAME_SRC } from "./token-id";
@@ -225,6 +225,25 @@ export class TokenStore {
     private used = new Map<string, number>();
     private clock = 0;
 
+    /** What each held call drew, and the site it ran for: what a later turn's answer cites (`renderOf`). Dropped with the call's value. */
+    private renders = new Map<string, { render: TokenRender; site?: string }>();
+    /** Each tool's last cited call, kept when the call's value is evicted: a name whose call is gone is unresolved, never an older call. */
+    private lastCall = new Map<string, string>();
+
+    /** Keep a call's render beside its value. `site` is the origin the call ran for, absent when no one site did. A call whose value is not held keeps none. */
+    noteRender(render: TokenRender, site?: string): void {
+        this.lastCall.set(render.tool, render.id);
+        if (this.byId.has(render.id)) this.renders.set(render.id, { render, ...(site ? { site } : {}) });
+    }
+
+    /** The render a cited id, or a tool name's last call, stands for; null when it is no longer held. Not a use, so it never changes what is evicted. */
+    renderOf(ref: string): { render: TokenRender; site?: string } | null {
+        return this.renders.get(isTokenShape(ref) ? ref : this.lastCall.get(ref) ?? "") ?? null;
+    }
+
+    /** Whether this tool made a citable output in the session, held or not. */
+    ranCitable(tool: string): boolean { return this.lastCall.has(tool); }
+
     note(v: TokenValue): void {
         this.byId.delete(v.id);   // re-noting an id moves it to the END, so the tool-name alias still means "latest"
         this.byId.set(v.id, v);
@@ -234,7 +253,7 @@ export class TokenStore {
             let oldest: string | null = null, min = Infinity;
             for (const id of this.byId.keys()) { const u = this.used.get(id) ?? 0; if (u < min) { min = u; oldest = id; } }
             if (oldest == null) break;
-            this.byId.delete(oldest); this.used.delete(oldest);
+            this.byId.delete(oldest); this.used.delete(oldest); this.renders.delete(oldest);
         }
     }
 

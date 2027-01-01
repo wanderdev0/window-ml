@@ -229,7 +229,7 @@ test("RED TEAM: no page-started message type reaches the task table, and task ac
     assert.deepEqual(hits, {
         "background.ts": ["cancelPageTasks", "detachTask", "taskAction"],
         // settle: closeTurnTasks then endTurnTasksThenRelease; a turn's open: openTasks (the loop's inbox).
-        "sw/sw-run-host.ts": ["closeTurnTasks", "endTurnTasks", "openTasks"],
+        "sw/sw-run-host.ts": ["closeTurnTasks", "endTurnTasks", "endTurnTasks", "openTasks"],
         // leaseCell's leased cell, and the one waiting behind it when its wait becomes a task (the cell queue).
         "sw/sw-python-task.ts": ["detachTask", "detachTask"],
         "sw/sw-exec-task.ts": ["detachTask"],
@@ -326,9 +326,18 @@ test("RED TEAM: a cancel never terminates the page's code: an own frame under a 
         { name: "a frame whose script never parsed and whose url is empty", frames: () => [{ location: { scriptId: "404" } }] },
         { name: "another exec's sourceURL", frames: () => [{ url: execSourceUrl("deadbeef00"), location: { scriptId: "1" } }] },
     ];
+    const own = (tag, scriptId) => ({ scriptId, url: execSourceUrl(tag), executionContextId: 5, executionContextAuxData: { isDefault: false, type: "isolated" } });
+    const pageScript = (url, scriptId) => ({ scriptId, url, executionContextId: 1, executionContextAuxData: { isDefault: true, type: "default" } });
+    const scriptsFor = (c, tag) => {
+        if (c.scripts) return c.scripts(tag);
+        if (c.name.includes("OUTERMOST")) return [pageScript("https://site.example/app.js", "1"), own(tag, "2")];
+        if (c.name.includes("another exec")) return [{ scriptId: "1", url: execSourceUrl("deadbeef00"), executionContextId: 5, executionContextAuxData: { isDefault: false, type: "isolated" } }];
+        return [];
+    };
     for (const c of cases) {
         const { runId, tabId } = fresh();
         const x = leased({ runId, tabId });
+        dbg.scripts = scriptsFor(c, x.ctl().tag);
         const r = await x.p;
         dbg.frames = c.frames(x.ctl().tag);
         sent.length = 0;
@@ -340,6 +349,7 @@ test("RED TEAM: a cancel never terminates the page's code: an own frame under a 
     // Positive control: the task's own tag outermost IS terminated, so the battery above is not inert.
     const { runId, tabId } = fresh();
     const x = leased({ runId, tabId });
+    dbg.scripts = [own(x.ctl().tag, "1")];
     const r = await x.p;
     dbg.frames = [{ url: execSourceUrl(x.ctl().tag), location: { scriptId: "1" } }];
     sent.length = 0;
@@ -355,9 +365,12 @@ test("RED TEAM: a stop is reported as stopped only when the fresh evaluate confi
         { name: "the evaluate throws", evaluate: "throws" },
         { name: "the evaluate never answers", evaluate: "hang" },
     ];
+    const iso = { isDefault: false, type: "isolated" }, pg = { isDefault: true, type: "default" };
+    const ownScript = (tag, scriptId) => ({ scriptId, url: execSourceUrl(tag), executionContextId: 5, executionContextAuxData: iso });
     for (const c of notFree) {
         const { runId, tabId } = fresh();
         const x = leased({ runId, tabId });
+        dbg.scripts = [ownScript(x.ctl().tag, "1")];
         const r = await x.p;
         dbg.frames = [{ url: execSourceUrl(x.ctl().tag), location: { scriptId: "1" } }];
         dbg.evaluate = c.evaluate;
@@ -370,6 +383,10 @@ test("RED TEAM: a stop is reported as stopped only when the fresh evaluate confi
     // The split the other way: a verify that WOULD succeed never sends a terminate when the outermost frame is the page's.
     const { runId, tabId } = fresh();
     const x = leased({ runId, tabId });
+    dbg.scripts = [
+        ownScript(x.ctl().tag, "2"),
+        { scriptId: "1", url: "https://site.example/app.js", executionContextId: 1, executionContextAuxData: pg },
+    ];
     const r = await x.p;
     dbg.frames = [{ url: execSourceUrl(x.ctl().tag), location: { scriptId: "2" } }, { url: "https://site.example/app.js", location: { scriptId: "1" } }];
     dbg.evaluate = "ok";

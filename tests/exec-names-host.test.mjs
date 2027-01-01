@@ -389,6 +389,11 @@ test("a step's result stays as it was when a later script changes the name it ca
 const SALT = "a".repeat(64);
 const heldElsewhere = (url) => ({ privacyModeSalt: SALT, privacyMode: { all: false, tabs: [77], urls: { 77: createHash("sha256").update(`${SALT}\n${url}`).digest("hex") }, pending: [] } });
 const SWITCH_OFF = { privacyMode: { all: false, tabs: [], urls: {}, pending: [] } };
+/** `runOn`'s two hooks calling `f(bg)` each time the page is asked, on either path, for what a stopped script left. */
+const atEnd = (f) => ({
+    onExecute: (bg, inj) => { if (inj.js[0].code.includes("?.end(")) f(bg); },
+    onEvaluate: (bg, params) => { if (params.expression.includes("?.end(")) f(bg); },
+});
 
 /** An exec that waits for good after its first names, detached (late enough that the script has started) and then cancelled;
  *  the scripts after it. `atDetach` runs between the detach and the cancel. */
@@ -414,12 +419,27 @@ for (const path of ["userScripts", "cdp"]) {
 
 for (const path of ["userScripts", "cdp"]) {
     test(`a script cancelled while privacy mode covers its run by a recorded page alone leaves no name; one whose run is not covered does (${path})`, T, async () => {
-        for (const [url, left] of [[SITE_URL, "undefined"], ["https://other.example/x", "object"]]) {
+        for (const [url, left, sends] of [[SITE_URL, "undefined", 0], ["https://other.example/x", "object", 1]]) {
+            let asked = 0;
             const { results } = await cancelled(path, "const got = [1, 2]; await new Promise(() => {})", ["typeof got"], {
                 atDetach: (bg) => bg.setLocal(heldElsewhere(url)),
                 between: (i, { bg }) => { if (i === 2) bg.setLocal(SWITCH_OFF); },
+                ...atEnd(() => { asked++; }),
             });
             assert.match(results[0], /^Detached: exec detached as task t/);
+            assert.equal(value(results[2]), left, `${url}: ${results.join("\n---\n")}`);
+            assert.equal(asked, sends, `${url}: how often the page was asked for the names`);
+        }
+    });
+
+    test(`a script whose run is covered while the page is being asked for its names leaves none (${path})`, T, async () => {
+        for (const [url, left] of [[SITE_URL, "undefined"], ["https://other.example/x", "object"]]) {
+            let asked = 0;
+            const { results } = await cancelled(path, "const got = [1, 2]; await new Promise(() => {})", ["typeof got"], {
+                ...atEnd((bg) => { asked++; bg.setLocal(heldElsewhere(url)); }),
+                between: (i, { bg }) => { if (i === 2) bg.setLocal(SWITCH_OFF); },
+            });
+            assert.equal(asked, 1, "control: the page was asked once");
             assert.equal(value(results[2]), left, `${url}: ${results.join("\n---\n")}`);
         }
     });
@@ -439,6 +459,38 @@ test("a cancelled script that goes on and ends later changes the names it left a
     const { results } = await cancelled("userScripts", "let n = 1; await new Promise((r) => { globalThis.go = r; }); n = 2; const late = 3; n", ["globalThis.go(); await null; await null; n", "n", "typeof late"]);
     assert.equal(value(results[3]), "2", results.join("\n---\n"));
     assert.equal(value(results[4]), "undefined");
+});
+
+test("a script let go after the composer's Stop changes neither the recorded names nor the run's log", T, async () => {
+    const kept = "ml_js_names:";
+    let stopped = false, refused = 0, before, after, reads;
+    await runOn("userScripts", [iso("let first = 1; first"), iso("let n = 1; await new Promise((r) => { globalThis.go = r; }); n = 2; const late = 3; n")], {
+        ...NONE, ticks: 3000, configExtra: { cdp: true },   // the Stop ends a script only where the debugger is allowed
+        onExecute: (bg, inj, worlds) => {
+            const code = inj.js[0].code;
+            // The Stop's own end of the names never gets an answer from this page: only the script's could bring them.
+            if (stopped && code.includes("?.end(") && !code.includes("globalThis.go")) { refused++; throw new Error("no answer"); }
+            if (stopped || !code.includes("globalThis.go")) return;
+            stopped = true;
+            const run = bg.context.__mlRunStateForTest().controllers[0];
+            reads = async () => JSON.stringify([await bg.context.chrome.storage.session.get(`${kept}${run}`), (await bg.context.__mlRunLog.all()).filter((r) => r.run === run).map((r) => [r.subsystem, r.kind, r.reason])]);
+            void (async () => {
+                await new Promise((r) => setTimeout(r, 50));
+                void bg.send({ type: "CANCEL_RUN", payload: { runId: run } }, { url: "chrome-extension://test/chat.html", origin: "chrome-extension://test" });
+                for (let i = 0; !refused && i < 1000; i++) await new Promise((r) => setTimeout(r, 2));
+                await new Promise((r) => setTimeout(r, 100));
+                before = await reads();
+                [...worlds.values()].at(-1).go();
+                await new Promise((r) => setTimeout(r, 200));
+                after = await reads();
+            })();
+        },
+    });
+    for (let i = 0; after === undefined && i < 1000; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.equal(refused, 1, "control: the Stop asked for the names once");
+    assert.match(before, /"first"/, "control: the earlier exec's name is recorded");
+    assert.match(before, /"exec","cancelled"/, "control: the Stop logged its one record");
+    assert.equal(after, before);
 });
 
 for (const stop of [false, true]) test(`a page-world script ${stop ? "stopped before it was sent leaves the names' record as it was: the next exec is told of the lost name, and of none in the page" : "that is not stopped is told of the lost name, and its own is the page's (control)"}`, T, async () => {
@@ -485,6 +537,50 @@ for (const stop of [false, true]) test(`a page-world script ${stop ? "stopped be
     assert.match(results[2], /mine is not defined/);
     if (stop) { assert.match(results[2], told); assert.doesNotMatch(results[2], hint); }
     else { assert.match(results[1], told); assert.doesNotMatch(results[2], told); assert.match(results[2], hint); }
+});
+
+test("a Stop's own work on an attached script ends before the turn's end detaches the debugger, and it does detach", T, async () => {
+    let worker, stopped = false;
+    const calls = () => worker.debuggerCalls.map(([what, , method]) => method ?? what);
+    await runOn("userScripts", [iso("await new Promise(() => {})")], {
+        ...NONE, ticks: 8000, configExtra: { cdp: true },
+        onExecute: (bg, inj) => {
+            if (stopped || !inj.js[0].code.includes("new Promise(() => {})")) return;
+            stopped = true;
+            worker = bg;
+            const run = bg.context.__mlRunStateForTest().controllers[0];
+            setTimeout(() => void bg.send({ type: "CANCEL_RUN", payload: { runId: run } }, { url: "chrome-extension://test/chat.html", origin: "chrome-extension://test" }), 50);
+        },
+    });
+    for (let i = 0; !(calls().includes("detach") && calls().includes("Debugger.disable")) && i < 1000; i++) await new Promise((r) => setTimeout(r, 5));
+    const seen = calls();
+    assert.ok(seen.includes("Debugger.pause"), "control: the Stop worked on the script");
+    assert.equal(seen.filter((c) => c === "detach").length, 1, seen.join(" "));
+    assert.ok(seen.indexOf("Debugger.disable") !== -1 && seen.indexOf("detach") > seen.lastIndexOf("Debugger.disable"), seen.join(" "));
+});
+
+test("a Stop that lands before the run host has sent an attached script sends nothing to the page through the debugger", T, async () => {
+    let worker, asked = false, sentScript = false;
+    await runOn("userScripts", [iso("globalThis.neverSent = 1")], {
+        ...NONE, ticks: 8000, configExtra: { cdp: true },
+        onExecute: (bg, inj) => { if (inj.js[0].code.includes("neverSent")) sentScript = true; },
+        onBg: (bg) => {
+            worker = bg;
+            const us = bg.context.chrome.userScripts, configure = us.configureWorld;
+            // The last wait before the send: the Stop lands while it is open.
+            us.configureWorld = async (...a) => {
+                if (!asked) {
+                    asked = true;
+                    void bg.send({ type: "CANCEL_RUN", payload: { runId: bg.context.__mlRunStateForTest().controllers[0] } }, { url: "chrome-extension://test/chat.html", origin: "chrome-extension://test" });
+                    await new Promise((r) => setTimeout(r, 300));
+                }
+                return configure?.apply(us, a);
+            };
+        },
+    });
+    assert.ok(asked, "control: the Stop landed before the send");
+    assert.equal(sentScript, false, "the script was not sent after it");
+    assert.deepEqual(worker.debuggerCalls.map(([what, , method]) => method ?? what), []);
 });
 
 // --- names dropped after the idle time ---

@@ -1393,6 +1393,16 @@ test("policy page: a broken policy shows its reason and that it decides nothing"
     assert.match(rows[1].querySelector(".pol-broken").textContent, /Broken: unknown member c\.kind\. It decides nothing until fixed\./);
 });
 
+test("policy page: a policy whose time has passed says when it ended, one still running or broken does not", async () => {
+    const { w } = await settingsWithPolicies(policyView({ ends: { a: "2020-01-31T18:00:00Z", b: "2020-01-31T18:00:00Z", c: "2999-01-31T18:00:00Z" } }));
+    const rows = [...section(w, "Policies").querySelectorAll(".pol-row[data-policy-id]")];
+    assert.match(rows[0].querySelector(".pol-ended").textContent, /^No longer holds \(ended (31 Jan|1 Feb) 2020, \d\d:\d\d\)\.$/);
+    assert.deepEqual(rows.map((r) => r.querySelector(".pol-effect").classList.contains("pol-past")), [true, false, false], "its effect is said in grey, the word unchanged");
+    sameNodeLoose(rows[1].querySelector(".pol-ended"), null, "broken: its own card says it");
+    sameNodeLoose(rows[2].querySelector(".pol-ended"), null, "still to come");
+    assert.ok(rows[0].querySelector("button.perm-x"), "it can be removed");
+});
+
 test("policy page: Remove sends op remove with the id", async () => {
     const { w, calls } = await settingsWithPolicies(policyView());
     section(w, "Policies").querySelector('.pol-row[data-policy-id="a"] button.perm-x').click();
@@ -1570,13 +1580,13 @@ test("Settings: a site asking for access is a row above the site lists; its reas
     sameNodeLoose(row.querySelector(".req-says b"), null, "the site's words never become markup");
     assert.equal(row.querySelector(".req-check input").checked, false);
     assert.match(row.querySelector(".req-age").textContent, /^Asked 1 minute ago · expires in 7 days$/);
-    assert.deepEqual(waitButtons(w), ["Allow this session", "Always allow", "Deny"]);
+    assert.deepEqual(waitButtons(w), ["Allow until browser restarts", "Always allow", "Deny"]);
     const plain = await settingsWithRequests([req({ origin: "https://b.example", kind: "access" })]);
     assert.equal(waitingSection(plain.w).querySelector(".set-hint").textContent, "https://b.example asks to use window.ml.");
     sameNodeLoose(waitingSection(plain.w).querySelector(".req-check"), null);
 });
 
-test("Settings: Allow this session, Always allow (with the agents box) and Deny each send that decision for the request's origin, and the section goes", async () => {
+test("Settings: Allow until browser restarts, Always allow (with the agents box) and Deny each send that decision for the request's origin, and the section goes", async () => {
     const r = req({ origin: "https://asker.example", kind: "access", agents: true });
     const click = async (text, tick = false) => {
         const { w, decisions } = await settingsWithRequests([r]);
@@ -1585,7 +1595,7 @@ test("Settings: Allow this session, Always allow (with the agents box) and Deny 
         sameNodeLoose(waitingSection(w), undefined, `${text}: answered, the section empties`);
         return decisions;
     };
-    assert.deepEqual(await click("Allow this session"), [{ origin: "https://asker.example", decision: { kind: "access", answer: "session", agents: false } }]);
+    assert.deepEqual(await click("Allow until browser restarts"), [{ origin: "https://asker.example", decision: { kind: "access", answer: "session", agents: false } }]);
     assert.deepEqual(await click("Always allow", true), [{ origin: "https://asker.example", decision: { kind: "access", answer: "always", agents: true } }]);
     assert.deepEqual(await click("Deny"), [{ origin: "https://asker.example", decision: { kind: "access", answer: "deny" } }]);
 });
@@ -1660,4 +1670,148 @@ test("Settings: origins marked visible are listed with an unmark, and unmarking 
     await w.flush(); await w.flush();
     assert.deepEqual(bg.localStore.ml_site_visible, []);
     sameNodeLoose(section(w, "Sites that may use window.ml").querySelector(".perm-chip[data-visible]"), null);
+});
+
+// --- a policy's name, and "Edit policy": one route into Settings, showing that one policy ---
+
+/** Two policies sharing one label, and a session's card naming the second as broken. */
+const twins = () => policyView({ global: [policy("a", { label: "same", effect: "deny" }), policy("b", { label: "same", effect: "deny", source: "(c) => c.hostt === 1" })], runs: [], broken: { b: "not allowed in a policy: the call has no field 'hostt'" } });
+const whyOf = (id) => ({ ...BROKEN_WHY, line: BROKEN_WHY.line.replace("label a", "same"), policy: "same", policyId: id });
+
+/** A session whose approval card says the policy `id` is broken, open in the panel. */
+async function brokenCard(view, id) {
+    const { w } = await settingsWithPolicies(view);
+    await w.dispatch(agentStart("brk2", "read the site"));
+    await w.dispatch(agentStep("brk2", 1, { seq: 0, pending: true, awaitingApproval: true, tool: "fetch_url", arguments: { url: "https://other.example/" }, askWhy: whyOf(id) }));
+    const open = async () => {
+        w.shadow.querySelector("[aria-label=\"Back\"], .back, .hdr-back")?.click();
+        await w.flush();
+        [...w.shadow.querySelectorAll(".row")].find((r) => /read the site/.test(r.textContent))?.click();
+        await w.flush();
+    };
+    await open();
+    const line = () => w.shadow.querySelector(".appr-askwhy");
+    const click = async (el) => { el.click(); await w.flush(); await w.flush(); await w.flush(); };
+    return { w, open, line, click };
+}
+const shownIds = (w) => [...section(w, "Policies").querySelectorAll(".pol-row[data-policy-id]")].map((r) => r.dataset.policyId);
+const allButton = (w) => [...section(w, "Policies").querySelectorAll("button")].find((b) => b.textContent === "Show all policies");
+
+test("a policy's name opens Settings on that one policy, by its id and not its label, with no editor and a way back to all", async () => {
+    const { w, line, click } = await brokenCard(twins(), "b");
+    const name = line().querySelector("button.policy-name");
+    assert.ok(name, "the name is a button");
+    assert.equal(name.textContent, "same");
+    await click(name);
+    assert.deepEqual(shownIds(w), ["b"]);
+    sameNodeLoose(dialog(w), null, "reading opens no editor");
+    await click(allButton(w));
+    assert.deepEqual(shownIds(w), ["a", "b"]);
+    sameNodeLoose(allButton(w), undefined);
+});
+
+test("Edit policy takes the same route and opens the editor on the one policy shown", async () => {
+    const { w, line, click } = await brokenCard(twins(), "b");
+    await click([...line().querySelectorAll("button")].find((b) => b.textContent === "Edit policy"));
+    assert.deepEqual(shownIds(w), ["b"]);
+    assert.equal(field(w, "Rule").value, "(c) => c.hostt === 1");
+    assert.ok(allButton(w), "the way back is there");
+});
+
+test("a named policy that was deleted says so in place, from the name and from Edit policy, with the way back", async () => {
+    for (const press of ["button.policy-name", "button.appr-askwhy-edit"]) {
+        const { w, line, click } = await brokenCard(twins(), "gone");
+        await click(line().querySelector(press));
+        assert.deepEqual(shownIds(w), [], press);
+        assert.match(section(w, "Policies").textContent, /This policy no longer exists\./, press);
+        sameNodeLoose(dialog(w), null, press);
+        await click(allButton(w));
+        assert.deepEqual(shownIds(w), ["a", "b"], press);
+    }
+});
+
+test("leaving Settings drops the one-policy filter", async () => {
+    const { w, open, line, click } = await brokenCard(twins(), "b");
+    await click(line().querySelector("button.policy-name"));
+    await open();
+    await openSettings(w, "Permissions");
+    await w.flush(); await w.flush();
+    assert.deepEqual(shownIds(w), ["a", "b"]);
+});
+
+// --- a policy's name in the panel: the session's Access tab where the session index lists the session, else Settings ---
+
+/** A broken-policy card open in a panel whose sessions port answers: `listed` is the hash its index reports, on `runtime`. */
+async function listedCard(listed, runtime = "local") {
+    const view = twins();
+    const w = await loadSidebarWorld();
+    const deliver = [];
+    const chrome = w.window.chrome.runtime;
+    chrome.connect = () => ({ postMessage() {}, onMessage: { addListener: (f) => deliver.push(f) }, onDisconnect: { addListener() {} }, disconnect() {} });
+    const real = chrome.sendMessage;
+    chrome.sendMessage = (msg, cb) => {
+        if (msg?.type !== "POLICIES") return real(msg, cb);
+        const rows = view.global.map((p) => ({ consumer: p.consumer, layer: "global", wins: true, overrides: [], overriddenBy: [], entry: p }));
+        cb({ data: JSON.parse(JSON.stringify(msg.payload.op === "session" ? { rows } : view)) });
+    };
+    await w.dispatch(agentStart("brk3", "read the site"));
+    await w.dispatch(agentStep("brk3", 1, { seq: 0, pending: true, awaitingApproval: true, tool: "fetch_url", arguments: { url: "https://other.example/" }, askWhy: whyOf("b") }));
+    [...w.shadow.querySelectorAll(".row")].find((r) => /read the site/.test(r.textContent))?.click();
+    await w.flush();
+    // The port's own runtime is this browser; a session on any other is not this browser's.
+    const rt = { id: "local", name: "This browser", kind: "browser", online: true, contractVersion: 1, capabilities: {}, grants: [] };
+    for (const send of deliver) {
+        send({ type: "runtime", runtime: rt });
+        send({ type: "index", update: { type: "upsert", session: { id: { runtime, hash: listed }, kind: "agent", status: "waiting", createdTs: 1, lastTs: 2, pendingApprovals: 1, saved: true } } });
+    }
+    await w.flush(); await w.flush();
+    const press = async (selector) => { w.shadow.querySelector(selector).click(); await w.flush(); await w.flush(); await w.flush(); };
+    return { w, press };
+}
+const accessRows = (w) => [...w.shadow.querySelectorAll(".sum-access [data-policy-id]")].map((r) => r.dataset.policyId);
+
+test("in a listed session, a policy's name opens that session's Access tab on that policy, with the way back to all", async () => {
+    const { w, press } = await listedCard("brk3");
+    await press("button.policy-name");
+    assert.equal(w.shadow.querySelector('[role="tab"][aria-selected="true"]')?.textContent, "Access");
+    assert.deepEqual(accessRows(w), ["b"]);
+    sameNodeLoose(w.shadow.querySelector(".pol-one"), null, "Settings was not opened");
+    await press(".sum-access-all");
+    assert.ok(accessRows(w).includes("a"));
+});
+
+test("a session the index does not list here opens the name in Settings", async () => {
+    for (const [hash, runtime] of [["other", "local"], ["brk3", "laptop"]]) {
+        const { w, press } = await listedCard(hash, runtime);
+        await press("button.policy-name");
+        assert.deepEqual(shownIds(w), ["b"], runtime);
+        sameNodeLoose(w.shadow.querySelector(".sum-access"), null, runtime);
+    }
+});
+
+test("\"Edit policy\" goes to Settings with the editor open, in a listed session too", async () => {
+    const { w, press } = await listedCard("brk3");
+    await press("button.appr-askwhy-edit");
+    assert.deepEqual(shownIds(w), ["b"]);
+    assert.equal(field(w, "Rule").value, "(c) => c.hostt === 1");
+    sameNodeLoose(w.shadow.querySelector(".sum-access"), null);
+});
+
+// --- a policy stored under a run, and the card surface ---
+
+test("a run's policy opened by its name is shown alone, with the run's hash beside it", async () => {
+    const { w, line, click } = await brokenCard(policyView(), "c");
+    await click(line().querySelector("button.policy-name"));
+    assert.deepEqual(shownIds(w), ["c"]);
+    assert.equal(section(w, "Policies").querySelector(".pol-one .perm-host")?.textContent, "abc1234");
+});
+
+test("on the card surface a why line naming a policy draws no button", async () => {
+    const w = await loadSidebarWorld();
+    await w.raw({ __mlSidebarSurface: "card" });
+    await w.dispatch(agentStart("brk4", "read the site"));
+    await w.dispatch(agentStep("brk4", 1, { seq: 0, pending: true, awaitingApproval: true, tool: "fetch_url", arguments: { url: "https://other.example/" }, askWhy: whyOf("b") }));
+    await w.flush();
+    assert.match(w.shadow.querySelector(".appr-askwhy")?.textContent ?? "", /the policy "same"/, "the line is drawn");
+    sameNodeLoose(w.shadow.querySelector("button.policy-name"), null);
 });

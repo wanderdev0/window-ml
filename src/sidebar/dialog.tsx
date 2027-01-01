@@ -26,21 +26,15 @@ import { render, type ComponentChildren } from "preact";
 import { useRef, useLayoutEffect } from "preact/hooks";
 
 /**
- * A modal card over the page.
+ * Draws its children into a host appended to the root the caller is in, outside the caller's own box, so a `position: fixed`
+ * card is placed against the viewport (the comment above the imports). Every render of the caller draws them again.
  *
- * `onClose` is the ONE way out, called by Escape, by a click on the backdrop and by whatever the caller wires to it —
- * so a dialog can never be dismissed by a route this does not know about. The focus moves inside on open (to
- * `initialFocus` if given, else the card), because a modal whose focus is still on the page behind it reads to a
- * keyboard as a page that did not change.
- *
- * `labelledBy` is the id of the heading inside; `alert` makes it an `alertdialog` (a confirmation, not a form).
- *
- * @gallery none Draws its card into a host outside its own tile, and only a caller opens one: see it in place in CodeDiff's flow (`tests/gallery-flows/CodeDiff.mjs`, which opens the maximised view in this shell).
+ * @gallery none Draws into a host outside its own tile.
  */
-export function Dialog(props: DialogProps) {
+export function Portal({ children }: { children: ComponentChildren }) {
     const mark = useRef<HTMLSpanElement>(null);
     const host = useRef<HTMLDivElement | null>(null);
-    // Every render of the caller draws the card again into the host, so its content follows the caller's state.
+    // Every render of the caller draws the children again into the host, so they follow the caller's state.
     useLayoutEffect(() => {
         const at = mark.current;
         if (!at) return;
@@ -54,7 +48,7 @@ export function Dialog(props: DialogProps) {
             into.appendChild(div);
             host.current = div;
         }
-        render(<DialogShell {...props} />, host.current);
+        render(<>{children}</>, host.current);
     });
     useLayoutEffect(() => () => {
         if (!host.current) return;
@@ -63,6 +57,22 @@ export function Dialog(props: DialogProps) {
         host.current = null;
     }, []);
     return <span ref={mark} hidden />;
+}
+
+/**
+ * A modal card over the page.
+ *
+ * `onClose` is the ONE way out, called by Escape, by a click on the backdrop and by whatever the caller wires to it —
+ * so a dialog can never be dismissed by a route this does not know about. The focus moves inside on open (to
+ * `initialFocus` if given, else the card), because a modal whose focus is still on the page behind it reads to a
+ * keyboard as a page that did not change.
+ *
+ * `labelledBy` is the id of the heading inside; `alert` makes it an `alertdialog` (a confirmation, not a form).
+ *
+ * @gallery none Draws its card into a host outside its own tile, and only a caller opens one: see it in place in CodeDiff's flow (`tests/gallery-flows/CodeDiff.mjs`, which opens the maximised view in this shell).
+ */
+export function Dialog(props: DialogProps) {
+    return <Portal><DialogShell {...props} /></Portal>;
 }
 
 type DialogProps = {

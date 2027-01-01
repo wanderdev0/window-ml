@@ -6,6 +6,7 @@ import { clampDetachedMs } from "../python/py-lease";
 import type { JsHostAnswer } from "../js-sandbox/js-host";
 import { JS_BOUND_TEXT, JS_CELL_MS } from "../js-sandbox/limits";
 import { openWireClient, type WireClient } from "./ml-wire-serve";
+import { TURN_STOPPED } from "./sw-call-dispatch";
 import { ensureOffscreen, forgetOffscreen } from "./sw-offscreen";
 
 /** One cell to run: the run it belongs to, the approved script, the step that started it (where a nested ask is shown),
@@ -16,6 +17,8 @@ export interface JsCellCall {
     step?: WireClient["step"];
     tabUrl?: () => string;
     detachedMaxMs?: number;
+    /** Whether the call's turn is stopped, read right before the script is sent: a stopped call sends none. */
+    stopped?: () => boolean;
 }
 
 /** How a cell ended, as the offscreen document answered it, and the `ml` calls it made by member (CELL_FACTS.md). */
@@ -50,7 +53,10 @@ export async function runJsCell(c: JsCellCall, deps: JsRunDeps = realDeps): Prom
     const limitMs = Math.min(clampDetachedMs(c.detachedMaxMs), JS_CELL_MS);
     const wire = deps.open({ from: { kind: "offscreen" }, lang: "js", run: c.run, realm: "full", ...(c.tabUrl ? { tabUrl: c.tabUrl } : {}), ...(c.step ? { step: c.step } : {}), deadline: { at: Date.now() + limitMs, limitMs } });
     const message = { type: "JS_RUN", run: c.run, script: c.script, wire: { client: wire.handle } };
-    const attempt = () => deps.ensure().then(() => deps.send(message));
+    const attempt = () => deps.ensure().then(() => {
+        if (c.stopped?.()) throw new Error(TURN_STOPPED);   // no wait between this and the send
+        return deps.send(message);
+    });
     try {
         const res = await attempt().catch((err: unknown) => {
             // The offscreen document can be gone (the worker slept and it was torn down): create it again, once.
@@ -61,7 +67,8 @@ export async function runJsCell(c: JsCellCall, deps: JsRunDeps = realDeps): Prom
         const answer = res as JsHostAnswer | undefined;
         if (!answer || typeof answer !== "object" || typeof answer.ok !== "boolean") return { ...noHost(), wire: wire.calls() };
         return { ...answer, wire: wire.calls() };
-    } catch {
+    } catch (e) {
+        if ((e as Error)?.message === TURN_STOPPED) return { ok: false, stop: "crashed", message: `${TURN_STOPPED}.`, logs: [], droppedLogChars: 0, broken: false, wire: wire.calls() };
         return { ...noHost(), wire: wire.calls() };
     } finally {
         wire.close();

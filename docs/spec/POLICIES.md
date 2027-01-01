@@ -74,8 +74,8 @@ overflow. Not built; small-fixes builds it.
 
 **Admitted.** `(c) => <expression>`, or a block of leading `const` bindings and `for…of` statements ending in one
 `return <expression>`. An expression is built from literals (string, number, boolean, an array of strings, a regex
-literal), `===`, `!==`, `&&`, `||`, `!`, same-type `<` and `>`, the ternary, strict reads on `c`, indexing and
-`.length`, `.some` and `.every` with an inline arrow, `.includes`, `.startsWith`, `.endsWith`, `.slice`, `.join`, a
+literal), `===`, `!==`, `&&`, `||`, `!`, same-type `<` and `>`, the ternary, strict reads on `c` (its `now`
+included), indexing and `.length`, `.some` and `.every` with an inline arrow, `.includes`, `.startsWith`, `.endsWith`, `.slice`, `.join`, a
 regex literal's `.test`, `c.effects.has` and `.uses`, `new Set(<array literal>)` read with `.has` and `.size` only,
 and `new URL(<string>)` read through its string properties only. A `for (const x of xs)` body holds only `if
 (<expression>) return <expression>;` and nested `for…of`: it is `.every` or `.some` spelled as a loop.
@@ -701,6 +701,48 @@ would miss; no public suffix list is needed), a path and a scheme variant
 of a matched URL, plus loopback and a private address, which stay fixed because reaching them is always past any site. A
 zero-stray result is reported as "matched none of the N unrelated sites it was tried on", never as "reaches no other
 site": outside the decidable fragment a measurement is a sample, and the card says so.
+
+**A rule that reads the time** (`c.now`, [`FILE_MANAGE.md`](FILE_MANAGE.md), "The current time is a fact"). There is
+one kind of policy: a rule whose code reads the time is stored, proposed, approved and judged as any other. What such a
+rule admits can grow after the card is answered: it may start later, widen later, or be uncovered when a stored `deny`
+stops holding. So the card never leaves the time out. Which of two things it says is read from the code, by one
+function, for display alone; no judgement reads it and nothing is stored about it.
+
+- **Derived.** Every read of the time in the code is a compare (`<`, `<=`, `>`, `>=`) of `c.now` with a literal instant,
+  either way round. The breadth is then taken at the card's time and at each later second from which one of those
+  compares answers otherwise: T for `>=` and `<`, T plus one second for `>` and `<=`. That is exact, because times are
+  compared to the second and between two such seconds no compare changes. A negated compare (`!`) has the same second as
+  the compare, and so has one inside `.some` or `.every`, since its instant is fixed by the text. The card shows the
+  union over the times, not the widest: what a rule admits at one time need not hold what it admits at another. When
+  there is a later time, one fixed line says that what the rule covers changes with time and names the instants in local
+  time.
+- **Not derived.** The code reads the time in any other way, or it names more later instants than the measure tries: 8,
+  and 3 for `setting`, whose every time costs a walk over every value of every setting. A `setting` rule that spends the
+  step budget for later times before it is measured whole is not derived either (MODEL_SETTINGS.md, "Size"). The breadth
+  is then taken at the card's time only, and one fixed line says so: "This rule reads the time in a way this card
+  does not measure. What it covers was counted now only, and may be more or less later." It is never silent and never a
+  refusal: a `setting` allow is refused as covering nothing only when its times are derived and the union over them is
+  empty.
+
+The function fails toward "not derived": every path on which a judgement can read the time is a derived compare or makes
+the rule not derived. These are the forms.
+
+| In the code | Answer |
+| --- | --- |
+| `c.now < "2026-01-31T18:00:00Z"`, or the same turned round | derived |
+| A compare with a literal that is not a full, real instant: `c.now < "2026-01-31"`, a 30 February | a read by name, not derived |
+| Any other read by name: `c.now.slice(0, 10)`, `c.now === …`, `const t = c.now`, `c["now"]`, `({ now }) => …` | a read by name, not derived |
+| A compare with a name bound to the instant: `const T = "…"; c.now < T` | a read by name, not derived |
+| `.now` of anything else, `x.now < "2026-01-31T18:00:00Z"` included, since `x` may be the call | not derived |
+| A key computed at run time on the call: `c[k]` | not derived, since the key could be `now` |
+| A key computed at run time on any value, where the call was bound to another name or passed on | not derived, for the same reason |
+
+No stored rule is subtracted from a breadth, so the times are the proposal's own; a measure that ever subtracts one adds
+that rule's instants too. For `sh` the breadth is derived from the tree, which reads a time compare as one that may hold,
+so it covers every later time by itself, and the tree has the compares with a literal outside a quantifier and no other
+read of the time: an `sh` proposal that reads it otherwise is refused as code outside the fragment, as one that reads any
+other fact outside it is. The known limit: an instant already past at the card is not counted or sampled, so a clock set
+back after the card can make it a later one again.
 
 **Every allowed call says which policy allowed it**, in the run log and on the call's row, and a run's policies are
 readable by the model without approval, since reading what you may do is not an escalation. Where that lands

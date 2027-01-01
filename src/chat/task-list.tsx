@@ -27,8 +27,11 @@ import {
     stillRunning, STOP_COST_WORDS, stopAllLabel, stopAllPlan, stopAllReport, stopAllWords, stopWords, taskChips, taskDot, taskElapsedMs, taskHeadings,
     selectHint, taskKindWord, taskLine, taskOwnerText, taskToolName, tasksPillWords, toggleChip, waitingFor, type StopAllPlan,
     type TaskFilterName, type TaskStatusName,
+    rowKey,
 } from "./task-rows";
-import { type TaskFeed, type TaskRow, type TaskTailAnswer, TaskTailText } from "../contract/contract-debug";
+import { type TaskFeed, type TaskRow } from "../contract/contract-debug";
+import { useLayout } from "./narrow";
+import { useTaskOutput, TaskOutputState, OUTPUT_WORDS, OutputNote, TaskOutput } from "./task-output";
 
 /** How often the list asks the feed again while it is on screen. The async lane's to change; a push feed replaces it. */
 export const TASK_POLL_MS = 2000;
@@ -69,55 +72,6 @@ export function useTaskFeed(): { state: TaskFeedState; refresh: () => void } {
         return () => { live.current = false; clearTimeout(timer); document.removeEventListener("visibilitychange", onVis); };
     }, [ask]);
     return { state, refresh: () => pull.current() };
-}
-
-/** How often the open detail asks for the task's output again while it is on screen and the task runs. A push feed replaces it. */
-export const TASK_TAIL_MS = 1000;
-
-/** What the output box says for one answer of `taskTail`: the text, or the executor's own sentence where there is none. */
-function outputState(a: TaskTailText): TaskOutputState {
-    return a.text ? { kind: "text", text: a.text } : { kind: "absent", sentence: a.absent ?? "" };
-}
-
-/**
- * One task's output for its open detail: `taskTail` asked now and every {@link TASK_TAIL_MS}, only while the detail is open AND the
- * document is visible AND the task runs. It stops when the detail closes, when the document is hidden (and asks again as it is
- * shown), and when the task ends, after one last read that gives the stored result. A failed read is `error`, with `retrying`
- * only when a next read is scheduled. Reads, never writes: the worker's answer changes nothing about the task.
- * @param row the task, or null
- * @param open whether its detail is open
- */
-export function useTaskOutput(row: TaskRow | null, open: boolean): TaskOutputState {
-    const read = services().taskTail;
-    const [state, setState] = useState<TaskOutputState>({ kind: "loading" });
-    const key = row ? rowKey(row) : "";
-    const running = row?.status === "running";
-    // A different task, or the same one shown again, starts from "Reading output…", not from what it said before.
-    useEffect(() => { setState({ kind: "loading" }); }, [key, open]);
-    useEffect(() => {
-        if (!open || !row || !read) return;
-        let live = true;
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        let latest = 0;   // the newest read: an older one still in flight neither schedules nor overwrites
-        const hidden = () => globalThis.document?.hidden === true;
-        const next = () => live && running && !hidden();
-        const once = async () => {
-            clearTimeout(timer);
-            const mine = ++latest;
-            let answer: TaskTailAnswer | null = null;
-            try { answer = await read(row.owner.session, row.owner.run, row.id); } catch { answer = null; }
-            if (!live || mine !== latest) return;
-            const again = next();
-            if (!answer) setState({ kind: "error", retrying: again });
-            else if (!answer.same) setState(outputState(answer));   // `same`: what is drawn stands
-            if (again) timer = setTimeout(() => void once(), TASK_TAIL_MS);
-        };
-        const onVis = () => { if (!hidden()) void once(); else { clearTimeout(timer); latest++; } };
-        document.addEventListener("visibilitychange", onVis);
-        if (!hidden()) void once();
-        return () => { live = false; clearTimeout(timer); document.removeEventListener("visibilitychange", onVis); };
-    }, [key, open, running, read]);
-    return state;
 }
 
 /**
@@ -184,8 +138,6 @@ function useStop(refresh: () => void): { stop: (r: TaskRow) => void; unconfirmed
     return { stop, unconfirmed };
 }
 
-const rowKey = (r: Pick<TaskRow, "owner" | "id">) => `${r.owner.session}\n${r.owner.run}\n${r.id}`;
-
 /**
  * One background task as a row: what it runs, then one quiet line with its kind and where it stands, then Stop while it
  * runs and a chevron that opens its detail. A queued one says which task it waits for. Its id, run, step and start time
@@ -202,6 +154,11 @@ const rowKey = (r: Pick<TaskRow, "owner" | "id">) => `${r.owner.session}\n${r.ow
  * @gallery detail error, final {"row":{"id":"t1","kind":"sh","lifetime":"background","summary":"npm run build -- --watch","status":"done","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":4,"gone":false,"title":null},"end":{"ms":1795100061000,"code":0},"waiting":false,"stopCost":"kills-process"},"now":1795100095000,"open":true,"output":{"kind": "error", "retrying": false}}
  * @gallery detail waiting {"row":{"id":"t1","kind":"sh","lifetime":"background","summary":"npm run build -- --watch","status":"done","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":4,"gone":false,"title":null},"end":{"ms":1795100061000,"code":0},"waiting":true,"stopCost":"kills-process"},"now":1795100095000,"open":true,"output":{"kind": "text", "text": "> app@1.4.0 build\n> vite build\nvite v5.4.2 building for production...\ntransforming (212) src/main.tsx\n✓ 214 modules transformed.\nrendering chunks...\ndist/index.html                   0.46 kB │ gzip:  0.30 kB\ndist/assets/index-Bq3x9.css      11.82 kB │ gzip:  3.02 kB\ndist/assets/vendor-Ck2d1.js     142.07 kB │ gzip: 45.88 kB\ndist/assets/index-D81fa.js      318.55 kB │ gzip: 98.40 kB\ncomputing gzip size...\nbuilt in 4.91s\nwatching for file changes...\nchange detected: src/App.tsx\nrebuilt in 0.38s"}}
  * @gallery closed, with a toggle {"row":{"id":"t1","kind":"sh","lifetime":"background","summary":"npm run build -- --watch","status":"running","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":4,"gone":false,"title":null},"waiting":false,"stopCost":"kills-process"},"now":1795100095000,"open":false}
+ * @gallery detail line times {"row":{"id":"t2","kind":"python","lifetime":"overran","summary":"train the fare model on 40k rows","status":"running","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":3,"gone":false,"title":null},"waiting":false,"stopCost":"may-reset-python"},"now":1795100095000,"open":true,"output":{"kind":"text","text":"stdout (5 lines so far):\nloaded 40000 rows, 18 features\nfold 1/5: rmse 41.8\nfold 2/5: rmse 40.9\nfold 3/5: rmse 41.2","marks":[[25,1795100021400],[56,1795100042800],[76,1795100064200],[96,1795100085600]]}}
+ * @gallery detail earlier output not shown {"row":{"id":"t1","kind":"sh","lifetime":"background","summary":"npm run build -- --watch","status":"running","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":3,"gone":false,"title":null},"waiting":false,"stopCost":"kills-process"},"now":1795100095000,"open":true,"output":{"kind":"text","text":"stderr (last 3 lines so far):\nwarning: fold 4 has 7999 rows\nwarning: fold 5 has 7999 rows\nretrying shard 12","earlier":true}}
+ * @gallery detail nothing left but the sentence {"row":{"id":"t1","kind":"sh","lifetime":"background","summary":"npm run build -- --watch","status":"running","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":3,"gone":false,"title":null},"waiting":false,"stopCost":"kills-process"},"now":1795100095000,"open":true,"output":{"kind":"text","text":"","earlier":true}}
+ * @gallery detail output with links {"row":{"id":"t1","kind":"sh","lifetime":"background","summary":"npm run build -- --watch","status":"running","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":4,"gone":false,"title":null},"waiting":false,"stopCost":"kills-process"},"now":1795100095000,"open":true,"output":{"kind":"text","text":"stdout (312 B so far):\ndocs: https://vite.dev/guide/build?mode=library#css\nsign in at https://github.com/login/device and paste the code\nnot links: javascript:alert(1) <a href=#>x</a>\nan address with a hidden character stays text: https://example.com/a\u202egpj.exe\nstderr: empty"}}
+ * @gallery-flow line times off tests/gallery-flows/TaskOutputTimes.mjs {"row":{"id":"t2","kind":"python","lifetime":"overran","summary":"train the fare model on 40k rows","status":"running","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":3,"gone":false,"title":null},"waiting":false,"stopCost":"may-reset-python"},"now":1795100095000,"open":true,"output":{"kind":"text","text":"stdout (5 lines so far):\nloaded 40000 rows, 18 features\nfold 1/5: rmse 41.8\nfold 2/5: rmse 40.9\nfold 3/5: rmse 41.2","marks":[[25,1795100021400],[56,1795100042800],[76,1795100064200],[96,1795100085600]]}}
  * @group chat
  */
 export function TaskRowView({ row, now, skewMs = 0, unconfirmed = false, waitingFor: holder, onStop, onOpen, open = false, onToggle, output, selectKey, selected = false }: {
@@ -276,34 +233,6 @@ const TASK_SHOW_OUTPUT = "Show this task's output";
 /** The disclosure's tip and name on an open row. */
 const TASK_HIDE_OUTPUT = "Hide this task's output";
 
-/** What a task's output box holds: still being read, the text, the executor's own sentence for no text, or a failed read. */
-export type TaskOutputState =
-    | { kind: "loading" }
-    | { kind: "text"; text: string }
-    | { kind: "absent"; sentence: string }
-    | { kind: "error"; retrying: boolean };
-
-/** The output box's words for the states that carry none of their own. */
-const OUTPUT_WORDS = { queued: "Nothing of it has run yet.", loading: "Reading output…", errorRetrying: "Could not read the output; trying again.", error: "Could not read the output." };
-
-/**
- * The output as typed, in a box that stays at its newest line while the task runs, unless the person scrolled up in it (they
- * are back at the bottom again when they scroll down to it).
- */
-function OutputText({ text, follow }: { text: string; follow: boolean }) {
-    const box = useRef<HTMLPreElement>(null);
-    const pinned = useRef(true);   // state: plumbing — whether the box was at its end before the text last changed
-    useEffect(() => {
-        const el = box.current;
-        if (el && follow && pinned.current) el.scrollTop = el.scrollHeight;
-    }, [text, follow]);
-    const onScroll = () => {
-        const el = box.current;
-        if (el) pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 4;
-    };
-    return <pre class="task-out" ref={box} onScroll={onScroll}>{text}</pre>;
-}
-
 /**
  * A task's detail, under its row: the row's fields with labels, then its output, never an empty box. Labels are ours;
  * everything that came from outside (output, the absent sentence, the run's words) is a text node, never markup.
@@ -311,6 +240,7 @@ function OutputText({ text, follow }: { text: string; follow: boolean }) {
 function TaskDetail({ row: r, now, skewMs, output }: { row: TaskRow; now: number; skewMs: number; output: TaskOutputState }) {
     const running = r.status === "running";
     const behind = queuedBehind(r);
+    const phone = useLayout() === "phone";
     const field = (label: string, value: ComponentChildren) => <><dt>{label}</dt><dd>{value}</dd></>;
     return (
         <div class="task-detail">
@@ -324,14 +254,12 @@ function TaskDetail({ row: r, now, skewMs, output }: { row: TaskRow; now: number
                 {r.end && r.end.code != null ? field("Exit code", String(r.end.code)) : null}
             </dl>
             {r.waiting ? <span class="task-mark task-waiting">Result not read yet</span> : null}
-            <h4 class="task-detail-h">Output</h4>
-            {behind ? <p class="task-out task-out-note">{OUTPUT_WORDS.queued}</p>
-                : output.kind === "text"
-                ? <OutputText text={output.text} follow={running} />
-                : output.kind === "absent" && !output.sentence ? null
-                : <p class="task-out task-out-note">{output.kind === "loading" ? OUTPUT_WORDS.loading
-                    : output.kind === "absent" ? output.sentence
-                    : output.retrying ? OUTPUT_WORDS.errorRetrying : OUTPUT_WORDS.error}</p>}
+            {behind
+                ? <>
+                    <h4 class="task-detail-h">Output</h4>
+                    <p class="task-out task-out-note">{OUTPUT_WORDS.queued}</p>
+                </>
+                : <TaskOutput name={r.summary} output={output} running={running} phone={phone} />}
         </div>
     );
 }

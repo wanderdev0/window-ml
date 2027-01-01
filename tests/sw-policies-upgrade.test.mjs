@@ -56,6 +56,43 @@ test("an edit of an old record keeps writing the old shape: the same fields, an 
     assert.equal(written.effect, "allow");
 });
 
+// --- a rule that names the time, stored by a build that had no such fact: it was broken on every call there ---
+
+test("an old rule that names the time is judged as written: an allow until its instant, a refusal at once, and one that cannot run stays broken", () => {
+    const add = (source, effect = "allow") => P.addRunPolicy("h-now", { consumer: "fetch", effect, source, label: source, origin: "person" });
+    const f = facts("https://t.example/");
+    add('(c) => c.host === "t.example" && c.now < "2001-01-01T00:00:00Z"');
+    assert.equal(P.judgeCall("h-now", "fetch", f).decision, undefined, "its time is over: it admits nothing");
+    add('(c) => c.host === "t.example" && new Date(c.now).getHours() < 24');
+    add('(c) => c.host === "t.example" && c.now < 9999999999999');
+    const j = P.judgeCall("h-now", "fetch", f);
+    assert.deepEqual([j.decision, j.broken.length], [undefined, 2], "a constructor a policy does not have, and a number");
+    add('(c) => c.host === "t.example" && c.now < "2999-01-01T00:00:00Z"');
+    assert.equal(P.judgeCall("h-now", "fetch", f).decision, "allow");
+    P.addRunPolicy("h-now-deny", { consumer: "fetch", effect: "deny", source: "(c) => c.now.length > 0", label: "deny", origin: "person" });
+    assert.equal(P.judgeCall("h-now-deny", "fetch", f).decision, "deny");
+});
+
+test("a stored rule that a build before this one showed as broken for its read of the time is judged as written, and the policies page says nothing is wrong with it", async () => {
+    const row = (id, effect, source) => ({ id, scope: "global", consumer: "fetch", effect, source, label: id, origin: "person", created: 1760000000006 });
+    const before = stored;
+    stored = { ml_policies_global: [
+        row("pol-day", "allow", '(c) => c.host === "day.example" && c.now.slice(0, 4) !== "1999"'),
+        row("pol-date", "deny", '(c) => c.host === "date.example" && c.now > "2001-01-01"'),
+        row("pol-ask", "ask", '(c) => c.host === "ask.example" && c.now.startsWith("2")'),
+        row("pol-to", "allow", '(c) => c.host === "to.example" && c.now <= "2001-01-01T00:00:00Z"'),
+    ] };
+    resetStateRegistry();
+    const R = await import("../src/sw/sw-policies.ts?reload=now");
+    await R.policiesReady;
+    const page = R.policyView();
+    assert.deepEqual([page.broken, page.ends], [{}, { "pol-to": "2001-01-01T00:00:01Z" }], "before any call meets them");
+    const verdict = (host) => { const j = R.judgeCall("h-x", "fetch", R.fetchFacts(`https://${host}/`)); return [j.decision, j.broken.length, typeof j.now]; };
+    assert.deepEqual(["day.example", "date.example", "ask.example", "to.example"].map(verdict), [["allow", 0, "string"], ["deny", 0, "string"], ["ask", 0, "string"], [undefined, 0, "string"]]);
+    assert.deepEqual(R.policyView().broken, {}, "and after");
+    stored = before;
+});
+
 // --- a label the new check would refuse, stored by the build before it ---
 
 test("a stored policy whose label holds a direction or invisible character still loads, lists, judges, edits and removes", async () => {
@@ -115,4 +152,33 @@ test("a deny a person saved with a typo'd field, which the build before ignored 
     assert.deepEqual(R.globalPolicies().find((p) => p.id === typo.id), typo, "the record is read unchanged");
     // It breaks on every call of its consumer, so it cannot say which calls it meant: every free sh call asks.
     assert.equal(R.judgeCall("h-x", "sh", { ...cat, argv: ["ls"] }, "host-sandbox").decision, "ask");
+});
+
+// --- a stored policy whose text holds a string escape ---
+
+test("a stored policy holding a string escape gives JavaScript's answer, and one with an unreadable escape is broken", async () => {
+    const before = stored;
+    const rec = (id, effect, source) => ({ id, scope: "global", consumer: "fetch", effect, source, label: id, origin: "person", created: 1760000000006 });
+    const old = [
+        rec("pol-esc-allow", "allow", String.raw`(c) => c.host.endsWith(".example") && c.host !== "\u0061.example"`),
+        rec("pol-esc-deny", "deny", String.raw`(c) => c.host === "\x62.test"`),
+    ];
+    const load = async (records, tag) => {
+        stored = { ml_policies_global: structuredClone(records) };
+        resetStateRegistry();
+        const R = await import(`../src/sw/sw-policies.ts?reload=${tag}`);
+        await R.policiesReady;
+        assert.deepEqual(R.globalPolicies(), records, "the records are read unchanged");
+        return (url) => R.judgeCall("h-x", "fetch", R.fetchFacts(url)).decision;
+    };
+    const judge = await load(old, "escape");
+    assert.equal(judge("https://a.example/"), undefined, "the host the text excludes is not allowed");
+    assert.equal(judge("https://b.example/"), "allow");
+    assert.equal(judge("https://b.test/"), "deny");
+    // Broken: an allow is no opinion, a deny asks.
+    assert.equal((await load([rec("pol-oct-allow", "allow", String.raw`(c) => c.host !== "\1"`)], "octal-allow"))("https://a.example/"), undefined);
+    assert.equal((await load([rec("pol-oct-deny", "deny", String.raw`(c) => c.host === "\1"`)], "octal-deny"))("https://a.example/"), "ask");
+    assert.equal((await load([rec("pol-half-allow", "allow", String.raw`(c) => c.host !== "\u12"`)], "half-allow"))("https://a.example/"), undefined);
+    assert.equal((await load([rec("pol-half-deny", "deny", String.raw`(c) => c.host === "\u12"`)], "half-deny"))("https://a.example/"), "ask");
+    stored = before;
 });

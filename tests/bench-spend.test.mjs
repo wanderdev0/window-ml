@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { callsOf, priceHashes, logCalls, readCalls, logSnapshot, missingSnapshots } from "../tests/e2e/bench/spend.mjs";
 import { openScores } from "../tests/e2e/bench/scores.mjs";
-import { spendFromEnv, backendFromDotenv } from "../tests/e2e/run-once.mjs";
+import { spendFromEnv, backendFromDotenv, buildSession } from "../tests/e2e/run-once.mjs";
 
 /** A real run.json's session (deepseek-flash, three turns), trimmed to steps and events. It predates `raw` and
  *  `prices`, so `withSpend` adds them as #542/#547/#551 record them. */
@@ -99,6 +99,19 @@ test("a log written before the repeats were left out reads each delegated call o
         assert.equal(rows.filter((r) => r.kind === "sub").length, 2, run);
         assert.equal(rows.filter((r) => r.kind === "turn").length, 3, run);
     }
+});
+
+test("a delegated call that arrives after the run's last step (agent-spend) is in the run's session, and logged once", () => {
+    const session = { hash: "r1", turn: 0 }, rec = (ts) => ({ model: "qwen-vl", ts, ms: 5, prompt: 90, completion: 4 });
+    const events = [
+        { kind: "agent", ts: 1000, session, model: "m", task: "t" },
+        { kind: "agent-step", ts: 2000, session, step: 1, seq: 1, tool: "look", subUsage: { prompt: 90, completion: 4, calls: 1, calls_: [rec(1900)] } },
+        { kind: "agent-result", ts: 3000, session, summary: "done" },
+        { kind: "agent-spend", ts: 4000, session, subUsage: { prompt: 180, completion: 8, calls: 2, calls_: [rec(1900), rec(3900)] } },
+    ];
+    const s = buildSession(events);
+    assert.deepEqual([s.steps.at(-1).subUsage.calls, s.lastTs, s.ended], [2, 3000, true]);
+    assert.deepEqual(callsOf(s).map((c) => [c.kind, c.at]), [["sub", new Date(1900).toISOString()], ["sub", new Date(3900).toISOString()]]);
 });
 
 test("a delegated call keeps what it recorded beyond its counts, and its snapshot is collected too", () => {

@@ -198,10 +198,12 @@ is applied by REPLAY, not by prepending: the store keeps the raw events it appli
 session can still page, and on each page clears the reduced session (`forgetSessionReduced`, which also drops events
 parked for a start) and re-applies page + held in history order. That makes the transcript the one the runtime's own
 order produces, whatever the reducer assumes about order (an `agent-say` appends and records `atStep`, so applying
-it before its steps puts it in the wrong place). A held event inside the page's range is the session's start, sent
-ahead of a short ring, and is dropped by `pos`. A page from another epoch is discarded. When the ring holds no start
-at all (`awaitingStart`), the store pages back on its own, at most `AUTO_PAGES` times, since the reducer shows
-nothing until a start arrives. `FakeHost.ringLimit` (and `ringDropsStart`) script all of this.
+it before its steps puts it in the wrong place). A held event before the tail is the session's start, sent ahead of a
+short ring: a page that covers its `pos` replaces it, and one that does not reach it leaves it first. A page from another epoch is discarded. When the subscription
+brought no start at all, the store asks for that one event (`before: 1, limit: 1`) and puts it first, so the tail is drawn
+at once and the rest is paged as the reader scrolls. Only a runtime whose history does not reach the start is paged back
+for it, at most `AUTO_PAGES` times. The one-event request goes out once when a history has arrived without its start, and
+once more with each page the reader asks for while nothing is drawn; never two at a time for one history. `FakeHost.ringLimit` (and `ringDropsStart`) script all of this.
 
 Timestamps are moved onto this client's clock (`ts - clockOffsetMs`) on the way in, for `ts` only.
 
@@ -227,7 +229,9 @@ A subscription that HEARS something but forms no session is a different case: it
 shared reducer built nothing from it, as when a run's first `chat` event never reached its runtime's index and all it
 holds is a `chat-result` with no turn to put it in. That session is in `ChatStore.empty`, and the pane says "This
 session's start was not recorded, so there is nothing to show." instead of "Loading…" with no end. An event that forms
-the session takes it out again, and so do a reset and the session going.
+the session takes it out again, and so do a reset and the session going. While older events are known to exist
+(`earlier.more`) nothing has been lost, so the pane does not say so: the edge above the transcript is all it shows, which
+is loading them or says why it could not, with "Try again".
 
 ## Rendering by capability and grant
 
@@ -243,6 +247,10 @@ ask and the detached tasks' deck then keep what was asked and draw one line in p
 `mayAnswerNow` first: a press that lands after the grant went, before the redraw, marks nothing decided and sends
 nothing. An offline runtime where the grant is held draws as before, and the extension's own surfaces do not define
 the member.
+
+A gate this device may only watch is not waiting on the person: it is out of "Needs you", the waiting bar and the
+notifications (`approvalsToAnswer` / `answerableIndex`, `grants.ts`). Its row keeps its place in the list and its
+"N pending" badge. The phone app's header asks the same rule; its list and notifications read the raw index.
 
 An answer refused AFTER it was sent (`forbidden`, `invalid`, `not-found`, `unsupported`, `conflict`) brings its card back
 with the sentence the page's notice would say, and raises no notice (`answerNotTaken`). `unavailable`, `failed` and

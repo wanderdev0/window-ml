@@ -229,8 +229,8 @@ def _ml_inside_run(_src, _g):
         # SystemError: the undo log did not replay cleanly, so nothing about the run is trusted.
         _msg = str(_e) or type(_e).__name__
         # A refusal AT CHECK time names the cell's line itself; one AT RUN TIME (a module, call or attribute) names none,
-        # and the cell's own frame knows it.
-        if "(line " not in _msg:
+        # and the cell's own frame knows it. Only the end is looked at: a name quoted in the reason may hold "(line 9)".
+        if _msg[-1:] != ")" or "(line " not in _msg[-16:]:
             _t, _ln = _e.__traceback__, None
             while _t is not None:
                 if _t.tb_frame.f_code.co_filename == "<cell>":
@@ -469,6 +469,7 @@ def _ml_dialect_setup(_files):
             or _ml_lifted_reads(_restricted, restricted, _done["kinds"], json.loads(_files["manifest-pandas.json"]))
             or _ml_buffer_args(_restricted, restricted)
             or _ml_out_args(_restricted, restricted)
+            or _ml_zone_functions(_restricted, restricted, _done["modules"].get("pandas", []))
             or _ml_read_csv_inside(_restricted, restricted, _done)
             or _ml_os_reads(_restricted, restricted, _done["modules"])
             or _ml_callers_after(_restricted, restricted, {**_done["modules"], **${JSON.stringify(DIALECT_OS_READS)}},
@@ -622,8 +623,10 @@ def _ml_read_csv_inside(_restricted, restricted, _done):
         raise restricted.NotInDialect("not in dialect: pd.read_csv " + _why)
     def _charge(_n):
         _restricted.charge(max(1, math.ceil(_n / _per)))
+    _zones = restricted._ml_zone_args("pd.read_csv", [], False)
     def _check(func, self, args, kwargs):
         _k = dict(kwargs or {})
+        _zones((), _k)
         if "filepath_or_buffer" in _k:
             if args:
                 _no("with its source given twice")
