@@ -30,6 +30,7 @@ import { holdCardFocus } from "./sw/card-focus-hold";   // our card leaves the k
 import { ensureDebuggerAttached, releaseDebugger, cdpClick, cdpScreenshot } from "./sw/sw-cdp";   // CDP/debugger layer (strict-CSP exec, trusted click/type, host-grant-free screenshot)
 import { CAPTURE_RETRIES, CAPTURE_RETRY_MS, captureOwnTab, captureShowingTab, NOT_SHOWING, whileTabUncovered } from "./sw/sw-capture";
 import { coveredNow, placementRefusal, placementText, PrivacyRefused, sessionCovered, tabCovered } from "./sw/sw-privacy";
+import { warmRunCover } from "./sw/run-covered";
 import { PlacementRefused } from "./privacy-placement";
 import { buildWorkerTools, workerSpend, runChat } from "./sw/worker-tools";
 import { captureRunTab, workerShot, workerVisionChat, dropAllVisionMemory } from "./sw/worker-vision";   // the worker's vision pieces, test-only until a tool uses them
@@ -809,6 +810,9 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             // A hidden one gets it only for a run still going on this tab, put in now, before the answer; a finished run
             // is not reason enough, so its page stays hidden.
             const doc = typeof sender.documentId === "string" ? sender.documentId : undefined;
+            // The pages of the runs resumed below are judged first, so that their turns' synchronous reads find the answer (gate 6).
+            const warm = tabId != null ? resumeIds.map((runId) => warmRunCover(runId, tabId)).filter((w) => !!w) : [];
+            if (warm.length) await Promise.all(warm);
             const shown = await presence(sender.url ?? sender.tab?.url).catch(() => "hidden" as const);
             let open = shown === "full";
             if (!open) {
