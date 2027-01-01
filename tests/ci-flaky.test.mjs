@@ -151,6 +151,7 @@ test("a test both flaky and failed on main gets `failed on main too`, not `known
 test("kindOf names the e2e and unit jobs CI runs, and nothing else", () => {
     assert.equal(kindOf("e2e (1/3)"), "e2e");
     assert.equal(kindOf("unit (1/3)"), "unit");
+    assert.equal(kindOf("unit (4/4)"), "unit");
     assert.equal(kindOf("unit (isolated bundle)"), "unit");
     assert.equal(kindOf("test (node 26)"), "unit");
     for (const n of ["e2e", "build", "unit (${{ matrix.shard }}/3)"]) assert.equal(kindOf(n), null, n);
