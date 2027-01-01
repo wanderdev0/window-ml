@@ -70,3 +70,32 @@ test("at most six values, and none without a place, a code or a value", () => {
     assert.equal(askValuesIn(code, siteOf(code), undefined), undefined);
     assert.equal(askValuesIn(code, siteOf(code), []), undefined);
 });
+
+// --- a simple subscript of a name ---
+
+/** What the ask keeps when the sandbox sent a value for each of these names. */
+const kept = (code, ...sent) => (askValuesIn(code, siteOf(code), sent.map((name) => ({ name, text: "1" }))) ?? []).map((v) => v.name);
+
+test("a subscript comes before the names and its container is left out; with no value for it the names stand as before", () => {
+    const code = `ml.fetch(f"x/{urls[i]}", host)`, plain = "ml.fetch(urls[i] + j)";
+    assert.deepEqual(kept(code, "i", "urls", "urls[i]"), ["urls[i]", "i"]);
+    assert.deepEqual(kept(plain, "j", "i", "urls", "urls[i]"), ["urls[i]", "i", "j"]);
+    assert.deepEqual(kept(plain, "j", "i", "urls"), ["urls", "i", "j"]);
+    assert.deepEqual(kept("ml.fetch(len(a), a[0])", "a", "a[0]"), ["a[0]"], "wherever the container stands");
+    assert.deepEqual(kept("ml.fetch(a, a[0])", "a", "a[0]"), ["a[0]"], "also where the container is a whole argument itself");
+});
+
+test("an index is a bare name, a whole number or a plain quoted key, three steps at the most, in the code and in an f-string", () => {
+    for (const ref of ["a[i]", "a[-1]", `a["k"]`, "a['k v']", "a[0][i]['k']"]) {
+        assert.deepEqual(kept(`ml.fetch(${ref})`, ref), [ref]);
+        assert.deepEqual(kept(`ml.fetch(x, ${ref}.y)`, ref), [ref], "an attribute of the element");
+        assert.deepEqual(kept(ref.includes('"') ? `ml.fetch(f'{${ref}}/x')` : `ml.fetch(f"{${ref}!r}/x")`, ref), [ref], "in an f-string");
+    }
+    for (const [code, ref] of [["ml.fetch(a[0][0][0][0])", "a[0][0][0]"], ["ml.fetch(f'{a[0][0][0][0]}')", "a[0][0][0]"], ["ml.fetch(a[i + 1])", "a[i]"], ["ml.fetch(a[1:2])", "a[1]"], ["ml.fetch(a[0][i + 1])", "a[0]"],
+        ["ml.fetch(o.a[0])", "a[0]"], ["ml.fetch(o.a[0])", "o[0]"], ["ml.fetch(a[True])", "a[True]"], ["ml.fetch('a[0]')", "a[0]"], ["ml.fetch(f'a[0]{x}')", "a[0]"], ["ml.fetch(a, [0])", "a[0]"]]) assert.deepEqual(kept(code, ref), [], code);
+});
+
+test("a value's name is a name with simple subscripts, and nothing else", () => {
+    for (const good of ["a[0]", "a[i][-2]", `a["k"]`, "a['é']"]) assert.equal(askValuesOf([{ name: good, text: "1" }])?.length, 1, good);
+    for (const bad of ["a[]", "a[0", "a[0]]", "a[0].b", "a[i+1]", "a[0][0][0][0]", `a["k']`, `a["\\n"]`, `a["<b>"]`, "a[ 0]", `a["${"k".repeat(41)}"]`]) assert.equal(askValuesOf([{ name: bad, text: "1" }]), undefined, bad);
+});

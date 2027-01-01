@@ -12,13 +12,13 @@ import { uncommittedChange } from "./box-patch.mjs";
 export const PART_COST = Object.freeze({ setup: 20_000, poll: 2_500, run: 25_000 });
 /** The box ends a part at 10 minutes: one expected to run longer than this is not offered. */
 export const PART_RUN_MAX_MS = 8 * 60_000;
+/** A part expected to run longer than this leaves the box's last free place to short ones. */
+export const PART_LONG_MS = 2 * 60_000;
 /** A waiting part goes to the box only for a finish earlier by more than this. */
 export const PART_MARGIN_MS = 10_000;
 
 /** Folders a new file in no commit may be in when a run is sent by itself; one anywhere else keeps the run here. */
 export const NEW_FILES_UNDER = Object.freeze(["src/", "tests/", "scripts/", "docs/"]);
-/** Test files that come too near the box's limit for a part, or pass it: a run that names one, or a genre with one, stays here. */
-export const TOO_LONG_FOR_PART = Object.freeze(["redteam-python-callers.test.mjs"]);
 
 /** Why a run stays in a worktree marked `never`. */
 export const NEVER_LEAVES = "testslot.box keeps this worktree's runs here";
@@ -146,9 +146,7 @@ export function partPlan({ names, cwd, table, remoteHeads = defaultRemoteHeads }
     if (boxMark(cwd) === "never") return { stays: NEVER_LEAVES };
     const named = table ? partOnly(names, table) : { refused: "cannot read scripts/test-genres.mjs" };
     if (named.refused) return { stays: named.refused };
-    const only = named.only.split(" "), files = only.flatMap((n) => (n.startsWith("tests/") ? [n.slice(6)] : table.GENRES[n].files ?? []));
-    const long = files.find((f) => TOO_LONG_FOR_PART.includes(f));
-    if (long) return { stays: `tests/${long} may not end inside the box's limit for a part` };
+    const only = named.only.split(" ");
     const head = ask(cwd, ["rev-parse", "HEAD"]).out.trim();
     if (!/^[0-9a-f]{40}$/.test(head)) return { stays: "not a git checkout" };
     const heads = remoteHeads(cwd);
@@ -169,14 +167,17 @@ export function partPlan({ names, cwd, table, remoteHeads = defaultRemoteHeads }
     return { sha, only: named.only, change };
 }
 
+/** Whether the box, as last read, has one free place and no more. */
+export const lastPlace = (box) => box.free && box.slots - box.running - box.queued < 2;
+
 /**
- * The box's estimated finish for a waiting part, in ms from now, or null when it is not offered there: no free slot, or
- * a run the box would end before it is through.
- * @param {{ box: { free: boolean } | null, onBox: number[], here: number[], median: (xs: number[]) => number }} o the
+ * The box's estimated finish for a waiting part, in ms from now, or null when it is not offered there: no free slot, a
+ * run the box would end before it is through, or a long one ({@link PART_LONG_MS}) while only one place is free.
+ * @param {{ box: { free: boolean, running?: number, queued?: number, slots?: number } | null, onBox: number[], here: number[], median: (xs: number[]) => number }} o the
  *   durations of this shape on the box and on the laptop, oldest first
  */
 export function partOnBox({ box, onBox, here, median }) {
     if (!box?.free) return null;
     const run = onBox.length ? median(onBox) : here.length ? median(here) : PART_COST.run;
-    return run > PART_RUN_MAX_MS ? null : PART_COST.setup + run + PART_COST.poll;
+    return run > PART_RUN_MAX_MS || (run > PART_LONG_MS && lastPlace(box)) ? null : PART_COST.setup + run + PART_COST.poll;
 }

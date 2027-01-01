@@ -113,7 +113,7 @@ export const viewsOf = (run: Session, atStep?: number, atTs?: number) => ownView
 function tokenRender(d: RenderDescriptor | undefined, rawText: string, ctx?: CodeCtx): { node: ComponentChildren; block: boolean } {
     switch (d?.type) {
         case "image": case "table": case "elements": return { node: <RenderPanel d={d} />, block: true };
-        case "look": return { node: <ClickableImg src={d.image} alt={d.label || "look"} />, block: true };
+        case "look": if (d.image) return { node: <ClickableImg src={d.image} alt={d.label || "look"} />, block: true }; break;
         case "code": return { node: <CodeRender d={d} ctx={ctx} />, block: true };
         // Just the code, not the input table — but rendered through CodeRender so it is explainable and
         // benchable, which is the commonest thing a model cites and the one you most want to poke at.

@@ -1372,7 +1372,7 @@ test("python_exec render: In is a notebook cell (mode + input image + source); O
     await w.dispatch(agentStep("pyc", 1, {
         tool: "python_exec", arguments: { code: "return [10, 20]", cast: "pt" },
         result: "stdout:\nfound\n\n→ @pt:abcd1234 at (10, 20).",
-        renderIn: { type: "python-in", mode: "pt", code: "return [10, 20]", image: "data:image/png;base64,INIMG" },
+        renderIn: { type: "python-in", mode: "pt", code: "return [10, 20]", image: "data:image/png;base64,iVBORw0KGgoAAAANINIMG" },
         renderOut: { type: "python-out", stdout: "found\n", token: "@pt:abcd1234" },
     }));
     await w.dispatch(agentResult("pyc", "done", 1));
@@ -1387,7 +1387,7 @@ test("python_exec render: In is a notebook cell (mode + input image + source); O
     const inCell = toolStep.querySelector(".r-py-in");
     assert.ok(inCell, "In renders the python-in cell");
     assert.match(inCell.querySelector(".r-py-mode").textContent, /cast: pt/, "mode line reflects the cast");
-    assert.equal(inCell.querySelector(".r-py-img img").getAttribute("src"), "data:image/png;base64,INIMG", "input image shown");
+    assert.equal(inCell.querySelector(".r-py-img img").getAttribute("src"), "data:image/png;base64,iVBORw0KGgoAAAANINIMG", "input image shown");
     assert.match(inCell.querySelector(".code").textContent, /return \[10, 20\]/, "source highlighted");
 
     // Out slot = the python-out block: stdout + the minted token.
@@ -1541,7 +1541,7 @@ test("the tooltip's markdown renderer renders formatting and escapes markup", as
 // currently true by ACCIDENT of how the inline renderer works and would be easy to lose.
 test("inline markdown renders no images and no model-authored external links", async () => {
     const { mdInline } = await import("../src/sidebar/format.ts");
-    for (const src of ["![shot](data:image/png;base64,AAAA)", "![shot](https://example.com/x.png)"]) {
+    for (const src of ["![shot](data:image/png;base64,iVBORw0KGgoAAAANAAAA)", "![shot](https://example.com/x.png)"]) {
         const html = mdInline(src);
         assert.doesNotMatch(html, /<img/, `no image from ${src}`);
         assert.doesNotMatch(html, /src=/, "…and nothing that could become one");

@@ -84,7 +84,9 @@ read on every frame and one after every write to its hosts and roots (a Mutation
 a move the page undoes between frames is still seen), and the begin says whether two frames were painted under it. A
 begin with none (`unpainted`: a hidden document, answered at once, or a page that painted none in time) covers only the
 debugger's capture, which draws a frame of its own; the own-tab capture takes the screen, so it needs a begin after two
-painted frames, asked again under a new id, or the shot is refused. The worker paints every place seen opaque grey
+painted frames, asked again under a new id, or the shot is refused. A screenshot taken through the debugger is asked for
+again while the browser has not answered (`SHOT_ASK_AGAIN_MS`, at most `SHOT_ASKS_MAX` asks, `sw-cdp.ts`); the watch ends
+once the answer that is used has come, or the shot has ended, so it covers the frame of a later ask too. The worker paints every place seen opaque grey
 (`sw/shot-mask.ts`). Why not hide: an inline hide is page-owned DOM, so a stylesheet overrides it, a MutationObserver times every shot, and a page
 that blocks its main thread holds the ack.
 
