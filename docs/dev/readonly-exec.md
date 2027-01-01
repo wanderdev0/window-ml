@@ -916,8 +916,8 @@ of a read that is not one: `readFile` without a text encoding, or with a `flag` 
   reader's READ ops only, whatever the facade let through, and closes when the script ends, however it ends.
 - **Whose files.** The session is the worker's record of the run. A folder at the top of the disk is free only when `FS_READONLY_ROOTS` names it
   (`files`): one that `ml.fs` serves later asks until it is added there. While the run is covered by privacy mode nothing is read, and an
-  answer that arrives under a cover is not handed over, as in an approved exec. A run with no tab reads its session's files as its Python
-  cell does.
+  answer that arrives under a cover is not handed over, as in an approved exec. A run with no tab reads its session's files, also when a
+  page recorded for it is covered (TABLESS_RUN.md: such a run keeps working).
 - **What comes back.** Text, names, and `Stats` and `Dirent` rebuilt as frozen data. Their questions (`isFile()`, `isDirectory()`) are a kind of
   their own, `fsnode`, which only the facade can make an object.
 - **Halting.** Every request is charged before it is sent: `FS_CALL_STEPS` (5,000), a page of names `FS_PAGE_STEPS` (50,000 for 500 entries,

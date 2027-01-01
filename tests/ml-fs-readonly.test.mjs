@@ -308,7 +308,7 @@ test("a cover that begins while a request is out withholds its answer, whichever
     }
 });
 
-test("with no tab, a run whose recorded page is covered reads its session's files, as its Python cell has them", HT, async () => {
+test("with no tab, a run whose recorded page is covered reads its session's files, as a Python cell that did not wait for the kernel has them", HT, async () => {
     for (const url of [SITE_URL, OTHER]) {
         const r = await coveredRuns([READ, { name: "python_exec", args: { code: `open("${NOTES}").read()` } }], { tab: 99, url, closed: true, configExtra: { autoApproveReadonly: true, autoApprovePython: true }, pyInside: () => ({ ok: true, stdout: "", result: "1" }) });
         assert.match(r.results[0], /alpha\nbeta/, url);
