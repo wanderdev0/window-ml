@@ -734,3 +734,47 @@ for (const [order, changedAfter] of [["before", false], ["after", true]]) {
     });
 }
 
+
+/** Type `z.txt` into the viewer's rename field of `a.txt` and press Enter, with `onRename` answering the command. */
+async function startRename(onRename) {
+    await setup([{ name: "agent", children: [file("a.txt", { preview: { text: "body\n" } }), file("b.txt", { preview: { text: "other\n" } })] }], { runtime: WRITER });
+    const send = host.send.bind(host);
+    host.send = (c, o) => c.type === "files.rename" ? onRename(() => send(c, o), c, send) : send(c, o);
+    await click(rowOf("agent").querySelector(".tri"));
+    await until(() => rowOf("a.txt"));
+    await openFile("a.txt");
+    await until(() => dialog().querySelector(".chat-overlay-more button"));
+    await click(dialog().querySelector(".chat-overlay-more button"));
+    await click([...dialog().querySelectorAll(".chat-menu-item")].find((i) => i.textContent === "Rename…"));
+    const field = dialog().querySelector(".fdlg-rename-input");
+    field.value = "z.txt";
+    field.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    await flush();
+    field.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await flush();
+}
+
+test("a rename answered after the person stepped to another file leaves that file open", async () => {
+    let answer;
+    const held = new Promise((done) => { answer = done; });
+    await startRename(async (run) => { await held; return run(); });
+    await click(dialog().querySelector("[aria-label='Next file']"));
+    await until(() => shownName() === "b.txt");
+    answer();
+    await new Promise((r) => setTimeout(r, 50));
+    await flush();
+    assert.equal(filePreviewOpen.value.path, "agent/b.txt");
+});
+
+test("a refused rename of a file the listing dropped meanwhile says the file is no longer listed", async () => {
+    await startRename(async (_run, c, send) => {
+        const r = await send({ type: "files.delete", session: c.session, path: c.from });
+        assert.equal(r.ok, true);
+        await until(() => !rowOf("a.txt"));   // the listing that follows has settled, here and in the viewer
+        await new Promise((done) => setTimeout(done, 50));
+        assert.equal(filePreviewOpen.value.gone, undefined, "not judged while the rename is out");
+        return { ok: false, error: { code: "not-found", message: "no such file" } };
+    });
+    await until(() => filePreviewOpen.value?.gone);
+    assert.deepEqual([filePreviewOpen.value.path, filePreviewOpen.value.gone], ["agent/a.txt", "gone"]);
+});
