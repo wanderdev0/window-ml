@@ -451,6 +451,8 @@ An ask ends in one of these ways, and the consumer gets an outcome carrying `wai
 - the turn ends (`hostAsks`' undo, in the run's `settle`);
 - the step has already asked `MAX_ASKS_PER_STEP` (64) times.
 
+A call that was stopped puts up no approval card.
+
 The session index counts each pending ask as a gate, so the waiting status and the phone's badge include them. Both
 exports record every ask with its facts and its outcome.
 
@@ -671,7 +673,8 @@ always coarse; the background-hosted loop calls `focusLineFor` directly. Both re
   earlier CDP op answered "failed" at ~20 s and kept running (`tests/e2e/cdp-exec-hold.spec.mjs`). The hold is
   bounded: the main-world fallback (`cdpEval`) is awaited at most `CDP_EXEC_CAP_MS` (120 s), and says the call is no
   longer awaited, never that it stopped; the hold of an isolated world (`runInCdpWorld`) ends with the run, a Stop, a
-  navigation or the tab's closing, which all detach. The run's Stop sends nothing to the page for an attached exec, so its
-  script may run on: the model reads that the result was not waited for and that the call may not have stopped
-  (`STOPPED_RUNNING`, agent-loop.ts). Each hold is a TOKEN in the tab's set, never a count: `releaseDebugger` drops
+  navigation or the tab's closing, which all detach. The run's Stop ends an attached isolated exec's
+  script where the debugger allows it (ASYNC_CALLS.md, mode 1 on `exec`); a main-world one runs on. The model reads the
+  same in both cases, because the Stop does not wait for the ending: the result was not waited for and the call may not
+  have stopped (`STOPPED_RUNNING`, agent-loop.ts). Each hold is a TOKEN in the tab's set, never a count: `releaseDebugger` drops
   the set, so an exec on the old attachment that settles late cannot release a hold taken on the next one.

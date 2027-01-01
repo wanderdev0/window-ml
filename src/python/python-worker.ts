@@ -15,12 +15,13 @@
 // locked — that is why `self.name` is "readonly" or "full", set by the host when it spawns us.
 
 import { benchVarsScript } from "./bench-vars";
-import { startPackages, PY_PACKAGE_LOADS, PY_LAZY_LOADS, PY_BENCH_BASE_NAMES, pyodideLoadOptions, pinEnvironment } from "./python-env";
+import { loadInOrder, startPackages, PY_PACKAGE_LOADS, PY_LAZY_LOADS, PY_BENCH_BASE_NAMES, pyodideLoadOptions, pinEnvironment, type EachLoad } from "./python-env";
 import { DIALECT_FILES, DIALECT_MODULES, DIALECT_NODES } from "./dialect-data";
-import { cellParts, LOADERS_INSTALL, COMPLETE_HELPER, completeIn, RESET, injectInputs, stdoutWriter, bindTableBytes, takeIpc, releaseNamespace, hostRunScript, type PyCompletion } from "./python-runtime";
+import { cellParts, LOADERS_INSTALL, COMPLETE_HELPER, completeIn, RESET, injectInputs, stdoutWriter, bindTableBytes, bytesOut, takeIpc, releaseNamespace, hostRunScript, type PyCompletion } from "./python-runtime";
 import { cellNames, runNames, ODD_BUILTIN, ODD_KEY, type CellNames } from "./python-cell-names";
 import { nameRecorder, type NameRecord, type NameRecorder } from "./name-record";
 import { dialectSetup, libraryLoad, libraryShape, listingSteps, type DialectLibrary } from "./python-dialect-run";
+import { loadRecord, trackLibraries, trackWheel } from "./load-record";
 import { lockdownReadonly } from "./lockdown";
 import { makeFilesMount, FILES_OPEN_WORDS } from "./files-mount";
 import { restrictedCharge, chargeMemfsListings } from "./listing-charge";
@@ -52,6 +53,10 @@ let cellSeq = 0;   // state: plumbing — counts cells of this worker's one prin
 // The wheels this worker has unpacked, by sha256: a run's installs reach its worker at each cell, and only the missing ones
 // are unpacked. Dies with the worker, whose site-packages dies with it; the next worker is given them again.
 const installedWheels = new Set<string>();   // state: plumbing — the sha256s unpacked into this worker's site-packages
+/** Every load into this worker's interpreter, in order: what a saved image is bound to (load-record.ts). */
+const loads = loadRecord();   // state: plumbing — describes this worker's interpreter and dies with it
+/** Loads one package and records it ({@link loadInOrder}). */
+const recorded: EachLoad = (pkg, load) => loads.track({ kind: "package", ...pkg }, load);
 /** `/shared/packages` and its one writer, made once at boot before the lockdown (shared-packages.ts). */
 let packages: SharedPackages | null = null;   // state: plumbing — made once at boot, before the lockdown
 // The interrupt channel the offscreen document sent (a bench Stop writes 2 into its first slot), installed at boot. A
@@ -108,8 +113,8 @@ const pendingWire = new Map<number, { resolve: (answerJson: string) => void; bin
  * @param bind binds a stored table's bytes, which an `ml.table` answer carries beside its JSON, into the cell's namespace
  * @returns `send(request_json) -> answer_json`, awaiting through a per-call ask
  */
-function makeWireSend(id: number, bind: (buffer: ArrayBuffer, name: string) => void): (requestJson: string) => Promise<string> {
-    return (requestJson: string) => new Promise((resolve) => {
+function makeWireSend(id: number, bind: (buffer: ArrayBuffer, name: string) => void): (requestJson: string, bytes?: any) => Promise<string> {
+    return (requestJson: string, bytes?: any) => new Promise((resolve) => {
         let seq: number;
         try { seq = Number(JSON.parse(requestJson)?.seq); } catch { resolve(JSON.stringify({ seq: -1, error: { code: "Failed", message: "the request was not readable" } })); return; }
         if (!Number.isFinite(seq)) { resolve(JSON.stringify({ seq: -1, error: { code: "Failed", message: "the request carried no seq" } })); return; }
@@ -118,7 +123,9 @@ function makeWireSend(id: number, bind: (buffer: ArrayBuffer, name: string) => v
         // client and run it is for is stamped outside.
         try {
             const { call, args, site } = JSON.parse(requestJson) as { call: string; args: unknown[]; site?: unknown };
-            post({ id, mlCall: { seq, call, args: args ?? [], ...(site !== undefined ? { site } : {}) } });
+            // An `ml.vars.set` of a DataFrame carries its Arrow bytes beside the request: copied out of the interpreter's memory, then moved.
+            const table = bytes === undefined || bytes === null ? undefined : bytesOut(bytes);
+            post({ id, mlCall: { seq, call, args: args ?? [], ...(site !== undefined ? { site } : {}), ...(table ? { table } : {}) } }, { transfer: table ? [table] : [] });
         } catch (e) {
             pendingWire.delete(seq);
             resolve(JSON.stringify({ seq, error: { code: "Failed", message: String((e as Error)?.message || e) } }));
@@ -189,11 +196,11 @@ function getPyodide(by: "prewarm" | "run" = "run"): Promise<any> {
             // Lazy tooling (jedi) loads BEFORE the lockdown too: `complete()` calls `py.loadPackage(PY_LAZY_LOADS)`
             // after the strip has removed `fetch`, and Pyodide's loader needs it to fetch the wheel. Only readonly
             // workers pay this at boot — a full worker still has `fetch` and can load it on demand.
-            if (READONLY && PY_LAZY_LOADS.length) await py.loadPackage(PY_LAZY_LOADS);
+            if (READONLY && PY_LAZY_LOADS.length) await loadInOrder(py, PY_LAZY_LOADS, recorded);
             // The installed packages move to `/shared/packages` before anything imports from them, so every module names
             // that path; in the readonly worker the tree is read-only to cells from here on (shared-packages.ts).
             packages = sharePackages(py, String(py.runPython("import site\nsite.getsitepackages()[0]")), READONLY);
-        });
+        }, recorded);
         // Before any cell can run, and before the lockdown: it keeps the builtins as they are now.
         names = cellNames(py);
         recorder = nameRecorder(py);
@@ -318,6 +325,15 @@ function libraryReserved(py: any): string[] {
 }
 
 /**
+ * Load approved tier 3 libraries and record the ones that loaded.
+ * @param py the interpreter, its dialect loaded
+ * @param libs the libraries, each pinned
+ * @returns why each was refused, "" when loaded
+ */
+const loadLibraries = (py: any, libs: DialectLibrary[]): Promise<{ name: string; why: string }[]> =>
+    trackLibraries(loads, libs, (given) => ownRun(py, libraryLoad(given, DIALECT_NODES, libraryReserved(py))));
+
+/**
  * A library op on the dialect (READONLY_LIBRARY_MANIFEST.md, tier 3): `shape`, the card's verdict with nothing run;
  * `load`, the load after approval, whose check is the enforce layer.
  * @param op which
@@ -328,10 +344,8 @@ async function library(op: "shape" | "load", lib: DialectLibrary): Promise<{ why
     const py = await getPyodide();
     const unready = await dialectReason(py);
     if (unready) return { why: unready };
-    const text = op === "shape" ? libraryShape(lib.name, lib.source, DIALECT_NODES, libraryReserved(py))
-        : libraryLoad([lib], DIALECT_NODES, libraryReserved(py));
-    const out = JSON.parse(String(await ownRun(py, text)));
-    return op === "shape" ? out : out[0];
+    if (op === "load") return (await loadLibraries(py, [lib]))[0];
+    return JSON.parse(String(await ownRun(py, libraryShape(lib.name, lib.source, DIALECT_NODES, libraryReserved(py)))));
 }
 
 async function run(code: string, image: string | null, hardened: boolean, onStdout?: (chunk: string) => void, persist = false, onStarted?: () => void, wire = false, runId: string | null = null, msgId = 0, inside = false, libraries: DialectLibrary[] = [], bridges = false): Promise<RunResult> {
@@ -351,7 +365,7 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
     if (unready) return { ok: false, stdout: "", notInDialect: unready };
     // The person's approved libraries, each loaded once per pin: one this load refuses is simply not importable, so a
     // cell that imports it is outside the dialect and asks.
-    if (inside && libraries.length) await ownRun(py, libraryLoad(libraries, DIALECT_NODES, libraryReserved(py)));
+    if (inside && libraries.length) await loadLibraries(py, libraries);
     const prewarm = prewarmUnused ? (wasLive ? "warm" : "starting") : undefined;
     prewarmUnused = false;
     // `started` / `t0` fire when the USER'S CELL is about to run — after the namespace, the injected inputs,
@@ -550,7 +564,11 @@ json.dumps({ "python": sys.version.split()[0], "packages": { n: _v(n) for n in $
 let completerReady: Promise<void> | null = null;
 async function complete(code: string, line: number, column: number, bench?: "readonly" | "full"): Promise<PyCompletion[]> {
     const py = await getPyodide();
-    completerReady ??= (async () => { await py.loadPackage(PY_LAZY_LOADS); py.runPython(COMPLETE_HELPER); })()
+    completerReady ??= (async () => {
+        // A readonly worker loaded them at its start, and has neither the lock file nor `fetch` since its lockdown.
+        if (!READONLY) await loadInOrder(py, PY_LAZY_LOADS, recorded);
+        py.runPython(COMPLETE_HELPER);
+    })()
         .catch((err: unknown) => { completerReady = null; throw err; });
     await completerReady;
     // The bench's kept namespace for the mode it is in, when there is one: Jedi then completes the LIVE objects
@@ -578,8 +596,8 @@ async function installWheels(wheels: WheelBytes[]): Promise<{ text: string; clas
         if (installedWheels.has(w.sha256)) continue;
         const unpacked = await unpackWheel(new Uint8Array(w.bytes));
         if (!unpacked.ok) return { text: shownText(`${w.filename} could not be unpacked (${unpacked.why})`).text, clash: false };
-        try { packages!.put(unpacked.files); }
-        catch (e) { return { text: `${cutText(shownText(w.filename).text)}: ${String((e as Error)?.message ?? e)}`, clash: (e as { clash?: unknown })?.clash === true }; }
+        const failed = await trackWheel(loads, w, () => packages!.put(unpacked.files));
+        if (failed) return { text: `${cutText(shownText(w.filename).text)}: ${String((failed.error as Error)?.message ?? failed.error)}`, clash: failed.clash };
         installedWheels.add(w.sha256);
     }
     return null;
@@ -626,8 +644,10 @@ function onMessage(e: MessageEvent): void {
             // An `ml.table` answer over a STORED table carries its bytes beside the JSON (offscreen.ts `tableAnswerBytes`):
             // copied once into a bytearray named for this call, which the frame builder takes from the namespace.
             const buffer = msg.mlAnswer.buffer;
-            const data = (msg.mlAnswer.answer as { value?: { data?: { kind?: unknown; buf?: unknown } } } | null)?.value?.data;
-            if (buffer instanceof ArrayBuffer && data && data.kind === "value") {
+            const answer = msg.mlAnswer.answer as { value?: { data?: { kind?: unknown; buf?: unknown } }; table?: { buf?: unknown } } | null;
+            // `table`: a stored `ml.vars` table (ml-facade.ts `_Stored`).
+            const data = answer?.table ?? (answer?.value?.data?.kind === "value" ? answer.value.data : undefined);
+            if (buffer instanceof ArrayBuffer && data) {
                 const name = `_ml_wbuf_${msg.mlAnswer.seq}`;
                 try { pending.bind(buffer, name); data.buf = name; }
                 catch { pending.resolve(JSON.stringify({ seq: msg.mlAnswer.seq, error: { code: "Failed", message: "the table's bytes could not be handed to the sandbox" } })); return; }

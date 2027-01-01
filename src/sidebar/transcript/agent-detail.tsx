@@ -19,6 +19,7 @@ import { externalSheetIds } from "../../dom/dom";
 import { NoticeSayLine } from "./notice-line";
 import { TaskResultLine } from "./task-line";
 import { surface, view, rev, sessionMap, turnsRun, atBottom, showStatsTokens, showStatsTps, laneLitSeqs, focusMode, groupAllTools, notTaken } from "../store";
+import { noTabResumeText } from "../../contract/contract-debug";
 import type { Session, AgentStep, Status } from "../store";
 import { pretty, truncate, markdown, collapsedPreview, STOPPED_CALL_NOTE, STOPPED_CALL_PRINTED, toolFailed } from "../format";
 import { sessionProfile } from "../model";
@@ -50,7 +51,7 @@ import { ShCalls } from "./sh-calls";
 import { WhyText } from "../policy-name";
 import { CALL_TITLE } from "../../tools/tool-params";
 import { justArrived, liveHandoff } from "./just-arrived";
-import { useHistoryPaint } from "./history-paint";
+import { useDrawnWithHistory, useHistoryPaint } from "./history-paint";
 import { deepestUserLine } from "../../python/py-format";
 import { STOPPED_SURVEY } from "../../agent/cut-call";
 import { StartAskCard, SiteWaitPrompt } from "../card/card-start";
@@ -78,6 +79,7 @@ import { unseenRules } from "../card/rule-seen";
 import { gateOnComputer, ownGateWaiting } from "../step-needs-person";
 import { GATE_ON_COMPUTER, OMITTED_NOTE } from "../../session/fit-event";
 import { imageRefusedNote } from "../../raster";
+import { stepImageNote } from "../../step-images";
 import { useRawView } from "../raw-view";
 import { useHeightEase } from "../ease-height";
 import { afterOwnAnimations } from "../after-animations";
@@ -511,6 +513,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     const holdsForAsk = askWaiting && !!codeOf(st);   // in every view: the code is the context the card's command came from
     const forcedOpen = (awaiting && !(intent && !codeOf(st) && focusMode.value)) || holdsForAsk;
     const open = expanded || forcedOpen;
+    const bodyDrawn = useDrawnWithHistory(open);   // open when the chat was: no grow (chat.css, `.drawn`)
     // CLOSING A STEP, on a surface that animates it shut. The body is unmounted the moment it closes, so there is
     // nothing left to animate — the way to give it a way out is to keep it mounted for exactly as long as the
     // surface says its own animation lasts, and the surface says so in CSS (`--astep-close-ms`) rather than here.
@@ -605,6 +608,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     // `gate`, not `awaiting`: everything the card SAYS has to stay put while it animates away, or its last beat
     // on screen is a different card — the intent sentence replaced by the generic question, the grant note gone.
     const gate = awaiting || fading;
+    const gateDrawn = useDrawnWithHistory(!!gate);
     // Whether the RUNTIME would still act on it — the other reducer over the same events. A run that died without a
     // terminal event leaves this client's step `awaitingApproval` for ever, so the card is drawn with live buttons
     // over a gate nothing holds.
@@ -702,7 +706,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
             {dotOpens ? dot : null}
             {headTools ? <div class="astep-tools">{headTools}</div> : null}
             {open
-                ? <div class={`astep-body${closing ? " closing" : ""}${railed ? " railed" : ""}`} ref={bodyRef}>
+                ? <div class={`astep-body${closing ? " closing" : ""}${railed ? " railed" : ""}${bodyDrawn ? " drawn" : ""}`} ref={bodyRef}>
                     {/* The reading view's fold rail, as an open group has: the line that says where this call ends
                         closes it. A gate held open wears it still: nothing closes it yet. */}
                     {railed ? <FoldRail onFold={forcedOpen ? () => {} : toggle} tip="Collapse this call" cls={forcedOpen ? "fold-rail-still" : undefined} /> : null}
@@ -749,6 +753,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                     {inFlight ? null : <StrippedInside counts={st.strippedInside} />}
                     {inFlight ? null : <StepEditsRow edits={st.edits} hash={hash} viewKey={hash && st.seq != null ? stepKey(hash, st.seq) : undefined} />}
                     {st.feedback ? <FeedbackBlock fb={st.feedback} /> : null}
+                    {st.imageRefused ? <div class="dim">{stepImageNote(st.imageRefused)}</div> : null}
                     {/* The step's POINTER, when the run minted one — a first-class handle the model reads its
                         own outputs back through and can cite in an answer, which until now existed only in
                         the model's context. Click to copy: paste it into the composer to ask about this exact
@@ -770,7 +775,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
             {/* Approval bar at the BOTTOM — after In/Out — so you review the call (its rendered In)
                 before the approve/deny controls, and it reads as the last thing to act on. */}
             {gate
-                ? <div class={`astep-approve${fading ? " closing" : ""}`} ref={approveRef}>
+                ? <div class={`astep-approve${fading ? " closing" : ""}${gateDrawn ? " drawn" : ""}`} ref={approveRef}>
                     {sheetGrants.length
                         ? <ApprovalSurface.Provider value={true}><div class="appr-note"><IconWarn /><span>Approving grants this run access to {sheetGrants.map((id, i) => <SheetChip key={i} id={id} />)} for the rest of this session — later calls to {sheetGrants.length === 1 ? "it" : "them"} won't re-prompt.</span></div></ApprovalSurface.Provider>
                         : null}
@@ -803,7 +808,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                 the step, open or not, like the step's own gate: a card for each waiting; the answered ones are the footer below them. */}
             <AskList st={st} hash={hash ?? undefined} live={live} />
             {/* A DETACHED CELL'S ASKS once they no longer wait: their lines on the step that started the cell (task-ask-card.tsx). */}
-            {hash ? <TaskAskStepLines asks={(sessionMap.get(hash)?.taskAsks ?? []).filter((a) => a.task.step === st.step)} live={services().stillLive(hash)} /> : null}
+            {hash ? <TaskAskStepLines asks={(sessionMap.get(hash)?.taskAsks ?? []).filter((a) => a.task.step === st.step)} live={services().stillLive(hash)} tasksRun={services().tasksRun?.(hash)} /> : null}
         </div>
     );
 }
@@ -1140,7 +1145,7 @@ export function ResumeDivider({ r }: { r: NonNullable<Session["resumes"]>[number
                 )}
             >
                 <svg class="nav-ico" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 12a9 9 0 1 0 3-6.7M3 4v4h4" /></svg>
-                {r.url ? <>resumed on <b class="nav-url">{prettyUrl(r.url)}</b></> : "resumed with no tab"}{calm ? null : <> · after {fmtDur(r.afterMs)}</>}
+                {r.url ? <>resumed on <b class="nav-url">{prettyUrl(r.url)}</b></> : noTabResumeText(r)}{calm ? null : <> · after {fmtDur(r.afterMs)}</>}
             </span>
             <span class="nav-rule" aria-hidden="true" />
         </div> : null}
@@ -1169,9 +1174,10 @@ export function RunStatsBar({ s }: { s: Session }) {
     const tps = fmtTokPerSec(rs);
     const showTok = showStatsTokens.value && (rs.calls > 0 || live > 0);
     const showTps = showStatsTps.value && tps != null;
+    const drawn = useDrawnWithHistory(showTok || showTps);
     if (!showTok && !showTps) return <span data-rev={r} hidden />;
     return (
-        <div class="run-stats tt" role="status" aria-label="run token stats" data-rev={r}>
+        <div class={`run-stats tt${drawn ? " drawn" : ""}`} role="status" aria-label="run token stats" data-rev={r}>
             {/* Two figures, each with its own direction. One ↕ for the pair meant the arrow said "tokens"
                 and the WORDS carried the direction — which is backwards for something read in passing. */}
             {showTok ? <>
@@ -1204,18 +1210,6 @@ export function AgentRunView({ s }: { s: Session }) {
     // its turn's steps, and a following user message just after that.
     const lastAnswerTs = (s.answers && s.answers.length) ? s.answers[s.answers.length - 1].ts : -1;
     const answers = s.answers || [];
-    // A tool-name ALIAS (`@tool:python_exec`) in a PRIOR answer must resolve within THAT turn's steps, not the
-    // whole run — else it drifts to a later turn's call. The turn's steps are the groups between the previous
-    // answer's boundary and this one's (mirrors buildRunBlocks' segmentation). The LATEST answer is NOT scoped
-    // (undefined → whole run): a tool-name alias means "that tool's latest call", and a follow-up answer
-    // legitimately cites a tool it ran in an EARLIER turn (e.g. "show me how you computed this" → the prior
-    // python_exec). Per-turn-scoping the latest answer was the bug that made such a cross-turn citation show
-    // "unresolved" in the DevTools panel while the HUD (which passes no scope for the final answer) resolved it.
-    const scopeFor = (i: number): AgentStep[] => {
-        const lo = i > 0 ? answers[i - 1].atStep : -Infinity;
-        const hi = answers[i].atStep;
-        return groups.filter(g => g.step > lo && g.step <= hi).flatMap(g => g.tools);
-    };
     // A CAP STOP THE RUN WENT PAST is a seam, not an ending (see CapDivider). "Has the run gone past it" and not
     // "is this the latest answer": the latter stays true for the whole continued stretch, so the collapse would
     // happen only when the run finally ended — long after the reader met the version that reads as a contradiction.
@@ -1238,7 +1232,7 @@ export function AgentRunView({ s }: { s: Session }) {
             // has since moved past, and a live run has nothing to resume.
             ? <ReplyBubble key={key} content="" status="err" model={s.model} profile={sessionProfile(s)} ts={a.ts} error={a.error} label="run failed"
                 retry={a.ts === lastAnswerTs && s.status !== "pending" ? { hash: s.hash } : undefined} />
-            : <ReplyBubble key={key} content={a.text} status={a.status} model={s.model} profile={sessionProfile(s)} ts={a.ts} tokenRun={s} tokenScope={a.ts === lastAnswerTs ? undefined : scopeFor(i)} atStep={a.atStep} latest={a.ts === lastAnswerTs} msg={{ key: s.hash, self: `a${a.ts}` }}
+            : <ReplyBubble key={key} content={a.text} status={a.status} model={s.model} profile={sessionProfile(s)} ts={a.ts} tokenRun={s} atStep={a.atStep} latest={a.ts === lastAnswerTs} msg={{ key: s.hash, self: `a${a.ts}` }}
                 label={a.cancelled ? "cancelled" : a.hitCap ? "stopped at its step cap" : undefined} capped={a.hitCap || a.cancelled}
                 // Only the LATEST answer, and only a step-cap stop (not a cancel/error), offers Continue — resuming
                 // an old buried answer would be confusing, and a live run has nothing to resume.

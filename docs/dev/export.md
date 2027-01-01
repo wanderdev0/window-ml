@@ -79,6 +79,9 @@ and the print document.
 | characters of HTML | 1,500,000 | 2,000,000 |
 | elements inside one another | 400 | |
 
+On screen, a formula wider than the text scrolls sideways: one on its own lines as a whole, and one inside a sentence by
+each piece KaTeX does not break across lines (`.tex-piece`), so its line breaks stay. The print document gives the boxes no style.
+
 A formula may define commands with `\newcommand`, `\renewcommand`, `\providecommand`, `\DeclareMathOperator` (also starred)
 or a plain `\def`; one defined outside every group holds for the later formulas of the same reply. MathJax, in Jupyter and
 VS Code, takes `\newcommand` and `\DeclareMathOperator`; we take the same forms under a count of the tokens they write.
@@ -191,7 +194,7 @@ it must report its own measured eval time, or the span is the tool plus the netw
 
 **`totals.subcallTokens` counts a delegated sub-call once** (2026-12-27, no version bump: the fields and their meaning
 are unchanged, the value was wrong). A step's `subUsage` is the run's tally so far, so the total is the latest tally,
-added to an earlier one only where the tally started again (`subTallies`, `export-json.ts`). `totals.subcallTokens` in a
+added to an earlier one only where the tally started again (`subTallies`, `sub-tallies.ts`). `totals.subcallTokens` in a
 JSON export made before this change is the sum of cumulative tallies and is too high for a run with more than one step
 after a delegated call; so are the sub-call rows of `totals.byModel`. A tally that started again, lists no single calls
 (`calls_`) and is already higher in every count at its first record is read as the earlier one gone on, so the earlier
@@ -214,9 +217,16 @@ never repaired, and with none left the key is absent.
 
 **Schema widening, 2026-12-27 (no version bump).** `messages[].imageRefused` (`"type"` or `"size"`) is new and optional, on the message with `task`: the model was given a picture that was not kept. The Markdown/PDF export says so in words after the result's text.
 
+**Schema widening, 2026-12-31 (no version bump).** `ExportStep.imageRefused` (`"type"` or `"size"`) is new and optional, and the `image` of a `look` render is optional. A step's image is shown, exported and sent to the model only when it is a raster image within the size cap (`step-images.ts`); `imageRefused` says an image of this step was left out and why, and the Markdown/PDF export says so in words on the step. `tests/raster-step-images.test.mjs`.
+
 **Schema widening, 2026-12-27 (no version bump).** `messages[].omitted` (`true`) is new and optional, on a chat's user message: a hub left the message out because it was too large, so `text` is empty in this export, though the session holds it. Written only by a client that read the session over a hub. The Markdown/PDF export writes "Too large to show over the hub; open this session on the computer." in its place. `tests/hub-chat-words.test.mjs`.
 
 **Schema widening, 2026-12-26 (no version bump).** `session.notes` is new and optional: the lines the worker said about the session (`agent-note`: a write that failed, Python state that was lost, a message that was not sent), each `{ text, at, atStep }`, `atStep` on an agent run only. Absent when there are none. The Markdown/PDF export writes each as a note line: after its step on a run, after the turns that had begun on a chat. The text arrives already masked. `session.notes[].at` is in `VOLATILE_FIELDS`. `tests/session-notes-export.test.mjs`.
+
+**Schema widening, 2026-12-26, a moved tab (no version bump).** `ExportResume.tabMoved` (`true`) is new and optional: the
+run resumed with no tab because the tab it ran on, still open, shows another page. Both text exports then write "resumed
+with no tab: its tab is now on another page" (`noTabResumeText`); no export names that page. It only accepts more, so
+`x-schemaVersion` stays 1. `tests/resume-note-upgrade.test.mjs`.
 
 **Schema widening, 2026-12-26, kept names (no version bump).** `ExportStep.usesNames` is new and optional: on an `exec` step, the names from earlier execs its script uses, each `{ name, step }`, `step` the `seq` of the step that had last written it (null when unknown). Absent when it uses none and in a session from an older build. The Markdown/PDF export writes them as a note line under the step's heading.
 
@@ -257,11 +267,22 @@ before. The rows are a
 snapshot of what was visible at the close: an export does not filter them by today's hide rule. It only accepts more,
 so `x-schemaVersion` stays 1. `tests/step-edits-export.test.mjs`.
 
+**Schema widening, 2026-12-24 (no version bump).** `ExportMessage.cites` (`{name, token}[]`) is new and optional: for
+each tool NAME an answer cites (`@tool:python_exec`), the id of the call it means, or null when no call by the answer's
+step has one. The text keeps the name as the model wrote it. Absent means "not stated" (an export written before the
+field, or an answer that cites none by name), never "unresolved". It only accepts more, so `x-schemaVersion` stays 1.
+`tests/cited-name.test.mjs`.
+
 **Schema widening, 2026-12-22 (no version bump).** `ExportSession.pageTools` (`{origin, tools}`) is new and optional: the
 tools the run's page offered it (`ml.offerTools`) and the origin of the document that offered them, as the worker stored
 them (registered secrets replaced). The offer's id never leaves the worker. Absent when the page offered none and on every
 session stored before it. The Markdown/PDF export writes a collapsed `Offered tools: <count> from <origin>` block with the
 tools as JSON. It only accepts more, so `x-schemaVersion` stays 1. `tests/page-tools-session.test.mjs`.
+
+**Schema widening, 2026-12-27 (no version bump).** `ExportStep.views[].arrived` is new and optional: when the record reached
+its step (epoch ms), only on a view a detached call compiled, whose records come with its task's end. Volatile
+(`VOLATILE_FIELDS`). Absent on every other view and on every step stored before it. The Markdown export places such a view's
+name by it, as the live transcript does. It only accepts more, so `x-schemaVersion` stays 1. `tests/step-views-late.test.mjs`.
 
 **Schema widening, 2026-12-26 (no version bump).** `ExportStep.stoppedMidCall` (`true`) is new and optional: the person's
 Stop landed while the call ran and its result was not waited for. `result` is what the model was told, and
@@ -358,6 +379,9 @@ inside the dialect, outside it or was refused, and the step meter and the functi
 is and in `run.md` as one `cell:` line (`cellFactsLine`). It is never model-facing and nothing reads it back. It is
 absent on exports written before it landed and on page-hosted runs, and a reader treats absent as unknown, never as
 inside or outside. `docs/spec/CELL_FACTS.md`.
+
+A `python_exec` step's `names` (`set`, `gone`, and which namespace and cell) is in `run.json` alone, under the same rules:
+display only, never model-facing, absent means unknown. `names.ns` is volatile: a random id per namespace.
 
 ## Traps
 

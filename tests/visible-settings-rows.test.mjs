@@ -427,7 +427,7 @@ test("a secret whose entry cannot be read is drawn marked, and Remove and Enter 
 const HEADERS = {
     policy: [() => h(PolicyRow, { policy: policy(), onEdit: noop, onRemove: noop }), ["allows", "proposed by the model"], ["Edit", "✕"]],
     "hiding rule": [() => h(FilesRuleRow, { policy: rule(), onRemove: noop }), ["hides", "files", "proposed by the model"], ["✕"]],
-    manifest: [() => h(ManifestRow, { entry: manifest(), onRemove: noop }), ["under the sandbox only", "proposed by the model"], ["✕"]],
+    manifest: [() => h(ManifestRow, { entry: manifest(), onRemove: noop }), ["Applies under the sandbox only", "proposed by the model"], ["✕"]],
     library: [() => h(LibraryRow, { entry: library(), onRemove: noop }), ["proposed by the model, approved by you"], ["✕"]],
     secret: [() => h(SecretsSectionBody, { initial: { names: ["TOKEN"], count: 1 } }), [], ["✕"]],
 };

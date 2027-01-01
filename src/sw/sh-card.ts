@@ -5,6 +5,7 @@ import { visibleControls } from "../agent/security";
 import type { RenderDescriptor, RuleCard } from "../contract/contract-render";
 import { evalPolicy, type PolicyEffect } from "../readonly-exec";
 import type { PolicyTree } from "../readonly-exec/policy-lift";
+import { policyNow, timeLine, timesOf } from "../readonly-exec/policy-time";
 import { renderSentence } from "../readonly-exec/policy-tree";
 import { cutText } from "../python/pkg-card";
 import { PROPOSED_SH_REACH, SETTING_TEXT } from "../setting-text";
@@ -150,9 +151,10 @@ function warning(w: BreadthWarning): string {
     return `\`${plain([w.program, ...w.under, w.flag].join(" "))}\`: ${SH_CARD.flag[w.kind]}`;
 }
 
-/** How many of the run's recorded calls the rule matches, and what the record is: counts only, never a call's facts. */
-function matches(p: Pick<PolicyProposal, "source" | "effect">, r: ShCallRecord): string {
-    const n = r.calls.filter((c) => { const v = evalPolicy(p.source, c as Record<string, unknown>, p.effect); return !v.broken && v.decision === p.effect; }).length;
+/** How many of the run's recorded calls the rule matches, at any time it is measured at, and what the record is: counts only, never a call's facts. */
+function matches(p: Pick<PolicyProposal, "source" | "effect">, r: ShCallRecord, now: string): string {
+    const times = timesOf(p.source, now, "sh").times;
+    const n = r.calls.filter((c) => times.some((at) => { const v = evalPolicy(p.source, c as Record<string, unknown>, p.effect, { now: at }); return !v.broken && v.decision === p.effect; })).length;
     const m = r.calls.length;
     if (!m) return r.whole ? "No ml.sh calls in this run yet." : "No ml.sh calls in this run since the extension last restarted.";
     if (r.whole) return r.dropped ? `Matches ${n} of this run's last ${m} ml.sh calls.` : `Matches ${n} of this run's ${m} ml.sh calls.`;
@@ -178,16 +180,17 @@ const inWords = (tree: PolicyTree): string => plain(renderSentence(tree, "sh"), 
  * what else it covers, the model's name for it, and the rule in words. The rule itself is the card's code, under it.
  * @param p the checked proposal, with its tree and breadth
  * @param record the run's judged calls
+ * @param now the card's time
  * @returns the lines, each its own
  */
-export function shCardNote(p: PolicyProposal, record: ShCallRecord): string {
+export function shCardNote(p: PolicyProposal, record: ShCallRecord, now: string = policyNow()): string {
     const { tree, breadth } = p.sh!;
     const { rows, unknown } = block(breadth);
     const lines = rows.map((x) => `${x.label}: ${x.value}`);
     // Never cut: the only list here that may run long is the one a person must see all of.
     const also = [...new Set([...breadth.warnings.map(warning), ...unknown.map((h) => `${h}: ${SH_CARD.notKnown}`)])];
     return [
-        SH_CARD.does[p.effect], ...reach(p), ...lines, matches(p, record),
+        SH_CARD.does[p.effect], ...reach(p, now), ...lines, matches(p, record, now),
         ...(also.length ? [SH_CARD.also[p.effect], ...also] : []),
         `${SH_CARD.label}: ${plain(p.label)}`,
         inWords(tree),
@@ -211,7 +214,8 @@ function unjudgedLine(tree: PolicyTree): string | undefined {
 }
 
 /** The lines under the first line. An allow: how far it reaches, and what still comes before it. An ask or a deny: the calls it cannot be judged on, which an allow has no opinion on, as on any call it does not match. */
-const reach = (p: PolicyProposal): string[] => p.effect !== "allow" ? [unjudgedLine(p.sh!.tree)].filter((x) => x !== undefined)
+const reach = (p: PolicyProposal, now: string): string[] => [...reachLines(p), timeLine(timesOf(p.source, now, "sh"))].filter((x) => x !== undefined);
+const reachLines = (p: PolicyProposal): string[] => p.effect !== "allow" ? [unjudgedLine(p.sh!.tree)].filter((x) => x !== undefined)
     : [...(maybeAnnotated(p.sh!.breadth) ? [SH_CARD.describedOnly] : []), SH_CARD.stricter];
 
 /** Whether a row's own words already say this warning. A working folder named by its path does not say it is outside. */
@@ -280,9 +284,10 @@ function alsoBox(effect: PolicyEffect, effects: ReadonlyMap<string, ReadonlySet<
  * said again; every other one is.
  * @param p the checked proposal, with its tree and breadth
  * @param record the run's judged calls
+ * @param now the card's time
  * @returns the card a renderer draws as a table
  */
-export function shRuleCard(p: PolicyProposal, record: ShCallRecord): RuleCard {
+export function shRuleCard(p: PolicyProposal, record: ShCallRecord, now: string = policyNow()): RuleCard {
     const { tree, breadth } = p.sh!;
     const { rows } = block(breadth);
     const flags = breadth.warnings.filter((w): w is Extract<BreadthWarning, { flag: string }> => "flag" in w);
@@ -298,11 +303,11 @@ export function shRuleCard(p: PolicyProposal, record: ShCallRecord): RuleCard {
     }
     return {
         effect: p.effect, title: SH_CARD.title[p.effect],
-        under: reach(p),
+        under: reach(p, now),
         // A wide value is a risk only where the rule lets a call run.
         rows: p.effect === "allow" ? rows : rows.map(({ wide: _, ...x }) => x),
         ...(effects.size || lines.size ? { also: alsoBox(p.effect, effects, [...lines.values()]) } : {}),
-        matches: matches(p, record), label: { title: SH_CARD.label, text: plain(p.label) }, sentence: inWords(tree), sentenceOpen: !rowsSayAll(tree, rows),
+        matches: matches(p, record, now), label: { title: SH_CARD.label, text: plain(p.label) }, sentence: inWords(tree), sentenceOpen: !rowsSayAll(tree, rows),
         // A place in the call's arguments, never the model's text: the drawing reads that from the step's own arguments.
         ...(p.written !== undefined ? { written: p.written } : {}),
     };

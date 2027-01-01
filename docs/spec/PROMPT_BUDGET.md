@@ -968,6 +968,19 @@ in its JSDoc. The texts below are paid once, by the call they answer.
   the `on_ask` sentence a detached cell's text also has.
 - A cell that is not run says so with its reason and that nothing of it ran, so the model can send it again.
 
+## 2026-12-26: `ml.vars` (docs/spec/ONE_EXECUTOR.md, section 4)
+
+Nothing is added to a request: no tool, parameter or system prompt text changes. The text is in `agent_api_docs`, paid
+only by a call that returns it. Characters, and tokens at four characters each.
+
+| Part | Before | After | Change |
+| --- | --- | --- | --- |
+| `agent_api_docs`, whole | 104,603 | 106,353 | +1,750 chars, ~+438 tok |
+
+- It is the `MlApi` `vars` line and the `MlVars` page.
+- A refused call costs one sentence, paid by the call it answers. A cell whose worker restarted, and a stopped script that
+  had changed names, each get one line naming what was or was not kept.
+
 ## 2026-12-25: `ml.tasks` (docs/spec/ASYNC_CALLS.md, "(b)")
 
 Nothing is added to a request: no tool, parameter or system prompt text changes. The text is in `agent_api_docs`, paid
@@ -1032,3 +1045,16 @@ a numpy array, which is a list now, 17 characters less; the error of an `ml.tabl
 Nothing is added to a request. A `task` tail or `ml.tasks.tail` of a queued `python_exec` cell that was sent to the sandbox
 and has not started there says "It has not started yet." (23 characters), paid only by the call it answers. Nothing
 standing. Not measured against a bench.
+
+## 2026-12-27: a proposed rule may read the time (`src/sw/policy-proposal.ts`, POLICIES.md)
+
+Nothing is added to a request: `propose_policy`'s description and parameters do not change, and no answer is new for
+`fetch`, `act` and `setting`. An `sh` rule that reads the time outside the fragment gets the refusal every such rule gets,
+with one of two reasons in it, paid once by the call it answers. Characters, counted from the strings.
+
+| Reason | Characters |
+| --- | --- |
+| "reads now in a form other than a compare (<, <=, >, >=) with a UTC time written in the code" | 91 |
+| "compares now inside .some or .every" | 35 |
+
+Not measured against a bench.

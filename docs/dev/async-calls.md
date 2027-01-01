@@ -69,6 +69,10 @@ result reaches the model through the run inbox at the next step boundary, or thr
   words. A result an `await` took between the queue and the drain is dropped from the inbox, so the model never reads
   it twice and the transcript never shows a result the model did not read. A task message has no surface or client,
   and leaves `ml.current.client` the latest person's.
+- **The views a detached call compiled come with its end.** `TaskOutcome.views` never reaches the model or a waiter. `finish`
+  checks each record against the scrub again (`viewsToKeep`; only for `done` and `failed`, and none for a run privacy mode covers) and hands them to the run host
+  BEFORE it releases the result, which fans one worker-only `agent-step-views` event for the call's own step. A run this
+  worker does not host has no fan, and its views are lost (docs/spec/PROVENANCE_TEMPLATES.md, "Where it is reachable").
 - **The inbox also carries a files notice.** When a file a run was writing is discarded unsaved, `sw-files-lost.ts` puts
   one line naming it in the run's inbox (shown as `agent-notice-say`, source `files`). It starts no turn: a live turn
   reads it at its next step, and otherwise it waits for the start of the next turn the person starts.
@@ -199,14 +203,16 @@ rules and the measurements behind them: docs/spec/ASYNC_CALLS.md, "Mode 1 on `ex
 - The task is `pageBound` and `turnBound`. `settle` calls `endTurnTasksThenRelease`: with a turn-bound task running it
   cancels first and releases the debugger after (at most `EXEC_CANCEL_BOUND_MS`, through `releaseDebuggerAfter`, which
   leaves the attachment alone when anything called `ensureDebuggerAttached` meanwhile: a new turn's), otherwise it
-  releases at once as before. A Stop while the exec is still attached sets the guard, so its served calls fail, and the
-  lease never detaches once the turn's inbox is gone. A cancel verdict of not-confirmed or orphaned settles the task
+  releases at once as before. A Stop while the exec is still attached sets the guard, so its served calls fail, the lease
+  never detaches once the turn's inbox is gone, and the script is ended by the same function as a detached one's (armed at
+  the Stop; `execStopsUnderWay` is what the release then waits for). A cancel verdict of not-confirmed or orphaned settles the task
   `orphaned` (`confirmedVerdict`).
   `endTurnTasks` and `cancelPageTasks` CLAIM the task before they cancel it, and `finish` drops an executor's own end on
   a claimed task: an exec's cancel settles its task at once, and that end would otherwise park a result with no turn
   live and start a turn.
-- The tab's Debugger domain is shared by its tasks (`armExecTask`, a count; the last `disarm` disables it), and its
-  cancels run one at a time, so a second pause never lands while the first is read.
+- The tab's Debugger domain is shared by its tasks (`armExecTask`, a count; the last `disarm` disables it). Cancels
+  at the same time share its pauses: `onPause` gives each to the cancel whose own script it is in (`ownScript`), and the last
+  window to end makes breakpoints inactive.
 
 ## A finished task starts a turn (rule 4b, slice C)
 

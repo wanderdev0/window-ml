@@ -141,6 +141,33 @@ The read follows evaluation order: `c.argv[0] === "git" || c.repoConfigRunsCode 
 the fact; the same terms the other way round ask. Tested by `tests/readonly-policy.test.mjs`, "a fact that is null is
 unknown", including a red-team pass's routes; the tree evaluator obeys the same rule (`treeVerdict`, "The lifter").
 
+## A policy that reads the time
+
+`c.now` is the one input of a policy that is not a fact of the call (`POLICIES.md`, "A rule that reads the time"). To the
+code it is a string; what follows is what the machinery does with it.
+
+- **Read by name, off the call only.** The evaluator answers `now` in its two member reads (`prop`, `readMember`) when the
+  object is the call itself, and notes that it did (`nowRead`). It is no own property of the facade, so nothing that
+  walks the call carries it. A fact named `now` in a consumer's facts is dropped when the facade is built: a call must
+  not be able to say what time it is.
+- **One reading.** `judgeCall` reads the clock once per call, and every policy judged for that call gets the same
+  instant (`evalPolicy`'s `now`). The realm has no clock of its own: with no instant given, `c.now` is a field the call
+  does not have and the policy is broken, and `evalTree` answers "cannot be judged".
+- **Recorded.** When a policy read the time, the verdict carries the instant (`now`), and so do the run log's `policy`
+  records, a step's `reused` answers and the shell's refusals: a verdict is only reproducible with it.
+- **Analysis is for display.** `src/readonly-exec/policy-time.ts` reads the source, never the evaluation: which compares
+  with a literal instant it holds, and whether it reads the time in any other way. Every measure of a proposal takes its
+  times from `timesOf` and shows the union, or, when the times cannot be derived or are more than `laterMax`, measures at
+  the card's time and shows the fixed line that says so. A new consumer's measure does the same; one that measures at the
+  card's time and says nothing understates a rule that starts later. `laterMax` is set by the cost of the `setting`
+  measure, which `tests/policy-time-breadth.test.mjs` pins.
+- **An ended rule stays stored.** Nothing removes it: `policyEnds` finds the bound the whole condition needs, and the
+  policy page says "No longer holds". A bound inside an `||` or a `?:` is not one, and no line is shown for it.
+
+Two traps. The scan must fail toward "not derived": a form it does not recognise as a compare with a literal instant is
+another read of the time, a computed key that could be `now` included. And the tree holds a compare with the time only
+outside a quantifier, on which `treeAt` and `treeClocks` rely.
+
 ## The `ask` answer
 
 `ask` is the third effect (`PolicyEffect`): across policies `deny` > `ask` > `allow` > nothing (`POLICIES.md`, "What a
