@@ -236,6 +236,26 @@ Each is a test or a row a builder writes.
    Jupyter keeps no kernel state across a kernel restart, so neither this row nor "The last good image outlives the
    worker" (Conditions 5) has a counterpart there.
 
+   **The load list** (`loadRecord`, `src/python/load-record.ts`). One entry per load that succeeded: its kind (package,
+   wheel or library), its name and its sha256, in the order the loads were started. A load that was refused or failed is
+   absent, and a repeat of one already in place adds nothing.
+   - **Names and hashes.** A package's are the lock file's. A wheel's or a library's hash is computed by our own code over
+     the bytes that are loaded, and a library whose source does not match its pin is refused before it reaches the
+     interpreter. Never a name or a hash a cell states.
+   - **Whether a package loaded.** Pyodide logs a wheel it could not load and does not throw, so this is read from its
+     list of loaded packages, straight after our own load returns. In a readonly worker every package load happens at the
+     boot, before any cell. In a full worker, which holds no run and of which no image is taken, a cell can edit that list,
+     so its record is not relied on.
+   - **Whether a library loaded** is the interpreter's answer, which a cell outside the dialect can falsify; an entry can
+     then name a library that was refused, never a name or a hash of the cell's choosing. A replay loads it under the same
+     check, and the image carries the outside mark. A recorded library that is refused when replayed refuses the restore:
+     it is never skipped, and the image is never restored without it.
+   - **A compiled wheel** is one entry. Its libraries are loaded when they are first imported, and that moment is not in the
+     list (Open point 16).
+   - **A load of unknown outcome** (it threw, or its answer could not be read) leaves no entry and sets a mark on the
+     record, which stays for the worker's life even when the same load works later. The mark is what stops the take. A
+     refused or failed load leaves neither; a wheel refused for a clash counts as refused, since nothing was written.
+
    **The outside mark is never guessed.** An image whose outside mark is missing or unreadable is refused; it never
    restores as unmarked. A refused image leaves a fresh namespace and the existing names-lost line, and nothing new for
    the model.
@@ -590,6 +610,8 @@ Beside the rows named in Conditions 1 and 18 and in the slices table. Each is a 
   refused. A marked worker restored, saved and restored again is still marked.
 - **The lines.** Clean; older with n = 1 ("before your last cell", never "last 1 cells"), with n = 3 and with no count.
   Each is on the first cell after the restore and not on the second.
+- **The load list.** No image is taken of a full worker. A worker whose record carries the mark of an unknown outcome takes
+  none. A recorded library that is refused when replayed refuses the restore.
 - **The lifetimes list.** Setting on, off, and on with 0 idle minutes; the figure follows `pythonIdleMinutes`;
   `LIFETIMES_RE` matches every form and a prompt stored by an older build; no run of two spaces in any form.
 
@@ -677,6 +699,8 @@ A failure in items 1 to 3 resets that item's count after the repair.
 15. Whether the browser row (Conditions 2) can be loosened to the layout guard alone. The measurement: the same image
     restored under two Chromium versions, stated with the number of restores, both versions and the date. The version was
     read in one browser only (2026-12-31: headless Chromium 151, arm64 Mac); other browsers and systems are not checked.
+16. Which libraries are loaded on first import rather than at the load, and whether a replay loads them at the same point;
+    measured in slice 2 before the take is written.
 
 ## Not in scope
 
