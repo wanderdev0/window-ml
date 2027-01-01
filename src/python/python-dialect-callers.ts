@@ -89,7 +89,7 @@ def _ml_data_classes(_loaded):
     _all = [type(None), type(...), bool, int, float, complex, str, bytes, range, slice, list, tuple, set, frozenset, dict,
             type({}.keys()), type({}.values()), type({}.items()), collections.deque, collections.OrderedDict,
             collections.Counter, collections.defaultdict, datetime.date, datetime.datetime, datetime.time,
-            datetime.timedelta, datetime.timezone, zoneinfo.ZoneInfo, decimal.Decimal, fractions.Fraction, re.Pattern,
+            datetime.timedelta, datetime.timezone, zoneinfo.ZoneInfo, decimal.Decimal, fractions.Fraction, re.Pattern, re.RegexFlag,
             pathlib.PurePosixPath, pathlib.PosixPath]
     _np = sys.modules.get("numpy")
     if _np is not None:
@@ -118,7 +118,7 @@ def _ml_library(_admitted):
     # A path of exactly pathlib's own type holds only strings (its arguments went through os.fspath).
     _dt, _co = _ml_std["datetime"], _ml_std["collections"]
     _out["scalars"].update(_by_id((type(None), bool, int, float, complex, str, bytes, range, _dt.date, _dt.datetime, _dt.time, _dt.timedelta,
-                                   _dt.timezone, _ml_std["decimal"].Decimal, _ml_std["fractions"].Fraction, pathlib.PurePosixPath, pathlib.PosixPath)))
+                                   _dt.timezone, _ml_std["decimal"].Decimal, _ml_std["fractions"].Fraction, _ml_std["re"].RegexFlag, pathlib.PurePosixPath, pathlib.PosixPath)))
     _out["seqs"] = _by_id((list, tuple, set, frozenset, _co.deque))
     _out["maps"] = _by_id((dict, _co.OrderedDict, _co.Counter))
     if _pd is not None:

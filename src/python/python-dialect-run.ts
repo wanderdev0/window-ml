@@ -2,6 +2,7 @@
 
 import { CALLERS_SETUP } from "./python-dialect-callers";
 import { SCANS_SETUP } from "./python-dialect-scan";
+import { MEMBERS_SETUP } from "./python-dialect-stdlib";
 
 /**
  * The cell INSIDE the read-only dialect (docs/spec/PYTHON_DIALECT.md, "Membership replaces `mode`"): checked and run by
@@ -232,6 +233,7 @@ def _ml_inside_run(_src, _g):
             for _s, _on in _traps.items():
                 _ctx_traps[_s] = _on
             _slot.saved = None
+            _rs._ml_json_next.clear()
             if _collects:
                 _gc.enable()
             _slot.collects = False
@@ -458,7 +460,7 @@ eval(compile(${JSON.stringify(value)}, "<dialect>", "eval"), _ml_own)
  * leaves every cell outside (it asks).
  * @param files the dialect's data files by name (whitelist.json, manifest-*.json)
  */
-export const dialectSetup = (files: Record<string, string>): string => inOwnDict(/* python */ `${CALLERS_SETUP}${SCANS_SETUP}
+export const dialectSetup = (files: Record<string, string>): string => inOwnDict(/* python */ `${CALLERS_SETUP}${SCANS_SETUP}${MEMBERS_SETUP}
 def _ml_dialect_setup(_files):
     import importlib.util, json, os
     if importlib.util.find_spec("_restricted") is None or importlib.util.find_spec("restricted") is None:
@@ -488,6 +490,7 @@ def _ml_dialect_setup(_files):
             or _ml_zone_functions(_restricted, restricted, _done["modules"].get("pandas", []))
             or _ml_read_csv_inside(_restricted, restricted, _done)
             or _ml_os_reads(_restricted, restricted, _done["modules"])
+            or _ml_members(_restricted, restricted, _done["modules"])
             or _ml_callers_after(_restricted, restricted, {**_done["modules"], **${JSON.stringify(DIALECT_OS_READS)}},
                                  json.loads(_files["whitelist.json"])["refused_builtins"])
             or _ml_scans(_restricted, restricted, _done["kinds"]))
