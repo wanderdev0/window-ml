@@ -91,10 +91,11 @@ test("UPGRADE: a stored SVG put back by a refused send is shown and kept as a PN
         services.installServices({ ...ext, stillLive: () => false });
         const key = "local:aaaa0009";
         render(h(Composer, { s: { hash: key, kind: "agent", status: "done", model: "m", tag: "session", createdTs: 0, lastTs: 0, config: {}, turns: [] } }), root);
+        // The box hears of a put-back draft from an effect, which runs after its first draw.
+        await settle();
         await settle();
         drafts.putBackDraft(key, "", [PIXEL, svg], []);
-        await settle();
-        await settle();
+        for (let i = 0; i < 20 && !drafts.loadDraftImages(key).includes(DRAWN); i++) await settle();
         assert.deepEqual([...root.querySelectorAll(".cthumb img")].map((i) => i.getAttribute("src")), [PIXEL, DRAWN]);
         assert.deepEqual(drafts.loadDraftImages(key), [PIXEL, DRAWN]);
     } finally {
@@ -173,6 +174,8 @@ test("the session composer says what was left out and why, for an attached pictu
         render(h(Composer, { s }), root);
         for (let i = 0; i < 20 && pills().length < 2; i++) await settle();
         assert.deepEqual(pills(), ["A picture was left out: it is too large as a picture.", "A picture was left out: this browser cannot draw it."]);
+        // The draft is written in an effect, after the draw that shows the pills.
+        for (let i = 0; i < 20 && drafts.loadDraftImages(key).length; i++) await settle();
         assert.deepEqual(drafts.loadDraftImages(key), [], "and neither is kept");
         for (let i = 0; i < 2; i++) { root.querySelector(".file-pill.refused button").click(); await settle(); }
         assert.deepEqual(pills(), [], "control: dismissed");
