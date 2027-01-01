@@ -311,6 +311,48 @@ test("a masked marker in a cited formula typesets as the marker, in both routes"
     }
 });
 
+// guards: src/sw/sw-scrub.ts forStored; src/sidebar/export/export.ts writeAnswer — a masked marker named with underscores stays whole, and the value it hid stays out of print
+test("a masked marker whose name has none, one or two underscores is byte for byte in the Markdown file and no character of its value is in print", async () => {
+    const named = [["PW", "568568568568568"], ["API_KEY", "658658658658658"], ["A_B_C", "856856856856856"]];
+    for (const [NAME, SECRET] of named) {
+        _setRegistryForTest([{ name: NAME, value: SECRET }]);
+        for (const raw of [`\\frac{${SECRET}}{2}`, `\\text{${SECRET}}`]) {
+            for (const [route, said, renderOf] of [
+                ["auto-latex python-out", `ZZTOP ${CITED} ZZEND`, (v) => ({ type: "python-out", latex: true, value: v })],
+                ["a `| latex` citation of an exec-out", `ZZTOP ${LATEX} ZZEND`, (v) => ({ type: "exec-out", value: v })],
+            ]) {
+                const label = `${NAME} ${route} ${JSON.stringify(raw.slice(0, 8))}`;
+                const renderOut = await forStored(renderOf(raw)), result = await forStored(raw);
+                const masked = raw.replace(SECRET, `[REDACTED:${NAME}]`);
+                assert.ok(!JSON.stringify(renderOut).includes(SECRET) && JSON.stringify(renderOut).includes(masked), `control: the record path masked ${label}`);
+                const s = run({ summary: said, steps: [{ step: 1, seq: 1, ts: 1, tool: "python_exec", token: "abc1234", arguments: {}, result, renderOut }] });
+                const { md } = serializeSession(s), html = inPrint(s), doc = docOf(html);
+                // Byte for byte in the Markdown file: the one fence the typesetter's verdict picks.
+                const drawn = typeset(masked, true) !== null;
+                assert.ok(md.includes(`\n\n${fence(masked, drawn ? "math" : "")}\n\n`), `${label}: the masked formula is one fence, byte for byte`);
+                assert.ok(md.includes(`\n${masked}\n`), `${label}: the masked formula line is whole`);
+                assert.ok(!md.includes(SECRET), `${label}: the Markdown file holds the value`);
+                // No character of the value in print: the answer region, since the print header carries its own digits.
+                const clone = doc.body.cloneNode(true); clone.querySelectorAll("style, script").forEach((e) => e.remove());
+                const text = clone.textContent, answer = text.slice(text.indexOf("Answer"));
+                assert.ok(answer.includes("ZZTOP") && answer.includes("ZZEND"), `${label}: control, the answer region is read`);
+                for (const ch of new Set(SECRET)) assert.ok(!answer.includes(ch), `${label}: ${JSON.stringify(ch)} of the value is in the printed answer`);
+                assert.ok(!html.includes(SECRET), `${label}: the print document markup holds the value`);
+                for (const e of doc.querySelectorAll("*")) for (const a of e.attributes) assert.ok(!a.value.includes(SECRET), `${label}: ${a.name} holds the value`);
+                // The marker is what print shows: the drawn block when it draws, the code block when the typesetter refuses.
+                if (drawn) {
+                    const kd = doc.querySelector(".katex-display");
+                    assert.ok(kd && kd.textContent.includes("REDACTED"), `${label}: the masked marker draws`);
+                    assert.equal(doc.querySelectorAll(".katex-error").length, 0, label);
+                } else {
+                    assert.equal(doc.querySelectorAll(".katex-display").length, 0, label);
+                    assert.ok([...doc.querySelectorAll("pre.code code")].some((c) => c.textContent === masked), `${label}: the masked formula is a code block`);
+                }
+            }
+        }
+    }
+});
+
 // --- the rest of an answer around a formula is unchanged, and the stored session is untouched ---
 
 const c = (id) => `![](@tool:${id}:out)`;
