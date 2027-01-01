@@ -37,6 +37,7 @@
     "tests/e2e/crash-devtools.spec.mjs": 9680,
     "tests/e2e/cross-page.spec.mjs": 148148,
     "tests/e2e/detection-surface.spec.mjs": 184806,
+    "tests/e2e/dialect-scenarios.spec.mjs": 740000,
     "tests/e2e/draft-crash.spec.mjs": 44820,
     "tests/e2e/fetch-tables.spec.mjs": 25114,
     "tests/e2e/gen-phases.spec.mjs": 22040,
