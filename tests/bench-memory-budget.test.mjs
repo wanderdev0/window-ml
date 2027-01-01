@@ -201,6 +201,33 @@ test("a lock held by a live process is waited for, even with an old mtime: the w
     kid.kill();
 });
 
+// The waiter is a process of its own, ended after 20 s: a wait with no end blocks its process, and no limit of a test
+// declared in that process could fire.
+test("a killed holder whose parent is the one waiting is taken from, though its pid is still there", () => {
+    const f = tmpLedger(), lock = `${f}.lock`, held = `${f}.held`;
+    const mod = JSON.stringify(new URL("../tests/e2e/bench/memory-budget.mjs", import.meta.url).href);
+    const holder = `const fs = await import("node:fs"); const m = await import(${mod}); m.withFileLock(${JSON.stringify(lock)}, () => { fs.writeFileSync(${JSON.stringify(held)}, ""); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30_000); });`;
+    const waiter = `const fs = await import("node:fs"); const { spawn } = await import("node:child_process"); const m = await import(${mod});
+        const kid = spawn(process.execPath, ["--input-type=module", "-e", ${JSON.stringify(holder)}], { stdio: "ignore" });
+        while (!fs.existsSync(${JSON.stringify(held)})) await new Promise((r) => setTimeout(r, 20));
+        kid.kill("SIGKILL");
+        m.withFileLock(${JSON.stringify(lock)}, () => process.stdout.write(m.alive(kid.pid) ? "entered, pid still there" : "entered, pid gone"));`;
+    const r = spawnSync(process.execPath, ["--input-type=module", "-e", waiter], { encoding: "utf8", timeout: 20_000, killSignal: "SIGKILL" });
+    assert.deepEqual([r.signal, r.status, r.stdout], [null, 0, "entered, pid still there"], r.stderr);
+    assert.equal(existsSync(lock), false, "and the lock is let go");
+});
+
+test("a live holder is waited for past the moment the waiter asks whether it has ended", async () => {
+    const f = tmpLedger(), lock = `${f}.lock`, held = `${f}.held`, ended = `${f}.ended`;
+    const mod = new URL("../tests/e2e/bench/memory-budget.mjs", import.meta.url).href;
+    const kid = spawn(process.execPath, ["--input-type=module", "-e", `const fs = await import("node:fs"); const m = await import(${JSON.stringify(mod)}); m.withFileLock(${JSON.stringify(lock)}, () => { fs.writeFileSync(${JSON.stringify(held)}, ""); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2500); fs.writeFileSync(${JSON.stringify(ended)}, ""); });`]);
+    await until(() => existsSync(held), 5000, "the holder's start mark");
+    let after = null;
+    withFileLock(lock, () => { after = existsSync(ended); });
+    assert.equal(after, true, "the waiter entered before the live holder's end");
+    kid.kill();
+});
+
 test("a live holder's own write is not lost under a waiter that finds the lock old", async () => {
     const f = tmpLedger(), mod = new URL("../tests/e2e/bench/memory-budget.mjs", import.meta.url).href;
     // The child holds the ledger and writes an entry at the end of an 800 ms hold; an old-mtime waiter must read it after.
