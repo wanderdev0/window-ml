@@ -12,7 +12,6 @@ const { serializeSession, sessionToHtml } = await import("../src/sidebar/export/
 const { serializeSessionJson } = await import("../src/sidebar/export/export-json.ts");
 const { markdown } = await import("../src/sidebar/format.ts");
 const { codeSpan, standsInSentence, withoutTags } = await import("../src/sidebar/export/export-text.ts");
-const { typeset: drawsIt } = await import("../src/sidebar/typeset.ts");
 const ts = (await import("@ts-morph/common")).ts;
 import { readFileSync, readdirSync } from "node:fs";
 
@@ -476,26 +475,27 @@ function formulaMakes(all, read) {
 }
 const inFile = (s) => serializeSession(s).md, inPrint = (s) => { const { warn } = console; console.warn = () => {}; try { return sessionToHtml(s, "run"); } finally { console.warn = warn; } };
 
+/** Formulas by what Markdown would read in them: those that are drawn, and those the typesetter refuses. */
+const SHAPED = {
+    "a carriage return": { drawn: ["x\r- evil", "x\r\r    evil", "a|b\r-|-\rc|d"], refused: ["x\r# evil"] },
+    "underscores beside braces": { drawn: ["{}_{6}^{14}C + X_{b}", "\\hat{x}_{1} + \\hat{y}_{2}"], refused: ["{_evil_}", "\\text{_evil_}", "{__evil__}", "{_a\u2028b_}"] },
+    "a space at an end": { drawn: [" x", "x "], refused: [" _evil_ ", "^'_^)__ ", "\t_x_"] },
+    "an address or a link's shape": { drawn: ["https://x.example", "www.x.example", "[x](y)", "[x][y]", "[x] [y]"], refused: [] },
+    "a character outside ASCII": { drawn: ["é", "x\u0301", "a＿b", "x − y"], refused: ["𝑥_evil_", "𠮷_evil_"] },
+    "a character Markdown acts on": { drawn: ["a`b", "a<b", "a*b", "a~b", "a@b"], refused: ["a$b"] },
+};
 // guards: src/sidebar/export/export.ts writeAnswer
-for (const [shape, values] of Object.entries({
-    "a carriage return": ["x\r# evil", "x\r- evil", "x\r\r    evil", "a|b\r-|-\rc|d"],
-    "underscores beside braces": ["{_evil_}", "\\text{_evil_}", "{__evil__}", "{}_{6}^{14}C + X_{b}", "{_a\u2028b_}"],
-    "a space at an end": [" _evil_ ", "^'_^)__ ", "\t_x_", " x", "x "],
-    "an address or a link's shape": ["https://x.example", "www.x.example", "[x](y)", "[x][y]", "[x] [y]"],
-    "a character outside ASCII": ["𝑥_evil_", "𠮷_evil_", "é", "x\u0301", "a＿b", "x − y"],
-    "a character Markdown acts on": ["a`b", "a<b", "a$b", "a*b", "a~b", "a@b"],
-})) test(`a cited formula with ${shape} is a formula in both exports, byte for byte in the file`, () => {
-    for (const v of values) {
-        const s = formulaCited(`so ${CITED} ok`, v), { md } = serializeSession(s), drawn = drawsIt(v, true) !== null;
-        assert.equal(typeset(v), drawn, JSON.stringify(v));
-        const doc = new JSDOM(inPrint(s)).window.document;
-        assert.equal(doc.querySelectorAll(".katex-display").length, drawn ? 1 : 0, JSON.stringify(v));
-        assert.equal(doc.querySelectorAll(".katex-error, .md a, .md em, .md strong, .md h1").length, 0, JSON.stringify(v));
+for (const [shape, { drawn, refused }] of Object.entries(SHAPED)) test(`a cited formula with ${shape} is one block in both exports, byte for byte in the file: a formula where it is drawn, and code where it is refused`, () => {
+    for (const [values, is] of [[drawn, true], [refused, false]]) for (const v of values) {
+        const s = formulaCited(`so ${CITED} ok`, v), { md } = serializeSession(s), doc = new JSDOM(inPrint(s)).window.document;
+        assert.equal(typeset(v), is, JSON.stringify(v));
+        assert.equal(doc.querySelectorAll(".katex-display").length, is ? 1 : 0, JSON.stringify(v));
+        assert.equal(doc.querySelectorAll(is ? ".katex-error" : ".katex, .katex-error").length, 0, JSON.stringify(v));
+        assert.equal(doc.querySelectorAll(".md a, .md em, .md strong, .md h1").length, 0, JSON.stringify(v));
         // As GitHub's rule for a fence reads it: every line end is one, and the block holds nothing but the value.
-        const code = [...new JSDOM(new Marked().parse(md)).window.document.querySelectorAll(drawn ? "code.language-math" : "pre code")].map((c) => c.textContent);
+        const code = [...new JSDOM(new Marked().parse(md)).window.document.querySelectorAll(is ? "code.language-math" : "pre code:not(.language-math)")].map((c) => c.textContent);
         assert.ok(code.includes(`${v.replace(/\r\n?/g, "\n")}\n`), `${JSON.stringify(v)} is one block: ${JSON.stringify(code)}`);
     }
-    assert.ok(values.some((v) => typeset(v)), "control: one of them is a formula");
 });
 
 test("a cited formula KaTeX refuses is the value as text in both exports: a code block, or code in the sentence when it is plain", () => {
@@ -508,13 +508,12 @@ test("a cited formula KaTeX refuses is the value as text in both exports: a code
 });
 
 test("no run of backticks in a formula ends its block, wherever the run stands", () => {
-    for (let n = 1; n <= 12; n++) for (const at of ["^", "\n", "\r", "\r\n", "\n   ", "x"]) for (const after of ["", "\n# evil", " x"]) {
+    for (let n = 1; n <= 12; n++) for (const at of ["^", "\n", "\r", "\r\n", "\n   ", "x"]) for (const after of ["", "\n- evil", "\n---", " x"]) {
         const v = `\\text{${at === "^" ? "" : at}${"`".repeat(n)}${after}}`, { md } = serializeSession(formulaCited(`so ${CITED} ok`, v));
-        if (drawsIt(v, true) === null) continue;
         assert.ok(md.includes(mathBlock(v)), JSON.stringify(v));
         const doc = new JSDOM(new Marked().parse(md)).window.document;
         assert.equal(doc.querySelector("code.language-math").textContent, `${v.replace(/\r\n?/g, "\n")}\n`);
-        assert.ok(![...doc.querySelectorAll("h1")].some((h) => h.textContent === "evil"), JSON.stringify(v));
+        assert.ok(![...doc.querySelectorAll("li")].some((e) => e.textContent === "evil"), JSON.stringify(v));
     }
 });
 

@@ -104,9 +104,9 @@ streaming-md.tsx).
 A cited formula stands in the sentence, as `$…$`, when it is plain (`standsInSentence`) and ASCII. Every other one stands
 on its own: in the Markdown file as a `math` code block holding its source byte for byte, which GitHub typesets and any
 other reader shows as the source, and in the print document as the typesetter's HTML, where a wide one breaks between its
-parts. No rule of Markdown's reads either, so what a formula holds does not matter. One that is not typeset is the value
-as text, like any other cited value. The formulas one answer cites share the limits of a reply, and a command one defines
-does not hold in another (`typesetter(true)`).
+parts. No rule of Markdown's reads either, so what a formula holds does not matter. One the typesetter refuses is the
+value as code: in the sentence when it is plain, such as `a_b_c`, and in a code block of its own otherwise. The formulas
+one answer cites share the limits of a reply, and a command one defines does not hold in another (`typesetter(true)`).
 
 `tests/export-outside.test.mjs` has a row for each place and shape.
 The rows read the Markdown file with `marked` and with GitHub's own reader, cmark-gfm (`npm run fetch-gfm-reader`; the rows
