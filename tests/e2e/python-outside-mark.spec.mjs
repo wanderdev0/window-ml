@@ -37,7 +37,8 @@ const TZ_PACKAGE = `import sys\nsys.path.insert(0, "/home/pyodide/tzpkg")\nfor _
 /** The same package imported and its folder taken off the import path again, with no zone read (the `#` drops the read `zoneFile` ends with): the path is as it was. */
 const TZ_IMPORTED = `import sys\nsys.path.insert(0, "/home/pyodide/tzpkg")\nfor _m in [m for m in sys.modules if m.split(".")[0] == "tzdata"]: del sys.modules[_m]\n`
     + zoneFile("/home/pyodide/tzpkg/tzdata/zoneinfo", `for _d in ("", "/zoneinfo", "/zoneinfo/Europe"): open("/home/pyodide/tzpkg/tzdata" + _d + "/__init__.py", "w").close()\nimport tzdata.zoneinfo\nsys.path.remove("/home/pyodide/tzpkg")\ntzdata.__file__ #`);
-/** Whose tzdata is loaded, and whether a zone under its Europe folder was read: zoneinfo imports that folder's package to open a file in it. */
+/** Whose tzdata is loaded, and whether a zone under its Europe folder was read: zoneinfo imports that folder's package to open a file in it.
+ *  The row's limit: it shows that package was never loaded; it does not record the files opened. */
 const ZONE_READ = `import sys\nprint(sys.modules["tzdata"].__file__, "tzdata.zoneinfo.Europe" in sys.modules)`;
 const ZONED = `import pandas as pd\nprint(pd.Timestamp("2026-12-24", tz="Europe/Seen"))`;
 const CASES = [
