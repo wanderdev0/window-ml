@@ -297,7 +297,7 @@ the gap are not kept, as in a task's output, and the gap line counts them. `test
 optional: where the code stands that the read-only dialect refused, in the cell's own text, for the cause `outside-dialect`
 alone. Absent when it is not known, when its shape is not right, and on every step stored before it. The Markdown/PDF
 export prints no reason for an ask, so it gives no line. It only accepts more, so `x-schemaVersion` stays 1. What the
-numbers count: `docs/spec/CELL_FACTS.md`, "Where the refusal is".
+numbers count: `docs/spec/CELL_FACTS.md`, "Where the refusal is". `tests/export.test.mjs`.
 
 **A code card's note.** The Markdown/PDF export writes it after the code as a `Note:` block of plain text, never markdown, since it can hold text from outside; a proposal of several rules writes each rule's code with its own note under it. The reason on a `change_setting` card and on a `propose_files_rule` card is written the same way, with the card's other sentences and paths.
 
