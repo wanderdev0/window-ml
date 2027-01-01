@@ -9656,7 +9656,7 @@ test("files panel by touch: a held entry of a folder on disk, which is read-only
     }
 });
 
-test("files panel by touch: no strip for a name that fits or for two rows, and it goes with the selection, the view mode, the folder and the session", async () => {
+test("files panel by touch: no strip for a name that fits or for two rows, and it goes with the selection and the session", async () => {
     const { page, errors, at, hold } = await namedPanel([LONG_BIN, "a.txt"], "list");
     await hold(at("a.txt"), 1);
     await expect(strip(page), "a name that fits").toHaveCount(0);
@@ -9667,22 +9667,35 @@ test("files panel by touch: no strip for a name that fits or for two rows, and i
     await expect(strip(page), "two selected").toHaveCount(0);
     await hold(at("a.txt"), 1);
     await expect(strip(page), "one again").toHaveCount(1);
-    await page.getByRole("radio", { name: "Grid view" }).tap();
-    await expect(page.locator(".fp-tile").first()).toBeVisible();
-    await expect(page.locator(".fp-selcount"), "the selection is kept across views").toHaveText("1 selected");
-    await expect(strip(page), "another view").toHaveCount(0);
-    await page.getByRole("radio", { name: "List view" }).tap();
-    await expect(strip(page), "and back: it does not return by itself").toHaveCount(0);
-    await page.locator(".fp-selclear").tap();
+    await page.evaluate((k) => { location.hash = `#/s/${encodeURIComponent(k)}`; }, POINTERS);
+    await expect(strip(page), "another session").toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files panel by touch: the strip is there exactly while the view on screen cuts the selected name", async () => {
+    // The list cuts both names; a tile of the grid holds the shorter one whole on its two lines.
+    const MID = "sensor-array-run-notes.bin";
+    const { page, errors, at, hold } = await namedPanel([MID, LONG_BIN], "list");
+    const view = async (name) => {
+        await page.getByRole("radio", { name: `${name} view` }).tap();
+        await expect(page.locator(".fp-body")).toHaveAttribute("data-mode", name.toLowerCase());
+    };
+    for (const [name, inGrid] of [[MID, false], [LONG_BIN, true]]) {
+        await hold(at(name), 1);
+        for (const [mode, cut] of [["List", true], ["Grid", inGrid], ["List", true]]) {
+            await view(mode);
+            await expect(page.locator(".fp-selcount"), "the selection is kept across views").toHaveText("1 selected");
+            await expect.poll(() => isCut(at(name)), `${mode} cuts ${name}`).toBe(cut);
+            await expect(strip(page), `${mode}, ${name}`).toHaveCount(cut ? 1 : 0);
+        }
+        await page.locator(".fp-selclear").tap();
+    }
     await hold(at(LONG_BIN), 1);
     await expect(strip(page)).toHaveCount(1);
     await page.getByRole("button", { name: "Up to the parent folder" }).tap();
-    await expect(strip(page), "another folder").toHaveCount(0);
-    await page.locator(".fp-body [data-sel='agent'] .fp-name").tap();
-    await hold(at(LONG_BIN), 1);
-    await expect(strip(page)).toHaveCount(1);
-    await page.evaluate((k) => { location.hash = `#/s/${encodeURIComponent(k)}`; }, POINTERS);
-    await expect(strip(page), "another session").toHaveCount(0);
+    await expect(page.locator(".fp-body [data-sel='agent']")).toBeVisible();
+    await expect(strip(page), "another folder: the selected row is not drawn").toHaveCount(0);
     expect(errors).toEqual([]);
     await page.close();
 });

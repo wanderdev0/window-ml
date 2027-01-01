@@ -428,14 +428,11 @@ function drawnName(dirs: ReadonlyMap<string, DirState>, key: string, asTree: boo
 }
 
 /**
- * The name to show whole below the rows, or null: the one selected row's, for a finger (`touch`), while the row cuts it.
- * A change of `place` (the view, the folder shown) puts it away until the selection changes.
+ * The key of the row whose name to show whole below the rows, or null: the one selected row's, for a finger (`touch`),
+ * while the view on screen cuts it.
  */
-function useCutName(body: { current: HTMLDivElement | null }, selected: ReadonlySet<string>, touch: boolean, place: string): string | null {
-    const made = useRef<{ selected: ReadonlySet<string>; place: string | null }>({ selected, place });   // state: ui (the view and folder the selection was made in)
-    if (made.current.selected !== selected) made.current = { selected, place };
-    else if (made.current.place !== place) made.current.place = null;
-    const key = touch && selected.size === 1 && made.current.place === place ? [...selected][0]! : null;
+function useCutName(body: { current: HTMLDivElement | null }, selected: ReadonlySet<string>, touch: boolean): string | null {
+    const key = touch && selected.size === 1 ? [...selected][0]! : null;
     const [cut, setCut] = useState<string | null>(null);   // state: ui (the selected row measured as cut)
     const rowOfKey = () => [...body.current?.querySelectorAll<HTMLElement>("[data-sel]") ?? []].find((r) => r.dataset.sel === key);
     useLayoutEffect(() => {
@@ -534,7 +531,7 @@ function FilesBody({ onSort, dirs, mode, cwd, mount, roots, onMount, onMode, nav
     const bar = sel.selected.size ? actsFor([...sel.selected].sort()) : {};
     // A folder on disk is read-only as a whole, which the menu that picks it says: its rows carry no padlock each.
     const view = { d: dirs.get(cwd), path: cwd, readonly: !!mount, onOpen: onOpen ?? (() => undefined), onMore, menuFor, thumbs, target, onPreview, selected: sel.selected, extras };
-    const whole = useCutName(body, sel.selected, !fine, `${mode}\u0000${mount ?? ""}\u0000${mode === "tree" ? "" : cwd}`);
+    const whole = useCutName(body, sel.selected, !fine);
     const wholeName = whole == null ? null : drawnName(dirs, whole, mode === "tree");
     const seen = useRef<string | undefined>(undefined);   // state: plumbing (the "go to" already scrolled to and focused)
     // A "go to" row is brought into view and focused once, when it is first drawn, in whichever view shows it.
