@@ -10231,3 +10231,48 @@ test("pause marks: the values wrap inside a narrow code block, widen no scroll, 
         expect(errors).toEqual([]);
     }
 });
+
+// --- code on an approval card: every character that does not show has a mark, and a line ends where the engine ends it ---
+
+test("at a phone's width a waiting exec paints its marks, and the statement after a comment that ends its line on the next one @mobile", async () => {
+    const hash = "c0de2028", key = `laptop:${hash}`;
+    const LS = String.fromCharCode(0x2028), RLO = String.fromCharCode(0x202E);
+    const js = `// note${LS}const label = "ab${RLO}cd";`;
+    const { page, errors } = await open(PHONE, "", null, true);
+    await page.evaluate(([k, h, code]) => {
+        const fake = globalThis.__chatFake, base = { id: h, ts: Date.now(), save: true, session: { hash: h, turn: 0 } };
+        fake.addSession({ id: { runtime: "laptop", hash: h }, kind: "agent", status: "waiting", createdTs: Date.now(), lastTs: Date.now(), pendingApprovals: 1, saved: true, task: "Label the row" });
+        fake.emit(k, { ...base, kind: "agent", task: "Label the row", model: "fake", maxSteps: 10 });
+        fake.emit(k, { ...base, kind: "agent-step", step: 1, seq: 1, pending: true, awaitingApproval: true, tool: "exec", arguments: { js: code }, renderIn: { type: "code", text: code, lang: "javascript", format: true } });
+    }, [key, hash, js]);
+    await page.goto(server.url + `#/s/${encodeURIComponent(key)}`);
+    const step = page.locator('.astep.tool[data-astep-seq="1"]');
+    await expect(step.locator(".astep-approve .appr-btn.yes").first()).toBeVisible();
+    const block = step.locator("pre.code");
+    await expect(block.locator(".ctl-mark")).toHaveText(["⟨U+2028⟩", "⟨U+202E⟩"]);
+    for (const mark of await block.locator(".ctl-mark").all()) await expect(mark).toBeVisible();
+    const said = await step.evaluate((s) => s.textContent);
+    expect([LS, RLO].filter((c) => said.includes(c))).toEqual([]);
+    // Where each is painted: the box of a Range over the word in the comment, and over the statement's first word.
+    const boxes = await block.evaluate((pre) => {
+        const boxOf = (word) => {
+            const walker = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT);
+            for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+                const at = n.data.indexOf(word);
+                if (at < 0) continue;
+                const range = document.createRange();
+                range.setStart(n, at);
+                range.setEnd(n, at + word.length);
+                const { top, bottom, width } = range.getBoundingClientRect();
+                return { top, bottom, width };
+            }
+            return null;
+        };
+        return { comment: boxOf("note"), statement: boxOf("const") };
+    });
+    expect(boxes.comment?.width, "the comment is painted").toBeGreaterThan(0);
+    expect(boxes.statement?.width, "the statement is painted").toBeGreaterThan(0);
+    expect(boxes.statement.top, "the statement is on a lower line than the comment").toBeGreaterThanOrEqual(boxes.comment.bottom);
+    expect(errors).toEqual([]);
+    await page.close();
+});
