@@ -22,6 +22,7 @@ import { spawn } from "node:child_process";
 import { PY_PACKAGE_LOADS } from "../src/python/python-env.ts";
 import { ODD_PATH } from "../src/python/python-import-path.ts";
 import { MARKED_AGAIN, MARKED_FIRST, postMarks } from "../src/python/py-mark.ts";
+import { NO_CDN_URL } from "./no-cdn-fetch.mjs";
 import { wheel, zip } from "./fixtures/wheel-zip.mjs";
 
 mock.timers.enable({ apis: ["setTimeout"] });
@@ -42,7 +43,7 @@ const T = { skip: missing.length ? `run \`npm run build\` with the Pyodide core 
 /** One worker's life: seed `/files`, run the steps, and answer what each said, every path opened and every file read. */
 function boot(input) {
     return new Promise((resolve, reject) => {
-        const child = spawn(process.execPath, ["--import", "tsx", path.join(ROOT, "tests/fixtures/redteam-import-folders-child.mjs")], { cwd: ROOT });
+        const child = spawn(process.execPath, ["--import", "tsx", "--import", NO_CDN_URL, path.join(ROOT, "tests/fixtures/redteam-import-folders-child.mjs")], { cwd: ROOT });
         let out = "", err = "";
         child.stdout.on("data", (d) => { out += d; });
         child.stderr.on("data", (d) => { err += d; });
@@ -484,10 +485,13 @@ test("RED TEAM: every Python worker the document makes, and every post to one, g
     const srcRoot = path.join(ROOT, "src");
     const strip = (t) => t.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
     const ts = [];
+    const buildDiff = path.join("src", "build-diff.gen.ts");
     (function walk(d) {
         for (const e of fs.readdirSync(d, { withFileTypes: true })) {
             const p = path.join(d, e.name);
             if (e.isDirectory()) walk(p);
+            // pin: src/build-diff.gen.ts holds the checkout's uncommitted diff as text, not product code.
+            else if (path.relative(ROOT, p) === buildDiff) continue;
             else if (/\.tsx?$/.test(e.name)) ts.push(p);
         }
     })(srcRoot);
