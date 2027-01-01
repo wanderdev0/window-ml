@@ -331,7 +331,7 @@ export const agent = async function(this: MlApi, task: string, { host = null, to
     // Enrich the loop's event with the page-only bits: argIssues, the element COUNT for the debug
     // event + the real nodes for onStep, and a best-effort In/Out render for a step the executor
     // DIDN'T run (pending START / denied / skipped), preferring the executor's own render when present.
-    const emit = (ev: { step: number; seq?: number; pending?: boolean; thought?: string; reasoning?: unknown; tool?: string; arguments?: Record<string, unknown>; result?: string; modelResult?: string; token?: string; approval?: "readonly" | "sandbox" | "same-origin" | "consented" | "self-source" | "user" | "denied" | "skipped" | "cancelled"; renderIn?: RenderDescriptor; renderOut?: RenderDescriptor; feedback?: ToolFeedback; usage?: unknown; elements?: unknown[]; reused?: import("../contract").ReusedGrant[]; streamOutput?: string }) => {
+    const emit = (ev: { step: number; seq?: number; pending?: boolean; thought?: string; reasoning?: unknown; tool?: string; arguments?: Record<string, unknown>; result?: string; modelResult?: string; token?: string; approval?: import("../agent/agent-loop").Approval; renderIn?: RenderDescriptor; renderOut?: RenderDescriptor; feedback?: ToolFeedback; usage?: unknown; elements?: unknown[]; reused?: import("../contract").ReusedGrant[]; streamOutput?: string }) => {
         const tool = ev.tool ? byName[ev.tool] : undefined;
         const nodes = ev.elements as Node[] | undefined;
         const argIssues = ev.tool && tool ? validateArgs(tool.parameters, ev.arguments || {}) : undefined;

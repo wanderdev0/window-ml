@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert");
 const vm = require("node:vm");
-const { aimAnswer, jsonResponse, htmlResponse, streamResponse, binaryStreamResponse, loadBackground, ownRepo, pageKey } = require("./helpers");
+const { aimAnswer, jsonResponse, htmlResponse, streamResponse, binaryStreamResponse, loadBackground, ownRepo, pageKey, loadPageWorld } = require("./helpers");
 
 const IMG = "data:image/png;base64,AAA";
 
@@ -5278,6 +5278,27 @@ test("housekeeping: a page reads another tab's events without their key or detai
     await bg.send({ type: "DUMP_HOUSEKEEPING", payload: { clear: true } }, EXT());
     const after = await bg.send({ type: "DUMP_HOUSEKEEPING", payload: {} }, EXT());
     assert.deepEqual(after.data.map((e) => `${e.subsystem}/${e.kind}`), ["log/clear"]);
+});
+
+test("housekeeping: a page's ml.__housekeeping() shows the kind of each settle line, and neither its key nor a detail", async () => {
+    const now = Date.now();
+    const runId = "run-settle-lines";
+    const ask = { id: `a${"0".repeat(24)}`, kind: "fetch", facts: { url: "https://api.example/data" }, state: "pending", raisedAt: now, expiresAt: now + 300_000, task: { id: "tsettle1", seq: 4, step: 4, localStep: 4, detachedAt: now } };
+    // An ended row that still holds its ask is settled when it is read back; both reads and writes of the run log fail.
+    const row = { v: 1, id: "tsettle1", tool: "python_exec", startedMs: now - 5_000, leaseMs: 1, expectMs: null, status: "failed", endedMs: now, result: null, text: null, delivered: false, code: null, step: 4, askWaiting: ask };
+    const runLogKey = (k) => (typeof k === "string" ? [k] : Array.isArray(k) ? k : Object.keys(k ?? {})).includes("ml_run_log");
+    const bg = loadBackground({ onFetch: () => jsonResponse({}), session: { [`ml_tasks:${runId}`]: [row] }, sessionFails: { get: runLogKey, set: runLogKey } });
+    await bg.send({ type: "TASK_LIST" }, EXT());
+    const settleLines = (events) => events.filter((e) => e.subsystem === "run-log");
+    let mine = [];
+    for (let i = 0; i < 100 && mine.length < 2; i++) {
+        await new Promise((r) => setTimeout(r, 10));
+        mine = settleLines((await bg.send({ type: "DUMP_HOUSEKEEPING", payload: {} }, EXT())).data);
+    }
+    assert.deepEqual(mine.map((e) => [e.kind, e.key]), [["settle-read-failed", runId], ["settle-write-failed", runId]], "positive control: a surface reads both lines with the run's id");
+    const world = loadPageWorld({ onRuntimeMessage: (m) => (m.type === "DUMP_HOUSEKEEPING" ? bg.send(m, PAGE(1, "https://test.example/")) : undefined) });
+    const seen = settleLines(JSON.parse(JSON.stringify(await world.ml.__housekeeping())));
+    assert.deepEqual(seen.map(({ t: _t, ...line }) => line), ["settle-read-failed", "settle-write-failed"].map((kind) => ({ level: "warn", subsystem: "run-log", kind, origin: "worker" })));
 });
 
 test("PYTHON_PREWARM starts Pyodide in the offscreen document and logs it only when it started something", async () => {

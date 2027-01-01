@@ -474,8 +474,8 @@ export interface ExportStep {
     token?: string;
 
     /** How a privileged call was approved: auto-approved by the read-only interpreter or
-     *  sandbox, consented by origin, approved by the user, denied, and so on. Absent
-     *  when the tool needed no approval. */
+     *  sandbox, consented by origin, approved by the user, denied by a person, refused with
+     *  no person's Deny (`refused`), and so on. Absent when the tool needed no approval. */
     approval?: string;
     /** Grants this step created / reused, for privileged fetches. */
     grants?: PersistGrant[];

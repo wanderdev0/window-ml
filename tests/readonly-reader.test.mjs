@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { dialectAnswer, disagreement, generatedScript, v8Answer } from "./dialect-scripts.mjs";
 
-const { CONVERT, readScript } = await import("../src/readonly-exec/read-script.ts");
+const { CONVERT, readPolicy, readScript } = await import("../src/readonly-exec/read-script.ts");
 const { Denied, evalPolicy, evalReadonly, NotInDialect, ResourceStop } = await import("../src/readonly-exec.ts");
 const { takeCopy } = await import("../src/readonly-exec/name-copy.ts");
 const { EXEC_PARSE, pointerParser, ScriptParser } = await import("../src/pointers/pointer-macro.ts");
@@ -175,9 +175,9 @@ test("a throw, break or continue reached after a host read asks with no value an
 // --- what a refusal says ---
 
 test("a construct the dialect lacks is refused by a sentence that names it", () => {
-    const FN = "a function declaration is not supported: write `const f = (…) => …`";
+    const FN = "a function declaration inside a block is not supported: write `const f = (…) => …`";
     for (const [src, text] of [
-        ["function f() {}", FN], ["async function f() {}", FN], ["{ function f() {} }", FN], ["function f() {} function f() {}", FN], ["f(); function f() {}", FN], ["if (1) function f() {}", FN],
+        ["{ function f() {} }", FN], ["{ async function f() {} }", FN], ["if (1) function f() {}", FN], ["for (const x of [1]) { function f() {} }", FN], ["try { function f() {} } catch (e) {}", FN],
         ["function* g() {}", "a generator function is not supported"], ["class A {}", "`class` is not supported"], ["switch (1) {}", "`switch` is not supported"],
         ["with ({}) {}", "`with` is not supported"], ["debugger", "`debugger` is not supported"], ["void 0", "`void` is not supported"], ["import('x')", "`import` is not supported"],
         ["(function (...a) {})", "a rest parameter is not supported; pass an array instead"], ["(...a) => a", "a rest parameter is not supported; pass an array instead"],
@@ -290,7 +290,7 @@ test("`new X` asks when the script or an earlier exec declares X, whatever decla
     for (const src of ["const Map = (x) => x; return new Map([[1, 2]]).size", "const f = (Map) => new Map([[1, 2]]).size; return f(1)", "const f = ({ Set }) => new Set([1]).size; return f({ Set: 1 })", "const f = ([Set]) => new Set([1]).size; return f([1])", "for (const Map of [1]) { return new Map().size }",
         "const s = new Set([1]); const Set = 2; return s.size", "const f = () => new Set([1]).size; const r = f(); const Set = 2; return r", "try { null.a() } catch (Set) { return new Set([1]).size }", "var Set = 1; return new Set([1]).size", "let Date = 1; { return new Date(0) }"]) await asksFor(src, text);
     await asksFor("return (function Date() { return new Date(0) })()", /^'Date' is not available$/);
-    await asksFor("function Set() { return { size: 9 } } return new Set([1]).size", /function declaration/);
+    await asksFor("function Set() { return { size: 9 } } return new Set([1]).size", text);
     breaks("(c) => { const Map = (x) => x; return new Map([[1, 2]]).size === 1 }", /is a name you declared; rename it/);
     breaks("(Set) => new Set([1]).size === 1", /is a name you declared; rename it/);
     await assert.rejects(over("return new Map([[1, 2]]).size", ["Map", 1]), (e) => e instanceof NotInDialect && text.test(e.message));
@@ -352,6 +352,106 @@ test("a compound assignment reads its left side before the right side runs, and 
     for (const op of ["||=", "&&=", "??="]) assert.equal((await dialectAnswer(`let a = 1; a ${op} 2; return a`)).asks, `unexpected token '${op}'`);
 });
 
+// --- function declarations in a script ---
+
+test("a declared function is called before, after and inside its declaration, as V8 calls it", async () => {
+    const answered = [
+        "function f(n) { return n + 1 } return f(1)", "return f(1); function f(n) { return n + 1 }", "const r = f(2); const k = 1; function f(n) { return n * 2 } return r",
+        "function fact(n) { return n < 2 ? 1 : n * fact(n - 1) } return fact(6)", "function even(n) { return n === 0 ? true : odd(n - 1) } function odd(n) { return n === 0 ? false : even(n - 1) } return [even(4), odd(4)]",
+        "function f() { return 1 } function f() { return 2 } return f()", "const a = f(); function f() { return 1 } const b = f(); function f() { return 2 } return [a, b]",
+        "function f() { return 1 } f = () => 2; return f()", "function f() { f = 3; return 1 } const a = f(); return [a, f]", "var f = 1; function f() { return 2 } return f", "function f() { return 2 } var f = 1; return f", "const r = f(); var f = 1; function f() { return 2 } return [r, f]",
+        "function outer(f) { return typeof f; function f() {} } return outer(1)", "function outer(n) { return inner(n); function inner(m) { return m + n } } return outer(2)", "const g = () => { return h(); function h() { return 5 } }; return g()",
+        "const k = 3; function f() { return k } return f()", "const g = () => { const a = 1; function f() { return a } return f() }; return g()", "function f() { const k = 2; return k } const k = 1; return f() + k", "function f(k) { return k } const k = 1; return f(4) + k",
+        "return [3, 1, 2].map(f); function f(x) { return x * 2 }", "function f(a, b) { return [a, b] } return f(1)", "function f() {} return typeof f() + typeof f", "async function f(x) { return x + 1 } return await f(7)",
+        "function Number(x) { return 9 } return Number('1')", "function Math() { return 1 } return Math()", "const x = 1; return f(); function f() { return g() } function g() { return x }", "return (function () { return f(); function f() { return 1 } })()",
+        "if (true) { return f() } function f() { return 'late' }", "function f(n) { if (n > 0) { return n } return -n } return [f(2), f(-2)]",
+    ];
+    await agree(answered, answered.length);
+});
+
+test("a declared function that runs before a name outside it exists asks, and never reads the environment's or an earlier exec's of that spelling", async () => {
+    const early = ["f(); const a = 1; function f() { return a }", "const r = f(); const a = 1; function f() { return a } return r", "const r = f(); const Math = 1; return typeof r; function f() { return Math }", "const a = 1; function f() { return b } const r = f(); const b = 2; return r",
+        "f(); let a = 1; function f() { a = 2 } return a", "return g(); function g() { const r = h(); const b = 1; return r; function h() { return b } }", "const r = f(); const JSON = 2; function f() { const g = () => JSON; return g() } return r",
+        "let k = 1; const h = () => { const r = f(); let k = 2; function f() { return g(); function g() { return k } } return r }; return h()"];
+    for (const src of early) await asksFor(src, /^'\w+' is used before its declaration$/);
+    await agree(early, 0);
+    await assert.rejects(over("const r = f(); const rows = 1; function f() { return rows } return r", ["rows", 7]), (e) => e instanceof NotInDialect && /used before its declaration/.test(e.message));
+    assert.equal((await over("function f() { return rows } return f()", ["rows", 7])), 7);
+    assert.equal((await over("return rows(); function rows() { return 1 }", ["rows", 7])), 1);
+});
+
+test("a declaration in a block, a branch or a loop asks: JavaScript also gives its name to the function around the block", async () => {
+    const scripts = ["{ function f() { return 1 } } return f()", "if (true) { function f() { return 1 } } return f()", "if (true) function f() { return 1 }", "for (const x of [1]) { function f() { return x } } return f()",
+        "try { function f() { return 1 } } catch (e) { } return f()", "const g = () => { { function f() { return 1 } } return f() }; return g()", "function f() { return 1 } { function f() { return 2 } } return f()"];
+    for (const src of scripts) await asksFor(src, /^a function declaration inside a block is not supported: write /);
+});
+
+test("a declared function has no `this`, no `arguments`, no `new` and no members, and its parameters are a function expression's", async () => {
+    for (const [src, text] of [["function f() { return this } return f()", /^'this' is not available$/], ["function f() { return arguments[0] } return f(1)", /^'arguments' is not available/], ["function f() { return new.target } return f()", /not supported/],
+        ["function f() { return 1 } return new f()", /^new f\(\): 'f' is a name you declared/], ["function f(a = 1) { return a } return f()", /^a default parameter value/], ["function f(...a) { return a } return f()", /^a rest parameter/], ["function f([a]) { return a } return f([1])", /^a destructured parameter/],
+        ["function* f() { } return 1", /^a generator function is not supported$/], ["function undefined() { } return 1", /^'undefined' cannot be declared$/]]) await asksFor(src, text);
+    for (const src of ["f.constructor('return 1')()", "f.prototype", "f.call(null)", "f.apply(null, [])", "f.bind(null)()", "f.__proto__", "f.caller", "f.x = 1", "Object.assign(f, { x: 1 })", "Object.getPrototypeOf(f)"]) {
+        const as = (decl) => dialectAnswer(`${decl} return ${src}`);
+        const declared = await as("function f() { return 1 }");
+        assert.deepEqual(declared, await as("const f = () => 1;"), src);
+        assert.ok(declared.asks ?? declared.threw, src);
+    }
+});
+
+test("a declared function puts nothing over the environment's own values", async () => {
+    const page = { title: "T" };
+    for (const src of ["function document() { return 1 } return document.title", "document = 1; function f() { } return 1", "function f() { document = 1 } f(); return 1", "function f() { leaked = 1 } f(); return 1"]) {
+        const got = await evalReadonly(src, page, {}, undefined, { realm: "page" }).then((r) => r.value, (e) => e);
+        assert.ok(got === undefined || got instanceof Denied || got instanceof NotInDialect, `${src}: ${got}`);
+    }
+    assert.deepEqual(page, { title: "T" });
+});
+
+test("each other form with a declaration in it is refused by its own text, or read as JavaScript reads it", async () => {
+    const twice = /^not JavaScript: a name is declared twice \(line 1\)$/;
+    for (const [src, text] of [["const f = 1; function f() { }", twice], ["function f() { } let f = 1", twice], ["const g = () => { let f = 1; function f() { } return f }; return g()", twice],
+        ["function* f() { }", /^a generator function is not supported$/], ["async function* f() { }", /^a generator function is not supported$/], ["l: function f() { }", /^a label is not supported$/],
+        ["export default function f() { }", /^not JavaScript: /], ["export function f() { }", /^not JavaScript: /], ["class A { f() { } }", /^`class` is not supported$/]]) await asksFor(src, text);
+    const read = ["async function f(x) { return x * 2 } return await f(2)", "function g(f) { function f() { return 2 } return f() } return g(() => 1)", "function g(f) { return f(); function f() { return 2 } } return g(1)", "function g(f, f2) { function h() { return f } return h() } return g(3)"];
+    await agree(read, read.length);
+});
+
+test("a declared function named like one of the environment's or an earlier exec's names is the script's own, and changes nothing outside it", async () => {
+    const ml = { getModel: () => "m" }, doc = { title: "T" }, before = [Object.keys(ml), ml.getModel, { ...doc }];
+    for (const name of ["ml", "document", "eval", "console", "JSON", "fetch", "constructor", "toString"]) {
+        const src = `const r = ${name}(); function ${name}() { return 41 } return r + 1`;
+        assert.equal((await evalReadonly(src, doc, ml, undefined, { realm: "page" })).value, 42, name);
+    }
+    assert.deepEqual([Object.keys(ml), ml.getModel, { ...doc }], before);
+    await asksFor("function undefined() { return 1 } return 1", /^'undefined' cannot be declared$/);
+    await asksFor("function arguments() { return 1 } return arguments()", /^'arguments' is not available/);
+});
+
+test("a declared function leaves a later exec what the same arrow does: the name without a copy, and the earlier value as it was", async () => {
+    const leaves = async (src, declared, given = []) => {
+        const names = { given: new Map(given.map(([name, v]) => [name, { copy: takeCopy(v, 1000).copy, home: false, isConst: false }])), declared, deletes: [] };
+        await evalReadonly(src, null, {}, undefined, { realm: "worker", names });
+        return JSON.parse(JSON.stringify(names.left));
+    };
+    for (const given of [[], [["rows", [1, 2]]]]) {
+        const declared = await leaves("function rows() { return 1 } return rows()", ["rows"], given);
+        assert.deepEqual(declared, await leaves("const rows = () => 1; return rows()", ["rows"], given));
+        assert.deepEqual([Object.keys(declared.put), Object.keys(declared.not), declared.deleted], [[], ["rows"], []]);
+    }
+    // One inside a function is no name of the script's.
+    assert.deepEqual(await leaves("const g = () => { function rows() { return 1 } return rows() }; return g()", []), { put: {}, not: {}, deleted: [] });
+});
+
+test("recursion ends, as an arrow's does, and no catch keeps it going", async () => {
+    // By the depth limit, the step budget, or V8's own stack, which on its default size ends about 250 calls deep, whichever is first.
+    for (const src of ["function f() { return f() } return f()", "function f() { try { return f() } catch (e) { return f() } } return f()", "function a() { return b() } function b() { return a() } return a()", "function f(n) { f(n + 1); f(n + 1) } f(0)",
+        "function f(x) { return [x].map(f) } return f(1)"])
+        await assert.rejects(evalReadonly(src, null, {}, undefined, { realm: "worker" }), (e) => e instanceof ResourceStop || e instanceof RangeError, src);
+    await assert.rejects(evalReadonly("function f(n) { return n === 0 ? 0 : f(n - 1) + f(n - 1) } return f(40)", null, {}, undefined, { realm: "worker" }), (e) => e instanceof ResourceStop && e.kind === "steps");
+    await assert.rejects(evalReadonly("while (true) { function f() { return 1 } }", null, {}, undefined, { realm: "worker" }), NotInDialect);
+    await assert.rejects(evalReadonly("while (true) { const g = () => { function f() { return 1 } return f() } }", null, {}, undefined, { realm: "worker" }), (e) => e instanceof ResourceStop);
+});
+
 // --- a policy written as a declared function ---
 
 test("a policy is const declarations and one declared function, last; no other source with one is, and no script", async () => {
@@ -365,7 +465,10 @@ test("a policy is const declarations and one declared function, last; no other s
         assert.equal(on(src).decision, undefined, src);
         assert.match(on(src).broken, /^not allowed in a policy: /, src);
     }
-    assert.match((await dialectAnswer(`const a = 1; ${fn}`)).asks, /^a function declaration is not supported: write /);
+    for (const src of [`let a = 1; ${fn}`, `${fn} ${fn}`, `${fn} (c) => true`, `{ ${fn} }`, `if (true) { ${fn} }`, `(c) => { ${fn} return true }`, `const a = 1; { ${fn} }`])
+        assert.throws(() => readPolicy(src), (e) => e instanceof NotInDialect && e.message === "a function declaration is not supported: write `const f = (…) => …`", src);
+    // As a script it declares the function and answers nothing.
+    assert.deepEqual(await dialectAnswer(`const a = 1; ${fn}`), await dialectAnswer("const a = 1"));
 });
 
 test("a policy whose declared function returns a function is broken", () => {

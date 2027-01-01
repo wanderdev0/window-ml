@@ -139,8 +139,8 @@ export const EMBED_CALL_INPUTS = 512;
 export const MAX_STRING = 10_000_000;
 
 /** How deep calls may nest. Recursion is allowed, the way `ml.range` allows a loop: bounded. Deep enough to walk
- *  any real DOM or JSON tree, and far below where the JS stack itself would overflow, so the cap is what stops a
- *  runaway rather than a RangeError a dialect `try` could catch. */
+ *  any real DOM or JSON tree. The engine's own stack limit can end a runaway recursion first, as a RangeError a script's
+ *  `catch` can catch; the step budget ends the script either way. */
 export const MAX_CALL_DEPTH = 256;
 
 /** Characters of pipe INPUT that cost one step. `ml.pipe` is one host call doing work proportional to its input, which

@@ -1071,3 +1071,9 @@ asked for. Not measured against a bench.
 The clause every run with no tab and `exec` carries now says a read-only script also reads files (`ml.fs`): 17 more
 characters. An `exec` that names `ml.fs` and is not read-only is refused with a text of its own, paid once by the call it
 answers: 95 characters, 131 with the `python_exec` sentence. Not measured against a bench.
+
+## 2027-01-01: a cell that waits for a restart after a library was removed (`src/sw/sw-python.ts`)
+
+Nothing is added to a request. When the sandboxes could not be restarted after a library was removed, a cell that is not
+sent for it answers "Not run: the Python sandbox could not be restarted after a library was removed. The next cell tries
+again." (106 characters), paid only by that call. Nothing standing. Not measured against a bench.
