@@ -4,7 +4,7 @@
 //
 // guards:
 // - the kept-cell messages (JS_RUN with keep, JS_END_RUN, JS_LEFT, JS_CANCEL, JS_TAIL) are the service worker's word only: a
-//   tab's, another extension's and an extension .html page's end nothing and are not answered
+//   tab's, another extension's and an extension .html page's ends nothing, answers nothing and keeps or drops no cell
 // - keep.from and keep.capMs are finite numbers only: a numeric string, null, boolean, array, "" or Infinity neither keeps
 //   the new cell nor drops a kept one
 // - a kept cell's wire serves its own run only: a call naming another run reads one refusal, the same for a run that exists
@@ -86,23 +86,40 @@ const LEFT_QUIET = { ok: true, answered: 0, failed: 0, logs: [], droppedLogChars
 
 // --- who may speak to a kept cell, and what a keep field must be ---
 
-test("JS_END_RUN is the service worker's word only: a tab's, another extension's or an extension .html page's ends no run's cell; the worker's own ends the one in flight and spares the run's kept one", async () => {
+test("the kept-cell messages (JS_RUN with keep, JS_END_RUN, JS_LEFT, JS_CANCEL, JS_TAIL) are the service worker's word only: a tab's, another extension's or an extension .html page's ends nothing, answers nothing and keeps or drops no cell; the worker's own JS_END_RUN ends the cell in flight and spares the kept one", async () => {
     const others = [{ id: "test", tab: { id: 1 }, url: "https://site.example/" }, { id: "other" }, { id: "test", url: "chrome-extension://test/sidebar/chat.html" }, { id: "test", url: "chrome-extension://test/offscreen.html?x=1" }];
     const k = await kept("k-end", "mlw-end-kept", { from: 1, capMs: 600_000 });
     const live = await post({ type: "JS_RUN", run: "k-end", script: "return 2" });
     assert.equal(live.w, k.w, "the cell in flight shares the kept cell's worker");
-    for (const sender of others) assert.equal(await oSend({ type: "JS_END_RUN", run: "k-end" }, sender), undefined, `JS_END_RUN from ${JSON.stringify(sender)}`);
+    const scriptsPosted = () => jsWorkers().reduce((n, w) => n + w.posts.filter((p) => p.script !== undefined).length, 0);
+    const posted = scriptsPosted(), workers = jsWorkers().length;
+    let n = 0;
+    for (const sender of others) {
+        const who = JSON.stringify(sender);
+        for (const msg of [
+            { type: "JS_RUN", run: `k-hostile-${++n}`, script: "return 3", wire: { client: `mlw-hostile-${n}`, keep: { from: 201, capMs: 600_000 } } },
+            { type: "JS_END_RUN", run: "k-end" },
+            { type: "JS_LEFT", client: "mlw-end-kept" },
+            { type: "JS_CANCEL", client: "mlw-end-kept" },
+            { type: "JS_TAIL", client: "mlw-end-kept" },
+        ]) {
+            assert.equal(await oSend(msg, sender), undefined, `${msg.type} from ${who} is not answered`);
+        }
+    }
+    assert.deepEqual([jsWorkers().length, scriptsPosted()], [workers, posted], "no hostile JS_RUN started a cell");
     assert.deepEqual([k.w.terminated, live.w.terminated], [false, false], "nothing ended");
-    assert.deepEqual(await oSend({ type: "JS_TAIL", client: "mlw-end-kept" }), [], "the kept cell still runs");
     assert.equal(live.post.ok, undefined, "control: the in-flight cell has not answered yet");
+    assert.deepEqual(await oSend({ type: "JS_TAIL", client: "mlw-end-kept" }), [], "the kept cell still runs and no hostile JS_RUN dropped it");
+    assert.equal(await oSend({ type: "JS_LEFT", client: "mlw-hostile-1" }), null, "and no hostile client was kept");
     await oSend({ type: "JS_END_RUN", run: "k-end" });
     await otick();
     assert.equal((await live.answer).stop, "kill", "the service worker's own JS_END_RUN ends the cell in flight");
     assert.equal(k.w.terminated, false, "and spares the run's kept cell");
     assert.deepEqual(await oSend({ type: "JS_TAIL", client: "mlw-end-kept" }), [], "which still runs");
+    for (const sender of others) assert.equal(await oSend({ type: "JS_LEFT", client: "mlw-end-kept" }, sender), undefined, `JS_LEFT from ${JSON.stringify(sender)} still ends nothing`);
     const left = oSend({ type: "JS_LEFT", client: "mlw-end-kept" });
     k.w.reply({ id: k.post.id, left: LEFT_QUIET });
-    await left;
+    assert.deepEqual(await left, LEFT_QUIET, "the service worker's own JS_LEFT gets the kept cell's end");
 });
 
 test("keep.from and keep.capMs are finite numbers only: a numeric string, null, boolean, array, empty string or Infinity neither keeps the new cell nor drops the kept one", async () => {
