@@ -169,29 +169,42 @@ What each statement JavaScript ends at a line break, and each statement keyword 
 | `throw <expression>` | one statement that asks when it is reached; its expression is never evaluated |
 | `throw` and a line break | refused, a syntax error in JavaScript |
 | `do … while (…)` without a `;` | as in JavaScript |
-| `switch`, `with`, `debugger`, `class`, `function*`, `yield`, a label (`break` with one too) | refused before anything runs |
+| `with`, `debugger`, `class`, `function*`, `yield`, a label (`break` with one too) | refused before anything runs |
 
 - Expressions: literals, identifiers, member access (`.x`, `?.x`, `[e]`,
   `?.[e]`), calls (`f(a)`, `?.(a)`, spread arguments), arrows and function expressions, array and object literals
   (with spread and shorthand; a key is a name, a string or a decimal number, which becomes the string JS makes of it,
   `{ 1.50: x }` is `{ "1.5": x }`; a `__proto__` key is refused in every spelling, since it would set the new object's
-  prototype to a value the script did not build), `new Ctor(…)` for a bare name, unary `! - + typeof`, binary arithmetic and comparison,
+  prototype to a value the script did not build), `new Ctor(…)` for a bare name, unary `! - + ~ typeof`, binary arithmetic, comparison and the bit operators `& | ^ << >> >>>`,
   `**` (tighter than `*`, right-associative; an unparenthesised unary operand on its left — `-2 ** 2`, `await x ** 2`
   — is refused, as JavaScript refuses it; a BigInt operand is refused because its cost grows with the exponent inside
-  one operation), `&& || ??`, the ternary, `await`, assignment (`=` and `+= -= *= /= %=`) and `++`/`--`, prefix or
+  one operation), `&& || ??`, the ternary, `await`, assignment (`=`, `+= -= *= /= %=` and `&= |= ^= <<= >>= >>>=`) and `++`/`--`, prefix or
   postfix, whose target is either a member of a container the script built or a bare name the script declared. A compound
   assignment runs in JavaScript's order: the object and the key once, then the old value, then the right side, then the write.
+- A bit operator takes each operand through the same conversion check as `-`, so a page object is refused before its `valueOf` runs. A BigInt
+  operand asks, except with `>>>`, which is JavaScript's TypeError. `&= |= ^= <<= >>= >>>=` follow the rule of `+=`.
 - Statements: function declarations, `const`/`let`/`var` of one or several names, each with a value (`const a = 1, b = a`), or with none after `let` (`let x;` is `undefined`; `var x;` asks;
   a name may be a shorthand array or object destructuring pattern; `declarators` makes one node of each), `if`/`else`, `for (const x of …)` (the loop variable a name or the same shorthand pattern, `for (const [k, v] of
   Object.entries(o))`, bound per iteration through `bindPattern` like a `const`), `try`/`catch`/`finally`, `return`, blocks, expression statements. The value of
   a program is its last expression statement or its `return`.
 - `while (test) body`, `do body while (test)` and `for (init; test; update) body` (ruling 104, "Halting"), in the EXEC realm only: a policy that contains one is refused when it is parsed (`policy-realm.ts`), and so are `break` and `continue`. Every turn spends steps like any node, so the step budget bounds them; the one refusal made at parse time is a loop that cannot end (`while (true) {}`, below). `break` and `continue`, unlabelled, go to the nearest loop; a label is refused where it is read, and a loop that reaches a `throw` asks.
+- `switch (x) { case a: … default: … }`, in the EXEC realm only. The cases are tried in the order written, each test compared with `===` and
+  charged as one; `default` may stand anywhere and is taken only when no case matches; a case without a `break` goes on into the next. A `break`
+  leaves the `switch`, and a `continue` goes to the loop around it. A `const`, `let`, `var` or `function` directly in a case asks: a `switch` is one
+  scope, where a skipped case leaves its name unset (a `var` reads `undefined` there, the others throw), and the evaluator would read an outer name.
+  In braces a `const` or `let` is read.
+- `{ a, ...rest }`: `rest` is a new object of the script's own, holding the source's own enumerable properties that the pattern does not name, each
+  read through the member-read guard and charged a step, as `{ ...o }` copies them (`copyFields`): a source with an own `__proto__` key asks in both.
+  With a rest, `null` and `undefined` throw a TypeError, as in JavaScript.
+- `Object.groupBy(items, f)`: the items are judged as `Array.from`'s are, `f`'s answer as a key of an object is, and the result and its groups are the
+  script's own; a group named `__proto__` is an own key of an object that has no prototype. `toSorted(f)` is judged and charged as `sort` is, and builds
+  a new array, so it may be called on an array the script did not build.
 - In a `for (init; test; update)` each part may be left out; a missing test is a test that is always true. What its `let` declares is copied into a new frame
   before each turn's test, so a function made in one turn keeps that turn's value, as in JavaScript; a copied name spends a step. A `var` there asks, and so does the comma operator.
 - Deliberately absent: `for…in` (a prototype-chain read), the short-circuiting
   compound forms `||= &&= ??=` (whether the write happens at all depends on the value, and a form whose effect you
   have to evaluate the operand to predict is the wrong one for a dialect that exists to be predictable), classes,
-  generators, getters, labels, `throw`, `switch`, `this`, `delete` of anything but a name an earlier exec left.
+  generators, getters, labels, `throw`, `this`, `delete` of anything but a name an earlier exec left.
 
 #### Assignment to a bare name
 
@@ -434,6 +447,8 @@ reset it, and the run ends when it is spent (ruling 104). It needs no restrictio
   the update of the next turn, which spends its own. The number of turns is at most the steps left. Nothing the loop reads is
   fixed when it starts, so nothing else bounds it, and the names, the test and the update may all be written by the body. A
   turn's copy is a new frame that the next turn replaces, so a loop keeps at most the frames its own functions hold.
+- A `switch` runs its cases forward once, so it adds no loop. A bit operator is one operation on two 32-bit numbers and spends a step like any
+  node: nothing about halting changes.
 - Calls nest at most `MAX_CALL_DEPTH` (256) deep. Recursion with two self-calls is a tree of 2^256 calls, so depth is no
   bound on cost: the step budget is.
 - **A loop that cannot end is stopped before it runs** (`loopWithoutExit`, `read-script.ts`), as a `ResourceStop` of kind
@@ -443,7 +458,8 @@ reset it, and the run ends when it is spent (ruling 104). It needs no restrictio
   `1 < 2`, a variable holding `true`): those loops are bounded by the budget instead. An exit is a `return` anywhere in
   the body, including inside a nested loop, but not inside a function or arrow, where it leaves that function; or a `break`
   that stands in this loop and not in one nested in it, whose own it would be. A `continue` is no exit: it goes on to the
-  next turn. The check is about what the
+  next turn. A `break` inside a `switch` leaves the `switch` and is no exit of the loop around it: `while (true) { switch (x) { case 1: break; } }` is
+  stopped before it runs. The check is about what the
   source says: a `return` that can never be reached counts, and the budget bounds that loop.
 - **A resource stop is an error the model reads, not an approval.** When the budget is spent, or a value passes a size
   cap, or calls nest too deep, the evaluator throws `ResourceStop` (`limits.ts`), which is NOT a `NotInDialect`: the

@@ -37,8 +37,8 @@ const isGuard = (e: unknown): e is NotInDialect | Denied | ResourceStop => e ins
 /** Why a BigInt asks at a bit operator: what its `<<` builds grows with the right side. */
 const BIGINT_BITS = "a BigInt operand of a bit operator is not supported";   // state: fixed
 
-/** Did a statement END the construct around it? The ONE completion signal a loop and a block check; today only `return`
- *  produces it, and a later `break` or `continue` would be recognised here, not in each loop. */
+/** Did a statement END the construct around it? A `return`, a `break` or a `continue`: a block passes each
+ *  outward, and the loop or `switch` around it takes the `break` or `continue` that is its own. */
 const completed = (v: unknown): boolean => v === BREAK || v === CONTINUE || v !== null && typeof v === "object" && RETURN in (v as object);
 
 // An evaluation in progress: `yield` a value to have the driver await it.

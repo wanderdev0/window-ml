@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { dialectAnswer, disagreement } from "./dialect-scripts.mjs";
 
 const { readPolicy, readScript } = await import("../src/readonly-exec/read-script.ts");
+const { clockScan } = await import("../src/readonly-exec/policy-time.ts");
 const { Denied, evalPolicy, evalReadonly, NotInDialect, ResourceStop } = await import("../src/readonly-exec.ts");
 
 /** Every script runs and answers as V8 does. */
@@ -85,6 +86,21 @@ test("a refusal in a `switch` is not lost to its `break`", async () => {
     await assert.rejects(evalReadonly("switch (1) { case 1: try { document.title = 'x' } finally { break } } return 1", { title: "t" }), (e) => e instanceof Denied || e instanceof NotInDialect);
 });
 
+// --- a jump in a nested loop, and where an error is placed (rows #3167's review asked for) ---
+
+test("a `break` in a `do…while` inside a loop leaves the inner one only", () => same([
+    "const out = []; for (const a of [1, 2]) { let i = 0; do { i++; if (i === 2) break } while (i < 4); out.push([a, i]) } return out",
+]));
+
+test("an error a `finally` dropped with `break` does not place a later one", async () => {
+    const at = async (src) => { try { await evalReadonly(src, {}); } catch (e) { return [e.message, e.mlLine, e.mlExcerpt]; } };
+    const later = "JSON.parse('later')";
+    const [message, line, piece] = await at(`for (const x of [1]) { try { JSON.parse('dropped') } finally { break } }\n\n${later}`);
+    assert.match(message, /later/);
+    assert.equal(line, 3, "the line is the later error's");
+    assert.doesNotMatch(piece ?? "", /dropped/);
+});
+
 // --- the bit operators ---
 
 const BITS = ["&", "|", "^", "<<", ">>", ">>>"];
@@ -133,6 +149,14 @@ test("a rest reads a source as a spread does: own enumerable names, each by the 
     await assert.rejects(withPage("const { a, ...r } = p; return r.f()", make()), (e) => e instanceof NotInDialect || e instanceof Denied);
     for (const src of ["const { ...r } = p; return r", "return { ...p }"]) for (const key of ["__proto__", "constructor"])
         await assert.rejects(withPage(src, Object.defineProperty({}, key, { value: { x: 1 }, enumerable: true })), (e) => e instanceof NotInDialect || e instanceof Denied, `${src} ${key}`);
+});
+
+test("a rest and a spread give one answer on a Proxy of the page's, whatever its traps say", async () => {
+    const make = () => new Proxy({ a: 1, b: 2 }, { ownKeys: () => ["a", "b"], get: (t, k) => k === "b" ? 7 : t[k] });
+    assert.deepEqual(await withPage("const { a, ...r } = p; return r", make()), { b: 7 });
+    assert.deepEqual(await withPage("const { a, ...r } = { ...p }; return r", make()), { b: 7 });
+    const hostile = () => new Proxy({}, { ownKeys() { throw new Error("no") } });
+    for (const src of ["const { ...r } = p; return r", "return { ...p }"]) await assert.rejects(withPage(src, hostile()), /no/, src);
 });
 
 test("a rest is charged a step for each property, the ones left out too", async () => {
@@ -185,4 +209,23 @@ test("a policy holding a `switch` is broken when parsed, and is told of the `swi
     for (const src of ["(c) => { switch (c.tool) { case 'exec': return 'allow'; } }", "(c) => { if (false) { switch (1) { case 1: break; } } return 'allow'; }"])
         assert.equal(evalPolicy(src, { tool: "exec" }, "allow").broken, SWITCH, src);
     assert.doesNotThrow(() => readPolicy("(c) => { switch (c.tool) { case 'exec': return 'allow'; } }"));
+});
+
+test("a policy reads the bit operators, a rest, `Object.groupBy` and `toSorted`, and converts no call's list of objects", () => {
+    const facts = { tool: "exec", flags: 6, names: ["b", "a"] };
+    for (const src of ["(c) => (c.flags & 2) === 2", "(c) => ~~c.flags === 6", "(c) => { const { tool, ...rest } = c; return rest.flags === 6 }", "({ tool, ...rest }) => rest.flags === 6",
+        "(c) => Object.groupBy(c.names, (n) => n).a.length === 1", "(c) => c.names.toSorted()[0] === 'a'"])
+        assert.deepEqual(evalPolicy(src, facts, "allow"), { decision: "allow" }, src);
+    for (const src of ["(c) => (c & 1) === 0", "(c) => (c.names & 1) === 0 && (c & c.names) === 0"]) assert.match(evalPolicy(src, facts, "allow").broken, /^not allowed in a policy: /, src);
+});
+
+test("in a policy a rest reads what a spread of the call reads: no credential by name, and the time", () => {
+    const facts = { host: "a.com", credential: "none" }, now = "2026-06-30T12:00:00Z";
+    const read = (src) => { const { readCredential, readNow, broken } = evalPolicy(src, facts, "allow", { now }); assert.equal(broken, undefined, src); return [readCredential, readNow]; };
+    const spread = read("(c) => { const o = { ...c }; return o.host === 'a.com' }");
+    assert.equal(spread[0], undefined);
+    for (const src of ["(c) => { const { ...o } = c; return o.host === 'a.com' }", "({ ...o }) => o.host === 'a.com'", "(c) => { const { host, ...o } = c; return host === 'a.com' }"]) assert.deepEqual(read(src), spread, src);
+    assert.equal(read("(c) => { const { credential, ...o } = c; return o.host === 'a.com' }")[0], true, "control: one the pattern names is read by name");
+    // What the scan for instants says of a name it cannot follow: the same for both.
+    for (const src of ["(c) => { const o = { ...c }; return o[c.host] === 1 }", "(c) => { const { ...o } = c; return o[c.host] === 1 }", "({ host, ...o }) => o[host] === 1"]) assert.equal(clockScan(src).other, true, src);
 });
