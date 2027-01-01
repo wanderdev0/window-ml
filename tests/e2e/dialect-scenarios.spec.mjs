@@ -59,10 +59,8 @@ const SCENARIOS = [
     js("js-intl", false, "const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'EUR' });\nconst day = new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeZone: 'UTC' });\nreturn [money.format(1234.5), day.format(new Date(0))];", "refused", { value: /(Intl|URL)/ }),
     // Refused: `new URL` is not a listed constructor, and the no-tab sandbox has no URL.
     js("js-url", false, "const u = new URL('https://example.com/search?q=hammer&page=2');\nconst p = new URLSearchParams(u.search);\nreturn { host: u.host, path: u.pathname, q: p.get('q'), all: Object.fromEntries(p) };", "refused", { value: /(Intl|URL)/ }),
-    // Asks: `>>` is not an operator of the dialect, and a rest in an object pattern is not read.
-    js("js-helpers", false, "function median(v) { const s = [...v].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }\nconst fmt = (k, v) => `${k}: ${v}`;\nconst { a, ...rest } = { a: 1, b: 2, c: 3 };\nreturn [fmt('median', median([5, 2, 8, 1])), fmt('rest', JSON.stringify(rest)), a];", "asked"),
-    // Asks: `Object.groupBy` is not a listed method.
-    js("js-group", false, "const rows = [{ r: 'n', u: 10 }, { r: 's', u: 20 }, { r: 'n', u: 30 }];\nconst by = Object.groupBy(rows, x => x.r);\nreturn Object.entries(by).map(([r, v]) => [r, v.reduce((s, x) => s + x.u, 0)]);", "asked"),
+    js("js-helpers", false, "function median(v) { const s = [...v].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }\nconst fmt = (k, v) => `${k}: ${v}`;\nconst { a, ...rest } = { a: 1, b: 2, c: 3 };\nreturn [fmt('median', median([5, 2, 8, 1])), fmt('rest', JSON.stringify(rest)), a];", "ran", { value: /median: 3\.5.*b.*2.*c.*3.*1\]$/s }),
+    js("js-group", false, "const rows = [{ r: 'n', u: 10 }, { r: 's', u: 20 }, { r: 'n', u: 30 }];\nconst by = Object.groupBy(rows, x => x.r);\nreturn Object.entries(by).map(([r, v]) => [r, v.reduce((s, x) => s + x.u, 0)]);", "ran", { value: /^\[\["n",40\],\["s",20\]\]$/ }),
     js("js-while", false, "let n = 27, steps = 0;\nwhile (n !== 1) { n = n % 2 ? 3 * n + 1 : n / 2; steps++; }\nreturn steps;", "ran", { value: /^111$/ }),
     js("js-async-all", false, "const out = await Promise.all([1, 2, 3].map(async (x) => x * 2));\nreturn out;"),
     js("js-await-loop", false, "const load = async (x) => x + 1;\nconst out = [];\nfor (const x of [1, 2, 3]) out.push(await load(x));\nreturn out;"),
@@ -79,17 +77,13 @@ const SCENARIOS = [
     js("js-arrow-const", false, "const double = (x) => x * 2;\nreturn [1, 2].map(double);"),
     js("js-two-declarators", false, "const a = 1, b = 2;\nreturn a + b;", "ran", { value: /^3$/ }),
     js("js-for-counter", false, "let sum = 0;\nfor (let i = 0; i < 5; i++) sum += i;\nreturn sum;", "ran", { value: /^10$/ }),
-    // Asks: `switch`.
-    js("js-switch", false, "switch ('b') { case 'a': return 1; case 'b': return 2; default: return 0; }", "asked"),
-    // Asks: `>>`.
-    js("js-bitshift", false, "const s = [1, 2, 3, 4];\nreturn s[s.length >> 1];", "asked"),
-    // Asks: `...rest` in an object pattern.
-    js("js-object-rest", false, "const { a, ...rest } = { a: 1, b: 2 };\nreturn rest;", "asked"),
+    js("js-switch", false, "switch ('b') { case 'a': return 1; case 'b': return 2; default: return 0; }", "ran", { value: /^2$/ }),
+    js("js-bitshift", false, "const s = [1, 2, 3, 4];\nreturn s[s.length >> 1];", "ran", { value: /^3$/ }),
+    js("js-object-rest", false, "const { a, ...rest } = { a: 1, b: 2 };\nreturn rest;", "ran", { value: /^\{"b":2\}$/ }),
     js("js-throw", false, "const n = 3;\nif (n > 5) throw new Error('too big');\nreturn n;"),
     // Asks: `encodeURIComponent` is not a listed global.
     js("js-encode", false, "return encodeURIComponent('a b&c');", "asked"),
-    // Asks: `toSorted` is not a listed method.
-    js("js-to-sorted", false, "return [3, 1, 2].toSorted((a, b) => a - b);", "asked"),
+    js("js-to-sorted", false, "return [3, 1, 2].toSorted((a, b) => a - b);", "ran", { value: /^\[1,2,3\]$/ }),
     js("js-divide-exponent", false, "return Math.round(172800000 / 864e5);"),
     js("js-exponent-value", false, "return 1e3;", "ran", { value: /^1000\b/ }),
     js("js-hex-value", false, "return 0xff;", "ran", { value: /^255\b/ }),
