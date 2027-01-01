@@ -57,6 +57,8 @@ const REFUSALS = [
     { cause: "an unattended run and a call that would need a card", name: "exec", args: { js: "1" }, cfg: { unattended: true }, says: /unattended/i },
     { cause: "a gate answered by a policy", name: "exec", args: { js: "1" }, deps: { approve: async () => ({ approved: false, source: "policy", feedback: 'the policy "no way" refuses it' }) }, says: /^Denied by a policy the person set while the card was showing/ },
     { cause: "a gate closed by the worker", name: "exec", args: { js: "1" }, deps: { approve: async () => ({ approved: false, source: "worker" }) }, says: /^Denied by the extension, before the person answered/ },
+    { cause: "an approval the worker turned down", name: "exec", args: { js: "1" }, deps: { approve: async () => ({ approved: false, source: "mismatch", feedback: "Not what the card showed." }) }, says: /^Not what the card showed\.$/ },
+    { cause: "an answer of that source that says approved", name: "exec", args: { js: "1" }, deps: { approve: async () => ({ approved: true, source: "mismatch" }) }, says: /^Refused by the extension after the call was approved\. It did not run\.$/ },
 ];
 
 for (const r of REFUSALS) {

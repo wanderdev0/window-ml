@@ -1343,4 +1343,14 @@ function pageKey(origin, hash) {
     return "pg_" + require("node:crypto").createHash("sha256").update(`${origin}\n${hash}`).digest("base64url");
 }
 
-module.exports = { workerCrypto, digestHold, aimAnswer, EVICTION_TOKEN, pageKey, ownRepo, FakeMessageChannel, FakeMessagePort, FakeMessageEvent, jsonResponse, htmlResponse, streamResponse, binaryStreamResponse, loadBackground, loadPageWorld, loadDomWorld, loadSidebarWorld, closeSidebarWorlds, loadDotEnv };
+/**
+ * A run id of the shape window.ml makes, for a test that starts a run from a page and wants to keep a readable name: the
+ * worker refuses a page's NEW run under any other shape (`newRunIdRefusal`, src/sw/sw-sessions.ts).
+ * @param {string} name the test's name for the run
+ * @returns {string} the first 32 hex characters of sha256(name)
+ */
+function runIdOf(name) {
+    return require("node:crypto").createHash("sha256").update(name).digest("hex").slice(0, 32);
+}
+
+module.exports = { runIdOf, workerCrypto, digestHold, aimAnswer, EVICTION_TOKEN, pageKey, ownRepo, FakeMessageChannel, FakeMessagePort, FakeMessageEvent, jsonResponse, htmlResponse, streamResponse, binaryStreamResponse, loadBackground, loadPageWorld, loadDomWorld, loadSidebarWorld, closeSidebarWorlds, loadDotEnv };

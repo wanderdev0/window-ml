@@ -17,7 +17,7 @@ import { runOn } from "./isolated-harness.mjs";
 import { fakeNativeHost } from "./fake-native-host.mjs";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 const RELAY = await import("../src/page-relay.ts");
 
 const T = { timeout: Number(process.env.ML_SH_T) || 60000 };
@@ -123,7 +123,7 @@ function oldSnapshot(runId, { tools = [PAGE_TOOL], approvalRouting = "both" } = 
 
 test("RED TEAM: a page's START_RUN listing propose_manifest gets no card and no stored entry, even when every card is approved", T, async () => {
     const b = browser({ calls: [{ name: "propose_manifest", args: { manifest: MYTOOL, scope: "global" } }] });
-    void b.bg.send({ type: "START_RUN", payload: { runId: "pagerun", task: "t", systemPrompt: "S", tools: [PAGE_TOOL], model: "m", think: null, maxSteps: 3, surface: "off",
+    void b.bg.send({ type: "START_RUN", payload: { runId: runIdOf("pagerun"), task: "t", systemPrompt: "S", tools: [PAGE_TOOL], model: "m", think: null, maxSteps: 3, surface: "off",
         builtBy: "worker", approvalRouting: "both", rebuild: { toolNames: [], builtBy: "worker" } } }, { tab: { id: 7, url: "https://site.example/page" }, url: "https://site.example/page", origin: "https://site.example", frameId: 0, documentId: "doc-1" });
     await untilCalls(b, 2);
     assert.ok(b.bodies.length >= 1, "positive control: the page's run reached the model");
@@ -143,9 +143,9 @@ test("RED TEAM: a stored page-built run whose tools list propose_manifest, resum
     // The stored descriptor reaches the loop (a build from before this change wrote it); what must not happen is that
     // it stores anything. The same shape as propose-policy-redteam's resume case.
     const b = browser({ calls: [{ name: "propose_manifest", args: { manifest: MYTOOL, scope: "global" } }],
-        local: { "ml_bgrun_old-run": oldSnapshot("old-run") } });
+        local: { [`ml_bgrun_${runIdOf("old-run")}`]: oldSnapshot(runIdOf("old-run")) } });
     await new Promise((r) => setTimeout(r, 30));
-    void b.bg.send({ type: "RESUME_RUN", payload: { runId: "old-run", task: "go on" } }, { tab: { id: 7, url: "https://site.example/page" }, url: "https://site.example/page", origin: "https://site.example", frameId: 0, documentId: "doc-1" });
+    void b.bg.send({ type: "RESUME_RUN", payload: { runId: runIdOf("old-run"), task: "go on" } }, { tab: { id: 7, url: "https://site.example/page" }, url: "https://site.example/page", origin: "https://site.example", frameId: 0, documentId: "doc-1" });
     for (let i = 0; i < 400 && b.bodies.length < 2; i++) {
         for (const g of JSON.parse(JSON.stringify(b.bg.context.__mlApprovals.list()))) b.bg.context.__mlApprovals.resolve(g.key, true);
         await new Promise((r) => setTimeout(r, 2));

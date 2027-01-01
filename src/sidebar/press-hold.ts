@@ -6,6 +6,10 @@
 // that never arrives would leave the follow off. followDrag itself is not used: it prevents the default of the press,
 // which would take the click and text selection with it.
 
+/** How long a hold outlasts the release of a finger or a pen whose click has not come, in ms. A tap's click is usually
+ *  there within a few; nothing says that none will come. */
+export const TAP_CLICK_MS = 500;
+
 /** What {@link holdWhilePressed} returns. */
 export interface PressHold {
     /** where the scroller stood when the press began, or null when nothing is held */
@@ -28,18 +32,28 @@ export function holdWhilePressed(el: HTMLElement, release: () => void, follows: 
     const unlisten = (): void => {
         for (const type of endings) window.removeEventListener(type, end, true);
         window.removeEventListener("blur", end);
+        window.removeEventListener("click", clicked, true);
     };
+    const over = (): void => { unlisten(); top = null; release(); };
+    // The click is being dispatched now: the hold ends once it has been.
+    const clicked = (): void => { clearTimeout(timer); timer = setTimeout(over); };
     const end = (e: Event): void => {
         // A move with no button down: the release happened where we never heard of it.
         if (e.type === "pointermove" && (e as PointerEvent).buttons !== 0) return;
         unlisten();
-        // The click follows pointerup in the same task, so the hold outlasts the event.
-        timer = setTimeout(() => { top = null; release(); });
+        // A mouse's click follows its pointerup in the same task. A tap's is sent by the browser on its own, later, and
+        // goes to whatever stands at the point by then.
+        const type = (e as PointerEvent).pointerType;
+        if (e.type === "pointerup" && (type === "touch" || type === "pen")) {
+            window.addEventListener("click", clicked, true);
+            timer = setTimeout(over, TAP_CLICK_MS);
+        } else timer = setTimeout(over);
     };
     const stand = (at: number): void => el.scrollTo?.({ top: at, behavior: "instant" });
     const press = (e: Event): void => {
         if (follows(e.target)) return;
         clearTimeout(timer);
+        unlisten();
         const found = top = el.scrollTop;
         // An instant scroll to where it already is ends a smooth one in flight. The compositor can still be a frame
         // further on than the page was told, so the next frame puts the scroller back where the press found it.

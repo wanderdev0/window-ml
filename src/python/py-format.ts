@@ -111,6 +111,14 @@ function logicalLines(toks: Tok[]): Logical[] {
     return out;
 }
 
+/** Whether `t` is a `.name` that reads an attribute of what stands before it, so a chain joined from several lines
+ *  needs no space there. After a number the space stays (`1.real` is no Python), and after `from` (`from .mod import f`). */
+function readsAttribute(before: Tok | undefined, t: Tok): boolean {
+    if (t.kind !== "word" || !/^\.[^\d.]/.test(t.text) || !before) return false;
+    if (before.kind === "word") return !/^\.?\d/.test(before.text) && before.text !== "from";
+    return before.kind === "str" || (before.kind === "op" && CLOSE.includes(before.text));
+}
+
 /** Render tokens back to one line, with PEP8-ish spacing. Whitespace only — every token is emitted verbatim,
  *  in order. `,` gets a following space; a dict `:` does too. A `:` inside `[]` is left ALONE, because a
  *  slice (`a[1:2]`) and an annotation look identical without a parser and PEP8 wants them spaced
@@ -129,7 +137,7 @@ function joinToks(toks: Tok[], enclosing: string[] = []): string {
         // pulled apart — this is a reflow, not a restyle.
         const prevReal = toks.slice(0, k).reverse().find((x) => x.kind !== "space");
         const afterSep = prevReal?.kind === "op" && (prevReal.text === "," || (prevReal.text === ":" && out.endsWith(": ")));
-        if (out && prev?.kind === "space" && !afterSep
+        if (out && prev?.kind === "space" && !afterSep && !readsAttribute(prevReal, t)
             && !(t.kind === "op" && (CLOSE.includes(t.text) || t.text === "," || t.text === ":"))) out += " ";
         out += t.text;
         if (t.kind === "op" && CLOSE.includes(t.text)) stack.pop();

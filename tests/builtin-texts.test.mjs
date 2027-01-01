@@ -44,7 +44,7 @@ test("a parameter only the page's schema has loses its description, and keeps it
 
 test("a page-built run's exported config.tools carry the descriptions and schema sent to the model, on every surface", { timeout: 20_000 }, async () => {
     const { createRequire } = await import("node:module");
-    const { jsonResponse, loadBackground } = createRequire(import.meta.url)("./helpers");
+    const { jsonResponse, loadBackground, runIdOf } = createRequire(import.meta.url)("./helpers");
     await import("./stub-css.mjs");
     const { onDebug } = await import("../src/sidebar/debug-reducer.ts");
     const { sessionMap, config } = await import("../src/sidebar/store.ts");
@@ -56,7 +56,7 @@ test("a page-built run's exported config.tools carry the descriptions and schema
     const pageTools = [{ name: "click", description: "the site's own click", requiresApproval: false, capabilities: [],
         parameters: { type: "object", description: "the site's schema", properties: { selector: { type: "string", description: "the site's selector" } } } }];
     for (const surface of ["off", "overlay", "devtools"]) {
-        const runId = `wire-${surface}`;
+        const runId = runIdOf(`wire-${surface}`);
         const bg = loadBackground({
             config: { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai", ocrModel: "", debugMode: surface },
             siteGate: true, local: { ml_site_always: ["https://site.example"] }, openTabs: [{ id: 7, url: SITE_URL, title: "Site" }],
@@ -92,7 +92,7 @@ test("a page-built run's exported config.tools carry the descriptions and schema
 
 test("a page-built run's exports carry the first user message the model was sent, page context and page marking included, on every surface", { timeout: 20_000 }, async () => {
     const { createRequire } = await import("node:module");
-    const { jsonResponse, loadBackground } = createRequire(import.meta.url)("./helpers");
+    const { jsonResponse, loadBackground, runIdOf } = createRequire(import.meta.url)("./helpers");
     await import("./stub-css.mjs");
     const { onDebug } = await import("../src/sidebar/debug-reducer.ts");
     const { sessionMap } = await import("../src/sidebar/store.ts");
@@ -101,7 +101,7 @@ test("a page-built run's exports carry the first user message the model was sent
     const SITE_URL = "https://site.example/page";
     const sender = { tab: { id: 7, url: SITE_URL }, url: SITE_URL, origin: "https://site.example", frameId: 0, documentId: "doc-7" };
     for (const surface of ["off", "overlay", "devtools"]) {
-        const runId = `turn-${surface}`;
+        const runId = runIdOf(`turn-${surface}`);
         const bg = loadBackground({
             config: { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai", ocrModel: "", debugMode: surface },
             siteGate: true, local: { ml_site_always: ["https://site.example"] }, openTabs: [{ id: 7, url: SITE_URL, title: "Site" }],

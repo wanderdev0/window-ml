@@ -57,6 +57,31 @@ test("PEP8 spacing: after a comma and after a dict colon — but never inside a 
     assert.equal(lines[2], "w = df[qs].sum(axis=1)", "a keyword = stays tight, as PEP8 asks");
 });
 
+// --- a dot that reads an attribute ---
+
+test("a chain written over several lines is drawn with no space before its dots", () => {
+    for (const [src, want] of [
+        ["(df\n .head()\n .to_csv('a'))", "(df.head().to_csv('a'))"],
+        ["x = (rows[0]\n     .name)", "x = (rows[0].name)"],
+        ["x = (', '\n     .join(a))", "x = (', '.join(a))"],
+        ["x = ({'a': 1}\n     .get('a'))", "x = ({'a': 1}.get('a'))"],
+        ["x = (df2\n     .head())", "x = (df2.head())"],
+    ]) {
+        const out = pyFormat(src);
+        assert.equal(out.text, want);
+        assert.equal(out.text.replace(/\s/g, ""), src.replace(/\s/g, ""), "only whitespace moved");
+        assert.ok(src.split("\n").every((_, n) => out.map[n + 1] === 1), "every line of the chain maps to the drawn one");
+    }
+});
+
+test("a dot that needs its space keeps it: after a number, in a float, an ellipsis, a relative import", () => {
+    for (const src of ["x = (1 .real)", "x = (0x1f .real)", "x = (1_000 .real)", "x = (a if b else .5)", "x = (a and .5)", "x = [1, .5]",
+        "x = (a or ...)", "from .mod import f", "from . import f", "from ..mod import f"]) {
+        assert.equal(pyFormat(src).text, src);
+    }
+    assert.equal(pyFormat("x = (1\n     .real)").text, "x = (1 .real)", "joined, `1.real` would be no Python");
+});
+
 test("strings and comments are copied byte for byte", () => {
     const src = "s = 'a,b:c'   # a comment, with: punctuation\nt = \"keep  the   spaces\"";
     const r = pyFormat(src);

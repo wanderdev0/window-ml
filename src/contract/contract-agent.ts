@@ -370,11 +370,13 @@ export interface ApprovalRequest {
  *  (the __mlApprovals IPC channel: an orchestrator / policy driver) or "policy" (a
  *  policy that changed while the card was showing, sw-policies.ts; only the worker
  *  sets it) or "worker" (the worker closed the card because what it asked about changed elsewhere: a setting
- *  `change_setting` asked to change; always a denial) — so a denial reads back accurately to the model. Absent →
+ *  `change_setting` asked to change; always a denial) or "mismatch" (the worker refused an approval because it does not
+ *  match what the card asked about, a `python_install`'s files; always a denial, and `feedback` is the whole text the
+ *  model reads) — so a denial reads back accurately to the model. Absent →
  *  treated as "user". */
 export type ApprovalDecision =
     | boolean
-    | { approved: boolean; feedback?: string; arguments?: Record<string, unknown>; source?: "user" | "external" | "policy" | "worker";
+    | { approved: boolean; feedback?: string; arguments?: Record<string, unknown>; source?: "user" | "external" | "policy" | "worker" | "mismatch";
         /** button #3: ALSO persist this call's statically-known egress grants (its `ml.fetch` literal URLs)
          *  for the rest of the session, so a later call to the same URL auto-approves. Only ever set on a
          *  positive decision; the grants themselves are re-derived background-side (never trusted from here). */
