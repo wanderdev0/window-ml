@@ -15,6 +15,7 @@ import type { AskValue } from "../ask-values";
 import { paddingRows, templateSites, templateSources, type Templates } from "./code/code-templates";
 import { TemplatePreview } from "./code/code-template-preview";
 import { highlight, beautifyJs, htmlLines, mdInline } from "./format";
+import { lineEndBreaks, spanWithBreaks, withBreaks } from "./code/line-ends";
 import { useCopy } from "./copy-hash";
 import { IconCopy, IconCheck } from "./icons";
 import { morphInto } from "./transcript/code-morph";
@@ -61,9 +62,13 @@ const escapeAttr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;
 
 /** The text a `Code` block will actually DRAW. Exported because the annotator has to number the same
  *  lines the reader sees: JS is beautified inside the component, so a caller reasoning about line numbers
- *  cannot get them from the text it passed in. */
-export const displaySource = (text: string, lang?: string, format?: boolean, marks?: CodeMark[]): string =>
-    format && !marks?.length && (lang === "javascript" || lang === "js") ? beautifyJs(text) : text;
+ *  cannot get them from the text it passed in. A line the language ends at a character other than a line feed is
+ *  given one (code/line-ends.ts), so the drawn lines are the engine's. */
+export function displaySource(text: string, lang?: string, format?: boolean, marks?: CodeMark[]): string {
+    const js = lang === "javascript" || lang === "js";
+    const shown = format && !marks?.length && js ? beautifyJs(text) : text;
+    return withBreaks(shown, lineEndBreaks(shown, lang));
+}
 
 /** What a screen reader is told of the arrow in the gutter where a cell paused. */
 export const PAUSED_AT_LABEL = "Paused here, waiting for your approval";
@@ -320,10 +325,12 @@ export const lnoWidth = (last: number): preact.JSX.CSSProperties | undefined =>
  *
  *  Everything the panel's setting and tooltip decide comes in as props (`lineNumbers`, `markTip`), so a page with no
  *  panel draws the same block; `Code` is the panel's, with both filled in. */
-export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTitle, notes, pause: pauseIn, refused: refusedIn, templates, onMap, slice, links, lineNumbers = false, markTip, visible: visibleIn }: CodeProps & { lineNumbers?: boolean; markTip?: (text: string) => Record<string, unknown> }) => {
+export const CodeBlock = ({ text, lang, format, marks: marksIn, lineIds, markLine, markTitle, notes, pause: pauseIn, refused: refusedIn, templates, onMap, slice, links, lineNumbers = false, markTip, visible: visibleIn }: CodeProps & { lineNumbers?: boolean; markTip?: (text: string) => Record<string, unknown> }) => {
     const surface = useContext(ApprovalSurface);
     const visible: MarkForm | undefined = visibleIn ?? (surface ? (lang === "json" ? "json" : "prose") : undefined);
-    const src = displaySource(text, lang, format, marks);
+    const src = displaySource(text, lang, format, marksIn);
+    // The marks' offsets are the given text's: a break drawn before one moves it.
+    const marks = useMemo(() => { const at = marksIn?.length ? lineEndBreaks(text, lang) : []; return at.length ? marksIn!.map((m) => spanWithBreaks(m, at)) : marksIn; }, [text, lang, marksIn]);
     const pause = pauseIn ? (Array.isArray(pauseIn) ? pauseIn : [pauseIn]) : [];
     // One line of a block is marked at a time: where the cell is stopped comes before where it was refused.
     const refused = pause.length ? undefined : refusedIn;

@@ -319,6 +319,18 @@ composition question that raises is whether the JSON tree inside can hide text f
 away from a search. That is load-bearing rather than incidental — a find reporting "No results" over data
 that is visibly right there reads as the find being broken — so it has its own test.
 
+**Code a person approves is drawn with a line break wherever its language ends a line, and with a mark on every character that is not drawn.**
+The marks are `markedParts`' (src/agent/security.ts), the breaks `lineEndBreaks`' (src/sidebar/code/line-ends.ts). They are
+in the text the block draws, so the gutter's numbers and every mark keyed to a line count the same lines. JavaScript ends
+a line at a carriage return, U+2028 and U+2029, except U+2028 and U+2029 inside a quoted string; CRLF is one line end.
+Python ends one at a carriage return. A shell command has neither: its marks stand in the line.
+
+**The JavaScript drawn for a script has the script's own tokens, or the script is drawn as written** (`sameScript`, src/sidebar/code/js-tokens.ts).
+Both sides are read by the parser `exec` reads a script with (`pointerParser`): a reflow is drawn when its tokens, its
+comments, the places where a statement ends with no semicolon and its marked characters are the script's. A script that
+parser refuses (a syntax error, JSX, TypeScript), and one with a carriage return outside CRLF, a U+2028 or a U+2029, is
+drawn as written. The check is in `beautifyJs`, so the Markdown export's In block follows the same rule.
+
 **An http(s) address in output is a link (`src/sidebar/output-links.ts`, `LinkedLine`/`PlainOutput` in render-panel.tsx).**
 RENDERING ONLY: the text the model read, the raw text the copy button copies and both exports are the bytes they
 always were, because the link is an anchor drawn over the same characters and no export reads the DOM. One pure

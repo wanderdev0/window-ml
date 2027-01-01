@@ -331,6 +331,10 @@ rate includes the network; that whole matrix (openai/ollama x streamed/not) is p
 
 ## What the model saw, and which artifact to reach for
 
+**A limit: the exports carry code as the model sent it, unmarked.** The Markdown export writes the characters themselves, so a
+viewer may draw direction and control characters its own way; the JSON export is the exact record. The Markdown export's In
+block is reflowed only under the rule in output-and-code.md ("The JavaScript drawn for a script"), and its raw args never are.
+
 **RULE — the log/export ALWAYS carries what the MODEL actually saw.** The exports (Markdown +
 PDF) and the DevTools/debug log exist for DEBUGGABILITY: there must ALWAYS be a view of the raw
 model-facing INPUT *and* OUTPUT of every step — the exact args the model sent and the exact tool
