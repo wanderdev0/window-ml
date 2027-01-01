@@ -5,6 +5,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { sameNode } from "./same-node.mjs";
+import { runOn } from "./isolated-harness.mjs";
 import { createRequire } from "node:module";
 import "./stub-css.mjs";
 import { runAgentLoop } from "../src/agent/agent-loop.ts";
@@ -336,8 +337,8 @@ test("a page, and any sender the session index does not trust, cannot put a pict
 
 // --- a task's picture the check refused: the note in its place ---
 
-const NOTE_TYPE = "The model was given an image with this result. It is not kept here: it is not a PNG, JPEG, GIF or WebP.";
-const NOTE_SIZE = "The model was given an image with this result. It is not kept here: it is too large.";
+const NOTE_TYPE = "This result came with an image that is not shown: it is not a PNG, JPEG, GIF or WebP.";
+const NOTE_SIZE = "This result came with an image that is not shown: it is too large.";
 
 for (const [why, note] of [["type", NOTE_TYPE], ["size", NOTE_SIZE]]) {
     test(`a picture refused by ${why} is said on the calm line, by the dev view's bubble and on the HUD card`, async () => {
@@ -360,13 +361,13 @@ for (const [why, note] of [["type", NOTE_TYPE], ["size", NOTE_SIZE]]) {
 
 test("a picture that is drawn has no note on any surface, and no field in the JSON export", async () => {
     const s = reduced({ image: PNG });
-    assert.doesNotMatch(serializeSession(s).md, /The model was given an image/);
-    assert.doesNotMatch(sessionToHtml(s, "t"), /The model was given an image/);
+    assert.doesNotMatch(serializeSession(s).md, /came with an image/);
+    assert.doesNotMatch(sessionToHtml(s, "t"), /came with an image/);
     assert.equal(sessionToJson(s).session.messages.find((m) => m.task).imageRefused, undefined);
     const { w } = await drawn("taskpicnonote", { image: PNG });
-    assert.ok(!w.window.document.querySelector(".task-say").textContent.includes("The model was given an image"));
+    assert.ok(!w.window.document.querySelector(".task-say").textContent.includes("came with an image"));
     const card = await carded("taskpicnonotecard", { image: PNG });
-    assert.ok(!card.window.document.querySelector(".task-line").textContent.includes("The model was given an image"));
+    assert.ok(!card.window.document.querySelector(".task-line").textContent.includes("came with an image"));
 });
 
 test("an imageRefused that is neither of the two values is not stored and draws nothing", async () => {
@@ -374,10 +375,10 @@ test("an imageRefused that is neither of the two values is not stored and draws 
     for (const value of ["huge", "<img src=x>", "constructor", 1, true, ["type"], { size: 1 }, ""]) {
         const s = reduced({ imageRefused: value });
         assert.equal("imageRefused" in s.says[0], false, String(value));
-        assert.doesNotMatch(serializeSession(s).md, /The model was given an image/);
+        assert.doesNotMatch(serializeSession(s).md, /came with an image/);
         assert.equal(sessionToJson(s).session.messages.find((m) => m.task).imageRefused, undefined);
         const { w } = await drawn(`taskpicodd${n++}`, { imageRefused: value });
-        assert.ok(!w.window.document.querySelector(".task-say").textContent.includes("The model was given an image"));
+        assert.ok(!w.window.document.querySelector(".task-say").textContent.includes("came with an image"));
     }
 });
 
@@ -390,8 +391,59 @@ test("an event with both a picture that passes and imageRefused keeps the pictur
 test("UPGRADE: a stored event without imageRefused reads as before: no field, no note", () => {
     const s = reduced({});
     assert.equal("imageRefused" in s.says[0], false);
-    assert.doesNotMatch(serializeSession(s).md, /The model was given an image/);
+    assert.doesNotMatch(serializeSession(s).md, /came with an image/);
     assert.equal(sessionToJson(s).session.messages.find((m) => m.task).imageRefused, undefined);
+});
+
+// What a build before the picture was checked at the task's end wrote: the code is on the event, and the text says nothing of it.
+for (const [why, note] of [["type", NOTE_TYPE], ["size", NOTE_SIZE]]) test(`UPGRADE: a stored event with imageRefused "${why}" and no word in its text draws the note in a view and in both exports`, async () => {
+    const text = "[task t2e3f4a done after 9 s: Returned an image.]";
+    const event = (h) => ({ kind: "agent-task-say", id: h, ts: 1_798_000_000_000, save: false, session: { hash: h, turn: 0 }, text, task: "t2e3f4a", status: "done", ms: 9000, code: null, imageRefused: why });
+    const h = `taskoldwhy${why}`;
+    onDebug(agentStart(h, "make a chart", "m")); onDebug(event(h));
+    const s = sessionMap.get(h);
+    assert.ok(serializeSession(s).md.includes(note), "Markdown");
+    assert.ok(sessionToHtml(s, "t").includes(note), "HTML");
+    const m = sessionToJson(s).session.messages.find((x) => x.task);
+    assert.deepEqual([m.imageRefused, m.images, m.text], [why, undefined, text]);
+    const { w } = await drawn(h, event(h));
+    for (const view of [".task-line", ".task-dev"]) assert.ok(w.window.document.querySelector(`.task-say > ${view}`).textContent.includes(note), view);
+});
+
+test("an await's step whose picture was refused: the model, the step in both views and both exports have the same text, and the sentence is in it once", async () => {
+    const SVG = `data:image/svg+xml;base64,${btoa('<svg xmlns="http://www.w3.org/2000/svg"></svg>')}`;
+    const SENTENCE = "An image came with this result. You were not given it: it is not a PNG, JPEG, GIF or WebP.";
+    let t, step;
+    const exec = { name: "exec", args: { js: "1 + 1", world: "isolated" } };
+    const { results } = await runOn("userScripts", [exec, { name: "exec", script: () => "2 + 2", world: "isolated" }, {
+        name: "task", args: () => { setTimeout(() => t.finish({ text: "Returned an image.", image: SVG }), 60); return { op: "await", id: t.id, timeout_ms: 5_000 }; },
+    }], {
+        fetches: [], ticks: 8000,
+        between: (_i, { bg }) => { t = bg.context.__mlDetachTaskForTest(bg.context.__mlRunStateForTest().controllers[0], "ml.sh"); },
+        onEvent: (e) => { if (e.kind === "agent-step" && e.tool === "task" && e.result !== undefined) step = JSON.parse(JSON.stringify(e)); },
+    });
+    const read = results.at(-1);
+    assert.equal(read.split(SENTENCE).length, 2, read);
+    assert.equal(step.result, read, "the step's text is the model's");
+    assert.equal(JSON.stringify(step).includes(SVG), false);
+    const h = "taskawaitrefused", at = { ...step, id: h, session: { hash: h, turn: 0 } };
+    onDebug(agentStart(h, "make a chart", "m")); onDebug(at);
+    const s = sessionMap.get(h);
+    assert.ok(serializeSession(s).md.includes(SENTENCE), "Markdown");
+    assert.ok(sessionToHtml(s, "t").replace(/<[^>]+>/g, "").includes(SENTENCE), "HTML, its highlighting aside");
+    assert.equal(sessionToJson(s).session.steps[0].result, read, "JSON");
+    for (const calm of [false, true]) {
+        const w = await loadSidebarWorld({ local: { ml_debug_focus: calm } });
+        await w.dispatch(agentStart(h, "make a chart", "m"));
+        await w.dispatch(at);
+        await w.flush();
+        w.shadow.querySelector(".row").click();
+        await w.flush();
+        const el = w.window.document.querySelector(".astep.tool");
+        (el.querySelector(".astep-head") ?? el).click();
+        await w.flush();
+        assert.ok(w.window.document.querySelector(".astep.tool").textContent.includes(SENTENCE), calm ? "the calm view" : "the dev view");
+    }
 });
 
 test("the note's list of types is the list the byte check draws", () => {

@@ -936,7 +936,7 @@
           "type": "string"
         },
         "imageRefused": {
-          "description": "On a message with `task`: the model was given a picture with this result that `images` does not hold, because it is not a picture format a transcript draws (\"type\") or is too large (\"size\").",
+          "description": "On a message with `task`: a picture came with this result and is left out, because it is not a picture format a transcript draws (\"type\") or is too large (\"size\").",
           "type": "string",
           "enum": [
             "type",
@@ -3356,7 +3356,7 @@
     },
     "ExportedAsk": {
       "type": "object",
-      "description": "One nested ask as an export records it: a StepAsk without its `site`, which only the sidebar's step card and the chat page draw.",
+      "description": "One nested ask as an export records it: a StepAsk without its `site` and `at`, which only the sidebar's step card and the chat page draw.",
       "properties": {
         "id": {
           "type": "string"

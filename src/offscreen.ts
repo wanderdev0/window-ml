@@ -77,6 +77,7 @@ import { MARKED_AGAIN, MARKED_FIRST, postMarks } from "./python/py-mark";
 import { nsResetLine } from "./python/ns-reset";
 import { makeHideRule } from "./session/files-hide-rule";
 import type { HideEntry } from "./files-hide";
+import { askSiteOf } from "./ask-site";
 import { placedNames } from "./session/step-names";
 import { sentSiteOf } from "./ask-values";
 
@@ -723,6 +724,15 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
                     const lost = await vars?.lost();
                     w.postMessage({ id: e.data.id, mlAnswer: { seq, answer: { seq, error: { code: "Failed", message: lost || restartedCallText(String(call)) } } } });
                 });
+            return;
+        }
+        // Where the cell is stopped while a call of it waits: the position alone, stamped here like a call. Display only.
+        if (e.data?.mlStopped && typeof e.data.id === "number") {
+            const wire = own(e.data.id, "ml-stopped")?.wire;
+            if (wire && wireByClient.get(wire.client)?.sandbox === "py") {
+                const at = askSiteOf((e.data.mlStopped as { at?: unknown }).at) ?? null;
+                try { chrome.runtime.sendMessage({ type: "ML_STOPPED", client: wire.client, run: wire.run, at }).catch(() => { /* the worker stopped: the arrow stays as it was */ }); } catch { /* context gone */ }
+            }
             return;
         }
         const { id, ...result } = e.data as { id: number } & PyResult;

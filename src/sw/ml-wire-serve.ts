@@ -404,6 +404,9 @@ export interface WireClient {
     /** The compiles of the step that started the code (sw-ml-view.ts), set by the opener and never by a message. Absent:
      *  the client has no `ml.view.compile`. */
     views?: import("./sw-ml-view").WireViews;
+    /** Where its code is stopped, as its runtime last said ({@link noteStop}): display only, never read by a decision.
+     *  Null: running, or it could not tell. Absent: a runtime that does not say. */
+    stopped?: AskSite | null;
 }
 
 const clients = new Map<string, WireClient>();   // state: plumbing — one in-flight cell each
@@ -421,6 +424,17 @@ export function fakeKeyOf(client: Pick<WireClient, "run">, handle: string): stri
 
 /** The open client a handle names, or undefined: unknown, or closed when its code finished. */
 export const wireClient = (handle: string): WireClient | undefined => clients.get(handle);
+
+/**
+ * Where the cell of one step is stopped, as its runtime last said. It goes with the cell's client.
+ * @param run the run
+ * @param seq the step's OFFSET seq, which a detached cell keeps
+ * @returns the span, not yet held to the code; null when running or unknown; undefined when no open cell of the step said
+ */
+export function stopOf(run: string, seq: number): AskSite | null | undefined {
+    for (const c of clients.values()) if (c.run === run && c.step?.seq === seq && c.stopped !== undefined) return c.stopped;
+    return undefined;
+}
 
 /**
  * Open a client for code the worker is about to start, and get the handle its calls must carry.

@@ -36,7 +36,7 @@ export const ASK_FACTS_WAITING = { withheld: "the ask is waiting for the person;
  */
 export function exportedAsks(asks: readonly StepAsk[]): ExportedAsk[] {
     // `site` is for the step card alone (AskSite): in neither export, whatever the ask's state.
-    return asks.map(({ site: _site, ...a }) => (a.state === "pending" ? { ...a, facts: { ...ASK_FACTS_WAITING } } : a));
+    return asks.map(({ site: _site, at: _at, ...a }) => (a.state === "pending" ? { ...a, facts: { ...ASK_FACTS_WAITING } } : a));
 }
 import { eventsFrom } from "../resource/model-stats";
 import type { ResourceEvent } from "../../resource/resource-timeline";
