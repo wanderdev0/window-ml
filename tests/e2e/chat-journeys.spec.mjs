@@ -147,7 +147,8 @@ test("files: two attachments reach the model; the run's files are viewed, rename
         await chat.reload();
         await chat.locator(".chat").waitFor();
         await expect(chat.locator(".chat-main")).toContainText("filed them", { timeout: 20000 });
-        await openPanel();
+        // The panel was open, so it comes back by itself once the file count is read; the menu's Files item would close it.
+        await expect(chat.locator(".fp")).toBeVisible();
         await openDir("agent");
         await openDir("agent/archive");
         await expect(entry("agent/archive/final.txt")).toBeVisible();
