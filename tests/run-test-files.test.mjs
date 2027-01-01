@@ -107,13 +107,13 @@ test("SIGTERM and SIGINT end the test files still running, and the run fails", {
 /** The lines on stderr that name a running file. */
 const named = (err) => err.split("\n").filter((l) => l.startsWith("still running"));
 
-test("a file still running after --open-after is named on stderr, once; before that time nothing is said", (t) => {
+test("a file still running after --open-after is named on stderr, once; one that ended before that time is not", (t) => {
     const s = sample(t), [slow] = s.paths(["slow"]);
-    fs.writeFileSync(slow, 'import test from "node:test"; test("waits", () => new Promise((r) => setTimeout(r, 1500)));');
-    const said = named(s.go([RUNNER, "--jobs=1", "--open-after=500"], ["slow"]).err);
+    fs.writeFileSync(slow, 'import test from "node:test"; test("waits", () => new Promise((r) => setTimeout(r, 8000)));');
+    // The time is wide so that a loaded machine does not take it to run `a`, and `slow` is still there when it has passed.
+    const said = named(s.go([RUNNER, "--jobs=2", "--open-after=5000"], ["a", "slow"]).err);
     assert.equal(said.length, 1, said.join("\n"));
     assert.match(said[0], /^still running after \d+ s: \S*slow\.test\.mjs, /);
-    assert.deepEqual(named(s.go([RUNNER, "--jobs=1", "--open-after=60000"], ["a", "slow"]).err), []);
 });
 
 test("at a signal each running file is named with the last test it reported open, and a file that has ended is not", { timeout: 60_000 }, async (t) => {
