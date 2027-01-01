@@ -31,6 +31,9 @@ export const WEIGHT_MIN_MS = 2000;
 /** The weight of a file not listed in the weights (about the average unlisted file on CI, process start included). */
 export const DEFAULT_MS = 2000;
 
+/** A file without a weight is named at the end of a shard's run from this much test time on. */
+export const UNLISTED_WARN_MS = 60_000;
+
 /**
  * What shard 1's CI job runs beside its test files, in test ms: the typecheck, a build and the tools' suites against the
  * isolated bundle. Those steps took 87 to 99 s, and a shard gets through about 3.4 ms of tests in each ms.
@@ -152,6 +155,21 @@ export function slimTimings(text, root) {
         lines.push(JSON.stringify({ file: rel.split(path.sep).join("/"), name: r.name, ms: r.ms }));
     }
     return lines.join("\n") + (lines.length ? "\n" : "");
+}
+
+/**
+ * What a shard's run says about its long files that have no weight: each was counted as `default`, so its shard ran
+ * longer than the split planned. Advice only.
+ *
+ * @param {string} text the run's timing file (`scripts/test.mjs --times-out`)
+ * @param {{default: number, files: Record<string, number>}} [weights]
+ * @returns {string[]} one line per file, the longest first; none when every long file has a weight
+ */
+export function unlistedWarnings(text, weights = loadWeights()) {
+    return [...fileSums(text)]
+        .filter(([f, ms]) => /\.test\.m?js$/.test(f) && ms >= UNLISTED_WARN_MS && !Object.hasOwn(weights.files, f))
+        .sort((a, b) => b[1] - a[1])
+        .map(([f, ms]) => `${f} took ${Math.round(ms / 1000)} s of test time and has no weight in tests/test-shard-weights.json: the shards counted it as ${weights.default / 1000} s.`);
 }
 
 /**

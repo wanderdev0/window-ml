@@ -11,7 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ALL, GENRES } from "../scripts/test-genres.mjs";
 import {
-    DEFAULT_MS, SHARD_COUNT, SHARD_EXTRA_MS, WEIGHT_MIN_MS, WEIGHTS_PATH, buildWeights, fileSums, loadWeights, parseShard, partition, shardStart, slimTimings, slowestFirst, weightOf,
+    DEFAULT_MS, SHARD_COUNT, SHARD_EXTRA_MS, UNLISTED_WARN_MS, WEIGHT_MIN_MS, WEIGHTS_PATH, buildWeights, fileSums, loadWeights, parseShard, partition, shardStart, slimTimings, slowestFirst, unlistedWarnings, weightOf,
 } from "../scripts/test-shards.mjs";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -167,6 +167,20 @@ test("fileSums and buildWeights: sums per file per artifact, p90 across artifact
 test("buildWeights leaves out a harness that defines its importers' tests: it is no test file", () => {
     const rows = ["tests/some-ui-harness.mjs", "tests/a.test.mjs", "tests/b.test.js"].map((file) => JSON.stringify({ file, name: "a row", ms: 9000 }));
     assert.deepEqual(buildWeights([rows.join("\n")]).files, { "tests/a.test.mjs": 9000, "tests/b.test.js": 9000 });
+});
+
+test("unlistedWarnings names each long test file without a weight, longest first, and nothing else", () => {
+    const row = (file, ms) => JSON.stringify({ file, name: `t ${ms}`, ms });
+    const w = { default: 2000, files: { "tests/listed.test.mjs": 90_000 } };
+    const text = [
+        row("tests/listed.test.mjs", 300_000), row("tests/short.test.mjs", UNLISTED_WARN_MS - 1), row("tests/harness.mjs", 300_000),
+        row("tests/sum.test.js", UNLISTED_WARN_MS / 2), row("tests/sum.test.js", UNLISTED_WARN_MS / 2), row("tests/long.test.mjs", 120_400),
+    ].join("\n");
+    assert.deepEqual(unlistedWarnings(text, w), [
+        "tests/long.test.mjs took 120 s of test time and has no weight in tests/test-shard-weights.json: the shards counted it as 2 s.",
+        "tests/sum.test.js took 60 s of test time and has no weight in tests/test-shard-weights.json: the shards counted it as 2 s.",
+    ]);
+    assert.deepEqual(unlistedWarnings("", w), []);
 });
 
 // --- tests.yml: the shards, the one typecheck, and the gate under the required name ---

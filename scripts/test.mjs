@@ -28,7 +28,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { stalenessReport } from "./check-dist-fresh.mjs";
 import { askedFrom, shouldArm } from "./test-live-arm.mjs";
 import { ALL, GENRES } from "./test-genres.mjs";
-import { loadWeights, parseShard, partition, slimTimings, slowestFirst } from "./test-shards.mjs";
+import { loadWeights, parseShard, partition, slimTimings, slowestFirst, unlistedWarnings } from "./test-shards.mjs";
 import { acquire, stopBackgroundCompile } from "./test-slot.mjs";
 import { watchRunner } from "./watch-runner.mjs";
 import { baselineCount, baselineRefusal, buildBaseline, finishRun, parseRun, readBaseline, readHistory } from "./test-times.mjs";
@@ -245,6 +245,12 @@ function runFiles(list) {
             // with the file repo-relative — no environment, header, machine name or reporter flags.
             if (TIMES_OUT) {
                 try { writeFileSync(TIMES_OUT, slimTimings(text, ROOT)); } catch { /* the timing file is an artifact, never a reason to fail the run */ }
+            }
+            // A shard names its long files that have no weight, as an annotation on CI. Never a failure: the split is only uneven.
+            if (SHARD) {
+                try {
+                    for (const l of unlistedWarnings(slimTimings(text, ROOT))) console.log(process.env.GITHUB_ACTIONS ? `::warning::${l}` : l);
+                } catch { /* advice only */ }
             }
             let head = "";
             try { head = spawnSync("git", ["rev-parse", "--short", "HEAD"], { cwd: ROOT, encoding: "utf8" }).stdout.trim(); } catch { /* no git */ }
