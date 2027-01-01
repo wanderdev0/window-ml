@@ -158,8 +158,9 @@ export interface PyGrant {
 }
 
 /** What the worker saw of one python_exec cell (docs/spec/CELL_FACTS.md): the `ml` members it called over the wire, whether it
- *  set the outside mark, and, for an inside try the sandbox answered, whether its worker already carried the mark. */
-export interface PyCellFacts { wire?: { member: string; calls: number }[]; markSet?: boolean; workerKnown?: boolean; markedWorker?: boolean }
+ *  set the outside mark, for an inside try the sandbox answered, whether its worker already carried the mark, and which
+ *  names it set, as they came (session/step-names.ts checks them). */
+export interface PyCellFacts { wire?: { member: string; calls: number }[]; markSet?: boolean; workerKnown?: boolean; markedWorker?: boolean; names?: unknown }
 
 const runs = new Map<string, RunCtx>();   // state: plumbing — per run, dropped with its local tools
 
@@ -755,7 +756,7 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
         stopped: queued ? queued.stopped : stopped,
         ...(mark ? { onSend: mark.sent } : {}),
         ...(leased ? { cell: requestId, detachedMaxMs, onWire: (h: string) => { wireHandle = h; waiter = wireCell(h); if (queued) isTask(queued.task); } } : {}),
-        ...(pyCall ? { onCellFacts: (f: { wire: { member: string; calls: number }[]; markSet: boolean }) => { pyCall.facts = { ...pyCall.facts, wire: f.wire, ...(f.markSet ? { markSet: true } : {}) }; } } : {}),
+        ...(pyCall ? { onCellFacts: (f: { wire: { member: string; calls: number }[]; markSet: boolean; names?: unknown }) => { pyCall.facts = { ...pyCall.facts, wire: f.wire, ...(f.markSet ? { markSet: true } : {}), ...(f.names !== undefined ? { names: f.names } : {}) }; } } : {}),
     });
     // What the cell answered, as the tool reads it. A late one's (once detached) is read with the call's grant gone, so
     // what it needs from the run is taken now (`pyCall`, above).
@@ -776,7 +777,14 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
     };
     const seq = pyCall?.step?.seq ?? pyCall?.trySeq;
     const expectMs = typeof opts.expectMs === "number" && Number.isFinite(opts.expectMs) && opts.expectMs > 0 ? Math.floor(opts.expectMs) : null;
-    const late = async (x: Awaited<ReturnType<typeof send>>): Promise<TaskOutcome> => { let res: Record<string, unknown>; try { res = { ...shape(x), ofTask: true }; } catch (e) { return { status: "failed", text: (e as Error)?.message || String(e), result: null }; } return opts.late!(res); };
+    const late = async (x: Awaited<ReturnType<typeof send>>): Promise<TaskOutcome> => {
+        // The step is final: which names the cell set goes with the task's end, to its own event (sw-step-names.ts).
+        const names = pyCall?.facts?.names;
+        const kept = names !== undefined ? { names } : {};
+        let res: Record<string, unknown>;
+        try { res = { ...shape(x), ofTask: true }; } catch (e) { return { status: "failed", text: (e as Error)?.message || String(e), result: null, ...kept }; }
+        return { ...await opts.late!(res), ...kept };
+    };
     const waited = await takeKernel({
         runId: ctx.runId, cell: requestId, code, ...(seq !== undefined ? { seq } : {}), expectMs, onAsk: opts.onAsk, ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}),
         // Privacy mode turned on during the wait covers the run's page, and what this cell was handed of it. No policy

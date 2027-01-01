@@ -649,7 +649,7 @@ test("after: a gate an ORCHESTRATOR resolved (the external channel) is not a per
 
 
 // THE MACHINE in chat_metadata: each device with its memory in GiB, the VRAM total, and system RAM — and "not reported"
-// on a server without /api/info, never zeros.
+// when the read of /api/info gave nothing, never zeros.
 test("chat_metadata: capacityLines lists each device, the VRAM total and system RAM in GiB; unknown is said", async () => {
     const { capacityLines } = await import("../src/agent/agent-loop.ts");
     const { parseInfo } = await import("../src/resource/resource-capacity.ts");
@@ -667,7 +667,7 @@ test("chat_metadata: capacityLines lists each device, the VRAM total and system 
         "system RAM: 116.0 GiB in use of 128.0 GiB, 12.00 GiB free",
     ]);
     for (const l of lines) assert.doesNotMatch(l, /  /, "model-facing: no padding");
-    assert.deepEqual(capacityLines(null), ["devices: not reported (the server has no /api/info — a stock Ollama or a cloud backend)"]);
+    assert.deepEqual(capacityLines(null), ["devices: not reported by the server"]);
     assert.deepEqual(capacityLines(undefined), [], "a world that did not look prints nothing");
 });
 
