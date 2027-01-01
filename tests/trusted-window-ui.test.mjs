@@ -1004,7 +1004,7 @@ for (const [name, world, field, hash] of [
 
 // What a Stop takes back is answered as a refused send: the whole of it returns to a box, under the Stop's own sentence.
 const STOPPED = ["Your message was not sent: you stopped all runs.", "Your message was not sent: you stopped this session."];
-const ATTACHED = { image: ["shot.png", "image/png", "png"], text: ["notes.txt", "text/plain", "line one\n"], pdf: ["report.pdf", "application/pdf", "%PDF-1.7"] };
+const ATTACHED = { image: ["shot.png", "image/png", new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], text: ["notes.txt", "text/plain", "line one\n"], pdf: ["report.pdf", "application/pdf", "%PDF-1.7"] };
 /** Attach files through a box's file input, as a person picks them. */
 async function attach(u, input, picked) {
     const el = await u.el(input);

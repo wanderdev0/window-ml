@@ -131,7 +131,7 @@ export function StartPage({ store, onStarted, initialKind, initialRuntime, extra
     const att = useImageAttach(() => loadDraftImages("start"), {
         files: { target: () => kind, accepts: () => !!rt?.capabilities.attachFiles, acceptsPdf: () => !!rt?.capabilities.attachPdf, initial: () => loadDraftFiles("start") },
     });
-    useEffect(() => { saveDraftImages("start", att.imgs); }, [att.imgs]);
+    useEffect(() => { saveDraftImages("start", att.draftImgs); }, [att.draftImgs]);
     useEffect(() => { saveDraftFiles("start", att.docs.map(sentFile).filter((f): f is SentFile => !!f)); }, [att.docs]);
     // Registered values in the draft (SECRET_HANDLES.md): chips with "send as is", where this host can scan; never a block on the start.
     const scan = useTurnScan(text, att.docs, rt?.id ?? "");
