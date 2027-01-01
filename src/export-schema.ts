@@ -237,6 +237,8 @@ export interface ExportResume {
     /** What the run's Python namespace kept, as the divider says it ("Python: kept 12 names", "Python: started fresh at
      *  <ISO>, because …"). Absent when the run has no Python, or the resume was recorded before this was. */
     python?: string;
+    /** True when it resumed with no tab because its tab, still open, shows another page. Absent otherwise. */
+    tabMoved?: true;
 }
 
 /** One line the runtime said about a session, with registered secrets masked. */

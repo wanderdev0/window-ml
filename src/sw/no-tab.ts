@@ -224,11 +224,12 @@ const nsGoneClause = (loss?: { at: number; reason: string }): string =>
  * @param o the page it ran on (its URL, printed by {@link noteUrl}), whether its Python namespace is gone, the stored
  *   loss it was not told of (named in the clause), whether it has `navigate`, and, for a run with `exec`, what its
  *   `exec` reaches ({@link noTabExecClause}); `restarted`, a run live on a tab
- *   when the browser restarted (browser-session.ts), is told that instead of a tab that is not open
+ *   when the browser restarted (browser-session.ts), is told that instead of a tab that is not open; `tabMoved`, its
+ *   tab is open and shows another page, which is never named
  * @returns the note
  */
-export const resumedNoTabNote = (o: { fromUrl?: string; nsGone: boolean; nsLoss?: { at: number; reason: string }; navigate: boolean; exec?: NoTabExecOffer; restarted?: boolean }): string =>
-    `[this session was resumed with no tab: ${o.restarted ? "the browser restarted after it ran on a tab" : "the tab it ran on"}${o.fromUrl ? ` (${noteUrl(o.fromUrl)})` : ""}${o.restarted ? "" : " is not open"}. The tools that need a page answer that they need one; the others work.${o.exec ? noTabExecClause(o.exec) : ""}${o.nsGone ? nsGoneClause(o.nsLoss) : ""}${o.navigate ? NO_TAB_NAV_CLAUSE : ""}]`;
+export const resumedNoTabNote = (o: { fromUrl?: string; nsGone: boolean; nsLoss?: { at: number; reason: string }; navigate: boolean; exec?: NoTabExecOffer; restarted?: boolean; tabMoved?: boolean }): string =>
+    `[this session was resumed with no tab: ${o.restarted ? "the browser restarted after it ran on a tab" : "the tab it ran on"}${o.fromUrl ? ` (${noteUrl(o.fromUrl)})` : ""}${o.restarted ? "" : o.tabMoved ? " is now on another page" : " is not open"}. The tools that need a page answer that they need one; the others work.${o.exec ? noTabExecClause(o.exec) : ""}${o.nsGone ? nsGoneClause(o.nsLoss) : ""}${o.navigate ? NO_TAB_NAV_CLAUSE : ""}]`;
 
 /**
  * A payload without the no-tab note it last gave the model (`StartRunPayload.noTabTold`): what every way onto a tab

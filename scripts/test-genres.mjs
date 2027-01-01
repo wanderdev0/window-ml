@@ -722,6 +722,7 @@ const GENRES = {
         "pkg-archive.test.mjs",
         "pkg-card.test.mjs",
         "pkg-index.test.mjs",
+        "offscreen-senders.test.mjs",
         "pkg-install-offscreen.test.mjs",
         "pkg-mirror.test.mjs",
         "pkg-pep.test.mjs",

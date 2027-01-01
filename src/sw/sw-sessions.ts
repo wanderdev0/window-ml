@@ -520,7 +520,9 @@ export function configureSessionCommands(run: RunDeps): void {
             const reply = await handOver().catch((e) => { if (e instanceof TurnRefused) takeBack?.(); throw e; }) as { outcome?: PageOutcome } | undefined;
             return reply?.outcome ?? "no-answer";
         },
-        highlight: (tabId, ref) => { chrome.tabs.sendMessage(tabId, { type: "ML_HL_REMOTE", ref, anyMode: true }).catch(() => { /* tab gone */ }); },
+        tabRefusal: (tabId) => placementRefusal(tabId),
+        leaveTab: (hash) => { const row = sessionServer.leftTab(hash); if (row?.saved) sessionStore?.putSummary(row); },
+        highlight: (tabId, ref, documentId) => { (documentId ? chrome.tabs.sendMessage(tabId, { type: "ML_HL_REMOTE", ref, anyMode: true }, { documentId }) : chrome.tabs.sendMessage(tabId, { type: "ML_HL_REMOTE", ref, anyMode: true })).catch(() => { /* tab gone */ }); },
         steer: run.steer,
         setRunModel: run.setRunModel,
         cancelRun: run.cancelRun,
@@ -696,7 +698,7 @@ export function configureSessionCommands(run: RunDeps): void {
         // NO TAB (TABLESS_RUN.md, "Resuming with no page"): held as a closed tab leaves a run, filed under the sentinel, its
         // next message a turn with no page. Nothing is opened or adopted. Its next turn is told the tab is not open and,
         // when the offscreen side holds no namespace for it, that its Python names are gone (`resumedNoTabNote`).
-        resumeDetached: async (hash, history, fromUrl, python) => {
+        resumeDetached: async (hash, history, fromUrl, python, tabMoved) => {
             if (history.kind !== "agent" || !history.payload) return "none";
             const held = bgRuns.get(hash);
             // A run live on a tab when the browser restarted, held with no tab since (sw-runs.ts hydrate): it continues from its
@@ -724,7 +726,7 @@ export function configureSessionCommands(run: RunDeps): void {
             // A page privacy mode covers reads as no page (gate 6): with no tab to key on, by its URL's hash (`urlCovered`).
             const lastUrl = fromUrl ?? p.pageUrl;
             const shownLast = lastUrl && !(await urlCovered(lastUrl)) ? lastUrl : undefined;
-            const note = resumedNoTabNote({ fromUrl: shownLast, nsGone, ...(nsLoss ? { nsLoss } : {}), navigate: offers("navigate"), ...(exec ? { exec } : {}), ...(restart ? { restarted: true } : {}) });
+            const note = resumedNoTabNote({ fromUrl: shownLast, nsGone, ...(nsLoss ? { nsLoss } : {}), navigate: offers("navigate"), ...(exec ? { exec } : {}), ...(restart ? { restarted: true } : {}), ...(tabMoved ? { tabMoved } : {}) });
             // Given once: a run told this already, with no tab since (`noTabTold`, cleared by every way onto a tab), is
             // not told it again after each eviction. A note that reads differently (another page, its names gone since) is.
             if (snap && p.noTabTold !== note) { snap.moved = note; snap.p = { ...snap.p, noTabTold: note, ...(nsLoss ? { nsToldAt: nsLoss.at } : {}) }; }
