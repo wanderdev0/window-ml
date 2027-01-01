@@ -32,7 +32,8 @@ globalThis.chrome = {
 };
 
 const P = await import("../src/sw/sw-privacy.ts");
-const { sessionServer, sessionPageMoved } = await import("../src/sw/sw-sessions.ts");
+const { sessionServer, sessionPageMoved, configureSessionCommands, runSessionCommand } = await import("../src/sw/sw-sessions.ts");
+const { THIS_BROWSER } = await import("../src/session/session-commands.ts");
 
 const SALT = "0123456789abcdef0123456789abcdef0123";
 const hashOf = (url) => createHash("sha256").update(`${SALT}\n${url}`).digest("hex");
@@ -133,4 +134,27 @@ test("\"this tab\" hides a row on another tab or on none whose page or current p
     assert.equal(last.get("url00004").page?.url ?? "", "");
     await covered(OFF, "url00009", C);
     assert.equal(shown("url00004").page.url, Z, "off: it names the page it started on");
+});
+
+// --- a screenshot of a tab, judged by the sessions bound to it ---
+
+test("a device's screenshot of a tab, in front or behind, is refused by the recorded page of a run bound to it whose row names no tab", async () => {
+    const HELD = "https://vault.example/shot", OPEN = "https://open.example/shot";
+    configureSessionCommands({});
+    await chrome.storage.local.set({ [P.PRIVACY_SALT_KEY]: SALT });
+    await setSwitch({ all: false, tabs: [99], urls: { 99: hashOf(HELD) }, pending: [] });
+    const get = chrome.tabs.get;
+    try {
+        let n = 0;
+        for (const active of [true, false]) for (const [url, refused] of [[HELD, true], [OPEN, false]]) {
+            const hash = `sht0000${++n}`, tabId = 40 + n;
+            workerRun(hash, null, url);
+            sessionServer.ingest(step(hash), { tabId, trusted: true });
+            assert.deepEqual([row(hash).page.tabId, sessionServer.index.binding(hash).tabId], [undefined, tabId], "the fixture: bound, and its row names no tab");
+            chrome.tabs.get = async (id) => ({ id, windowId: 1, active, url: "https://open.example/now", title: "T" });
+            const r = await runSessionCommand({ type: "tab.screenshot", runtime: "local", target: { tabId } }, THIS_BROWSER);
+            const got = r.ok ? "ok" : `${r.error.code}: ${r.error.message}`, want = "forbidden: Privacy mode is on for this tab: no run can use it until it is turned off.";
+            if (refused) assert.equal(got, want, `active ${active}`); else assert.notEqual(got, want, `control, active ${active}`);
+        }
+    } finally { chrome.tabs.get = get; await setSwitch(OFF); }
 });

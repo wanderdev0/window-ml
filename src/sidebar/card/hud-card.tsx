@@ -25,7 +25,7 @@ import { AskList } from "../transcript/ask-card";
 import { ContinueRun, ReplyBubble } from "../transcript/reply";
 import { AgentTurn, ToolStep, GrantCard, AskWhyLine, hasPersistGrants, KEEP_HINT } from "../transcript/agent-detail";
 import { AnswerBody, ResultBlock } from "../transcript/answer-render";
-import { useImageAttach, ThumbStrip } from "../transcript/composer";
+import { useImageAttach, ThumbStrip, FileStrip } from "../transcript/composer";
 import {
     cardSelectedHash, cardDetail, cardSteerHash, cardFocusFree, cardMaximizedHash, isCardCollapsed, setCardCollapsed, dismissCardRun,
     composerOpen, composerElement, composerTarget, composerStarting, startSurfaced,
@@ -812,6 +812,7 @@ export function CardReply({ hash }: { hash: string }) {
     return (
         <div class="card-reply">
             <ThumbStrip imgs={att.imgs} loading={att.loading} onRemove={att.remove} />
+            <FileStrip docs={att.docs} reasons={att.reasons} onRemove={att.removeDoc} />
             <div class="card-reply-field">
                 <input ref={att.fileRef} type="file" accept="image/*" multiple style="display:none"
                     onChange={e => { att.addFiles((e.target as HTMLInputElement).files); (e.target as HTMLInputElement).value = ""; }} />
@@ -819,7 +820,7 @@ export function CardReply({ hash }: { hash: string }) {
                 <button class="cbtn card-reply-attach" aria-label="Attach an image" onMouseDown={e => e.preventDefault()} onClick={() => att.fileRef.current?.click()}>＋</button>
                 <input ref={inputRef} class="card-reply-in" type="text" value={text} placeholder="Reply to continue this run…"
                     onInput={e => setText((e.target as HTMLInputElement).value)} onKeyDown={onKey} onPaste={att.onPaste}
-                    onBlur={() => { if (!text.trim() && !att.imgs.length && !att.loading) setOpen(false); }} />
+                    onBlur={() => { if (!text.trim() && !att.imgs.length && !att.docs.length && !att.loading) setOpen(false); }} />
                 <button class={`card-reply-send${has ? " show" : ""}`} aria-label="Send" tabIndex={has ? 0 : -1}
                     onMouseDown={e => e.preventDefault()} onClick={send} disabled={!has}>
                     <IconSend />

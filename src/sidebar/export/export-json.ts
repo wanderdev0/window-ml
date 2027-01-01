@@ -36,13 +36,14 @@ export const ASK_FACTS_WAITING = { withheld: "the ask is waiting for the person;
  */
 export function exportedAsks(asks: readonly StepAsk[]): ExportedAsk[] {
     // `site` is for the step card alone (AskSite): in neither export, whatever the ask's state.
-    return asks.map(({ site: _site, ...a }) => (a.state === "pending" ? { ...a, facts: { ...ASK_FACTS_WAITING } } : a));
+    return asks.map(({ site: _site, at: _at, ...a }) => (a.state === "pending" ? { ...a, facts: { ...ASK_FACTS_WAITING } } : a));
 }
 import { eventsFrom } from "../resource/model-stats";
 import type { ResourceEvent } from "../../resource/resource-timeline";
 import { isTurn } from "../../session/deleted-slot";
 import { pageWordsOf, WORKER_CARD_TOOLS } from "../transcript/call-statement";
 import { count, subTallies } from "../../session/sub-tallies";
+import { refusedAtOf, whyWithPlace } from "../../refused-at";
 
 /** Epoch ms → ISO 8601. Invalid/absent stamps are dropped rather than exported as an
  *  epoch-zero date, which would read as a real 1970 timestamp to a consumer. */
@@ -116,7 +117,7 @@ function stepToJson(st: AgentStep): ExportStep {
 
         approval: st.approval,
         grants: st.grants?.length ? st.grants : undefined,
-        askWhy: st.askWhy,
+        askWhy: st.askWhy ? whyWithPlace(st.askWhy, refusedAtOf) : undefined,
         usesNames: st.usesNames,
         reused: st.reused?.length ? st.reused : undefined,
         resumeResult: st.resumeResult ? true : undefined,

@@ -43,6 +43,7 @@ import { FoldRail } from "./fold-rail";
 import { useToolsWrapped } from "./tools-wrapped";
 import { LiveThought, ThoughtAway, quietThinking, thinkingQuiet, thoughtJustLeft } from "./thinking-quiet";
 import type { PauseSite } from "../code-block";
+import { refusedPlaceOf } from "../../refused-at";
 import { AskList, pausedSites } from "./ask-card";
 import { TaskAskStepLines } from "./task-ask-card";
 import { TaskAskDeck, useTaskPauseSites } from "./task-ask-deck";
@@ -99,7 +100,7 @@ const slotOf = (label: string): "in" | "out" | undefined =>
  *  rendered⇄raw toggle. The raw view is the model-facing text VERBATIM and is never optional: that is
  *  the raw-view rule, and this is where it is enforced. Both views carry the slot's `data-cite` anchor,
  *  so a citation lands on the half it named. */
-export function IoBlock({ label, tip, preview, render, drawn, raw, rawText, marks, reserve, failLine, live, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause, args, limit, toolsInHead }: { label: string; tip?: string; preview: ComponentChildren; render?: RenderDescriptor; /** a view with no descriptor, drawn as the rendered one */ drawn?: ComponentChildren; raw: ComponentChildren; rawText?: string; marks?: [number, number][]; reserve?: boolean; failLine?: number | null; live?: boolean; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[]; args?: unknown; limit?: StepLimit | null; /** the step's head draws the code toolbar (the reading view, which has no switch row) */ toolsInHead?: boolean }) {
+export function IoBlock({ label, tip, preview, render, drawn, raw, rawText, marks, reserve, failLine, live, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause, args, limit, toolsInHead, refusedAt }: { label: string; tip?: string; preview: ComponentChildren; render?: RenderDescriptor; /** a view with no descriptor, drawn as the rendered one */ drawn?: ComponentChildren; raw: ComponentChildren; rawText?: string; marks?: [number, number][]; reserve?: boolean; failLine?: number | null; live?: boolean; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[]; args?: unknown; limit?: StepLimit | null; /** the step's head draws the code toolbar (the reading view, which has no switch row) */ toolsInHead?: boolean; refusedAt?: import("../../contract/contract-debug").RefusedAt }) {
     const [showRaw, setShowRaw] = useRawView();   // rendered by default when a descriptor targets this block
     // The capped, scrollable, FINDABLE cell wraps the RAW view of either slot — which is the view you go to
     // in order to search for a token, and the one with no structure of its own to cap it. It is also where an
@@ -127,7 +128,7 @@ export function IoBlock({ label, tip, preview, render, drawn, raw, rawText, mark
                                 tips={render || drawn ? { rendered: "A debug visualisation for you — not shown to the model.", raw: "Exactly what the model sent/received. All it knows." } : { rendered: "Available once this step finishes.", raw: "Available once this step finishes." }} />
                             {render && ctx && !showRaw && !toolsInHead ? <StepCodeTools d={render} ctx={ctx} /> : null}
                         </div>
-                        {drawn && !showRaw ? <div data-cite={slotOf(label)}>{drawn}</div> : render && !showRaw ? <ApprovalSurface.Provider value={label === "In"}><RenderPanel d={render} marks={marks} failLine={failLine} live={live} ranMs={ranMs} ranSince={ranSince} ctx={ctx} lineMap={lineMap} remoteMs={remoteMs} failed={failed} pause={pause} args={args} toolsHosted={!!ctx && hostsCodeTools(render)} /></ApprovalSurface.Provider>
+                        {drawn && !showRaw ? <div data-cite={slotOf(label)}>{drawn}</div> : render && !showRaw ? <ApprovalSurface.Provider value={label === "In"}><RenderPanel d={render} marks={marks} failLine={failLine} live={live} ranMs={ranMs} ranSince={ranSince} ctx={ctx} lineMap={lineMap} remoteMs={remoteMs} failed={failed} pause={pause} args={args} toolsHosted={!!ctx && hostsCodeTools(render)} refusedAt={refusedAt} /></ApprovalSurface.Provider>
                             /* RAW is shared by every tool and has no renderer-specific structure, so it
                                carries the DEFAULT anchor for the slot. A rendered view may declare a finer
                                one (python-in's code, python-out's value) and wins by being the visible
@@ -731,6 +732,8 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                                 /* WHERE THE CELL PAUSED, while its approval waits (ask-card.tsx `pausedSites`), or a task it detached asks
                                    (task-ask-deck.tsx `taskPauseSites`): drawn on python_exec's code. */
                                 pause={[...pausedSites(st, hash ?? undefined, live), ...taskPauses]}
+                                /* WHERE THE DIALECT REFUSED IT, while the step waits for its answer: drawn as a stopped line is, and a step that was answered is stopped nowhere. */
+                                refusedAt={awaiting ? refusedPlaceOf(st.askWhy) : undefined}
                                 /* The names it takes from earlier scripts are not in its text, so they stand under it, in the raw view only. */
                                 raw={<><RawArgs args={args || {}} schema={paramSchema} />{st.usesNames?.length ? <RawArgs args={{ usesNames: st.usesNames }} /> : null}</>} rawText={rawArgsText(args || {})} />
                         </SaidAtGate.Provider>
