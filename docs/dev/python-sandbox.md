@@ -528,6 +528,15 @@ a Stop; before, it queued behind a runaway run on the worker's chain.
 - **Clear before every run.** A stop written while C code ran, after the script's last bytecode, stays PENDING and fires
   on the next bytecode the worker runs: the next script's (measured). `clearInterrupt` runs before a run touches the
   interpreter and again when it ends (`tests/python-bench-stop.test.mjs`, red without it).
+- **A Stop sent while a cell runs is not erased by the interpreter's own check.** Pyodide's check reads the slot and then
+  stored 0 whatever it had read, so a Stop written between the two was lost: the cell ran on, and the grace ended its
+  sandbox and its names. The build changes that one statement (`scripts/stop-glue.mjs`) to store 0 only over a signal it
+  read (`tests/python-stop-glue.test.mjs` puts a Stop in that gap). Writing the Stop again until the cell ends loses none
+  either, but it cut off every `finally` or `except KeyboardInterrupt` block of 10 ms and more.
+  Three things can still go wrong: a Stop Python reads where it cannot raise (a finalizer, a callback) goes to
+  `sys.unraisablehook` and the cell runs on; a Stop during an `ml.table` wait can end the Python worker; and so can a
+  later cell, after hundreds of Stops in waits of `asyncio.run`. The next cell then starts a new worker and says its
+  names are gone. A Stop whose interpreter dies is answered as one that lost the run's names (`crashed`, py-lease.ts).
 - **Who may stop what.** `PYTHON_INTERRUPT` is answered for extension pages only (`isExtensionSender`), is not in
   `HANDLE_MAP`, and names no request: the offscreen document interrupts only the started bench run (`persist`) of the
   `own` principal (`interruptBench`). No message can reach another namespace, a model's `python_exec` cell included.
@@ -542,7 +551,9 @@ deadline. `asyncio.sleep` is untouched: it yields already. In Chromium, a bench 
 - **A Stop that arrives while a sleep hands its wait to the browser** ends the cell as a Stop. Pyodide raises it as a
   `ConversionError`, mostly with no trace of the interrupt in its chain, so the wrapper turns every `ConversionError` of
   Pyodide's own sleep into `KeyboardInterrupt`: that conversion failing for another reason would read as a Stop too (none
-  seen in 12,000 sleeps with no Stop). Only the sleep is covered: another wait that goes through Pyodide's `run_sync` is not.
+  seen in 12,000 sleeps with no Stop). `run_until_complete`, which `asyncio.run` calls too, has the same catch
+  (`LOOP_WAIT_INSTALL`), used only while what is awaited is unfinished: a ConversionError it ended with stays one. This
+  makes the fault rarer and does not repair its cause, and another wait through Pyodide's `run_sync` is not covered.
 - **What ends a sleeping cell** is the cap that ends any cell, since a sleep costs no steps: `PY_TIMEOUT_MS` (15 s), or, for a
   worker-hosted run's leased cell, the person's `detachedTaskMaxMin` (it detaches at its lease first). A cell run
   unasked has no other bound on sleeping; today `import time` asks, so none sleeps.

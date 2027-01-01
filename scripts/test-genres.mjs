@@ -811,6 +811,7 @@ const GENRES = {
         "python-returned-table.test.mjs",
         "python-run-namespace-py.test.mjs",
         "python-sleep.test.mjs",
+        "python-stop-glue.test.mjs",
         "python-spend-queue.test.mjs",
         "python-stopped-note-worker.test.mjs",
         "python-table-charge.test.mjs",

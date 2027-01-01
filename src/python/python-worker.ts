@@ -26,7 +26,7 @@ import { loadRecord, trackLibraries, trackWheel } from "./load-record";
 import { lockdownReadonly } from "./lockdown";
 import { makeFilesMount, FILES_OPEN_WORDS } from "./files-mount";
 import { restrictedCharge, chargeMemfsListings } from "./listing-charge";
-import { SLEEP_INSTALL } from "./sleep";
+import { LOOP_WAIT_INSTALL, SLEEP_INSTALL } from "./sleep";
 import { makeRequester, type FilesShared } from "./files-wire";
 import { cellBoundary, cellDropped, onSpending } from "./cell-gate";
 import { OTHER_TEXT, repiece } from "./py-traceback";
@@ -177,7 +177,7 @@ function getPyodide(by: "prewarm" | "run" = "run"): Promise<any> {
         // guards: the Python worker's start-up imports from the library folders only.
         imports = importPath(py);
         // A sleep a Stop can end, in a namespace of its own: before the packages, so a library that binds `sleep` gets this one.
-        { const own = py.globals.get("dict")(); try { py.runPython(SLEEP_INSTALL, { globals: own }); } finally { own.destroy(); } }
+        { const own = py.globals.get("dict")(); try { py.runPython(SLEEP_INSTALL, { globals: own }); py.runPython(LOOP_WAIT_INSTALL, { globals: own }); } finally { own.destroy(); } }
         // Every directory listing is charged to the cell running inside the dialect, before it lists (listing-charge.ts);
         // outside a run the fork's charge is nothing. Null on a core without the fork, which never runs a cell inside.
         const charge = restrictedCharge(py._module);
