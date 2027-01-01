@@ -18,6 +18,7 @@ import { benchVarsScript } from "./bench-vars";
 import { loadInOrder, startPackages, PY_PACKAGE_LOADS, PY_LAZY_LOADS, PY_BENCH_BASE_NAMES, pyodideLoadOptions, pinEnvironment, type EachLoad } from "./python-env";
 import { DIALECT_FILES, DIALECT_MODULES, DIALECT_NODES } from "./dialect-data";
 import { cellParts, LOADERS_INSTALL, COMPLETE_HELPER, completeIn, RESET, injectInputs, stdoutWriter, bindTableBytes, takeIpc, releaseNamespace, hostRunScript, type PyCompletion } from "./python-runtime";
+import { importPath, ODD_PATH, type ImportPath } from "./python-import-path";
 import { cellNames, runNames, ODD_BUILTIN, ODD_KEY, type CellNames } from "./python-cell-names";
 import { nameRecorder, type NameRecord, type NameRecorder } from "./name-record";
 import { dialectSetup, libraryLoad, libraryShape, listingSteps, type DialectLibrary } from "./python-dialect-run";
@@ -132,6 +133,7 @@ function makeWireSend(id: number, bind: (buffer: ArrayBuffer, name: string) => v
 }
 
 let pyodideReady: Promise<any> | null = null;
+let imports: ImportPath | null = null;   // state: plumbing — sets where a cell's imports look, library folders or the working directory too; built first at boot
 let names: CellNames | null = null;   // state: plumbing — takes our names out of a namespace for an inside cell; built at boot
 let recorder: NameRecorder | null = null;   // state: plumbing — which names each cell set, for the panel; built at boot
 let interpreter: any = null;   // state: plumbing — the started interpreter, for the kernel-death probe; dies with the worker
@@ -167,6 +169,8 @@ function getPyodide(by: "prewarm" | "run" = "run"): Promise<any> {
         // hook. Set before the lockdown, like every hook here.
         if (py._api) py._api.on_fatal = (e: unknown) => { fatalCause ??= String((e as Error)?.message ?? e); };
         if (interruptFlag) py.setInterruptBuffer(interruptFlag);
+        // guards: the Python worker's start-up imports from the library folders only.
+        imports = importPath(py);
         // A sleep a Stop can end, in a namespace of its own: before the packages, so a library that binds `sleep` gets this one.
         { const own = py.globals.get("dict")(); try { py.runPython(SLEEP_INSTALL, { globals: own }); } finally { own.destroy(); } }
         // Every directory listing is charged to the cell running inside the dialect, before it lists (listing-charge.ts);
@@ -179,7 +183,7 @@ function getPyodide(by: "prewarm" | "run" = "run"): Promise<any> {
             const chargeListing = charge ? (names: number) => charge(listingSteps(names)) : undefined;
             const mount = makeFilesMount({ FS: py.FS, ERRNO_CODES: py.ERRNO_CODES, call, data, Interrupted, home: filesHome, chargeListing });
             filesMount = mount;
-            mount.remount();
+            mount.remount(false);
             // A hidden file's refusal in the reader's words, not "Permission denied": the model acts on the text.
             py.runPython(FILES_OPEN_WORDS);
             const install = py.globals.get("_ml_files_install");
@@ -201,6 +205,7 @@ function getPyodide(by: "prewarm" | "run" = "run"): Promise<any> {
         }, recorded);
         // Before any cell can run, and before the lockdown: it keeps the builtins as they are now.
         names = cellNames(py);
+        imports.library(true);
         recorder = nameRecorder(py);
         if (READONLY) {
             // The readonly worker's security model: ses `lockdown()` + the allow-list strip + the harness's
@@ -359,6 +364,8 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
     // membership runs nothing unasked; the cell is reported outside and goes to the person.
     // First of all: the setup, a library and the cell all reach Python that reads the interpreter's own builtins.
     if (inside && names!.changed()) return { ok: false, stdout: "", notInDialect: ODD_BUILTIN };
+    // Before the setup, which imports too. An outside cell gets the working directory back right before its script.
+    if (inside && !imports!.library(false)) return { ok: false, stdout: "", notInDialect: ODD_PATH };
     const unready = inside ? await dialectReason(py) : "";
     if (unready) return { ok: false, stdout: "", notInDialect: unready };
     // The person's approved libraries, each loaded once per pin: one this load refuses is simply not importable, so a
@@ -432,6 +439,7 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         await py.runPythonAsync(setup, { globals: ns });
         // Again, last before the script: the setup, or a library's load, can run what an approved cell left (a __del__).
         if (inside && names!.changed()) return timed({ ok: false, stdout: "", notInDialect: ODD_BUILTIN });
+        if (!inside) imports!.working();
         watch?.start();
         // THE USER'S CELL IS ABOUT TO RUN. Said out loud so the offscreen watchdog swaps the generous START
         // bound for the script's own 15s at the only moment that 15s is meant to measure.
