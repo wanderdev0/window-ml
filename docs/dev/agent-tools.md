@@ -590,6 +590,11 @@ moves the card's buttons starts their hold again (`docs/spec/ASYNC_CALLS.md`, "T
 The sidebar holds the same rule for a step it is handed from elsewhere or read from storage: the sentence, the code and
 the highlight come from the step's `arguments`, and which buttons a card has is decided by its tool.
 
+A `navigate` of a run with no tab is drawn by the worker too (`noTabNavRender`, `src/sw/no-tab-nav.ts`), from the call's
+`url` and the browser's answer about that site; no page is asked. The panel cannot know either fact itself (a phone or a
+stored step has no browser to ask), so it reads them from the render, and draws only the worker's two fixed texts
+(`src/no-tab-words.ts`), the second for the `url`'s own site. Any other text there is left out.
+
 Who says each warning line of a card:
 
 | Line | Said by | From |
