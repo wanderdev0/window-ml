@@ -321,6 +321,62 @@ test("`toSorted` over a long page array is charged by its length and stops by th
     assert.equal((await evalReadonly("return [3, 1].toSorted().length;", null, {}, undefined, { realm: "worker", stepBudget: 100 })).value, 2);
 });
 
+// --- a comparator's or grouping function's answer: converted as JavaScript converts it, and a conversion method that answers with a page object asks ---
+// guards: the answer of a comparator or a grouping function is converted as JavaScript converts it; a conversion method that answers with a page object asks.
+
+/** A page object whose every conversion method counts itself, `Symbol.toPrimitive` included. */
+const convertingPage = () => {
+    const calls = { toString: 0, valueOf: 0, toPrimitive: 0 };
+    const p = { calls };
+    p.toString = function () { calls.toString++; return "1"; };
+    p.valueOf = function () { calls.valueOf++; return 1; };
+    p[Symbol.toPrimitive] = function () { calls.toPrimitive++; return 1; };
+    return p;
+};
+/** How many conversion methods have run on a page object from `convertingPage`. */
+const conversions = (p) => p.calls.toString + p.calls.valueOf + p.calls.toPrimitive;
+/** The answers a comparator or grouping function can give, as the script writes them. */
+const ANSWER_FORMS = [
+    ["the page object itself", () => "p"],
+    ["a script object whose valueOf answers the page object", () => "({ valueOf: () => p })"],
+    ["a script object whose toString answers the page object", () => "({ toString: () => p })"],
+    ["a script object whose valueOf and toString both answer the page object", () => "({ valueOf: () => p, toString: () => p })"],
+];
+
+test("a sort comparator's answer is converted as JavaScript converts it: the page object itself, or a script object whose valueOf or toString answers it, asks and no conversion of the page runs", async () => {
+    for (const [what, answer] of ANSWER_FORMS) {
+        const p = convertingPage();
+        await assert.rejects(withPage(`[2, 1].sort(() => ${answer()}); return 'done';`, p, "page"), asked, what);
+        assert.equal(conversions(p), 0, what);
+    }
+});
+
+test("a toSorted comparator's answer is converted as JavaScript converts it: the page object itself, or a script object whose valueOf or toString answers it, asks and no conversion of the page runs", async () => {
+    for (const [what, answer] of ANSWER_FORMS) {
+        const p = convertingPage();
+        await assert.rejects(withPage(`[2, 1].toSorted(() => ${answer()}); return 'done';`, p, "page"), asked, what);
+        assert.equal(conversions(p), 0, what);
+    }
+});
+
+test("a groupBy grouping function's answer is converted as JavaScript converts it: the page object itself, a script object whose toString answers it, or one whose valueOf and toString both do, asks; one whose valueOf alone answers it runs as JavaScript's string conversion and none of the page's conversions runs", async () => {
+    for (const [what, answer, asks] of [
+        ["the page object itself", () => "p", true],
+        ["a script object whose valueOf answers the page object", () => "({ valueOf: () => p })", false],
+        ["a script object whose toString answers the page object", () => "({ toString: () => p })", true],
+        ["a script object whose valueOf and toString both answer the page object", () => "({ valueOf: () => p, toString: () => p })", true],
+    ]) {
+        const p = convertingPage();
+        if (asks) await assert.rejects(withPage(`return Object.keys(Object.groupBy(['a'], () => ${answer()}));`, p, "page"), asked, what);
+        else assert.deepEqual(await withPage(`return Object.keys(Object.groupBy(['a'], () => ${answer()}));`, p, "page"), ["[object Object]"], what);
+        assert.equal(conversions(p), 0, what);
+    }
+    // the grouping function's answer is a property key, a string hint: the inherited toString answers first, so the script's own valueOf is never called
+    const p = convertingPage();
+    assert.deepEqual(await withPage("const o = { runs: 0, valueOf: () => { o.runs++; return p; } }; return [Object.keys(Object.groupBy(['a'], () => o)), o.runs];", p, "page"), [["[object Object]"], 0]);
+    assert.equal(conversions(p), 0);
+});
+
 // --- in a policy: a `switch` fails closed at any depth, and the new forms decide as written ---
 
 test("a policy holding a `switch` at any depth, with a return or a break, is broken with the switch's own text and decides nothing", () => {
