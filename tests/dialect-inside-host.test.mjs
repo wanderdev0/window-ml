@@ -130,6 +130,36 @@ test("an inside run carries every stored library as the sandbox loads it; an ent
     assert.equal(r.full.length, 0, "nothing ran on the full path");
 });
 
+const removeLib = (bg) => bg.send({ type: "LIBRARIES", payload: { op: "remove", id: "lib-1" } }, { url: "chrome-extension://test/sidebar.html" }).then(plain);
+
+test("a library removed while a cell is on its way is not in what the cell is sent, the send that is tried again included", T, async () => {
+    for (const where of ["retry", "await"]) {
+        let bg0, removed = null, tries = 0;
+        const r = await run("import stats_lib\nreturn 1", {
+            local: { ml_libraries_global: [LIB] },
+            before: (bg) => {
+                bg0 = bg;
+                if (where !== "await") return;
+                // The store of the run's installs is read after the cell's message is made: the removal lands in that read.
+                const area = bg.context.chrome.storage.session, get = area.get;
+                area.get = async (k, ...rest) => {
+                    if (!removed && bg.pyInsideRuns.some((m) => m.code === "pass") && /install/i.test(JSON.stringify(k ?? ""))) removed = await removeLib(bg);
+                    return get.call(area, k, ...rest);
+                };
+            },
+            pyInside: async (msg) => {
+                if (msg.code === "pass") return { ok: true, value: null, stdout: "" };
+                if (where === "retry" && ++tries === 1) { removed = await removeLib(bg0); throw new Error("Could not establish connection. Receiving end does not exist."); }
+                return { ok: true, value: "1", stdout: "" };
+            },
+        });
+        assert.ok(removed?.data, `${where}: the removal landed`);
+        const cells = r.inside.filter((m) => m.code !== "pass");
+        assert.ok(cells.length >= 1);
+        assert.deepEqual(cells.at(-1).libraries ?? [], [], `${where}: the send after the removal names no library`);
+    }
+});
+
 test("with no library stored, an inside run carries an empty list", T, async () => {
     const r = await run("return 1 + 1", { pyInside: () => ({ ok: true, value: "2", stdout: "" }) });
     for (const m of r.inside.filter((x) => x.code !== "pass")) assert.deepEqual(m.libraries ?? [], []);
