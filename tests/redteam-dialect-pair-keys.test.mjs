@@ -485,3 +485,158 @@ test("pin: a Proxy around an array argument runs its read traps in Object.fromEn
 // conversion hook on an object, covered by the key rows above.
 // pin: index arguments (at, slice, ...) convert by number or string, not to a property key; tests/redteam-coerce-args.test.mjs
 // holds those positions.
+
+// --- a page array's own or class conversion method ---
+
+// guards: a page array carrying its own or class toString, join or Symbol.toPrimitive is refused before the method runs
+// in a converting position, so the script asks.
+
+test("a page array's own or class toString, join or Symbol.toPrimitive does not run in a converting position; the script asks", async () => {
+    const methods = [
+        ["own toString", (ran) => { const a = [1]; a.toString = () => { ran.push("toString"); return "PAGE"; }; return a; }],
+        ["own join", (ran) => { const a = [1]; a.join = () => { ran.push("join"); return "PAGE"; }; return a; }],
+        ["own Symbol.toPrimitive", (ran) => { const a = [1]; a[Symbol.toPrimitive] = () => { ran.push("toPrimitive"); return "PAGE"; }; return a; }],
+        ["class toString", (ran) => { class A extends Array { toString() { ran.push("toString"); return "PAGE"; } } const a = new A(); a.push(1); return a; }],
+        ["class join", (ran) => { class A extends Array { join() { ran.push("join"); return "PAGE"; } } const a = new A(); a.push(1); return a; }],
+        ["class Symbol.toPrimitive", (ran) => { class A extends Array { [Symbol.toPrimitive]() { ran.push("toPrimitive"); return "PAGE"; } } const a = new A(); a.push(1); return a; }],
+    ];
+    const positions = [
+        ["Object.fromEntries key", "const a = await ml.models(); return Object.keys(Object.fromEntries([[a, 1]])).join(',')"],
+        ["nested in an array key", "const a = await ml.models(); return Object.keys(Object.fromEntries([[[a], 1]])).join(',')"],
+        ["template", "const a = await ml.models(); return `${a}`"],
+        ["+ with a string on the right", "const a = await ml.models(); return a + '!'"],
+        ["+ with a string on the left", "const a = await ml.models(); return '!' + a"],
+        ["sort with no comparator", "const a = await ml.models(); return ['z', a].sort()[1] === a"],
+        ["String()", "const a = await ml.models(); return String(a)"],
+        ["substring argument", "const a = await ml.models(); return 'abc'.substring(a)"],
+        ["replace search value", "const a = await ml.models(); return 'abc'.replace(a, 'x')"],
+        ["concat argument", "const a = await ml.models(); return 'x'.concat(a)"],
+        ["padStart fill", "const a = await ml.models(); return 'abc'.padStart(5, a)"],
+        ["join element", "const a = await ml.models(); return [a].join('')"],
+        ["Math.max argument", "const a = await ml.models(); return Math.max(a)"],
+        ["new Date argument", "const a = await ml.models(); return String(new Date(a).getTime())"],
+    ];
+    for (const realm of ["page", "worker"]) {
+        for (const [name, js] of positions) {
+            for (const [mname, make] of methods) {
+                const ran = [];
+                const label = `${mname}, ${name}, ${realm}`;
+                await assert.rejects(run(js, make(ran), realm), notInDialect, label);
+                assert.deepEqual(ran, [], `${label}: page method ran`);
+            }
+        }
+    }
+});
+
+test("controls: a data array still converts to its joined text in the named positions", async () => {
+    const key = await run("return Object.keys(Object.fromEntries([[['a', 'b'], 1]])).join(',')");
+    assert.equal(key.value, "a,b");
+    const nested = await run("return Object.keys(Object.fromEntries([[[['a'], 'b'], 1]])).join(',')");
+    assert.equal(nested.value, "a,b");
+    const tpl = await run("return `${['a', 'b']}`");
+    assert.equal(tpl.value, "a,b");
+    const plusR = await run("return ['a', 'b'] + '!'");
+    assert.equal(plusR.value, "a,b!");
+    const plusL = await run("return '!' + ['a', 'b']");
+    assert.equal(plusL.value, "!a,b");
+    const sorted = await run("return ['z', 'a'].sort().join(',')");
+    assert.equal(sorted.value, "a,z");
+});
+
+// --- judged, then changed: a script conversion mutates another operand ---
+
+// guards: a script toString that writes a page object into another operand does not get that page object's toString run.
+
+test("a script toString that writes a page object into the other operand does not get its toString run", async () => {
+    const rows = [
+        ["+ with the script object first", "const o = await ml.models(); const k = ['a']; const x = { toString: () => { k[0] = o; return 'x'; } }; return x + k"],
+        ["+ with the script object second", "const o = await ml.models(); const k = ['a']; const x = { toString: () => { k[0] = o; return 'x'; } }; return k + x"],
+        ["two keys of Object.fromEntries", "const o = await ml.models(); const k = ['a']; const x = { toString: () => { k[0] = o; return 'x'; } }; const r = Object.fromEntries([[x, 1], [k, 2]]); return Object.keys(r).join(',')"],
+        ["concat argument", "const o = await ml.models(); const k = ['a']; const x = { toString: () => { k[0] = o; return 'x'; } }; return ''.concat(x, k)"],
+        ["Math.max arguments", "const o = await ml.models(); const k = ['a']; const x = { toString: () => { k[0] = o; return 'x'; } }; return Math.max(x, k)"],
+        ["new Date arguments", "const o = await ml.models(); const k = ['a']; const x = { toString: () => { k[0] = o; return 'x'; } }; return String(new Date(x, k).getTime())"],
+        ["substring arguments", "const o = await ml.models(); const k = ['a']; const x = { toString: () => { k[0] = o; return 'x'; } }; return 'abc'.substring(x, k)"],
+        ["array slice arguments", "const o = await ml.models(); const k = ['a']; const x = { toString: () => { k[0] = o; return 'x'; } }; return [1, 2].slice(x, k).length"],
+    ];
+    for (const realm of ["page", "worker"]) {
+        for (const [name, js] of rows) {
+            const ran = [];
+            await assert.rejects(run(js, pageKey(ran), realm), refused, `${name}, ${realm}`);
+            assert.deepEqual(ran, [], `${name}, ${realm}: page toString ran`);
+        }
+    }
+});
+
+test("controls: template and replace refuse a script object conversion before any conversion runs", async () => {
+    const rows = [
+        ["template", "const o = await ml.models(); const k = ['a']; const x = { toString: () => { k[0] = o; return 'x'; } }; return `${x}${k}`"],
+        ["replace replacement", "const o = await ml.models(); const k = ['a']; const x = { toString: () => { k[0] = o; return 'x'; } }; return 'q'.replace('q', x)"],
+    ];
+    for (const realm of ["page", "worker"]) {
+        for (const [name, js] of rows) {
+            const ran = [];
+            await assert.rejects(run(js, pageKey(ran), realm), refused, `${name}, ${realm}`);
+            assert.deepEqual(ran, [], `${name}, ${realm}: page toString ran`);
+        }
+    }
+});
+
+// --- shape 2: a script-built object second operand whose conversion member is rewritten, and three-argument calls ---
+
+test("a script toString that writes a page function into the other object's conversion member does not get it run", async () => {
+    const pageFn = (ran) => function pageFn() { ran.push("pageFn"); return "P"; };
+    const rows = [
+        ["+ with k.toString written", "const o = await ml.models(); const k = { toString: () => 'K' }; const x = { toString: () => { k.toString = o; return 'x'; } }; return x + k"],
+        ["+ with k.valueOf written", "const o = await ml.models(); const k = { valueOf: () => 'K' }; const x = { toString: () => { k.valueOf = o; return 'x'; } }; return x + k"],
+        ["two keys of Object.fromEntries, k.toString written", "const o = await ml.models(); const k = { toString: () => 'K' }; const x = { toString: () => { k.toString = o; return 'x'; } }; const r = Object.fromEntries([[x, 1], [k, 2]]); return Object.keys(r).join(',')"],
+        ["concat argument, k.toString written", "const o = await ml.models(); const k = { toString: () => 'K' }; const x = { toString: () => { k.toString = o; return 'x'; } }; return ''.concat(x, k)"],
+        ["Math.max argument, k.valueOf written", "const o = await ml.models(); const k = { valueOf: () => 'K' }; const x = { toString: () => { k.valueOf = o; return 'x'; } }; return Math.max(x, k)"],
+    ];
+    for (const realm of ["page", "worker"]) {
+        for (const [name, js] of rows) {
+            const ran = [];
+            await assert.rejects(run(js, pageFn(ran), realm), refused, `${name}, ${realm}`);
+            assert.deepEqual(ran, [], `${name}, ${realm}: page function ran`);
+        }
+    }
+});
+
+test("a three-argument call whose second conversion mutates the third does not get the page object's toString run", async () => {
+    const rows = [
+        ["Math.max(0, x, k)", "const o = await ml.models(); const k = ['a']; const x = { toString: () => { k[0] = o; return 'x'; } }; return Math.max(0, x, k)"],
+        ["Math.min(0, x, k)", "const o = await ml.models(); const k = ['a']; const x = { toString: () => { k[0] = o; return 'x'; } }; return Math.min(0, x, k)"],
+        ["new Date(0, x, k)", "const o = await ml.models(); const k = ['a']; const x = { toString: () => { k[0] = o; return 'x'; } }; return String(new Date(0, x, k).getTime())"],
+        ["Date.UTC(x, k)", "const o = await ml.models(); const k = ['a']; const x = { toString: () => { k[0] = o; return 'x'; } }; return String(Date.UTC(x, k))"],
+        ["concat('a', x, k)", "const o = await ml.models(); const k = ['a']; const x = { toString: () => { k[0] = o; return 'x'; } }; return ''.concat('a', x, k)"],
+        ["fill(0, x, k)", "const o = await ml.models(); const k = ['a']; const x = { toString: () => { k[0] = o; return 'x'; } }; return [1, 2, 3].fill(0, x, k).length"],
+    ];
+    for (const realm of ["page", "worker"]) {
+        for (const [name, js] of rows) {
+            const ran = [];
+            await assert.rejects(run(js, pageKey(ran), realm), refused, `${name}, ${realm}`);
+            assert.deepEqual(ran, [], `${name}, ${realm}: page toString ran`);
+        }
+    }
+});
+
+test("controls: a method reference written as a conversion member and other host shapes refuse before anything runs", async () => {
+    const rows = [
+        ["method reference written to k.toString", "const o = await ml.models(); const k = { toString: () => 'K' }; const x = { toString: () => { k.toString = o.toString; return 'x'; } }; return x + k"],
+        ["[x, k].join('')", "const o = await ml.models(); const k = ['a']; const x = { toString: () => { k[0] = o; return 'x'; } }; return [x, k].join('')"],
+        ["[x, k].sort()", "const o = await ml.models(); const k = ['a']; const x = { toString: () => { k[0] = o; return 'x'; } }; return [x, k].sort().length"],
+        ["replace with an object replacement", "const o = await ml.models(); const k = ['a']; const x = { toString: () => { k[0] = o; return 'x'; } }; return 'q'.replace(x, k)"],
+        ["nested array key [x, k]", "const o = await ml.models(); const k = ['a']; const x = { toString: () => { k[0] = o; return 'x'; } }; return Object.keys(Object.fromEntries([[[x, k], 1]])).join(',')"],
+    ];
+    for (const realm of ["page", "worker"]) {
+        for (const [name, js] of rows) {
+            const ran = [];
+            await assert.rejects(run(js, pageKey(ran), realm), refused, `${name}, ${realm}`);
+            assert.deepEqual(ran, [], `${name}, ${realm}: page code ran`);
+        }
+    }
+});
+
+// pin: a Map key compares by identity and converts nothing, so `new Map([[a, 1]])` does not run a page array's own
+// toString, join or Symbol.toPrimitive.
+// pin: a template and a string replace refuse a script object conversion before any conversion runs, without invoking
+// it.
