@@ -1083,6 +1083,7 @@ textarea.cinput { resize: none; overflow-y: auto; line-height: 1.5; font: inheri
 /* Past the per-message cap: the images that do not fit, faded with a warning edge, and the reason above the strip. */
 .cthumb.over { border-color: var(--warn); opacity: 0.45; }
 .cthumbs-why { flex-basis: 100%; color: var(--warn); font-size: 0.85em; }
+.cthumbs-why.waiting { color: var(--fg-dim); }
 /* INSIDE the top-right corner (the thumb clips overflow for its rounded image, so a negative offset was
    cut off) — a translucent backing keeps the × legible over any screenshot. */
 .cthumb-x { position: absolute; top: 2px; right: 2px; width: 15px; height: 15px; line-height: 13px; text-align: center;

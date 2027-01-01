@@ -19,7 +19,7 @@ import { visionChoices } from "../store";
 import { visionFor, visionTip } from "../../vision-choice";
 import { STEP_BUDGETS } from "../../agent/step-budget";
 import { toHost } from "../parent-channel";
-import { imagesRefusal, promptLine } from "../../contract/contract-run";
+import { promptLine } from "../../contract/contract-run";
 import { BringHereList, type Bringable } from "./card-bring";
 import { MOVE_SESSION_LABEL } from "./move-label";
 import { TurnChips, useTurnScan } from "../transcript/turn-scan-ui";
@@ -146,6 +146,7 @@ export function ComposerCard({ bring }: { bring?: { rows: Bringable[]; now?: num
     // run, PDFs included); a follow-up asks the runtime that holds the run, as the session composer does.
     const appendTo = target.mode === "append" ? target.hash : "";
     const att = useImageAttach(() => back?.imgs ?? [], {
+        box: appendTo,
         files: { target: () => "agent", accepts: () => !appendTo || services().acceptsFiles(appendTo), acceptsPdf: () => !appendTo || services().acceptsPdf(appendTo), initial: () => back?.files ?? [] },
     });
     // WHERE THE DRAFT IS KEPT, asked of the WORKER every time, never remembered here: an opaque key for the page this tab
@@ -216,7 +217,7 @@ export function ComposerCard({ bring }: { bring?: { rows: Bringable[]; now?: num
         const t = text.trim();
         const files = att.sendable, asIs = scan.asIs();
         if (!t && !att.imgs.length && !files.length && !el) return;   // allow an image-only, file-only OR element-only task
-        if (imagesRefusal(att.imgs.length)) return;   // the strip says why
+        if (att.holdsSend) return;   // the strip says why
         // APPEND mode ("add to current run"): route to the open session — the page steers a running loop
         // (say) or starts a follow-up turn (run), and folds any element context into the message. No model
         // pre-flight (the run already resolved one). Optimistically flip it to working so the card morphs now.
@@ -333,7 +334,7 @@ export function ComposerCard({ bring }: { bring?: { rows: Bringable[]; now?: num
                         ))}
                     </div>
                 </div>
-                <button class="appr-btn yes" onClick={send} disabled={(!text.trim() && !att.imgs.length && !att.sendable.length && !el) || !!imagesRefusal(att.imgs.length)}>Send</button>
+                <button class="appr-btn yes" onClick={send} disabled={(!text.trim() && !att.imgs.length && !att.sendable.length && !el) || att.holdsSend}>Send</button>
             </div>
             </>}
         </div>

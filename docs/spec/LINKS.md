@@ -386,8 +386,8 @@ written. Nothing about the click, or about whether the file is there or hidden, 
 **Exports** keep the form byte for byte.
 
 **How the model learns it.** `FILE_LINKS_CLAUSE` (`src/agent/prompts.ts`), one sentence in the default prompt, only where the run's code can name a `/files/` path: a
-run with `python_exec`, or an attended run with `exec`. An unattended `exec` runs only the read-only dialect, which has no
-`ml.fs`. A run the page hosts has no `/files/` and is not told. The wording is the coordinator's.
+run with `python_exec` or `exec`. An unattended `exec` runs only the read-only dialect, which has `ml.fs`'s reads. A run
+the page hosts has no `/files/` and is not told. The wording is the coordinator's.
 
 **Not in this slice**: an embed, `![label](/files/…)`, which stays text.
 [REPLY_IMAGES.md](REPLY_IMAGES.md) is the draft for it.
