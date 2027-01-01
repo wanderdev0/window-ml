@@ -193,6 +193,15 @@ test("a failed step whose task was stopped draws a red dot", async (t) => {
     assert.equal(tipText(), "Ran in the background and was stopped. The step itself failed. Click to open Tasks.");
 });
 
+test("a detached cell whose unanswered call failed it draws a red dot on its closed step, and no ask line", async (t) => {
+    t.after(() => render(null, root()));
+    const taskAsk = { id: "a0123456789abcdef01234567", kind: "fetch", facts: { url: "https://site.example/a" }, state: "timeout", raisedAt: NOW, task: { id: "t1", step: 1, localStep: 1, seq: 2, detachedAt: NOW } };
+    show({ rows: [ended("failed")], background: { running: 0, waiting: 1 }, session: { taskAsks: [taskAsk] } });
+    assert.ok(await waitFor(() => !!button()?.querySelector(".dot.err")), root().innerHTML);
+    assert.equal(opened(), false, "positive control: the step is closed");
+    assert.equal(root().querySelectorAll(".task-ask-line, .task-ask-refused").length, 0);
+});
+
 test("a task that ends while the feed is being read is read once more, and its end is drawn", async (t) => {
     t.after(() => render(null, root()));
     const running = await fixtureTaskService("laptop", [row()]).list();

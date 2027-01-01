@@ -7090,7 +7090,34 @@ test("a detached cell's question after its turn ended: the step says it still wa
     await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "done", pendingApprovals: 0, background: { running: 1, waiting: 0 } }), WAITING);
     await expect(line).toHaveText("Still waiting for approval. Answer it in the browser that runs this session.");
     await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { background: { running: 0, waiting: 1 } }), WAITING);
+    // Gone, so it no longer waits: its line is in the fold of the opened step that started the cell.
+    const step = page.locator('.astep[data-astep-seq="7"]');
+    await step.locator(".astep-head").first().click();
+    await step.locator(".astep-asked .disc-head").click();
     await expect(line).toHaveText("This question can no longer be answered.");
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
+test("a detached cell's question that still waits keeps its line outside the opened step's fold, which holds and counts only the settled one", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+    await raiseDeckAsk(page, 1);
+    await page.evaluate((k) => {
+        const hash = k.split(":").pop(), now = Date.now();
+        globalThis.__chatFake.emit(k, { id: `${hash}-d20`, ts: now + 20, save: true, session: { hash, turn: 1 }, kind: "agent-task-ask", ask: {
+            id: "a000000000000000000000009", kind: "fetch", facts: { url: "https://site.example/a" }, state: "allowed", raisedAt: now, answeredAt: now + 1,
+            task: { id: "t1", step: 3, localStep: 2, seq: 7, detachedAt: now - 60_000 }, expiresAt: now + 300_000,
+        } });
+        globalThis.__chatFake.updateSummary(k, { status: "done", pendingApprovals: 0, background: { running: 1, waiting: 0 } });
+    }, WAITING);
+    const step = page.locator('.astep[data-astep-seq="7"]');
+    const WAITS = "Still waiting for approval. Answer it in the browser that runs this session.";
+    await expect(step.locator(".task-ask-line"), "closed: the waiting one alone").toHaveText([WAITS]);
+    await step.locator(".astep-head").first().click();
+    await expect(step.locator(".astep-asked .disc-head")).toHaveText("Approval requests from this step (1)");
+    await step.locator(".astep-asked .disc-head").click();
+    await expect(step.locator(".astep-asked .task-ask-line"), "the fold holds the settled one alone").toHaveText(["Approved."]);
+    await expect(step.locator(".task-ask-line").filter({ hasText: WAITS }), "and the waiting one is still drawn, once").toHaveCount(1);
     expect(errors, "no page errors").toEqual([]);
     await page.close();
 });

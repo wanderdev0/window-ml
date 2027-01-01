@@ -763,3 +763,20 @@ test("a files rule's reason, sentences and paths are all in its plain-text block
     assert.ok(out.md.includes('The model says: "the port is set there"'), "control: the card's words are exported");
     for (const [fmt, blocks] of out.sinks) assert.equal(blocks.filter((b) => b === words).length, 1, `${fmt}: ${JSON.stringify(blocks)}`);
 });
+
+// --- where a surface draws an ask's line changes nothing in either export ---
+
+test("a nested ask that was allowed and one that timed out are in both exports as held", async () => {
+    const { sessionToJson } = await import("../src/sidebar/export/export-json.ts");
+    const facts = { argv: ["git", "status"] };
+    const asks = [
+        { id: "a0123456789abcdef01234567", kind: "sh", facts, state: "allowed", raisedAt: 1000, answeredAt: 8000 },
+        { id: "a1123456789abcdef01234567", kind: "sh", facts, state: "timeout", raisedAt: 1000, answeredAt: 301000 },
+    ];
+    const s = { hash: "abc", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "ok", turns: [], task: "t",
+        steps: [{ step: 1, seq: 1, ts: 1, tool: "exec", arguments: { js: "x" }, result: "0", approval: "user", asks }], answers: [] };
+    const { md } = serializeSession(s);
+    assert.match(md, /asked \(sh: git status\): allowed by user after 7 s/);
+    assert.match(md, /asked \(sh: git status\): [^\n]* after 300 s/);
+    assert.deepEqual(sessionToJson(s).session.steps[0].asks, asks);
+});

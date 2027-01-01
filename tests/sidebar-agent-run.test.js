@@ -893,3 +893,50 @@ test("DevTools run-stats bar: renders nothing before any usage is reported", asy
     await openRun(w);
     sameNodeLoose(w.shadow.querySelector(".run-stats"), null, "no bar until the model reports token counts");
 });
+
+// --- one answer to "did this step fail": the closed step's dot and a folded group's count ------------------
+
+/** A finished python_exec step as the worker sends one whose cell raised (python-tool.ts): the text, and the traceback on the Out. */
+const TRACEBACK = 'Traceback (most recent call last):\n  File "<exec>", line 1, in <module>\nZeroDivisionError: division by zero';
+const pyCell = (code, result, out) => ({ tool: "python_exec", arguments: { code }, result, renderIn: { type: "python-in", mode: "script", code }, renderOut: { type: "python-out", ...out }, approval: "sandbox", toolMs: 12 });
+const PY_FAILED = pyCell("1/0", `Python error: ${TRACEBACK}`, { error: TRACEBACK });
+/** The note a cell's selector earns comes before the words "Python error:". */
+const PY_FAILED_NOTED = pyCell("1/0", `⚠ selector "table" matched 2 elements — ml.table read the FIRST.\n\nPython error: ${TRACEBACK}`, { error: TRACEBACK });
+const PY_CAUGHT = pyCell("try:\n    1/0\nexcept ZeroDivisionError as e:\n    print('caught:', e)", "stdout:\ncaught: division by zero\n\n", { stdout: "caught: division by zero\n", seen: 25 });
+/** An `exec` that logged and then threw (tools.ts): the text opens on the console, never on "Error:". */
+const JS_FAILED_LOGGED = { tool: "exec", arguments: { js: "console.log('start');\nthrow new Error('boom')" }, result: "page-writable (ran in page world):\nconsole:\nstart\n\nvalue: Error: boom (line 2)",
+    renderOut: { type: "exec-out", stdout: "start", seen: 5, error: "boom (line 2)", errorLine: 2 }, approval: "user", toolMs: 9 };
+const JS_FAILED = { tool: "exec", arguments: { js: "throw new Error('boom')" }, result: "page-writable (ran in page world):\nError: boom (line 1)",
+    renderOut: { type: "exec-out", error: "boom (line 1)", errorLine: 1 }, approval: "user", toolMs: 9 };
+
+/** A run of `cells`, finished. `live`: each step's pending event, then its end, as a watcher sees it. Otherwise the stored
+ *  ends alone, read into a fresh world as after a reload. */
+async function ran(hash, cells, { live, calm = false }) {
+    const w = await loadSidebarWorld(calm ? { local: { ml_debug_focus: true } } : undefined);
+    await w.dispatch(agentStart(hash, "t"));
+    for (const [i, cell] of cells.entries()) {
+        const at = { seq: i + 1 };
+        if (live) await w.dispatch(agentStep(hash, i + 1, { ...at, tool: cell.tool, arguments: cell.arguments, pending: true, awaitingApproval: false }));
+        await w.dispatch(JSON.parse(JSON.stringify(agentStep(hash, i + 1, { ...at, ...cell }))));
+    }
+    await w.dispatch(agentResult(hash, "Done.", cells.length));
+    w.shadow.querySelector(".row").click();
+    await w.tick();
+    return w;
+}
+const headDots = (w) => [...w.shadow.querySelectorAll(".astep.tool .astep-head .dot")].map((d) => (d.classList.contains("err") ? "err" : d.classList.contains("ok") ? "ok" : d.className));
+
+for (const live of [true, false]) {
+    const when = live ? "watched live" : "after a reload";
+    for (const [label, cell, dot] of [["a Python cell that raised", PY_FAILED, "err"], ["a raised Python cell with a note before its text", PY_FAILED_NOTED, "err"],
+        ["an exec script that threw", JS_FAILED, "err"], ["an exec script that logged and then threw", JS_FAILED_LOGGED, "err"], ["a cell that caught its error", PY_CAUGHT, "ok"]]) {
+        test(`${when}, ${label} draws a ${dot === "err" ? "red" : "green"} dot`, async () => {
+            const w = await ran(`failed-${live}-${dot}-${label.length}`, [cell], { live });
+            assert.deepEqual(headDots(w), [dot]);
+        });
+    }
+    test(`${when}, a folded group holding one raised Python cell counts it as failed`, async () => {
+        const w = await ran(`failed-group-${live}`, [PY_CAUGHT, PY_FAILED_NOTED, PY_CAUGHT], { live, calm: true });
+        assert.equal(w.shadow.querySelector(".astreak .astreak-bad")?.textContent, "1 failed", w.shadow.querySelector(".astreak")?.innerHTML);
+    });
+}

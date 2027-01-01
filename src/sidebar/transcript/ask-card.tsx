@@ -1,4 +1,4 @@
-// ask-card.tsx — a step's nested asks: the card for each one still waiting for the person, and a line for each answered.
+// ask-card.tsx — a step's nested asks: the card for each one still waiting for the person, and a line for each that no longer is.
 
 // A nested ask (src/sw/sw-asks.ts) is a call made from INSIDE a running step that needs the person: an `ml.sh` from an
 // approved exec. It rides the step's own event, so this draws wherever a step is drawn (the sidebar, the DevTools panel,
@@ -23,12 +23,16 @@ import { visibleControls } from "../../agent/security";
 import { IconWarn } from "../icons";
 import { REVEALS_CAUSE, shCardLines, type ShCardLine, type ShFacts } from "../../shell/sh-call";
 import { isCallAsk } from "../../shell/sh-entries";
+import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { putCardLines, putSubject, type PutFacts } from "../../shell/sh-put";
 import { serverCardLines } from "../../tools/server-ask";
 import { PAGE_ASK_KIND, pageCardLines } from "../../page-ask";
 import { PageAskFacts, pageAskGuard } from "./page-ask-card";
 import { made } from "../made";
+import { Disclosure } from "../disclosure";
+import { TaskAskStepLines, taskAskStepCount } from "./task-ask-card";
+import type { HeldTaskAsk } from "../../task-asks";
 import { useHistoryPaint } from "./history-paint";
 
 /** What each kind of ask is, said as the card's question. A kind this build does not know is asked about plainly. */
@@ -153,11 +157,52 @@ export function hotOn(id: string): Record<string, () => void> {
 /** How long a card that was just answered takes to leave, in the calm view: the footer's count has ticked by then. */
 const LEAVE_MS = 520;
 
+/** The states in which an ask has its answer, or (`pending`, once it no longer waits here; `moved`) still has one coming. */
+const ASK_HAS_ANSWER: ReadonlySet<string> = new Set<StepAsk["state"]>(["pending", "allowed", "denied", "moved"]);
+
 /**
- * A step's nested asks that need a person, each a card, in the order they were raised. An answered ask of a call
- * (`ml.sh`) is not drawn here: it joins the step's footer of calls (sh-calls.tsx), and in the calm view its card
- * eases away rather than vanishing, so what you just did visibly goes somewhere. An answered ask of another kind (an
- * arrival) stays the one line it was.
+ * The lines of asks that no longer wait, one each. An ask of a call (`ml.sh`) draws none: it is a row of the step's footer
+ * of calls (sh-calls.tsx).
+ * @gallery an allowed and an unanswered ask {"asks":[{"id":"a0123456789abcdef01234567","kind":"fetch","state":"allowed","raisedAt":0,"answeredAt":7000,"facts":{"url":"https://site.example/a"}},{"id":"a1123456789abcdef01234567","kind":"fetch","state":"timeout","raisedAt":0,"facts":{"url":"https://site.example/b"}}]}
+ * @group approval
+ * @param asks the asks to draw, none of them waiting
+ * @param session the run, which a policy's name in a line opens that policy for
+ */
+export function AskLines({ asks, session }: { asks: readonly StepAsk[]; session?: string }) {
+    return <>{asks.filter((a) => !isCallAsk(a.kind)).map((a) => <AskDone key={a.id} a={a} session={session} />)}</>;
+}
+
+/**
+ * What a step's opened body says of the approvals it asked for and no longer waits on: one fold, shut until asked for,
+ * holding the line of each ask ({@link AskLines}) and of each ask of a cell it detached (`TaskAskStepLines`). A closed step
+ * draws none of it, and a call's ask is a row of the step's footer of calls (sh-calls.tsx), so it is not counted here.
+ * Nothing when there is no line to hold.
+ * @gallery two answered asks {"asks":[{"id":"a0123456789abcdef01234567","kind":"fetch","state":"allowed","raisedAt":0,"answeredAt":7000,"facts":{"url":"https://site.example/a"}},{"id":"a1123456789abcdef01234567","kind":"fetch","state":"timeout","raisedAt":0,"facts":{"url":"https://site.example/b"}}],"taskAsks":[],"live":true}
+ * @group approval
+ * @param asks the step's asks that no longer wait
+ * @param taskAsks the run's held task asks at this step
+ * @param live whether the run is live on this surface
+ * @param tasksRun whether the runtime reports a running task for the run: a question it still waits on is not held here
+ * @param session the run
+ */
+export function StepApprovals({ asks, taskAsks, live, tasksRun, session }: { asks: readonly StepAsk[]; taskAsks: readonly HeldTaskAsk[]; live: boolean; tasksRun?: boolean; session?: string }) {
+    const count = asks.filter((a) => !isCallAsk(a.kind)).length + taskAskStepCount(taskAsks, live, tasksRun);
+    if (!count) return null;
+    return (
+        <div class="astep-asked">
+            <Disclosure label={`Approval requests from this step (${count})`}>
+                <div class="astep-asked-list">
+                    <AskLines asks={asks} session={session} />
+                    <TaskAskStepLines asks={taskAsks} live={live} tasksRun={tasksRun} only="ended" />
+                </div>
+            </Disclosure>
+        </div>
+    );
+}
+
+/**
+ * A step's nested asks in one list, in the order they were raised: a card for each waiting, and between them the line of
+ * each that no longer does ({@link AskLines}). The HUD card draws this; the transcript places the cards and lines apart.
  * @gallery {"st":{"step":3,"seq":3,"tool":"exec","pending":true,"asks":[{"id":"a0123456789abcdef01234567","kind":"sh","state":"pending","raisedAt":0,"facts":{"argv":["git","--no-pager","status"],"program":{"path":"/usr/bin/git","inRoot":false},"cwd":{"path":"/Users/me/src/proj","inRoot":true},"env":{"set":[],"free":true},"secrets":[],"paths":[],"repo":{"root":"/Users/me/src/proj","reasons":[]},"repoConfigRunsCode":false,"effects":"unknown","described":false,"why":["the program's version was not reported"],"runner":false,"mode":"host","sandboxed":true,"placement":"host-sandbox"}}]},"hash":"r1","live":true}
  * @gallery two waiting {"st":{"step":3,"seq":3,"tool":"exec","pending":true,"asks":[{"id":"a0123456789abcdef01234567","kind":"sh","state":"pending","raisedAt":0,"facts":{"argv":["git","--no-pager","status"],"program":{"path":"/usr/bin/git","inRoot":false},"cwd":{"path":"/Users/me/src/proj","inRoot":true},"env":{"set":[],"free":true},"secrets":[],"paths":[],"repo":{"root":"/Users/me/src/proj","reasons":[]},"repoConfigRunsCode":false,"effects":"unknown","described":false,"why":["the program's version was not reported"],"runner":false,"mode":"host","sandboxed":true,"placement":"host-sandbox"}},{"id":"a1123456789abcdef01234567","kind":"sh","state":"pending","raisedAt":0,"facts":{"argv":["git","--no-pager","log"],"program":{"path":"/usr/bin/git","inRoot":false},"cwd":{"path":"/Users/me/src/proj","inRoot":true},"env":{"set":[],"free":true},"secrets":[],"paths":[],"repo":{"root":"/Users/me/src/proj","reasons":[]},"repoConfigRunsCode":false,"effects":"unknown","described":false,"why":["the program's version was not reported"],"runner":false,"mode":"host","sandboxed":true,"placement":"host-sandbox"}}]},"hash":"r1","live":true}
  * @gallery-flow answered the card eases away tests/gallery-flows/AskListAnswer.mjs {"st":{"step":3,"seq":3,"tool":"exec","pending":true,"asks":[{"id":"a0123456789abcdef01234567","kind":"sh","state":"pending","raisedAt":0,"facts":{"argv":["git","--no-pager","status"],"program":{"path":"/usr/bin/git","inRoot":false},"cwd":{"path":"/Users/me/src/proj","inRoot":true},"env":{"set":[],"free":true},"secrets":[],"paths":[],"repo":{"root":"/Users/me/src/proj","reasons":[]},"repoConfigRunsCode":false,"effects":"unknown","described":false,"why":["the program's version was not reported"],"runner":false,"mode":"host","sandboxed":true,"placement":"host-sandbox"}}]},"hash":"r1","live":true}
@@ -167,6 +212,21 @@ const LEAVE_MS = 520;
  * @param live whether the runtime still holds the run's gates
  */
 export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live: boolean }) {
+    return <AskCards st={st} hash={hash} live={live} other={(a) => <AskLines key={a.id} asks={[a]} session={hash} />} />;
+}
+
+/**
+ * The card of each of a step's asks that waits for the person, and in the calm view the exit of one just answered. An
+ * answered call's ask joins the step's footer of calls (sh-calls.tsx), so its card eases away rather than vanishing: what
+ * you just did visibly goes somewhere.
+ * @gallery none drawn by AskList, whose examples show its cards
+ * @group approval
+ * @param st the step
+ * @param hash the run, for answering; absent where the run cannot be answered from here
+ * @param live whether the runtime still holds the run's gates
+ * @param other what to draw in an ask's place once it no longer waits; nothing when absent
+ */
+export function AskCards({ st, hash, live, other }: { st: AgentStep; hash?: string; live: boolean; other?: (a: StepAsk) => ComponentChildren }) {
     const asks = st.asks ?? [];
     const seq = st.seq;
     const isWaiting = (a: StepAsk): boolean => askWaiting(a, hash, seq);
@@ -216,7 +276,7 @@ export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live
                 const key = hash && seq != null ? askKey(hash, seq, a.id) : "";
                 const waiting = isWaiting(a);
                 const arrival = a.kind === ARRIVAL_ASK ? "ask" as const : a.kind === ARRIVAL_DENIED ? "deny" as const : undefined;
-                if (!waiting) return isCallAsk(a.kind) ? null : <AskDone key={a.id} a={a} session={hash} />;
+                if (!waiting) return other?.(a) ?? null;
                 return (
                     <div key={a.id} class={`astep-approve ask${drawn.current.has(a.id) ? " drawn" : ""}`} {...hotOn(markKey(st, a.id))}>
                         {live && waitingNow.length > 1 ? <PauseBadge n={waitingNow.indexOf(a) + 1} of={waitingNow.length} /> : null}

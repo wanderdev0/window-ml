@@ -1775,6 +1775,14 @@ html[data-calm] .appr-note svg { color: inherit; }
 .astep-ask-done .ask-facts { font-size: 1em; margin: 2px 0 0 12px; }
 .astep-ask-done code { font-family: var(--mono); color: var(--fg); }
 .astep-ask-done.no { color: var(--err); }
+/* The opened step's fold of the approvals it asked for (`StepApprovals`, ask-card.tsx): a footer like ml.sh's, shut until
+   asked for, its lines starting under the title's first letter (the head's 3px, the chevron's 11px, the 4px gap) at the footer's own size. */
+.astep-asked { margin: 6px 0 4px; font-size: 0.86em; }
+.astep-asked .disc-head { width: 100%; text-align: left; }
+.astep-asked-list { padding: 2px 0 2px 18px; }
+/* A footer inside an opened step starts on the left edge of the step's code box: the box's 10px less the head's own 3px. */
+.astep-body > .shcalls, .astep-body > .stedits, .astep-body > .astep-asked { margin-left: 7px; }
+.astep-asked .astep-ask-done, .astep-asked .task-ask-line, .astep-asked .task-ask-refused { font-size: 1em; }
 .appr-btn { font-size: 0.82em; font-weight: 700; padding: 3px 12px; border-radius: 6px; border: 1px solid; cursor: pointer; background: none; }
 .appr-btn.yes { color: var(--accent-fg); background: var(--ok); border-color: var(--ok); }
 .appr-btn.no, .appr-btn.task-ask-rest { color: var(--err); border-color: var(--err); }

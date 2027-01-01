@@ -1,4 +1,4 @@
-// task-ask-card.tsx — a detached cell's ask on the panel: its settled line and the counted lines of calls refused without a card, on the step that detached the cell, and whether one waits for the person.
+// task-ask-card.tsx — a detached cell's ask on the panel: its line on the step that detached the cell (settled ones and counted refusals in the opened step only), and whether one waits for the person.
 
 // A task ask (docs/spec/ASYNC_CALLS.md, "Asks from a detached cell") is a call a DETACHED cell made that needs the person,
 // raised after the step that started the cell has returned, often after its turn has ended. It is not on any step's
@@ -28,6 +28,30 @@ export function taskAskWaiting(asks: readonly HeldTaskAsk[] | undefined, hash: s
     return !!asks?.some((a) => taskCardLook(a, { live: true, now, expired: false }) === "waiting" && answerable(a, hash));
 }
 
+/** What a step draws of its task asks: a line for each the person was shown, marked where its cell still waits on it
+ *  (`taskAskWaitsElsewhere`), and the counted lines of the refused. */
+function stepRows(asks: readonly HeldTaskAsk[], live: boolean, tasksRun: boolean | undefined): { lines: { id: string; text: string; waits: boolean }[]; refused: string[] } {
+    const now = Date.now();
+    const lines = asks.filter((a) => !a.refused).map((a) => {
+        const look = taskCardLook(a, { live, now, expired: false });
+        const waits = look === "lost" && taskAskWaitsElsewhere(a, { tasksRun, now });
+        return { id: a.id, waits, text: look === "waiting" || look === "expired" ? null : look !== "lost" ? taskAskLine(a, look) : waits ? TASK_ASK_ELSEWHERE : TASK_ASK_LOST };
+    }).filter((l): l is { id: string; text: string; waits: boolean } => !!l.text);
+    return { lines, refused: taskRefusedLines(asks) };
+}
+
+/**
+ * How many of a step's ended task asks {@link TaskAskStepLines} says something of: one per line, and every call refused
+ * without a card, which its counted line stands for. One that still waits is not counted.
+ * @param asks the run's held task asks at this step
+ * @param live whether the run is live on this surface
+ * @param tasksRun whether the runtime reports a running task for the run
+ * @returns the count, 0 when there is nothing to draw
+ */
+export function taskAskStepCount(asks: readonly HeldTaskAsk[], live: boolean, tasksRun?: boolean): number {
+    return stepRows(asks, live, tasksRun).lines.filter((l) => !l.waits).length + asks.filter((a) => a.refused).length;
+}
+
 /**
  * A step's task asks once they no longer wait: the settled line of each the person was shown (the worker's own state, in
  * the spec's words), a waiting one whose run is not live as lost, or as still waiting when its cell does
@@ -37,15 +61,12 @@ export function taskAskWaiting(asks: readonly HeldTaskAsk[] | undefined, hash: s
  * @param asks the run's held task asks at this step
  * @param live whether the run is live on this surface
  * @param tasksRun whether the runtime reports a running task for the run (`services().tasksRun`)
+ * @param only `waiting`: just the lines of those the cell still waits on; `ended`: everything else; absent: all
  */
-export function TaskAskStepLines({ asks, live, tasksRun }: { asks: readonly HeldTaskAsk[]; live: boolean; tasksRun?: boolean }) {
-    if (!asks.length) return null;
-    const now = Date.now();
-    const lines = asks.filter((a) => !a.refused).map((a) => {
-        const look = taskCardLook(a, { live, now, expired: false });
-        return { id: a.id, text: look === "waiting" || look === "expired" ? null : look !== "lost" ? taskAskLine(a, look) : taskAskWaitsElsewhere(a, { tasksRun, now }) ? TASK_ASK_ELSEWHERE : TASK_ASK_LOST };
-    }).filter((l): l is { id: string; text: string } => !!l.text);
-    const refused = taskRefusedLines(asks);
+export function TaskAskStepLines({ asks, live, tasksRun, only }: { asks: readonly HeldTaskAsk[]; live: boolean; tasksRun?: boolean; only?: "waiting" | "ended" }) {
+    const { lines: all, refused: counted } = stepRows(asks, live, tasksRun);
+    const lines = only ? all.filter((l) => l.waits === (only === "waiting")) : all;
+    const refused = only === "waiting" ? [] : counted;
     if (!lines.length && !refused.length) return null;
     return (
         <div class="task-ask-lines">

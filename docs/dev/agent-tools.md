@@ -456,6 +456,14 @@ A call that was stopped puts up no approval card.
 The session index counts each pending ask as a gate, so the waiting status and the phone's badge include them. Both
 exports record every ask with its facts and its outcome.
 
+**What a step draws of its asks** (`AskCards`, `StepApprovals`): a waiting ask is its card, open or not. A closed step
+draws nothing else of them: a call that failed the script reads on the step's red dot, and one the script caught leaves
+it green. The opened step holds the lines of those that no longer wait, a detached cell's included, in one fold that
+starts shut; a call's ask (`ml.sh`) is a row of the step's footer of calls instead.
+A detached cell's question that still waits at its runtime, on a surface with no card for it
+(`taskAskWaitsElsewhere`), is a waiting ask: its line stays below the step, open or not.
+Whether a step failed is one answer, `stepHasFailed` (format.ts): its result's text, or the error on its Out block.
+
 **Agent runs in the debug sidebar.** `ml.agent` emits its own debug-event kinds
 (not `chat`): `agent` (run start: task + model), `agent-step` (a thought OR a tool
 call with args/result; `elements` is a **count**, since real DOM nodes can't cross

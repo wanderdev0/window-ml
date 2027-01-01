@@ -20,7 +20,7 @@ import { NoticeSayLine } from "./notice-line";
 import { TaskResultLine } from "./task-line";
 import { surface, view, rev, sessionMap, turnsRun, atBottom, showStatsTokens, showStatsTps, laneLitSeqs, focusMode, groupAllTools, notTaken } from "../store";
 import type { Session, AgentStep, Status } from "../store";
-import { pretty, truncate, markdown, collapsedPreview, STOPPED_CALL_NOTE, STOPPED_CALL_PRINTED, toolFailed } from "../format";
+import { pretty, truncate, markdown, collapsedPreview, STOPPED_CALL_NOTE, STOPPED_CALL_PRINTED, stepHasFailed } from "../format";
 import { sessionProfile } from "../model";
 import { cssDurationMs, useCloseAnimation } from "../use-close";
 import { IconChevron, IconWarn, IconCopy, IconCheck, IconIn, IconOut } from "../icons";
@@ -42,7 +42,7 @@ import { FoldRail } from "./fold-rail";
 import { useToolsWrapped } from "./tools-wrapped";
 import { LiveThought, ThoughtAway, quietThinking, thinkingQuiet, thoughtJustLeft } from "./thinking-quiet";
 import type { PauseSite } from "../code-block";
-import { AskList, pausedSites } from "./ask-card";
+import { AskCards, askWaiting as askWaits, pausedSites, StepApprovals } from "./ask-card";
 import { TaskAskStepLines } from "./task-ask-card";
 import { TaskAskDeck, useTaskPauseSites } from "./task-ask-deck";
 import { CrashedTurnEnd } from "./crash-note";
@@ -462,13 +462,10 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     // source, but the reader is looking at reflowed code — so the rendered error names the row on screen
     // while the raw view keeps the number the model was given. Only the step can pass this across.
     const inMap = inLineMap(inRender);
-    // DID THIS STEP FAIL. Only the step knows — a python error lives on the Out descriptor and a JS one in
-    // the result text — and the In block needs it to decide whether a retry's diff opens: "what did I
-    // change" is the question you are asking about a FAILURE, and pinning a diff open above a step that
+    // DID THIS STEP FAIL (`stepHasFailed`): the dot reads it, and so does the In block, to decide whether a retry's diff
+    // opens: "what did I change" is the question you are asking about a FAILURE, and pinning a diff open above a step that
     // worked pushes the output you actually came for out of the viewport.
-    const stepFailed = toolFailed(st.result)
-        || (outRender?.type === "python-out" && !!outRender.error)
-        || (outRender?.type === "exec-out" && !!outRender.error);
+    const stepFailed = stepHasFailed(st);
     // Design A: a background-hosted call blocked on the human gate. Render approve/deny here — the
     // decision is made in this (extension-origin) iframe, unforgeable by the page. Needs the run hash +
     // the step seq to correlate; without them (a page-loop run) fall back to the plain pending view.
@@ -616,6 +613,9 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     const stepRev = rev.value;
     const live = !hash || services().stillLive(hash);
     const taskPauses = useTaskPauseSites(st, hash, live);
+    const taskAsks = hash ? (sessionMap.get(hash)?.taskAsks ?? []).filter((a) => a.task.step === st.step) : [];
+    // Whether the runtime reports a running task for the run: a detached cell's question may still wait there.
+    const tasksRun = hash ? services().tasksRun?.(hash) : undefined;
     // THE STEP THE RUN DIED ON: pending here, with nothing on the other side left to finish it. Every cue that means
     // "this is still happening" is then a claim from a clock that stopped — and the step was making three of them in
     // three vocabularies at once, beside a card that already said the run had ended. The amber gate rail, the
@@ -635,11 +635,11 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     const tasks = useStepTasks(hash ? sessionMap.get(hash) : undefined, st.seq, !!st.pending);
     // How long this call may run before it moves to the background, beside how long it has (step-limit.ts).
     const limit = inFlight && !unstarted && !onComputer && !askWaiting && hash ? stepLimit(sessionMap.get(hash), st, tasks) : null;
-    const taskDot = stepTaskDot(tasks.rows, { canOpen: !!tasks.open, stepFailed: toolFailed(st.result) });
+    const taskDot = stepTaskDot(tasks.rows, { canOpen: !!tasks.open, stepFailed });
     const dotOpens = taskDot ? tasks.open : null;
     const dot = taskDot
         ? <Dot {...taskDot} ts={st.ts} onOpen={dotOpens ?? undefined} onLook={readTasks} />
-        : <Dot status={inFlight ? "pending" : toolFailed(st.result) ? "err" : "ok"} ts={st.ts} ms={st.toolMs}
+        : <Dot status={inFlight ? "pending" : stepFailed ? "err" : "ok"} ts={st.ts} ms={st.toolMs}
             tip={inFlight && !cut && (awaiting || askWaiting) ? (awaiting ? "Waiting for your approval to run it." : "Running, and waiting for your answer to the command it started.") : undefined}
             warn={cut ? (awaiting ? "The run ended before anyone answered, so this call never ran." : "The run ended before this call finished.") : st.stoppedMidCall && !inFlight ? `You stopped the run while this call was running.${st.result === STOPPED_SURVEY ? "" : " It may still be running."}` : undefined} />;
     // The rail is drawn on a gate held open too, STILL (it cannot be folded yet): the line is there through the whole approval and
@@ -731,7 +731,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                         : null}
                     {/* THE PROGRAMS THIS STEP STARTED (`ml.sh`), between the code that started them and what it printed: it is the order
                         things happened in, and it folds and unfolds with the step. A call still WAITING on you stays outside
-                        (`AskList`, below the step), where it can be answered. */}
+                        (`AskCards`, below the step), where it can be answered. */}
                     <ShCalls st={st} hash={hash} />
                     <IoBlock label="Out" tip="What the tool returned to the model." marks={st.streamMarks} reserve={inFlight && st.streamOutput != null}
                         /* HOW LONG IT RAN. `toolMs` is the tool's own wall clock, not the step's — a human at
@@ -763,6 +763,8 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                         DevTools only. The HUD is a glance surface for someone driving a task and a hex handle
                         there is noise; this belongs on the surface you open when you are debugging. */}
                     {st.token && surface.value !== "card" ? <TokenChip token={st.token} /> : null}
+                    {/* The approvals this call asked for and no longer waits on, folded: a closed step says nothing of them. */}
+                    <StepApprovals asks={(st.asks ?? []).filter((a) => !askWaits(a, hash ?? undefined, st.seq))} taskAsks={taskAsks} live={live} tasksRun={tasksRun} session={hash ?? undefined} />
                 </div>
                 : null}
             {/* On-demand plain-English gloss for a code step — CARD's Show-work trace only (the debug panel
@@ -803,11 +805,12 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                     {handedBack ? <div class="card-cmp-err" role="status">{handedBack.text}</div> : null}
                 </div>
                 : null}
-            {/* NESTED ASKS: calls made while this step ran that need the person (an ml.sh from an approved exec). Below
-                the step, open or not, like the step's own gate: a card for each waiting; the answered ones are the footer below them. */}
-            <AskList st={st} hash={hash ?? undefined} live={live} />
-            {/* A DETACHED CELL'S ASKS once they no longer wait: their lines on the step that started the cell (task-ask-card.tsx). */}
-            {hash ? <TaskAskStepLines asks={(sessionMap.get(hash)?.taskAsks ?? []).filter((a) => a.task.step === st.step)} live={services().stillLive(hash)} tasksRun={services().tasksRun?.(hash)} /> : null}
+            {/* NESTED ASKS: calls made while this step ran that need the person (an ml.sh from an approved exec). A card for
+                each waiting, below the step, open or not, like the step's own gate. One that no longer waits is said in the
+                opened body alone (`StepApprovals`). */}
+            <AskCards st={st} hash={hash ?? undefined} live={live} />
+            {/* A DETACHED CELL'S QUESTION THAT STILL WAITS and has no card here: its line stays below the step, open or not. */}
+            <TaskAskStepLines asks={taskAsks} live={live} tasksRun={tasksRun} only="waiting" />
         </div>
     );
 }
