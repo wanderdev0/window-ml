@@ -28,7 +28,8 @@ export interface SurveyFs {
 /**
  * Bind `ml.fs`'s reads to one read-only script.
  * @param run the run, from the worker's own record of the step, never anything the script says
- * @param gate answers why nothing may be read now (a covered tab), or null
+ * @param gate answers why nothing may be read now (the run is covered by privacy mode), or null; asked before each request
+ *   and again before its answer is handed over
  * @param deps how to reach the offscreen document; replaced in tests
  */
 export function surveyFs(run: string, gate: () => Promise<string | null>, deps?: FsCallDeps): SurveyFs {
@@ -48,6 +49,9 @@ export function surveyFs(run: string, gate: () => Promise<string | null>, deps?:
                 if (why) throw new Error(why);
                 if (over) throw new Error(ENDED);
                 const r = await channel.fs(op, args);
+                // Asked again before the answer, an error's text included, is handed over: a cover may have begun since.
+                const since = await gate();
+                if (since) throw new Error(since);
                 if ("error" in r) throw Object.assign(new Error(r.error), r.code ? { code: r.code } : {});
                 if (op === "open") {
                     // The whole file, before its first byte is asked for. One too large for `readFile` is refused there unread.

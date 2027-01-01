@@ -10,9 +10,11 @@ import { FS_READONLY_METHODS, FS_READONLY_ROOTS } from "../src/readonly-exec/pol
 import { surveyFs } from "../src/sw/sw-fs-survey.ts";
 import { noTabExecFsReads } from "../src/sw/no-tab.ts";
 import { fsOver } from "./ml-fs-harness.mjs";
-import { runOn } from "./isolated-harness.mjs";
+import { runOn, SITE_URL } from "./isolated-harness.mjs";
+import { resolveHidden } from "../src/files-hide.ts";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { createHash } from "node:crypto";
 
 const FILES = [{ handle: "h1", name: "notes.txt", bytes: "alpha\nbeta\n" }, { handle: "h2", name: "data.csv", bytes: "a,b\n1,2\n" }];
 /** One run's files behind a survey's `ml.fs`; `sent` is every message that reached the reader's server. */
@@ -152,7 +154,7 @@ test("a page of names is paid for whole before it is asked for, and settled by w
     assert.ok(n * FS_PAGE_STEPS > STEP_BUDGET, "unsettled, these folders would not fit the budget");
 });
 
-test("after its end, or while the tab is covered, nothing more is asked for", async () => {
+test("after its end, or while a stand-in gate refuses, nothing more is asked for", async () => {
     const h = host();
     h.survey.end();
     await assert.rejects(run(`return await ml.fs.stat("/files")`, h), /has ended/);
@@ -165,10 +167,10 @@ test("after its end, or while the tab is covered, nothing more is asked for", as
 
 const HT = { timeout: 60000 };
 /** Whole runs whose files are served by the real reader; `cards` counts what was put to the person, all of it declined. */
-async function runs(scripts, { files, ...over } = {}) {
+async function runs(scripts, { files, onServed, ...over } = {}) {
     let hash; const { server } = fsOver({ sessions: { s1: FILES }, ...files, writes: true, quotaBytes: 1 << 30 }), msgs = [], state = { cards: 0 };
-    const onFsCall = (m) => { msgs.push(m); hash ??= m.session; return m.type === "FS_CALL" ? server.call(m.key, m.session === hash ? "s1" : m.session, m.op, m.args) : (server.end(m.key), undefined); };
-    const r = await runOn("userScripts", scripts.map((s) => () => s), { fetches: [], configExtra: { autoApproveReadonly: true }, onFsCall, onApproval: () => { state.cards++; return false; }, ...over });
+    const onFsCall = async (m) => { msgs.push(m); await onServed?.(m); hash ??= m.session; return m.type === "FS_CALL" ? server.call(m.key, m.session === hash ? "s1" : m.session, m.op, m.args) : (server.end(m.key), undefined); };
+    const r = await runOn("userScripts", scripts.map((s) => (typeof s === "string" ? () => s : s)), { fetches: [], configExtra: { autoApproveReadonly: true }, onFsCall, onApproval: () => { state.cards++; return false; }, ...over });
     return { ...r, msgs, state };
 }
 
@@ -264,6 +266,70 @@ test("with no tab, a script that tries one folder after another and keeps each e
     assert.match(w.results[1], /ENOENT: no such file or directory, [a-z]+ '\/tmp'/);
     assert.equal(w.state.cards, 0);
 });
+
+// --- privacy mode, through the worker's own check ---
+
+const SALT = "a".repeat(64);
+const hashOf = (url) => createHash("sha256").update(`${SALT}\n${url}`).digest("hex");
+/** Turn "this tab" on for `tab`, whose page is `url`. */
+const cover = (bg, tab, url) => bg.context.chrome.storage.local.set({ privacyModeSalt: SALT, privacyMode: { all: false, tabs: [tab], urls: { [tab]: hashOf(url) }, pending: [] } });
+const READ = `return await ml.fs.readFile("${NOTES}", "utf8");`;
+const OTHER = "https://other.example/x";
+/** A run whose third argument says what is covered before its first script, and whether its tab is closed first. */
+const coveredRuns = (scripts, { tab, url, closed, ...over }) => runs(scripts, { ...over, between: async (i, { bg }) => { if (i !== 0) return; if (closed) bg.closeTab(7); await cover(bg, tab, url); } });
+const calls = (r) => r.msgs.filter((m) => m.type === "FS_CALL").map((m) => m.op);
+
+test("while the run's tab, or a page recorded for the run, is covered, a survey asks the reader for nothing; another page's cover changes nothing", HT, async () => {
+    for (const [what, tab, url] of [["its tab", 7, SITE_URL], ["its recorded page, held by another tab", 99, SITE_URL]]) {
+        const r = await coveredRuns([READ], { tab, url });
+        assert.match(r.results[0], /Privacy mode is on/, what);
+        assert.doesNotMatch(r.results[0], /alpha|beta/, what);
+        assert.deepEqual([calls(r), r.state.cards], [[], 0], what);
+    }
+    const other = await coveredRuns([READ], { tab: 99, url: OTHER });
+    assert.match(other.results[0], /alpha\nbeta/);
+});
+
+test("a cover that begins while a request is out withholds its answer, whichever request it is, and an error's text with it", HT, async () => {
+    const list = `return await ml.fs.readdir("/files/attached/h1");`, stat = `return (await ml.fs.stat("${NOTES}")).size;`, none = `return await ml.fs.readFile("/files/attached/h1/gone.txt", "utf8");`;
+    const caught = (js) => `try { ${js} } catch (e) { return [e.code, e.message]; }`;
+    for (const [js, op, told] of [[READ, "open", /alpha/], [READ, "read", /alpha/], [list, "opendir", /notes\.txt/], [stat, null, /11/], [none, null, /ENOENT/], [caught(READ), "read", /alpha/], [caught(none), null, /ENOENT/]]) {
+        for (const covers of [true, false]) {
+            let bg, done = false;
+            const r = await runs([js], { onBg: (b) => { bg = b; }, onServed: async (m) => { if (covers && !done && m.type === "FS_CALL" && (op === null || m.op === op)) { done = true; await cover(bg, 7, SITE_URL); } } });
+            const at = `${js} at ${op}, ${covers ? "covered" : "not covered"}`;
+            assert.equal(r.state.cards, 0, at);
+            if (!covers) { assert.match(r.results[0], told, at); continue; }
+            assert.ok(done, at);
+            assert.match(r.results[0], /Privacy mode is on/, at);
+            assert.doesNotMatch(r.results[0], told, at);
+            assert.equal(calls(r).filter((o) => o !== "close").at(-1), op ?? calls(r)[0], `nothing is asked after it: ${at}`);
+        }
+    }
+});
+
+test("with no tab, a run whose recorded page is covered reads its session's files, as its Python cell has them", HT, async () => {
+    for (const url of [SITE_URL, OTHER]) {
+        const r = await coveredRuns([READ, { name: "python_exec", args: { code: `open("${NOTES}").read()` } }], { tab: 99, url, closed: true, configExtra: { autoApproveReadonly: true, autoApprovePython: true }, pyInside: () => ({ ok: true, stdout: "", result: "1" }) });
+        assert.match(r.results[0], /alpha\nbeta/, url);
+        const cells = [...r.bg.pyInsideRuns, ...r.bg.pyRuns].filter((m) => m.type === "PY_RUN" && m.code.includes(NOTES));
+        assert.deepEqual(cells.map((m) => m.principal), [`run:${r.hash}`], `${url}: ${r.results[1]}`);
+        assert.doesNotMatch(r.results[1], /Privacy mode is on/, url);
+    }
+});
+
+test("a hidden .env answers stat and refuses readFile with no card", HT, async () => {
+    const env = "/files/attached/h3/.env";
+    const files = { sessions: { s1: [...FILES, { handle: "h3", name: ".env", bytes: "KEY=swordfish\n" }] }, hidden: (_s, p) => resolveHidden(`/files/${p}`, []).hidden };
+    const r = await runs([`const s = await ml.fs.stat("${env}"); return [s.isFile(), s.size];`, `return await ml.fs.readFile("${env}", "utf8");`, READ], { files });
+    assert.match(r.results[0], /true[\s\S]*14/);
+    assert.match(r.results[1], /^Error: EACCES: permission denied/);
+    assert.doesNotMatch(r.results.join(), /swordfish/);
+    assert.match(r.results[2], /alpha/);
+    assert.equal(r.state.cards, 0);
+});
+
+// --- with no tab ---
 
 const closesTab = { between: (i, { bg }) => { if (i === 0) bg.closeTab(7); } };
 const ONLY_READS = "Error: this run has no tab, so `ml.fs` only reads, and only in a read-only script. Nothing ran.";

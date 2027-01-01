@@ -915,13 +915,17 @@ of a read that is not one: `readFile` without a text encoding, or with a `flag` 
   (`src/sw/sw-fs-survey.ts`), so masks, hidden files, a deleted file's sentence and Node's errors are the same in both. The channel sends the
   reader's READ ops only, whatever the facade let through, and closes when the script ends, however it ends.
 - **Whose files.** The session is the worker's record of the run. A folder at the top of the disk is free only when `FS_READONLY_ROOTS` names it
-  (`files`): one that `ml.fs` serves later asks until it is added there. While the tab is covered nothing is read, as in an approved exec.
+  (`files`): one that `ml.fs` serves later asks until it is added there. While the run is covered by privacy mode nothing is read, and an
+  answer that arrives under a cover is not handed over, as in an approved exec. A run with no tab reads its session's files as its Python
+  cell does.
 - **What comes back.** Text, names, and `Stats` and `Dirent` rebuilt as frozen data. Their questions (`isFile()`, `isDirectory()`) are a kind of
   their own, `fsnode`, which only the facade can make an object.
 - **Halting.** Every request is charged before it is sent: `FS_CALL_STEPS` (5,000), a page of names `FS_PAGE_STEPS` (50,000 for 500 entries,
   settled by what the page held), `statfs` `FS_SPACE_STEPS` (30,000). A file is charged whole at its open, one step for 64 bytes, before its first
-  byte is asked for. One script reads at most about 104 MiB, 13 files of the 8 MiB `readFile` allows, or lists about 30,000 names. Measured on
-  the reader over a store in JavaScript, which is slower than the browser's: a whole budget is at most 5.5 s of CPU on 1,000 files.
+  byte is asked for. One script reads at most about 104 MiB, 13 files of the 8 MiB `readFile` allows, or lists about 30,000 names. On one
+  laptop, in one run (2026-12-27), over a store in JavaScript, which is slower than the browser's, and 1,000 files, a whole budget took at
+  most 5.5 s of CPU, scaled up from one call of each kind. A hex or base64 read measured 10.8 s before its output was charged; with the
+  charge it is worked out at about 4.9 s, not measured.
 - **Unattended runs** are held to this dialect, so an `exec` there reads its own session's files.
 - **With no tab** the reads are answered too. A script outside the dialect that names `ml.fs` is refused there with no card, in its own words
   (`noTabExecFsReads`, `src/sw/no-tab.ts`; run log kind `no-tab-fs`): the JS sandbox an approved script would run in has no `ml.fs`.
