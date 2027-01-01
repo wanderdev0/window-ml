@@ -218,7 +218,7 @@ so a method a later Python adds fails there until someone sorts it.
 in it: a constant, which is read and never called; a function that reads its arguments and returns a new value; and a class whose
 instances are the cell's own, with each of its methods listed beside it. A function that takes a callable, keeps one for later,
 reads the process, the clock, the locale or a file, or changes its module asks. What a call goes through or makes is charged
-before it runs, and its arguments are of built-in, standard-library, numpy or pandas classes: a value of any other class asks,
+before it runs, with the exceptions python-sandbox.md lists as not charged. Its arguments are of built-in, standard-library, numpy or pandas classes: a value of any other class asks,
 since reading it would run that class's code. A method that writes follows the rule above for built-in types. The names, by module,
 are in `docs/dev/python-sandbox.md`, held to the code by a test. Covered so far: `math`, `json`, the flags of `re`, and `Counter`,
 `defaultdict`, `deque` and `OrderedDict` of `collections`.

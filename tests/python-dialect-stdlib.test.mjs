@@ -336,6 +336,20 @@ test("collections: one the cell made is its own, in a later cell too; any other 
     for (const k of ["a", "missing"]) assert.ok((await after([make, false], `v = x['d']['${k}']`)).refused.includes("item access on collections.defaultdict"));
 });
 
+test("collections: UPGRADE: one an older setup left in a run is read, and a write to it asks", T, async (t) => {
+    if (skip) return t.skip(skip);
+    // Made as the code before these tables left it: by plain Python, straight in the run's namespace.
+    const old = () => { const ns = fresh(); py.runPython(`${FROM}c, q, d, o = Counter('aab'), deque([1, 2]), defaultdict(int, a=1), OrderedDict(a=1)`, { globals: ns }); return ns; };
+    const read = old(), r = await cell("v = (c['a'], c.most_common(1), q[0], list(q), d.get('a'), len(d), o['a'])", read);
+    assert.equal(r.refused, "");
+    assert.equal(shown(read, r), "(2, [('a', 2)], 1, [1, 2], 1, 1, 1)");
+    for (const w of ["c.update('b')", "c['a'] = 5", "q.append(3)", "q[0] = 5", "d.update({})", "d['a'] = 5", "d['missing']", "o.clear()", "o['a'] = 5"]) {
+        const ns = old(), was = String(py.globals.get("repr")(ns.get(w[0])));
+        assert.notEqual((await cell(w, ns)).refused, "", w);
+        assert.equal(String(py.globals.get("repr")(ns.get(w[0]))), was, w);
+    }
+});
+
 test("collections: a refused cell leaves each as it was, a key read into a defaultdict included", T, async (t) => {
     if (skip) return t.skip(skip);
     const make = `${FROM}import os\nx = {'c': Counter('ab'), 'd': defaultdict(list, a=[1]), 'q': deque([1, 2], 3), 'o': OrderedDict([('a', 1), ('b', 2)])}`;

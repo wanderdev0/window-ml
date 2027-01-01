@@ -328,6 +328,8 @@ test("DATA ONLY: the walk's type edges (iterators, patterns, partials, classes, 
     // so does a function of the cell's own, in a deque as in a list
     const own = await cell(world("none"), "import collections\nd = collections.deque([lambda: 1])\nreturn 1");
     assert.ok(!own.refused, JSON.stringify(own));
+    const [list, deque] = [await cell(world("none"), "d = [lambda: len]\nreturn 1"), await cell(world("none"), "import collections\nd = collections.deque([lambda: len])\nreturn 1")];
+    assert.deepEqual([deque.refused, deque.value], [list.refused, list.value], "a deque is judged as a list is");
 });
 
 test("CELL FUNCTIONS: a function the cell defined crosses back; it runs in a later inside cell and is refused outside a run (#895)", { timeout: 60000 }, async (t) => {

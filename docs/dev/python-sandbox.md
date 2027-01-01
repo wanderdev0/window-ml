@@ -381,8 +381,8 @@ worker drives with `autoApprovePython` on:
      own asks at an item read of any, and a refused cell's added keys are taken out again.
    - **Counter** compares, adds and subtracts as Python code under the gate, so the result is the cell's own.
      `Counter.elements()` and `del c[k]` ask.
-   - **Not charged:** reading an item in the middle of a long deque, and hashing a key whose hash is not kept (a long whole
-     number, a tuple of many items). The 15 s watchdog is their bound.
+   - **Not charged:** reading an item in the middle of a long deque, hashing a key whose hash is not kept (a long whole
+     number, a tuple of many items), and comparing keys that share a hash. The 15 s watchdog is their bound.
 
    **The fork's `load_manifests` admits reading each standard-library name but registers no call**, so `decimal.Decimal`,
    `io.StringIO` or `csv.reader` was refused inside although `manifest-stdlib.json` lists it. `_ml_stdlib` registers
