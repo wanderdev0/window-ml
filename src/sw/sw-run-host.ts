@@ -69,7 +69,7 @@ import { lookPreviewArgs, workerLook } from "./worker-look";
 import { workerLocate } from "./worker-locate";
 import { runVision, workerWroteVision, type RunVision } from "./run-vision";
 import { withUserWatches } from "./sw-shared-watches";
-import { cellDetached, cellEnded, closeTurnTasks, endTurnTasks, hydrateTasks, openTasks, taskDrained, turnTasksRunning, withTasks } from "./sw-tasks";
+import { cellDetached, cellEnded, closeTurnTasks, endTurnTasks, hydrateTasks, openTasks, sendTaskViewsTo, taskDrained, turnTasksRunning, withTasks } from "./sw-tasks";
 import { filesLostDrained, filesLostHeld, filesLostKept, openFilesLost } from "./sw-files-lost";
 import { noteDispatch, refuseIfStopped, TURN_STOPPED, type StopCheck } from "./sw-call-dispatch";
 import { EXEC_CANCEL_BOUND_MS, EXEC_EXPECT_IGNORED_NOTE, execStopsUnderWay, leaseExec, withExecLease } from "./sw-exec-task";
@@ -216,6 +216,19 @@ onSessionRelease((runId) => {
     end();
 });
 
+/** How each run's between-turn events reach its surfaces ({@link hostRunTaskAsks}): `shown` is the live fans' copy. */
+const runFans = new Map<string, (event: Record<string, unknown>, shown?: Record<string, unknown>) => void>();   // state: plumbing — as `taskAskHosts`: dropped at release, and the next turn sets it again
+onSessionRelease((runId) => { runFans.delete(runId); });
+
+// A detached call's views go on its own step once it has ended (`agent-step-views`), in a turn or between turns. A run this
+// worker does not host (it restarted, and no turn ran since) has no fan: those views are lost, and an embed of one says so.
+// Stamped by this worker's clock, as every message is, and never earlier than the run's newest event: a clock set back must
+// not place a view before a message that was already there.
+sendTaskViewsTo((runId, seq, views) => {
+    const ts = Math.max(Date.now(), sessionServer.index.lastStamp(runId));
+    runFans.get(runId)?.({ kind: "agent-step-views", id: runId, ts, save: false, session: { hash: runId, turn: 0 }, seq, views: views.map((v) => ({ ...v, arrived: ts })) });
+});
+
 // A settle with no host (a new worker's, before any turn: a release, a row ended on its read-back) ends the old worker's
 // card in the session index only: no tab, no panel, no replay. A session the index no longer lists (deleted) is not made
 // again, and the event names no tab and no hosting, so the row keeps its page and who hosts it. The index is read only once
@@ -236,16 +249,19 @@ sendUnhostedTaskAsksTo((runId, ev) => {
  *   each event), the site that started it, whether it replays across pages, and whether the worker built it
  */
 function hostRunTaskAsks(runId: string, o: { routing: "ui" | "both" | "external"; unattended: boolean; tabId: number; origin?: string; crossPage: boolean; byWorker: () => boolean }): void {
+    const fan = (event: Record<string, unknown>, shown = event): void => {
+        const tabId = bgRuns.get(runId)?.tabId ?? o.tabId;
+        toPageUi(tabId, { type: "ML_DEBUG_TO_PAGE", event: shown });
+        relayDebugEvent(tabId, BY_WORKER, shown, event);
+        ingestSessionEvent(event, { tabId, trusted: true, hosts: o.byWorker(), ...(o.origin ? { origin: o.origin } : {}) });
+        if (o.crossPage) bufferReplay(tabId, event);
+    };
+    runFans.set(runId, fan);
     taskAskHosts.set(runId, hostTaskAsks({
         runId, routing: o.routing, unattended: o.unattended, keep: forStored, values: (sent) => keptAskValues(runId, bgRuns.get(runId)?.tabId ?? o.tabId, sent),
         emit: (ev, live) => {
-            const tabId = bgRuns.get(runId)?.tabId ?? o.tabId;
             const event = { ...ev, id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 } };
-            const shown = { ...event, ask: live };
-            toPageUi(tabId, { type: "ML_DEBUG_TO_PAGE", event: shown });
-            relayDebugEvent(tabId, BY_WORKER, shown, event);
-            ingestSessionEvent(event, { tabId, trusted: true, hosts: o.byWorker(), ...(o.origin ? { origin: o.origin } : {}) });
-            if (o.crossPage) bufferReplay(tabId, event);
+            fan(event, { ...event, ask: live });
         },
     }));
 }
@@ -2250,8 +2266,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             // its own detach, and settled below when it ends attached (its task's end settles it otherwise).
                             let isoCell: CodeCell | undefined;
                             const taskNow = (): { task?: { id: string; arrivedAt: number } } => isoTask !== undefined ? { task: { id: isoTask, arrivedAt: Date.now() } } : {};
-                            const leased = await usingJsNames(runId, () => leaseExec<Awaited<ReturnType<typeof runIsolatedExec>>>({ runId, tabId, code: js, ...(call ? { seq: seqBase + call.seq } : {}), expectMs, onAsk: (args as { on_ask?: unknown }).on_ask, how: route.how, canDebug, onStream, onDetach: (task) => { isoTask = task; if (isoCell) cellDetached(isoCell, task); },
-                                late: (r) => ({ status: r.result.startsWith("Error:") ? "failed" : "done", text: r.result, result: null }),
+                            const leased = await usingJsNames(runId, () => leaseExec<Awaited<ReturnType<typeof runIsolatedExec>> & { views?: import("../contract").ViewRecord[] }>({ runId, tabId, code: js, ...(call ? { seq: seqBase + call.seq } : {}), expectMs, onAsk: (args as { on_ask?: unknown }).on_ask, how: route.how, canDebug, onStream, onDetach: (task) => { isoTask = task; if (isoCell) cellDetached(isoCell, task); },
+                                late: (r) => ({ status: r.result.startsWith("Error:") ? "failed" : "done", text: r.result, result: null, ...(r.views?.length ? { views: r.views } : {}) }),
                                 run: async (ctl) => {
                             ctl.onBody(null);   // nothing of the script is in the page yet
                             let shWaited = 0;
@@ -2333,7 +2349,9 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             }).finally(() => fsCall?.end());
                             // A reading taken after a wait for the person is not simultaneous with one taken before: say so.
                             // A compile the script did not wait for is still finished here, so its view or its refusal is not lost.
-                            const { views, unread } = view ? await view.end(out.result) : { views: [], unread: "" };
+                            const { views: made, unread } = view ? await view.end(out.result) : { views: [], unread: "" };
+                            // With the result of a run privacy mode covers, its views are dropped too.
+                            const views = made.length && await runCovered(runId, tabId) ? [] : made;
                             const nameLines = [...lost, notKeptLine(left?.full ?? []), out.result.startsWith("Error:") ? pageNameHint(out.result, named.record) : ""].filter(Boolean);
                             if (nameLines.length) out.result = `${out.result}\n\n${nameLines.join("\n")}`;
                             const spaced = { ...out, result: withDeletedSaid(withNoSpace(out.result, fsCall?.noSpace()), fsCall?.deletedSaid() ?? []) + (unread ? `\n${unread}` : ""), ...(views.length ? { views } : {}) };

@@ -69,6 +69,10 @@ result reaches the model through the run inbox at the next step boundary, or thr
   words. A result an `await` took between the queue and the drain is dropped from the inbox, so the model never reads
   it twice and the transcript never shows a result the model did not read. A task message has no surface or client,
   and leaves `ml.current.client` the latest person's.
+- **The views a detached call compiled come with its end.** `TaskOutcome.views` never reaches the model or a waiter. `finish`
+  checks each record against the scrub again (`viewsToKeep`; only for `done` and `failed`, and none for a run privacy mode covers) and hands them to the run host
+  BEFORE it releases the result, which fans one worker-only `agent-step-views` event for the call's own step. A run this
+  worker does not host has no fan, and its views are lost (docs/spec/PROVENANCE_TEMPLATES.md, "Where it is reachable").
 - **The inbox also carries a files notice.** When a file a run was writing is discarded unsaved, `sw-files-lost.ts` puts
   one line naming it in the run's inbox (shown as `agent-notice-say`, source `files`). It starts no turn: a live turn
   reads it at its next step, and otherwise it waits for the start of the next turn the person starts.

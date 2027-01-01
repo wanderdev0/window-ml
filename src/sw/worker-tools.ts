@@ -769,8 +769,8 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
     const attachedEnd = async (r: Promise<Awaited<ReturnType<typeof send>>>) => {
         let res: ReturnType<typeof shape> | undefined;
         try { res = shape(await r); } finally { if (!res && waiter) cellEnded(waiter, false); }
-        // Its views go on the step (`pyCellViews`), unless a Stop ended it. A detached cell never comes here: its step is
-        // already answered, as a detached exec's is.
+        // Its views go on the step (`pyCellViews`), unless a Stop ended it. A detached cell never comes here: its
+        // step is already answered, and its views come with its task's end (`late`, below).
         if (pyCall?.views && !stopped()) pyCall.made = await pyCall.views.end();
         const collectedLine = waiter ? cellEnded(waiter, (res as { ok?: unknown }).ok !== false) : "";
         return collectedLine ? { ...res, collectedLine } : res;
@@ -783,7 +783,9 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
         const kept = names !== undefined ? { names } : {};
         let res: Record<string, unknown>;
         try { res = { ...shape(x), ofTask: true }; } catch (e) { return { status: "failed", text: (e as Error)?.message || String(e), result: null, ...kept }; }
-        return { ...await opts.late!(res), ...kept };
+        // Its views go to its step with the task's end (`TaskOutcome.views`): the step itself was answered at the detach.
+        const out = await opts.late!(res), views = pyCall?.views ? await pyCall.views.end() : [];
+        return { ...out, ...kept, ...(views.length ? { views } : {}) };
     };
     const waited = await takeKernel({
         runId: ctx.runId, cell: requestId, code, ...(seq !== undefined ? { seq } : {}), expectMs, onAsk: opts.onAsk, ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}),
