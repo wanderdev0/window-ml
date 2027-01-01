@@ -14,9 +14,8 @@ export type Node = any;
 /** An acorn node, read by kind: `CONVERT` is keyed by `type`. */
 type Js = any;
 
-/** The statements that END a loop from inside its body: today only `return`. A loop checks ONE completion signal (the
- *  evaluator's `completed`), so a later `break` joins here and there, not as a special case in each loop. */
-const EXIT_KINDS: ReadonlySet<string> = new Set(["Return"]);   // state: fixed
+/** The loops. A `break` inside one of them leaves that one and no loop around it. */
+const LOOP_KINDS: ReadonlySet<string> = new Set(["ForOf", "For", "While", "DoWhile"]);   // state: fixed
 
 /** The compound assignments, mapped to the binary operator each one applies. No `||=`/`&&=`/`??=`: those
  *  short-circuit, so whether the write happens at all depends on the value, and a form whose effect you have to
@@ -35,18 +34,19 @@ function constantTrue(test: Node): boolean {
     return test?.type === "Unary" && test.op === "!" && lit(test.arg) && !test.arg.value;
 }
 
-/** Does `node` hold an exit of the loop whose body it is? Looks through every statement and expression but not into a
- *  function or arrow: a `return` there leaves THAT function. */
-function hasExit(node: unknown): boolean {
+/** Does `node` hold an exit of the loop whose body it is: a `return`, or a `break` of its own? A `continue` is none. Looks
+ *  through every statement and expression but not into a function or arrow: a `return` there leaves THAT function.
+ *  @param inner whether `node` stands in a loop inside that body, whose `break` is its own */
+function hasExit(node: unknown, inner = false): boolean {
     if (node === null || typeof node !== "object") return false;
-    if (Array.isArray(node)) return node.some(hasExit);
+    if (Array.isArray(node)) return node.some((x) => hasExit(x, inner));
     const n = node as Node;
     if (n.type === "Arrow") return false;
-    if (typeof n.type === "string" && EXIT_KINDS.has(n.type)) return true;
-    return Object.values(n).some(hasExit);
+    if (n.type === "Return" || n.type === "Break" && !inner) return true;
+    return Object.values(n).some((x) => hasExit(x, inner || LOOP_KINDS.has(n.type)));
 }
 
-/** A `while`/`do…while` node, or a refusal when its test is constant-true and its body has no exit: it could only end
+/** A `while`, `do…while` or `for (;;)` node, or a refusal when its test is constant-true (a `for` with no test has one) and its body has no exit: it could only end
  *  by spending the whole budget, so it is stopped before it runs, as an error the model reads (nothing to roll back). */
 function loopWithoutExit(loop: Node): Node {
     if (constantTrue(loop.test) && !hasExit(loop.body)) throw new ResourceStop("loop");
@@ -148,9 +148,21 @@ class Reading {
         }
         const functions: Node[] = [], rest: Node[] = [];
         this.within([...names], () => {
-            for (const s of list) if (declares(s)) functions.push(this.declaredFn(s, list[0].start)); else rest.push(this.statement(s));
+            for (const s of list) if (declares(s)) functions.push(this.declaredFn(s, list[0].start)); else if (s.type === "VariableDeclaration") rest.push(...this.declarators(s)); else rest.push(this.statement(s));
         });
         return [...functions, ...rest];
+    }
+
+    /** A `const`, `let` or `var`: one node for each name it declares, in the order written, as if each had its own word.
+     *  A name is read only after the declarator that gives it its value. */
+    declarators(n: Js): Node[] {
+        const kind = this.kind(n);
+        return n.declarations.map((d: Js): Node => {
+            // `let x;` holds `undefined` from there on. A `var x;` leaves what the name already holds, which the dialect does not do.
+            if (!d.init && kind !== "let") throw new NotInDialect("a declaration without a value is not supported: write `let x = undefined`");
+            const bound = d.id.type === "Identifier" ? { name: this.binding(d.id) } : { pattern: this.pattern(d.id) };
+            return { type: "VarDecl", kind, ...bound, init: d.init ? this.node(d.init) : { type: "Lit", value: undefined }, ln: d.loc.start.line };
+        });
     }
 
     /** A function declaration: a name that can be assigned to, holding the function. */
@@ -263,31 +275,38 @@ export const CONVERT: Readonly<Record<string, (n: Js, r: Reading) => Node>> = { 
     ExpressionStatement: (n, r) => ({ type: "ExprStmt", expr: r.node(n.expression) }),
     IfStatement: (n, r) => ({ type: "If", test: r.node(n.test), cons: r.statement(n.consequent), alt: n.alternate ? r.statement(n.alternate) : null }),
     // `for (const x of iterable)` ONLY: it is as terminating as a spread, since no infinite iterable is reachable (no
-    // generator, and `Symbol` is not in scope). `for (;;)` and `for…in` (a prototype-chain read) are kinds not listed.
+    // generator, and `Symbol` is not in scope). `for…in` (a prototype-chain read) is refused.
     ForOfStatement: (n, r) => {
         if (n.await) throw new NotInDialect("`for await` is not supported", { name: "for" });
-        if (n.left.type !== "VariableDeclaration") throw new NotInDialect("only `for (const x of iterable)` is supported — no C-style `for(;;)`", { name: "for" });
+        if (n.left.type !== "VariableDeclaration") throw new NotInDialect("`for…of` must declare its name: write `for (const x of iterable)`", { name: "for" });
         const id = n.left.declarations[0].id, kind = r.kind(n.left);
         const bound = id.type === "Identifier" ? { name: r.binding(id) } : { pattern: r.pattern(id) };
         // The iterable is read where the loop's own names do not exist yet; the body is read where they do.
         const names = boundNames(id).map((name) => [name, n.right.end] as const);
         return r.within(names, () => ({ type: "ForOf", kind, ...bound, iter: r.node(n.right), body: r.statement(n.body) }));
     },
-    ForStatement: () => { throw new NotInDialect("only `for (const x of iterable)` is supported — no C-style `for(;;)`", { name: "for" }); },
+    // `for (init; test; update)`: as bounded as `while`, each turn spending steps. `turns` are the names every turn gets its own copy of.
+    ForStatement: (n, r) => {
+        const declares = n.init?.type === "VariableDeclaration";
+        const names = declares ? n.init.declarations.flatMap((d: Js) => boundNames(d.id).map((name) => [name, d.end] as const)) : [];
+        // Each carries its line, so what throws there after a turn is not placed on the body's last line.
+        const head = (e: Js): Node => ({ ...r.node(e), ln: e.loc.start.line });
+        return r.within(names, () => loopWithoutExit({
+            type: "For", init: !n.init ? [] : declares ? r.declarators(n.init) : [r.node(n.init)],
+            turns: declares && n.init.kind === "let" ? names.map(([name]: readonly [string, number]) => name) : [],
+            test: n.test ? head(n.test) : { type: "Lit", value: true }, update: n.update ? head(n.update) : null, body: r.statement(n.body),
+        }));
+    },
     ForInStatement: () => { throw new NotInDialect("`for…in` is not supported — use `for (const x of Object.keys(o))` or `.map`", { name: "in" }); },
     WhileStatement: (n, r) => loopWithoutExit({ type: "While", test: r.node(n.test), body: r.statement(n.body) }),
     DoWhileStatement: (n, r) => { const body = r.statement(n.body); return loopWithoutExit({ type: "DoWhile", test: r.node(n.test), body }); },
-    VariableDeclaration: (n, r) => {
-        const kind = r.kind(n), d = n.declarations[0];
-        if (n.declarations.length > 1) throw new NotInDialect("unexpected token ',': declare one name at a time, `const a = 1; const b = 2`", { name: "," });
-        if (!d.init) throw new NotInDialect("a declaration without a value is not supported: write `let x = undefined`");
-        const bound = d.id.type === "Identifier" ? { name: r.binding(d.id) } : { pattern: r.pattern(d.id) };
-        return { type: "VarDecl", kind, ...bound, init: r.node(d.init) };
-    },
+    // `statements` and a `for` read one where it declares something; what is left is the single statement of an `if` or a loop, a `var`.
+    VariableDeclaration: (n, r) => { r.kind(n); return r.refuse(n); },
     ReturnStatement: (n, r) => ({ type: "Return", arg: n.argument ? r.node(n.argument) : { type: "Lit", value: undefined } }),
     ThrowStatement: unreached("throw"),
-    BreakStatement: unreached("break"),
-    ContinueStatement: unreached("continue"),
+    // acorn has already refused one outside a loop; `LabeledStatement` refuses the label a labelled one would name.
+    BreakStatement: (n, r) => n.label ? r.refuse(n) : { type: "Break" },
+    ContinueStatement: (n, r) => n.label ? r.refuse(n) : { type: "Continue" },
     // The evaluator never lets a catch swallow a NotInDialect or a Denied, so `try { <denied op> } catch {}` hides nothing.
     TryStatement: (n, r) => {
         const block = r.node(n.block);

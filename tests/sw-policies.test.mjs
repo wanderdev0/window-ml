@@ -661,7 +661,7 @@ test("every resource stop, stored as evalPolicy stores it, reads as its own phra
     // Enumerated from STOP_BOUND, which is keyed by every StopKind: a new kind, or a reworded stop, reddens a row here.
     const want = {
         steps: "it ran out of steps", "steps-left": "it ran out of steps", depth: "it is nested too deep",
-        loop: P.brokenPhrase("not allowed in a policy: `while` and `do…while` are for scripts, not policies; loop with `for (const x of …)`"),
+        loop: P.brokenPhrase("not allowed in a policy: `while`, `do…while` and `for (;;)` are for scripts, not policies; loop with `for (const x of …)`"),
         string: "it fails when it runs", collection: "it fails when it runs", expanded: "it fails when it runs",
         "expanded-chars": "it fails when it runs", cells: "it fails when it runs",
     };

@@ -18,6 +18,8 @@ import { PrintSwap, abridgeRow, asIs, diffSwap, jsonPathKey } from "./print";
 const CONSTS = Symbol("consts");
 
 const RETURN = Symbol("return");   // sentinel wrapper for a `return` value
+/** What a statement answers when a `break` or a `continue` ran in it: these two objects, never a value a script holds. */
+const BREAK = Object.freeze({ [Symbol("break")]: true }), CONTINUE = Object.freeze({ [Symbol("continue")]: true });   // state: fixed
 
 // Sentinel: an optional chain (`a?.b.c()`) short-circuited. It propagates through the rest of the chain
 // (evalChain/readMember/evalCall) and is unwrapped to `undefined` the moment the chain result is CONSUMED
@@ -34,7 +36,7 @@ const isGuard = (e: unknown): e is NotInDialect | Denied | ResourceStop => e ins
 
 /** Did a statement END the construct around it? The ONE completion signal a loop and a block check; today only `return`
  *  produces it, and a later `break` or `continue` would be recognised here, not in each loop. */
-const completed = (v: unknown): boolean => v !== null && typeof v === "object" && RETURN in (v as object);
+const completed = (v: unknown): boolean => v === BREAK || v === CONTINUE || v !== null && typeof v === "object" && RETURN in (v as object);
 
 // An evaluation in progress: `yield` a value to have the driver await it.
 type Ev<T = unknown> = Generator<unknown, T, unknown>;
@@ -1155,7 +1157,7 @@ export class Evaluator {
                     const child = Object.create(scope);
                     for (const s of node.body) {
                         const v = yield* this.eval(s, child);
-                        if (v && typeof v === "object" && RETURN in v) return v;   // propagate return upward
+                        if (completed(v)) return v;   // propagate a return, a break or a continue upward
                     }
                     return undefined;
                 }
@@ -1196,7 +1198,8 @@ export class Evaluator {
                                 if (node.kind === "const") this.markConst(child, node.name);
                             }
                             const v = yield* this.eval(node.body, child);
-                            if (completed(v)) return v;   // a `return` breaks out + propagates
+                            if (v === BREAK) return undefined;
+                            if (v !== CONTINUE && completed(v)) return v;   // a `return` breaks out + propagates
                         }
                     } finally { this.release(iterable); }
                     return undefined;
@@ -1209,17 +1212,41 @@ export class Evaluator {
                         this.tick();
                         if (!(yield* this.eval(node.test, scope))) return undefined;
                         const v = yield* this.eval(node.body, scope);
-                        if (completed(v)) return v;
+                        if (v === BREAK) return undefined;
+                        if (v !== CONTINUE && completed(v)) return v;
                     }
                 }
                 case "DoWhile": {
                     while (true) {
                         this.tick();
                         const v = yield* this.eval(node.body, scope);
-                        if (completed(v)) return v;
+                        if (v === BREAK) return undefined;
+                        if (v !== CONTINUE && completed(v)) return v;
                         if (!(yield* this.eval(node.test, scope))) return undefined;
                     }
                 }
+                // `for (init; test; update)`, bounded as `while` is. A `let` of its head is copied into a new frame before each
+                // turn's test, so a function made in one turn keeps that turn's value, as in JavaScript; a copy spends a step.
+                case "For": {
+                    let frame = Object.create(scope);
+                    for (const d of node.init) yield* this.eval(d, frame);
+                    const turn = (): void => {
+                        if (!node.turns.length) return;
+                        const next = Object.create(scope);
+                        for (const name of node.turns) { this.tick(); next[name] = frame[name]; }
+                        frame = next;
+                    };
+                    for (turn(); ; turn(), node.update && (yield* this.eval(node.update, frame))) {
+                        this.tick();
+                        if (!(yield* this.eval(node.test, frame))) return undefined;
+                        const v = yield* this.eval(node.body, frame);
+                        if (v === BREAK) return undefined;
+                        if (v !== CONTINUE && completed(v)) return v;
+                    }
+                }
+                // The nearest loop around it takes either: JavaScript has neither outside a loop, nor across a function.
+                case "Break": return BREAK;
+                case "Continue": return CONTINUE;
                 case "Return": return { [RETURN]: yield* this.eval(node.arg, scope) };
                 // `await X` — hand X to the driver, which awaits it (identity on a non-promise). The sync
                 // driver has no way to, so an await inside a host callback (.map/.filter) falls out of dialect.
@@ -1416,7 +1443,7 @@ export class Evaluator {
                     // it (that's the whole safety property); a normal throw (a DOM op, JSON.parse, …) IS caught.
                     let result: unknown, guardErr: NotInDialect | Denied | ResourceStop | null = null, otherErr: unknown, hasOther = false;
                     try {
-                        result = yield* this.eval(node.block, scope);   // undefined or a RETURN wrapper
+                        result = yield* this.eval(node.block, scope);   // undefined or a completion
                     } catch (e) {
                         if (isGuard(e)) guardErr = e;
                         else if (node.handler) {
@@ -1444,12 +1471,12 @@ export class Evaluator {
                             throw e3;
                         }
                         this.failAt = held;
-                        // A `return` in finally overrides a normal result/throw — but NEVER a guard denial.
-                        if (!guardErr && f && typeof f === "object" && RETURN in (f as object)) return f;
+                        // A `return`, `break` or `continue` in finally overrides a normal result/throw — but NEVER a guard denial.
+                        if (!guardErr && completed(f)) { if (hasOther) this.failAt = -1; return f; }
                     }
                     if (guardErr) throw guardErr;   // escalate — no try/catch/finally can paper over a denial
                     if (hasOther) throw otherErr;
-                    return result;                  // undefined or a RETURN wrapper (propagates up the block loop)
+                    return result;                  // undefined or a completion (propagates up the block loop)
                 }
             }
             throw new NotInDialect(`node '${node.type}'`);
