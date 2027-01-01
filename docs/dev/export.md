@@ -97,8 +97,9 @@ in a 720 px column; expect a few times more on a slow machine:
 | rows of 20 matrix cells | 10 ms | 47 ms | 1.07M |
 | fractions, 40 deep | 8 ms | 81 ms | 1.08M |
 
-Nothing drawn is kept: every redraw of a streaming reply typesets all of its formulas again, and pays the layout and paint
-of the whole reply.
+Nothing typeset is kept: every update of a streaming reply typesets all of its formulas again. Layout and paint are paid
+only for the blocks it replaces, those whose HTML changed or whose words are still fading in (`drawBlocks`,
+streaming-md.tsx).
 
 A cited formula is typeset: in the sentence when it is plain, and otherwise in a paragraph of its own. It is typeset only
 when every character is printable ASCII, so `x − y` with a typographic minus is shown as code. And one that Markdown

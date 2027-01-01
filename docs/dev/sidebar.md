@@ -277,7 +277,8 @@ The Markdown export keeps the source. Code: `src/mermaid/`.
   `sandbox="allow-scripts"` everywhere: an opaque origin with no extension APIs and no access to the page. It answers
   with SVG text (`securityLevel: "strict"`, `htmlLabels: false`, so no `foreignObject`), which the page shows as an
   `<img>`, where nothing in it can run. `mermaid-frame.js` is ~5 MB and loads only with the first diagram.
-- **A cache, not a component** (`mermaid-block.ts`). A reply's HTML is replaced wholesale on every streamed token, so
+- **A cache, not a component** (`mermaid-block.ts`). A streaming reply replaces the blocks whose HTML changed (`drawBlocks`,
+  streaming-md.tsx) and every other surface its whole HTML, so a diagram put into one rendering can be gone at the next:
   `markdown()` asks the cache as it builds: a fence drawn before comes out as its `<img>`, one never drawn comes out
   PENDING, and `installMermaid` (one `MutationObserver` per document) draws pending ones and upgrades them in place.
 - **The states.** A fence still open is code: `closeStreaming` closes it as `mermaid_open`, which `markdown()` treats
