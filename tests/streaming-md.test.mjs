@@ -202,3 +202,28 @@ test("a block somebody else took out of the reply is drawn again", () => {
     assert.equal(r.at("<p>a</p><p>b</p>", 3000), 0);
     assert.equal(r.root.innerHTML, "<p>a</p><p>b</p>");
 });
+
+test("the bubble keeps its finished blocks between updates, and counts a kept one by the words it was drawn with", () => {
+    const { h, render } = createRequire(import.meta.url)("preact");
+    const root = document.createElement("div"), had = globalThis.document, hadStyle = globalThis.getComputedStyle, now = performance.now;
+    let at = 0;
+    globalThis.document = document;   // preact creates its elements from the global one
+    globalThis.getComputedStyle = () => ({ getPropertyValue: (p) => p === "--word-fade-ms" ? "380" : "" });
+    performance.now = () => at;
+    const draw = (content, ms) => { at = ms; render(h(StreamingMd, { content, live: true }), root); };
+    try {
+        draw("one two three\n\nx", 1000);
+        draw("one two three\n\nx y", 2000);
+        const first = root.querySelector("p");
+        first.textContent = "drawn";   // two words fewer than it was drawn with
+        draw("one two three\n\nx y zz", 3000);
+        sameNode(root.querySelector("p"), first);
+        assert.equal(first.textContent, "drawn");
+        assert.deepEqual(fadingIn(root), [["w-in", "zz", "0ms"]]);
+    } finally {
+        render(null, root);
+        performance.now = now;
+        if (hadStyle === undefined) delete globalThis.getComputedStyle; else globalThis.getComputedStyle = hadStyle;
+        if (had === undefined) delete globalThis.document; else globalThis.document = had;
+    }
+});
