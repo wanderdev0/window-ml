@@ -160,7 +160,7 @@ object above: the step keeps it as its own `names`, and no page and no model is 
 
 ## Where the refusal is
 
-A cell that asks because it is outside the read-only dialect records where the refused code is, on the step's `askWhy`: `at?: { line, col?, endLine?, endCol? }`. It is the one record of it, for both languages: the approval card marks it in the code, and `ml.current.meta.askedLine` is its `line`.
+A cell that asks because it is outside the read-only dialect records where the refused code is, on the step's `askWhy`: `at?: { line, col?, endLine?, endCol? }`. It is the one record of it, for both languages: the approval card marks it in the code.
 
 - **Counting** is `AskSite`'s: lines from 1, columns from 0 in UTF-16 units, the end exclusive, in the cell's own text as the model wrote it. `col`, `endLine` and `endCol` come all three or not at all. Python gives all four numbers or no `at`; JavaScript gives the line alone until its evaluator records columns.
 - **Set from the refusal itself**, by the checker or the evaluator that refused, never by the cell or a page: a cell evaluated in the page has no `at`, as it has no `why.name`. The worker checks it against its own copy of the code and drops it when the line is past the code's end, a column is past its line, or the end is not after the start. A surface checks the shape again, since a stored event or one from a hub can carry anything.
