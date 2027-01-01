@@ -22,6 +22,7 @@ import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 
 const session = {};
+let runLogFault = null;   // called at each read and write of the run log's key, and may throw
 let tailAnswer = { running: true, text: "" };
 let heldAnswer = null;   // what PY_RESULT holds for a cell that ended unheard
 globalThis.chrome = {
@@ -31,8 +32,8 @@ globalThis.chrome = {
     storage: {
         local: { get: async () => ({}), set: async () => {}, remove: async () => {} },
         session: {
-            get: async (k) => { const keys = typeof k === "string" ? [k] : Array.isArray(k) ? k : Object.keys(k ?? session); return structuredClone(Object.fromEntries(keys.filter((x) => x in session).map((x) => [x, session[x]]))); },
-            set: async (o) => { Object.assign(session, structuredClone(o)); },
+            get: async (k) => { const keys = typeof k === "string" ? [k] : Array.isArray(k) ? k : Object.keys(k ?? session); if (keys.includes("ml_run_log")) runLogFault?.("get"); return structuredClone(Object.fromEntries(keys.filter((x) => x in session).map((x) => [x, session[x]]))); },
+            set: async (o) => { if ("ml_run_log" in o) runLogFault?.("set"); Object.assign(session, structuredClone(o)); },
             remove: async (k) => { for (const x of [k].flat()) delete session[x]; },
         },
         sync: { get: async (d) => ({ ...(d ?? {}) }) }, onChanged: { addListener() {} },
@@ -46,6 +47,7 @@ const { detachTask, dropAllTaskMemory, hydrateTasks, taskRowsOf, stopTaskByPerso
 const { runInboxes } = await import("../src/sw/sw-runs.ts");
 const { pendingApprovals, resolveApproval } = await import("../src/sw/sw-consent.ts");
 const { runLog } = await import("../src/sw/sw-run-log.ts");
+const { housekeeping } = await import("../src/sw/sw-housekeeping.ts");
 
 mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
 
@@ -196,6 +198,27 @@ test("the ask's id in its record is withheld from the model: ml.current.log's vi
     const recs = (await runLog.forRun(c.runId)).filter((e) => e.subsystem === "consent" && e.kind === "task-ask" && e.reason === "ended");
     assert.ok(recs.length >= 1);
     for (const r of currentLogRecords(recs)) assert.equal("ask" in (r.detail ?? {}), false, JSON.stringify(r.detail));
+});
+
+test("a settle that finds its ask already recorded leaves no housekeeping line, though a write of the run log beside it fails", async () => {
+    tailAnswer = { running: true, text: "" };
+    const { c, t } = await leftWaiting({ py: false });
+    const ask = storedRow(c.runId, t.id).askWaiting;
+    runLog.record(c.runId, { subsystem: "consent", kind: "task-ask", reason: "ended", detail: { ask: ask.id } });
+    await runLog.flush();
+    let failed = 0;
+    // Another record arrives while the settle reads, so the settle's own flush has a batch to write, and it fails.
+    runLogFault = (op) => {
+        if (op === "get" && !failed) runLog.record("another-run", { subsystem: "consent", kind: "other" });
+        if (op === "set") { failed++; throw new Error("storage.session unavailable"); }
+    };
+    try {
+        await hydrateTasks(c.runId);
+        assert.ok(await settledOff(c.runId, t.id), "the ask is cleared");
+        await flush();
+        assert.ok(failed > 0, "positive control: a run-log write failed");
+        assert.deepEqual((await housekeeping.all()).filter((e) => e.subsystem === "run-log"), []);
+    } finally { runLogFault = null; }
 });
 
 // --- the control: a running row's ask waits for a host ---
