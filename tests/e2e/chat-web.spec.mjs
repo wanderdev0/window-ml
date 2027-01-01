@@ -4206,9 +4206,9 @@ test("a press during which nothing arrives scrolls nothing on release", async ()
     await page.close();
 });
 
-test("a press that opens a finished step while an answer streams leaves its head where it was pressed", async () => {
+for (const [name, held] of [["a press", 0], ["a press longer than a tap's window", 1400]]) test(`${name} that opens a finished step while an answer streams leaves its head where it was pressed`, async () => {
     const { page, errors } = await open(DESKTOP, "", ORDINARY_FOLD);
-    const w = await followed(page, "f0110504");
+    const w = await followed(page, held ? "f011050d" : "f0110504");
     const head = w.head(1), p = await lineMiddle(head);
     await page.mouse.move(p.x, p.y);
     await page.mouse.down();
@@ -4216,6 +4216,7 @@ test("a press that opens a finished step while an answer streams leaves its head
     await w.stream();
     await w.grew(await w.height());
     await w.hush();
+    if (held) await page.waitForTimeout(held);
     await page.mouse.up();
     await expect(head.locator("..")).toHaveClass(/\bopen\b/);
     await page.waitForTimeout(400);
@@ -4251,6 +4252,31 @@ for (const streams of [false, true]) {
         await page.close();
     });
 }
+
+test("a press that opened a branch leaves it in place for lines that stream long after it", async () => {
+    const { page, errors } = await open(DESKTOP, "", ORDINARY_FOLD);
+    const w = await followed(page, "f011050c", { tree: true });
+    await w.head(1).click();
+    const branch = page.locator(".chat-transcript .jt-clickable", { hasText: "stops" }).last();
+    await branch.waitFor();
+    await page.waitForTimeout(1300);   // past the tap's window (USER_SCROLL_MS) of the click that opened the step
+    await page.locator(".chat-transcript").evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await expect.poll(w.gap).toBeLessThan(2);
+    await page.waitForTimeout(300);
+    const p = await lineMiddle(branch), rows = await page.locator(".chat-transcript .jt-row").count();
+    await page.mouse.click(p.x, p.y, { delay: 100 });
+    await expect.poll(() => page.locator(".chat-transcript .jt-row").count()).toBeGreaterThan(rows + 3);
+    const at = (await branch.boundingBox()).y;
+    await page.waitForTimeout(1300);   // past this press's window too
+    await w.stream();
+    await w.grew(await w.height());
+    await w.hush();
+    await page.waitForTimeout(400);
+    expect(Math.abs((await branch.boundingBox()).y - at)).toBeLessThan(2);
+    expect(Math.abs(at - p.y), "the release left it under the pointer").toBeLessThan(30);
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
 
 test("a press that opens a branch in the same frame as its release leaves it where it was pressed", async () => {
     const { page, errors } = await open(DESKTOP, "", ORDINARY_FOLD);
@@ -4357,10 +4383,13 @@ test("touch: a finger held on a link while an answer streams reaches it, and a f
     const p = await lineMiddle(w.link);
     await touch("touchStart", [p]);
     const held = await w.top();
-    await w.stream();
-    await w.grew(await w.height());
+    // Lines at once, and waited for in the page: a finger held for half a second is a long press, which sends no click.
+    await page.evaluate(async () => {
+        const el = document.querySelector(".chat-transcript"), from = el.scrollHeight;
+        for (let i = 0; i < 4; i++) globalThis.__more();
+        while (el.scrollHeight < from + 60) await new Promise((r) => requestAnimationFrame(r));
+    });
     expect(await w.top(), "nothing scrolls while the finger is down").toBe(held);
-    await w.hush();
     await touch("touchEnd", []);
     await expect.poll(w.clicked).toEqual(["fare table"]);
     await expect.poll(w.gap).toBeLessThan(2);

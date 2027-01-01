@@ -395,6 +395,11 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
             owed = unfolds = false;
             clicked = null;
             if (catchUp) el.scrollTop = el.scrollHeight;
+            if (!opened) return;
+            // The observer may have seen this growth during the hold, and would not judge it again. What is still to
+            // unfold is judged from here on, however long the press was.
+            if (h > lastH) stuck.current = false;
+            byTap.current = Date.now();
         }, (t) => t instanceof Element && keepsFollow(t));
         // Registered after the hold's own listeners, so `at()` already answers for this press.
         const pressed = (): void => { clicked = null; unfolds = false; if (hold.at() !== null && pin.stop()) owed = true; };
