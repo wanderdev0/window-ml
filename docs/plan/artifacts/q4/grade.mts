@@ -4,8 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { JSDOM } from "jsdom";
 import { Evaluator, runAsync } from "../../../../src/readonly-exec/evaluator";
-import { Parser } from "../../../../src/readonly-exec/parser";
-import { tokenize } from "../../../../src/readonly-exec/tokenizer";
+import { readScript } from "../../../../src/readonly-exec/read-script";
 
 const DIR = path.join(path.dirname(new URL(import.meta.url).pathname), "replies");
 const CSV = "month,mm\nJan,78\nFeb,61\nMar,55\nApr,49\nMay,52\nJun,60\nJul,71\nAug,80\nSep,66\nOct,88\nNov,95\nDec,84";
@@ -76,7 +75,7 @@ async function runData(art: any) {
     env.root = ev.ownedCopy(viewOf(art.body ?? ""));
     const errors: { where: string; msg: string }[] = [];
     for (const [i, src] of (art.scripts ?? []).entries()) {
-        try { await runAsync(ev.eval(new Parser(tokenize(src)).parseProgram(), Object.create(env))); }
+        try { await runAsync(ev.eval(readScript(src), Object.create(env))); }
         catch (e: any) { errors.push({ where: `script ${i}`, msg: e.message }); }
     }
     const hs = handlers(env.root);
@@ -107,7 +106,7 @@ for (const f of fs.readdirSync(DIR).filter((x) => x.endsWith(".json")).sort()) {
     try { art = JSON.parse(fence?.[1] ?? ""); } catch { }
     const row: any = { model: r.model, shape: r.shape, task: r.task, json: !!art, scripts: art?.scripts?.length ?? 0, lines: (art?.scripts ?? []).join("\n").split("\n").length, parse: [] as string[], run: [] as string[] };
     if (art) {
-        for (const [i, src] of (art.scripts ?? []).entries()) { try { new Parser(tokenize(src)).parseProgram(); } catch (e: any) { row.parse.push(construct(e.message)); } }
+        for (const [i, src] of (art.scripts ?? []).entries()) { try { readScript(src); } catch (e: any) { row.parse.push(construct(e.message)); } }
         if (r.shape === "data") { const d = await runData(art); row.run = d.errors.map((e) => construct(e.msg)); row.handlers = d.handlers; row.fired = d.fired; row.state = d.state; row.runRaw = d.errors;
             // Did it get the answer right, not only run? Each task's check reads the view (or, for the todo, the state).
             const RIGHT: Record<string, () => boolean> = {

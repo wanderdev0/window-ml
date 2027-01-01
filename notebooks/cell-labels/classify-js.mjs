@@ -4,15 +4,14 @@
 //   node --import tsx notebooks/cell-labels/classify-js.mjs [--rules <file>] < cells.jsonl > labels.jsonl
 //
 // Each input line is `{ "id": …, "js": "<source>" }`; each output line is `{ "id", "labels", "flags", "imports",
-// "lines", "parser" }`. A cell is parsed by the dialect's own parser first (after the pointer macro, as `exec` runs it),
+// "lines", "parser" }`. A cell is read by the dialect's own reader first (after the pointer macro, as `exec` runs it),
 // and by acorn when the dialect refuses it; both trees are read as ESTree. The rules are labels.json.
 
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as acorn from "acorn";
-import { tokenize } from "../../src/readonly-exec/tokenizer.ts";
-import { Parser } from "../../src/readonly-exec/parser.ts";
+import { readScript } from "../../src/readonly-exec/read-script.ts";
 import { expandPointers } from "../../src/pointers/pointer-macro.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -32,10 +31,7 @@ function estree(n) {
     switch (n.type) {
         case "Program": return { type: "Program", body: n.body.map(e) };
         case "Block": return { type: "BlockStatement", body: n.body.map(e) };
-        // The dialect reads `function f(x) { … }` as a statement holding an unnamed function; acorn, as a declaration.
-        case "ExprStmt": return n.expr.type === "Arrow" && n.expr.body.type === "Block" && !n.expr.paren
-            ? { type: "FunctionDeclaration", params: n.expr.params.map(e), body: e(n.expr.body) }
-            : { type: "ExpressionStatement", expression: e(n.expr) };
+        case "ExprStmt": return { type: "ExpressionStatement", expression: e(n.expr) };
         case "If": return { type: "IfStatement", test: e(n.test), consequent: e(n.cons), alternate: e(n.alt) };
         case "ForOf": return { type: "ForOfStatement", left: { type: "VariableDeclaration", kind: n.kind, declarations: [{ type: "VariableDeclarator", id: n.pattern ? e(n.pattern) : id(n.name), init: null }] }, right: e(n.iter), body: e(n.body) };
         case "VarDecl": return { type: "VariableDeclaration", kind: n.kind, declarations: [{ type: "VariableDeclarator", id: n.pattern ? e(n.pattern) : id(n.name), init: e(n.init) }] };
@@ -71,7 +67,7 @@ function estree(n) {
 /** The cell's tree and which parser built it, or null when neither parses it. */
 export function parseCell(js) {
     const src = expandPointers(js).code;
-    try { return { tree: estree(new Parser(tokenize(src)).parseProgram()), parser: "dialect" }; } catch { /* the fallback below */ }
+    try { return { tree: estree(readScript(src)), parser: "dialect" }; } catch { /* the fallback below */ }
     try {
         return { tree: acorn.parse(src, { ecmaVersion: "latest", sourceType: "script", allowReturnOutsideFunction: true, allowAwaitOutsideFunction: true }), parser: "acorn" };
     } catch {

@@ -22,7 +22,7 @@ import { WhyText } from "../policy-name";
 import { visibleControls } from "../../agent/security";
 import { services } from "../services";
 import { afterOwnAnimations } from "../after-animations";
-import { FactList, askLines, hotOn } from "./ask-card";
+import { FactList, askLines, hotOn, stopOf } from "./ask-card";
 import { AnswerScope, mayAnswerNow } from "./answer-scope";
 import { IconWarn } from "../icons";
 import { scrollToStepSeq } from "./step-scroll";
@@ -99,7 +99,7 @@ export function taskPauseSites(asks: readonly HeldTaskAsk[], st: { step?: number
         if (due !== undefined && (until === undefined || due < until)) until = due;
         cards ??= deckCards(deckWaiting(asks, hash, live), ui);
         const i = cards.findIndex((c) => c.id === a.id);
-        return [{ ...site, ask: taskMarkKey(hash, a.id), task: true, ...(values ? { values, factsAt: "below" as const } : {}), ...(i >= 0 && cards.length > 1 ? { n: i + 1, of: cards.length } : {}) }];
+        return [{ ...site, ...stopOf(a), ask: taskMarkKey(hash, a.id), task: true, ...(values ? { values, factsAt: "below" as const } : {}), ...(i >= 0 && cards.length > 1 ? { n: i + 1, of: cards.length } : {}) }];
     });
     return { sites, until };
 }
@@ -350,7 +350,7 @@ function CellExcerpt({ a, hash }: { a: HeldTaskAsk; hash: string }) {
     if (!ex) return null;
     // The WHOLE cell is highlighted and each kept row cut to its window (`slice`), so the excerpt is coloured as the cell is.
     // The card's facts stand above this excerpt.
-    const mark = { line: ex.mark.line, col: ex.mark.col, endLine: ex.mark.endLine, endCol: ex.mark.endCol, values: pauseValuesOf(a.values), factsAt: "above" as const };
+    const mark = { line: ex.mark.line, col: ex.mark.col, endLine: ex.mark.endLine, endCol: ex.mark.endCol, ...stopOf(a), values: pauseValuesOf(a.values), factsAt: "above" as const };
     return (
         <div class="task-ask-excerpt">
             <Code text={code!} visible="prose" lang="python" slice={whole ? undefined : { first: ex.first, cuts: ex.cuts }} pause={mark} />

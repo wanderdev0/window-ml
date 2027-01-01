@@ -18,6 +18,7 @@ import { benchVarsScript } from "./bench-vars";
 import { loadInOrder, startPackages, PY_PACKAGE_LOADS, PY_LAZY_LOADS, PY_BENCH_BASE_NAMES, pyodideLoadOptions, pinEnvironment, type EachLoad } from "./python-env";
 import { DIALECT_FILES, DIALECT_MODULES, DIALECT_NODES } from "./dialect-data";
 import { cellParts, LOADERS_INSTALL, COMPLETE_HELPER, completeIn, RESET, injectInputs, stdoutWriter, bindTableBytes, bytesOut, takeIpc, releaseNamespace, hostRunScript, type PyCompletion } from "./python-runtime";
+import { importPath, ODD_PATH, type ImportPath } from "./python-import-path";
 import { cellNames, runNames, ODD_BUILTIN, ODD_KEY, type CellNames } from "./python-cell-names";
 import { nameRecorder, type NameRecord, type NameRecorder } from "./name-record";
 import { dialectSetup, libraryLoad, libraryShape, listingSteps, type DialectLibrary } from "./python-dialect-run";
@@ -32,6 +33,7 @@ import { OTHER_TEXT, repiece } from "./py-traceback";
 import { cutText, shownText } from "./pkg-card";
 import { unpackWheel } from "./pkg-archive";
 import { sharePackages, type SharedPackages } from "./shared-packages";
+import { stoppedNotes } from "./stopped-note";
 import { pythonTable, type PythonTable, type PythonTableCut } from "../table/table-fit";
 
 // Captured BEFORE the lockdown's strip removes `postMessage` from `self` (`STRIPPED_NAMES`). Every reply
@@ -111,9 +113,10 @@ const pendingWire = new Map<number, { resolve: (answerJson: string) => void; bin
  * later `ML_ANSWER` push (LANE_1_PR2_DESIGN.md).
  * @param id the run message id this call rides (so a late answer can be dropped if the run is gone)
  * @param bind binds a stored table's bytes, which an `ml.table` answer carries beside its JSON, into the cell's namespace
+ * @param carried told each request's `site` just before it is posted ({@link stoppedNotes})
  * @returns `send(request_json) -> answer_json`, awaiting through a per-call ask
  */
-function makeWireSend(id: number, bind: (buffer: ArrayBuffer, name: string) => void): (requestJson: string, bytes?: any) => Promise<string> {
+function makeWireSend(id: number, bind: (buffer: ArrayBuffer, name: string) => void, carried: (site: unknown) => void): (requestJson: string, bytes?: any) => Promise<string> {
     return (requestJson: string, bytes?: any) => new Promise((resolve) => {
         let seq: number;
         try { seq = Number(JSON.parse(requestJson)?.seq); } catch { resolve(JSON.stringify({ seq: -1, error: { code: "Failed", message: "the request was not readable" } })); return; }
@@ -125,6 +128,7 @@ function makeWireSend(id: number, bind: (buffer: ArrayBuffer, name: string) => v
             const { call, args, site } = JSON.parse(requestJson) as { call: string; args: unknown[]; site?: unknown };
             // An `ml.vars.set` of a DataFrame carries its Arrow bytes beside the request: copied out of the interpreter's memory, then moved.
             const table = bytes === undefined || bytes === null ? undefined : bytesOut(bytes);
+            carried(site);
             post({ id, mlCall: { seq, call, args: args ?? [], ...(site !== undefined ? { site } : {}), ...(table ? { table } : {}) } }, { transfer: table ? [table] : [] });
         } catch (e) {
             pendingWire.delete(seq);
@@ -134,6 +138,7 @@ function makeWireSend(id: number, bind: (buffer: ArrayBuffer, name: string) => v
 }
 
 let pyodideReady: Promise<any> | null = null;
+let imports: ImportPath | null = null;   // state: plumbing — sets where a cell's imports look, library folders or the working directory too; built first at boot
 let names: CellNames | null = null;   // state: plumbing — takes our names out of a namespace for an inside cell; built at boot
 let recorder: NameRecorder | null = null;   // state: plumbing — which names each cell set, for the panel; built at boot
 let interpreter: any = null;   // state: plumbing — the started interpreter, for the kernel-death probe; dies with the worker
@@ -169,6 +174,8 @@ function getPyodide(by: "prewarm" | "run" = "run"): Promise<any> {
         // hook. Set before the lockdown, like every hook here.
         if (py._api) py._api.on_fatal = (e: unknown) => { fatalCause ??= String((e as Error)?.message ?? e); };
         if (interruptFlag) py.setInterruptBuffer(interruptFlag);
+        // guards: the Python worker's start-up imports from the library folders only.
+        imports = importPath(py);
         // A sleep a Stop can end, in a namespace of its own: before the packages, so a library that binds `sleep` gets this one.
         { const own = py.globals.get("dict")(); try { py.runPython(SLEEP_INSTALL, { globals: own }); } finally { own.destroy(); } }
         // Every directory listing is charged to the cell running inside the dialect, before it lists (listing-charge.ts);
@@ -181,7 +188,7 @@ function getPyodide(by: "prewarm" | "run" = "run"): Promise<any> {
             const chargeListing = charge ? (names: number) => charge(listingSteps(names)) : undefined;
             const mount = makeFilesMount({ FS: py.FS, ERRNO_CODES: py.ERRNO_CODES, call, data, Interrupted, home: filesHome, chargeListing });
             filesMount = mount;
-            mount.remount();
+            mount.remount(false);
             // A hidden file's refusal in the reader's words, not "Permission denied": the model acts on the text.
             py.runPython(FILES_OPEN_WORDS);
             const install = py.globals.get("_ml_files_install");
@@ -203,6 +210,7 @@ function getPyodide(by: "prewarm" | "run" = "run"): Promise<any> {
         }, recorded);
         // Before any cell can run, and before the lockdown: it keeps the builtins as they are now.
         names = cellNames(py);
+        imports.library(true);
         recorder = nameRecorder(py);
         if (READONLY) {
             // The readonly worker's security model: ses `lockdown()` + the allow-list strip + the harness's
@@ -361,6 +369,8 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
     // membership runs nothing unasked; the cell is reported outside and goes to the person.
     // First of all: the setup, a library and the cell all reach Python that reads the interpreter's own builtins.
     if (inside && names!.changed()) return { ok: false, stdout: "", notInDialect: ODD_BUILTIN };
+    // Before the setup, which imports too. An outside cell gets the working directory back right before its script.
+    if (inside && !imports!.library(false)) return { ok: false, stdout: "", notInDialect: ODD_PATH };
     const unready = inside ? await dialectReason(py) : "";
     if (unready) return { ok: false, stdout: "", notInDialect: unready };
     // The person's approved libraries, each loaded once per pin: one this load refuses is simply not importable, so a
@@ -418,7 +428,12 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         // THE `ml` WIRE TRANSPORT: a leading-underscore global the wrapper folds into `_ml_make` and drops.
         // The worker never sees the client handle (the offscreen document stamps it); this only posts
         // `{ seq, call, args }` and resolves when the answer comes back (LANE_1_PR2_DESIGN.md).
-        if (wire) ns.set("_ml_send", makeWireSend(msgId, (buffer, name) => { bindTableBytes(py, ns, buffer, name); tableBufs.push(name); }));
+        if (wire) {
+            // Where the cell is stopped while a call waits: the position alone, stamped outside like a call.
+            const notes = stoppedNotes({ send: (at) => post({ id: msgId, mlStopped: { at } }), waiting: () => pendingWire.size > 0, now: () => performance.now(), setTimer: (fn, ms) => { setTimeout(fn, ms); } });
+            ns.set("_ml_send", makeWireSend(msgId, (buffer, name) => { bindTableBytes(py, ns, buffer, name); tableBufs.push(name); }, notes.carried));
+            ns.set("_ml_stopped", notes.say);
+        }
         // LIVE stdout tee (opt-in streaming): Pyodide's JS-side setStdout wraps the interpreter's real stdout,
         // which the prelude's _MlTee writes through to. No callback object lands in the namespace — a JsProxy
         // of one is a JS `Function` constructor to a hostile cell. Cleared in finally.
@@ -434,6 +449,7 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         await py.runPythonAsync(setup, { globals: ns });
         // Again, last before the script: the setup, or a library's load, can run what an approved cell left (a __del__).
         if (inside && names!.changed()) return timed({ ok: false, stdout: "", notInDialect: ODD_BUILTIN });
+        if (!inside) imports!.working();
         watch?.start();
         // THE USER'S CELL IS ABOUT TO RUN. Said out loud so the offscreen watchdog swaps the generous START
         // bound for the script's own 15s at the only moment that 15s is meant to measure.
@@ -518,7 +534,7 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         watch?.close();
         if (at !== ns) at.destroy();
         if (!kept) injectInputs(ns, null, harness);
-        if (wire) { try { ns.delete("_ml_send"); } catch { /* the wrapper dropped it */ } }
+        if (wire) for (const name of ["_ml_send", "_ml_stopped"]) { try { ns.delete(name); } catch { /* the wrapper dropped it */ } }
         if (onStdout) { try { py.setStdout({}); } catch { /* ignore */ } }
         for (const name of tableBufs) { try { ns.delete(name); } catch { /* the frame builder already took it */ } }
         try { ns.delete("_ipc_result"); } catch { /* not set */ }

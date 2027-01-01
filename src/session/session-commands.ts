@@ -287,6 +287,11 @@ export interface CommandDeps {
     /** capture a tab as a data URL, only while it is the one its window shows; null when it is not, or stopped being
      *  while the capture was taken (`captureOwnTab`, sw-capture.ts) */
     captureTab(tabId: number, opts: { format: "png" | "jpeg"; quality?: number }): Promise<string | null>;
+    /** capture a tab its window does not show, through the debugger with our own panels masked: a PNG, or the sentence it
+     *  is refused with (`shotBehind`, shot-behind.ts). Absent, such a tab is not captured */
+    captureBehind?(tabId: number): Promise<{ image: string } | { refused: string }>;
+    /** a PNG of `captureBehind` as a JPEG of `quality` percent */
+    asJpeg?(image: string, quality: number): Promise<string>;
     now(): number;
 }
 
@@ -1317,16 +1322,28 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
                 ({ tabId, documentId } = t);
             } else return fail("invalid", "a screenshot needs a tab or a session");
             const tab = await deps.getTab(tabId);
-            if (!tab) return fail("not-found", "no such tab");
-            // The browser can capture only what a window shows. Attaching the debugger to capture a background tab
-            // would put a banner on someone's screen for a remote look, so that is not done on the quiet.
-            if (!tab.active || tab.windowId == null) return fail("conflict", "that tab is not in front in its window, so it cannot be captured");
+            if (!tab || !/^https?:/i.test(tab.url)) return fail("not-found", "no such tab");
+            // Privacy mode's refusal, from either way, is the person's sentence.
+            const failed = (err: unknown): CommandResult<any> => (err instanceof PlacementRefused ? fail("forbidden", err.message) : fail("failed", (err as Error)?.message || String(err)));
+            // The browser itself captures only what a window shows. Any other tab is captured through the debugger, which
+            // shows Chrome's bar meanwhile (SESSION_CONTRACT.md, "A one-off screenshot").
+            const inFront = tab.active && tab.windowId != null;
+            if (!inFront && !deps.captureBehind) return fail("conflict", "that tab is not in front in its window, so it cannot be captured");
+            let behind = "";
+            if (!inFront) {
+                try {
+                    const r = await deps.captureBehind!(tabId);
+                    if ("refused" in r) return fail("conflict", r.refused);
+                    behind = r.image;
+                } catch (err) { return failed(err); }
+            }
             const ceiling = Math.min(Number.isFinite(c.maxBytes) && (c.maxBytes as number) > 0 ? (c.maxBytes as number) : SCREENSHOT_MAX_BYTES, SCREENSHOT_MAX_BYTES);
             const attempts: { format: "png" | "jpeg"; quality?: number }[] = [{ format: "png" }, { format: "jpeg", quality: 80 }, { format: "jpeg", quality: 60 }, { format: "jpeg", quality: 40 }];
             for (const a of attempts) {
                 let image: string | null;
-                try { image = await deps.captureTab(tabId, a); }
-                catch (err) { return fail("failed", (err as Error)?.message || String(err)); }
+                // One capture of a tab behind is taken, and re-encoded: another would be another attach, of a later page.
+                try { image = inFront ? await deps.captureTab(tabId, a) : a.format === "png" || !deps.asJpeg ? behind : await deps.asJpeg(behind, a.quality!); }
+                catch (err) { return failed(err); }
                 if (image === null) return fail("conflict", "that tab is not in front in its window, so it cannot be captured");
                 // Navigated while it was taken: the picture may be of another page, so it is dropped.
                 if (documentId && await deps.documentOf?.(tabId) !== documentId) return movedTab();

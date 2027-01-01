@@ -7,11 +7,11 @@ import { CURRENT_READ_ONLY, currentWriteText } from "../agent/current-read-only"
 import { isEmbedding } from "../ml/embedding";   // by brand, as a table is; embedding.ts imports nothing
 import { isTable, isStoredTable, isFrozenTablePart, isEditableTable, READ_ONLY_TABLE } from "../table/table-brand";   // a table facade is recognised by BRAND, and the brand module is itself dependency-free
 import { NotInDialect, ResourceStop, Stopped, MAX_STRING, MAX_COLLECTION, Denied, riskyRegex, MAX_STORED_CELLS, STEP_BUDGET, NeedsPage, MAX_CALL_DEPTH, HOST_CHARS_PER_STEP, HOST_HASH_ELEMENTS_PER_STEP, HOST_NAMED_ELEMENTS_PER_STEP, HOST_PRINT_CHARS_PER_STEP, HOST_SCAN_CHARS_PER_STEP, FIXED_SLICE_FREE_CHARS, HOST_SCAN_ELEMENTS_PER_STEP, HOST_COPY_ELEMENTS_PER_STEP, EXPANDED_PARTS_PER_STEP, MAX_EXPANDED, MAX_EXPANDED_CHARS } from "./limits";
-import { Node } from "./parser";
+import { Node } from "./read-script";
 import { regexSteps } from "./regex-cost";
 import { buildsResult } from "./result-marks";
 import { replaceSize, replaceWorstCase } from "./replace-size";
-import { isSet, isMap, isStringObject, isRegExpObject, regexKeepsPlace, drainIterator, isWritableTarget, ReadonlyRealm, DENIED_PROPS, isDomCollection, tokenListBrand, SAFE_CONSTRUCTORS, ANSWER_METHODS, SH_READONLY_METHODS, TASKS_READONLY_METHODS, VIEW_READONLY_METHODS, VARS_READONLY_METHODS, tasksAsks, methodAllowed, kindOf, MUTATING_METHODS, CALLABLE_ROOTS, INTRINSIC_CALLBACKS, INTRINSIC_ROOTS, COERCING_CALLBACKS, convertingArgs, ROOT_CONVERTS, CTOR_CONVERTS, CTOR_ITERABLES, convertsByIntrinsics, argWrites, isBoxedPrimitive } from "./policy";
+import { isSet, isMap, isStringObject, isRegExpObject, regexKeepsPlace, drainIterator, isWritableTarget, ReadonlyRealm, DENIED_PROPS, isDomCollection, tokenListBrand, SAFE_CONSTRUCTORS, ANSWER_METHODS, SH_READONLY_METHODS, TASKS_READONLY_METHODS, VIEW_READONLY_METHODS, VARS_READONLY_METHODS, FS_READONLY_METHODS, fsAsks, tasksAsks, methodAllowed, kindOf, MUTATING_METHODS, CALLABLE_ROOTS, INTRINSIC_CALLBACKS, INTRINSIC_ROOTS, COERCING_CALLBACKS, convertingArgs, ROOT_CONVERTS, CTOR_CONVERTS, CTOR_ITERABLES, convertsByIntrinsics, argWrites, isBoxedPrimitive } from "./policy";
 import { PrintSwap, abridgeRow, asIs, diffSwap, jsonPathKey } from "./print";
 
 /** Per-frame set of names declared `const`, kept off the frame's own enumerable keys. */
@@ -1106,7 +1106,16 @@ export class Evaluator {
         }
         return frame;
     }
-    private writableFrame(scope: any, name: string): any {
+    /** A name the reader marked `early` is declared further down than this function reads it. Until that declaration has
+     *  run, only the environment's or an earlier exec's name of that spelling is there, and JavaScript would not read it. */
+    private reached(node: Node, scope: any): void {
+        if (!node.early) return;
+        const frame = this.frameOf(scope, node.name);
+        if (!frame || frame === this.keptFrame || Object.getPrototypeOf(frame) === null) throw new NotInDialect(`'${node.name}' is used before its declaration`, { name: node.name });
+    }
+    private writableFrame(scope: any, target: Node): any {
+        this.reached(target, scope);
+        const name: string = target.name;
         const frame = this.frameOf(scope, name);
         if (!frame) throw new Denied(`'${name}' is not declared in this script — assignment never creates a binding here`, { name });
         if (Object.getPrototypeOf(frame) === null) throw new Denied(`'${name}' belongs to the page's environment and cannot be assigned to`, { name });
@@ -1219,6 +1228,7 @@ export class Evaluator {
                     return re;
                 }
                 case "Ident": {
+                    this.reached(node, scope);
                     if (node.name in scope) return scope[node.name];
                     throw new Denied(`'${node.name}' is not available`, { name: node.name });
                 }
@@ -1269,6 +1279,9 @@ export class Evaluator {
                     return fn;
                 }
                 case "New": {
+                    // The constructor is the builtin, so one the script binds (`own`, from the reader) or an earlier exec left asks.
+                    const front = this.frameOf(scope, node.ctor);
+                    if (node.own || front && Object.getPrototypeOf(front) !== null) throw new NotInDialect(`new ${node.ctor}(): '${node.ctor}' is a name you declared; rename it`, { name: node.ctor });
                     const ctor = SAFE_CONSTRUCTORS[node.ctor];
                     // A policy is a function of the call alone: the clock is not one of its facts.
                     if (node.ctor === "Date" && this.realm === "policy") throw new NotInDialect("new Date() reads the clock, which is not a fact of the call");
@@ -1299,9 +1312,11 @@ export class Evaluator {
                         // The TARGET is checked before anything is computed. `ml += 1` would otherwise coerce the
                         // facade on its way to a refusal and report "Cannot convert object to primitive value" — a
                         // runtime error about the wrong thing, where the answer is that the name is not the script's.
-                        const frame = this.writableFrame(scope, node.target.name);
+                        const frame = this.writableFrame(scope, node.target);
+                        // `a += f()` adds to what `a` held BEFORE `f` ran, as in JavaScript.
+                        const before = node.op === "=" ? undefined : frame[node.target.name];
                         const rhs = yield* this.eval(node.value, scope);
-                        const val = node.op === "=" ? rhs : this.applyBinary(node.op, frame[node.target.name], rhs);
+                        const val = node.op === "=" ? rhs : this.applyBinary(node.op, before, rhs);
                         frame[node.target.name] = val;
                         return val;
                     }
@@ -1318,8 +1333,9 @@ export class Evaluator {
                     if (!this.owned.has(obj) || !isWritableTarget(obj))
                         throw new Denied("can only assign to an object or array you built — never a DOM node, a page object, or the environment");
                     this.notIterating(obj, "assign into");
+                    const before = node.op === "=" ? undefined : this.prop(obj, key);
                     const rhs = yield* this.eval(node.value, scope);
-                    const val = node.op === "=" ? rhs : this.applyBinary(node.op, this.prop(obj, key), rhs);
+                    const val = node.op === "=" ? rhs : this.applyBinary(node.op, before, rhs);
                     obj[key] = val;
                     return val;
                 }
@@ -1328,7 +1344,7 @@ export class Evaluator {
                 case "Update": {
                     const delta = node.op === "+" ? 1 : -1;
                     if (node.arg.type === "Ident") {
-                        const frame = this.writableFrame(scope, node.arg.name);
+                        const frame = this.writableFrame(scope, node.arg);
                         const before = Number(frame[node.arg.name]);
                         frame[node.arg.name] = before + delta;
                         return node.prefix ? before + delta : before;
@@ -1492,6 +1508,8 @@ export class Evaluator {
             // `ml.vars` — the run's kept values, with its OWN allowlist (VARS_READONLY_METHODS), by identity too. Its `set` and
             // `delete` change the script's buffer in the worker, so the rules for writing into a container do not apply.
             const onVars = this.ml !== null && obj != null && obj === (this.ml as Record<string, unknown>).vars;
+            // `ml.fs` — the run's files, with its OWN allowlist (FS_READONLY_METHODS: the reads), by identity too.
+            const onFs = this.ml !== null && obj != null && obj === (this.ml as Record<string, unknown>).fs;
             // `ml.view` — compiling a view, with its OWN allowlist (VIEW_READONLY_METHODS: compile), by identity too.
             const onView = this.ml !== null && obj != null && obj === (this.ml as Record<string, unknown>).view;
             // THE CURATED FACADES FIRST, where absence is a REFUSAL rather than a typo. `ml` holds only the
@@ -1515,6 +1533,8 @@ export class Evaluator {
                 if (!TASKS_READONLY_METHODS.has(key)) throw tasksAsks(key);
             } else if (onVars) {
                 if (!VARS_READONLY_METHODS.has(key)) throw new NotInDialect(`ml.vars.${key} is not in the read-only dialect: it is put to the person`, { name: `ml.vars.${key}` });
+            } else if (onFs) {
+                if (!FS_READONLY_METHODS.has(key)) throw fsAsks(key);
             } else if (onView) {
                 if (!VIEW_READONLY_METHODS.has(key)) throw new NotInDialect(`ml.view.${key} is not in the read-only dialect: it is put to the person`, { name: `ml.view.${key}` });
             } else if (!methodAllowed(obj, key, this.isTokenList)) {
@@ -1584,10 +1604,10 @@ export class Evaluator {
             const kind = kindOf(obj, this.isTokenList);
             this.convertingArgsAreData(kind, key, args);
             this.regexIsOurs(kind, obj, key, args);
-            const builder = onMl ? "ml" : onAnswer ? "answer" : onSh ? "sh" : onTasks ? "tasks" : onVars ? "vars" : onView ? "view" : onStrict ? "effects" : kind;   // the row of BUILDS / KEEPS_MARK
+            const builder = onMl ? "ml" : onAnswer ? "answer" : onSh ? "sh" : onTasks ? "tasks" : onVars ? "vars" : onFs ? "fs" : onView ? "view" : onStrict ? "effects" : kind;   // the row of BUILDS / KEEPS_MARK
             // The cell's meter (CELL_FACTS.md): from the preflight to the copy's charge every step is this call's, but a callback's.
-            const row = this.meter === null ? null : this.meterRow(onMl ? `ml.${key}` : onSh ? `ml.sh.${key}` : onTasks ? `ml.tasks.${key}` : onVars ? `ml.vars.${key}` : onView ? `ml.view.${key}` : onAnswer ? `ml.answer.${key}` : hostName(obj, key, this.isTokenList));
-            if (row !== null && (onMl || onSh || onTasks || onVars || onView)) { const member = onSh ? `sh.${key}` : onTasks ? `tasks.${key}` : onVars ? `vars.${key}` : onView ? `view.${key}` : key; this.meter!.wire.set(member, (this.meter!.wire.get(member) ?? 0) + 1); }
+            const row = this.meter === null ? null : this.meterRow(onMl ? `ml.${key}` : onSh ? `ml.sh.${key}` : onTasks ? `ml.tasks.${key}` : onVars ? `ml.vars.${key}` : onFs ? `ml.fs.${key}` : onView ? `ml.view.${key}` : onAnswer ? `ml.answer.${key}` : hostName(obj, key, this.isTokenList));
+            if (row !== null && (onMl || onSh || onTasks || onVars || onFs || onView)) { const member = onSh ? `sh.${key}` : onTasks ? `tasks.${key}` : onVars ? `vars.${key}` : onFs ? `fs.${key}` : onView ? `view.${key}` : key; this.meter!.wire.set(member, (this.meter!.wire.get(member) ?? 0) + 1); }
             const chargedBefore = this.chargeTo;
             if (row !== null) this.chargeTo = row;
             const outer = this.foreseen;   // of a call this one runs inside (a replacer's own `JSON.stringify`)
@@ -1635,6 +1655,12 @@ export class Evaluator {
             // It may hold more than MAX_COLLECTION elements: the read was charged by its stored size, and every later step by the list's length.
             // The promise itself is handed over, so `Promise.all(names.map((n) => ml.vars.get(n)))` works.
             if (onVars && out instanceof Promise) return buildsResult("vars", key, args, out) ? out.then((v) => this.own(v)) : out;
+            // So is what `ml.fs` lists; its text is held to the string cap, as any call's.
+            if (onFs && out instanceof Promise) {
+                const read = out.then((v) => buildsResult("fs", key, args, v) ? this.own(this.sized(v)) : this.sized(v));
+                read.catch(() => {});   // one the script never waits for is no error of the worker's
+                return read;
+            }
             // A STORED table's reads are requests too (POINTER_VALUES slice 7), awaited the same way. Inside a `.map`
             // callback there is nowhere to await, so one there falls out of dialect rather than handing back a promise.
             if (onMl || isStoredTable(obj)) return done((out != null && typeof (out as { then?: unknown }).then === "function") ? yield out : out);
@@ -1647,7 +1673,7 @@ export class Evaluator {
         // Ident(args) — only whitelisted coercion/parse builtins.
         // Judged by VALUE: the root's own function, by identity. A script that rebinds the name (`const Number = …`) has an ordinary
         // value, which falls through to the arrow path below and is refused there unless the script wrote it.
-        if (callee.type === "Ident" && CALLABLE_ROOTS.has(callee.name) && callee.name in scope && this.isOwnRoot(callee.name, scope[callee.name])) {
+        if (callee.type === "Ident" && !callee.early && CALLABLE_ROOTS.has(callee.name) && callee.name in scope && this.isOwnRoot(callee.name, scope[callee.name])) {
             const fn = scope[callee.name] as Function;
             const args = yield* this.evalArgs(node.args, scope);
             const row = this.meterRow(callee.name);

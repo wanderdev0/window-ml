@@ -5,8 +5,7 @@
 // stays code (its breadth is MEASURED). Built first and alone, to measure what fraction of real proposals lift; no
 // renderer, analyser or card exists yet, so nothing in the product reads a tree.
 
-import { tokenize } from "./tokenizer";
-import { Parser, Node } from "./parser";
+import { onlyConsts, readPolicy, type Node } from "./read-script";
 import { instantCompare } from "./policy-time";
 import { OPS, RESOURCE_KINDS } from "../effects";
 
@@ -131,12 +130,14 @@ const isScalar = (v: unknown): v is TreeScalar => v === null || ["string", "numb
 /** Lift a policy source over `consumer`'s facts: `{ tree }` when it fits, else `{ why }`. Never throws. */
 export function liftPolicy(source: string, consumer: LiftConsumer): LiftResult {
     let ast: Node;
-    try { ast = new Parser(tokenize(source)).parseProgram(); } catch (e) { return { why: `does not parse: ${(e as Error).message}` }; }
+    try { ast = readPolicy(source); } catch (e) { return { why: `does not parse: ${(e as Error).message}` }; }
     try {
         const consts = new Map<string, unknown>();
         const body = ast.body as Node[];
-        for (const s of body.slice(0, -1)) {
-            if (s.type !== "VarDecl" || s.kind !== "const" || !s.name) no("a statement before the function that is not a const");
+        const before = body.slice(0, -1);
+        if (!onlyConsts(before)) no("a statement before the function that is not a const");
+        for (const s of before) {
+            if (!s.name) no("a statement before the function that is not a const");
             consts.set(s.name, constant(s.init));
         }
         const last = body.at(-1);

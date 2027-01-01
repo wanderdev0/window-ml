@@ -345,8 +345,8 @@ export interface ExportMessage {
     /** User role only: this message is a detached call's result (its task id, docs/spec/ASYNC_CALLS.md), which the run
      *  inbox carried to the model. No person typed it. */
     task?: string;
-    /** On a message with `task`: the model was given a picture with this result that `images` does not hold, because it
-     *  is not a picture format a transcript draws ("type") or is too large ("size"). */
+    /** On a message with `task`: a picture came with this result and is left out, because it is not a picture format a
+     *  transcript draws ("type") or is too large ("size"). */
     imageRefused?: "type" | "size";
     /** User role only: this message is a line the worker said to the model (`agent-notice-say`), and which: "files" for
      *  files the run was writing that were discarded unsaved; a reader may meet a source it does not know. No person typed it. */
@@ -370,8 +370,8 @@ export interface ExportMessage {
 
 /* ------------------------------- steps ------------------------------- */
 
-/** One nested ask as an export records it: a {@link StepAsk} without its `site`, which only the sidebar's step card and the chat page draw. */
-export interface ExportedAsk extends Omit<StepAsk, "site"> {}
+/** One nested ask as an export records it: a {@link StepAsk} without its `site` and `at`, which only the sidebar's step card and the chat page draw. */
+export interface ExportedAsk extends Omit<StepAsk, "site" | "at"> {}
 
 /**
  * One agent step: either a thought, or a tool call with its arguments and result.

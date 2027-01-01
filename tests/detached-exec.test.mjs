@@ -176,7 +176,7 @@ const OUTCOMES = {
 };
 
 // What the model reads, as src/sw/no-tab.ts builds it (`NoTabExecOffer` = { sh, python, ar }).
-const reach = (sh) => (sh ? "the run's own context, its pointers and `ml.sh`" : "the run's own context and its pointers");
+const reach = (sh) => (sh ? "the run's own context, its pointers, files (`ml.fs`) and `ml.sh`" : "the run's own context, its pointers and files (`ml.fs`)");
 const sbx = (sh) => (sh ? "`ml.sh`, `ml.fetch` and its pointers" : "`ml.fetch` and its pointers");
 /** C1: the clause a run with no tab is told, at its start and in the tab-closed note, in both settings of autoApproveReadonly. */
 const C1 = (sh, ar = true) => (ar
@@ -325,6 +325,20 @@ test("approved, an out-of-dialect script of a run with no tab runs in the JS san
     for (const t of r.results()) assert.ok(t.includes(SANDBOX_VALUE), `the cell's value reached the model: ${t.slice(0, 120)}`);
     reachedNothing(r, "approved, sandbox", { cards: 2, jsRuns: 2 });
     assert.ok(r.jsEnds.length >= 1 && r.jsEnds.every((m) => m.run === r.hash), `the run's JS worker is ended with it: ${JSON.stringify(r.jsEnds)}`);
+});
+
+test("a python_exec cell of a run with no tab has the run's files as one with a tab does: the same message but for the run's id (files-mount-real.test.mjs writes through that mount)", T, async () => {
+    const sent = [];
+    for (const onTab of [true, false]) {
+        const r = await run({ onTab, calls: [{ name: "python_exec", args: { code: "open('/files/agent/a.txt', 'w').write('x')" } }], gates: APPROVE });
+        const cells = () => r.bg.pyRuns.filter((m) => m.type === "PY_RUN");
+        assert.ok(await until(() => cells().length === 1), `one cell ran, onTab ${onTab}`);
+        r.stop();
+        const { wire, cell, streamId, ...rest } = cells()[0];
+        assert.equal(rest.principal, `run:${r.hash}`);
+        sent.push({ ...rest, principal: "run", wire: wire.run === r.hash });
+    }
+    assert.deepEqual(sent[1], sent[0]);
 });
 
 // --- autoApproveReadonly off: every no-tab exec asks, and the survey classifies once after the approval ---

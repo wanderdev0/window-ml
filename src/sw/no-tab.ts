@@ -62,7 +62,7 @@ export interface NoTabExecOffer {
 }
 
 /** What a no-tab survey reads, naming `ml.sh` only for a run offered it. */
-const surveyReach = (sh: boolean): string => (sh ? "the run's own context, its pointers and `ml.sh`" : "the run's own context and its pointers");
+const surveyReach = (sh: boolean): string => (sh ? "the run's own context, its pointers, files (`ml.fs`) and `ml.sh`" : "the run's own context, its pointers and files (`ml.fs`)");
 
 /** What the JS sandbox's `ml` has (docs/spec/JS_SANDBOX.md, "Its `ml`"), naming `ml.sh` only for a run offered it. */
 const sandboxReach = (sh: boolean): string => (sh ? "`ml.sh`, `ml.fetch` and its pointers" : "`ml.fetch` and its pointers");
@@ -88,6 +88,15 @@ export const noTabExecClause = (o: NoTabExecOffer): string => o.ar
  */
 export const noTabExecNoPage = (o: Pick<NoTabExecOffer, "python">): string =>
     `Error: this run has no tab, so a script here has no \`document\` or page, and \`exec\` runs only scripts that use neither.${o.python ? " Use `python_exec` for anything else." : ""} The person can bring this session to a tab.`;
+
+/**
+ * An `exec` of a run with no tab that names `ml.fs` and is outside the dialect, because it writes or uses a construct the
+ * dialect lacks. The JS sandbox has no `ml.fs`, so it runs nowhere and nobody is asked.
+ * @param o what the run was offered (only `python` is read)
+ * @returns the tool result's text
+ */
+export const noTabExecFsReads = (o: Pick<NoTabExecOffer, "python">): string =>
+    `Error: this run has no tab, so \`ml.fs\` only reads, and only in a read-only script. Nothing ran.${o.python ? " To write a file, use `python_exec`." : ""}`;
 
 /**
  * The standard names a page's script has and the JS sandbox lacks (QuickJS has the language and no web platform). Held

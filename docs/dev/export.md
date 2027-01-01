@@ -216,7 +216,7 @@ never repaired, and with none left the key is absent.
 
 **A background task's picture (2026-12-27, no version bump).** A `python_exec` cell that detached and ended in an image gives the model the picture with the result line, so the `agent-task-say` event carries it (`image`) and both exports draw it: the Markdown/PDF export under `Task <id> Result`, after the text (a sidecar `images/say-<n>-task-img.png` in the `.md`), the JSON export as `messages[].images` on the message with `task`. No new field. What is drawn is what `rasterDataUrl` (`raster.ts`) passes, checked where the reducer reads the event, so an http(s) or SVG URL draws and fetches nothing. A session stored before the field has no picture. `tests/task-say.test.mjs`, section "the picture a task's result carried".
 
-**Schema widening, 2026-12-27 (no version bump).** `messages[].imageRefused` (`"type"` or `"size"`) is new and optional, on the message with `task`: the model was given a picture that was not kept. The Markdown/PDF export says so in words after the result's text.
+**Schema widening, 2026-12-27 (no version bump).** `messages[].imageRefused` (`"type"` or `"size"`) is new and optional, on the message with `task`: a picture came with the result and is left out. A background task's image is sent to the model only when it is a raster image within the size cap. The result's text says to the model that one was left out and why, and the Markdown/PDF export says so in words after that text.
 
 **Schema widening, 2026-12-31 (no version bump).** `ExportStep.imageRefused` (`"type"` or `"size"`) is new and optional, and the `image` of a `look` render is optional. A step's image is shown, exported and sent to the model only when it is a raster image within the size cap (`step-images.ts`); `imageRefused` says an image of this step was left out and why, and the Markdown/PDF export says so in words on the step. `tests/raster-step-images.test.mjs`.
 
@@ -292,6 +292,12 @@ on every step stored before it. The Markdown/PDF export writes those lines under
 model)", then a sentence that the result was not waited for, then the model's text in the collapsed raw block. It only
 accepts more, so `x-schemaVersion` stays 1. Where output was skipped because it came too fast, the 6,144 characters after
 the gap are not kept, as in a task's output, and the gap line counts them. `tests/stopped-call-step.test.mjs`.
+
+**Schema widening, 2027-01-01 (no version bump).** `ExportStep.askWhy.at` (`{line, col?, endLine?, endCol?}`) is new and
+optional: where the code stands that the read-only dialect refused, in the cell's own text, for the cause `outside-dialect`
+alone. Absent when it is not known, when its shape is not right, and on every step stored before it. The Markdown/PDF
+export prints no reason for an ask, so it gives no line. It only accepts more, so `x-schemaVersion` stays 1. What the
+numbers count: `docs/spec/CELL_FACTS.md`, "Where the refusal is". `tests/export.test.mjs`.
 
 **A code card's note.** The Markdown/PDF export writes it after the code as a `Note:` block of plain text, never markdown, since it can hold text from outside; a proposal of several rules writes each rule's code with its own note under it. The reason on a `change_setting` card and on a `propose_files_rule` card is written the same way, with the card's other sentences and paths.
 

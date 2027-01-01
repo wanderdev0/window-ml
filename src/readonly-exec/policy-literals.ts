@@ -5,8 +5,7 @@
 // policy"). It only names values worth trying, so a rule that matches one value it names is tried at that value, and the
 // `c.key` names and key-bound comparisons a check-time refusal reads.
 
-import { tokenize } from "./tokenizer";
-import { Parser, type Node } from "./parser";
+import { readPolicy, type Node } from "./read-script";
 
 /** A comparison of `c.from` or `c.to` with a constant, in an `&&` chain that also says `c.key === key`. */
 export interface KeyedLiteral { key: string; field: "from" | "to"; op: string; value: string | number | boolean | null }
@@ -74,7 +73,7 @@ function comparison(n: Node, c: string): { field: string; op: string; value: unk
  */
 export function policyLiterals(source: string): PolicyLiterals | null {
     let ast: Node;
-    try { ast = new Parser(tokenize(source)).parseProgram(); } catch { return null; }
+    try { ast = readPolicy(source); } catch { return null; }
     const strings = new Set<string>(), numbers = new Set<number>(), keyNames = new Set<string>();
     const keyed: KeyedLiteral[] = [];
     const params = new Set<string>();
