@@ -97,10 +97,10 @@ const SCENARIOS = [
     js("js-exponent-value", false, "return 1e3;", "ran", { value: /^1000\b/ }),
     js("js-hex-value", false, "return 0xff;", "ran", { value: /^255\b/ }),
 
-    // --- exec, no tab: session files (ml.fs is not in the dialect) ---
-    js("js-fs-readdir", false, "return await ml.fs.readdir('/files/agent');", "refused"),
-    js("js-fs-readfile", false, "const t = await ml.fs.readFile('/files/agent/sales.csv', 'utf8');\nreturn t.split('\\n').length;", "refused"),
-    js("js-fs-try-loop", false, "const roots = ['/files', '/files/agent', '/shared/packages'];\nconst out = {};\nfor (const r of roots) {\n  try { out[r] = await ml.fs.readdir(r); } catch (e) { out[r] = 'ERR ' + e.message; }\n}\nreturn out;", "refused"),
+    // --- exec, no tab: session files through ml.fs ---
+    js("js-fs-readdir", false, "return await ml.fs.readdir('/files/agent');", "ran"),
+    js("js-fs-readfile", false, "const t = await ml.fs.readFile('/files/agent/sales.csv', 'utf8');\nreturn t.split('\\n').length;", "ran"),
+    js("js-fs-try-loop", false, "const roots = ['/files', '/files/agent', '/shared/packages'];\nconst out = {};\nfor (const r of roots) {\n  try { out[r] = await ml.fs.readdir(r); } catch (e) { out[r] = 'ERR ' + e.message; }\n}\nreturn out;", "ran"),
     js("js-no-tab-document", false, "return document.title;", "refused", { control: true }),
 
     // --- exec, on a tab: page surveys ---
@@ -309,10 +309,10 @@ const exec = (js_) => ({ tool: "exec", args: { js: js_ } });
 const cell = (code) => ({ tool: "python_exec", args: { code } });
 
 const FLOWS = [
-    { id: "flow-recorded", python: true, calls: [exec(LIST_TRY), cell(PY_LIST_TRY), cell(PY_MAKE), cell(PY_BACK)], outcomes: ["refused", "asked", "asked", "asked"] },
+    { id: "flow-recorded", python: true, calls: [exec(LIST_TRY), cell(PY_LIST_TRY), cell(PY_MAKE), cell(PY_BACK)], outcomes: ["ran", "asked", "asked", "asked"] },
     { id: "flow-without-try", python: true, calls: [cell(PY_LIST), cell(PY_MAKE), cell(PY_BACK)], outcomes: ["ran", "asked", "asked"] },
     { id: "flow-reads-first", python: true, calls: [cell(PY_LIST), cell("from pathlib import Path\nprint(Path('/files/agent/notes.md').read_text())"), cell("import pandas as pd\npd.read_csv('/files/agent/sales.csv').describe()")], outcomes: ["ran", "ran", "asked"] },
-    { id: "flow-recorded-default-setting", python: false, calls: [exec(LIST_TRY), cell(PY_LIST_TRY), cell(PY_MAKE), cell(PY_BACK)], outcomes: ["refused", "asked", "asked", "asked"] },
+    { id: "flow-recorded-default-setting", python: false, calls: [exec(LIST_TRY), cell(PY_LIST_TRY), cell(PY_MAKE), cell(PY_BACK)], outcomes: ["ran", "asked", "asked", "asked"] },
 ];
 
 for (const f of FLOWS) {
