@@ -400,6 +400,36 @@ test("U+FEFF and U+200B between two statements are drawn with their mark", async
     assert.equal(cells, 2 * JS_PLACES.length, "cells read");
 });
 
+// --- Python is drawn with the lines Python reads ---
+
+test("a lone carriage return in a Python cell has its mark and breaks the line after it, and a place in the cell stands on Python's line", async () => {
+    const CR = ch(0x0D), code = `x = 1  # n${CR}ml.sh.run(['x'])\ny=2`;
+    const call = { tool: "python_exec", arguments: { code }, renderIn: { type: "python-in", mode: "script", code } };
+    const refused = { ...gate(call), askWhy: { line: "w", detail: "d", cause: "outside-dialect", at: { line: 2, col: 0, endLine: 2, endCol: 9 } } };
+    const numbered = { sync: NUMBERED, local: NUMBERED };
+    const drawn = `x = 1  # n${prose(0x0D)}\nml.sh.run(['x'])\ny=2`;
+    const rowOf = (pre) => [...pre.querySelectorAll(".cline-paused")].map((r) => r.querySelector(".lno")?.textContent.trim());
+    const check = (name, pre) => {
+        assert.ok(pre, `${name}: code is drawn`);
+        assert.equal(drawnText(pre), drawn, name);
+        assert.equal([...pre.querySelectorAll(".lno")].map((e) => e.textContent.trim()).join(), "1,2,3", name);
+    };
+    const card = await opened([refused], { card: true, ...numbered });
+    check("corner card", card.shadow.querySelector(".card-body .action-codeblk pre"));
+    assert.deepEqual(rowOf(card.shadow.querySelector(".action-codeblk pre")), ["2"], "corner card: the refused line");
+    const step = await opened([refused], numbered), pre = approveButton(step).closest(".astep").querySelector("pre.code");
+    check("step", pre);
+    assert.deepEqual(rowOf(pre), ["2"], "step: the refused line");
+    const events = detached(call, { line: 2, col: 0, endLine: 2, endCol: 9 });
+    delete events[2].ask.values;   // drawn inside the code, and read by the deck's own row
+    const w = await opened(events, numbered);
+    const deck = approveButton(w).closest(".task-ask-deck");
+    deck.querySelector(".task-ask-excerpt-toggle").click();
+    await w.tick();
+    check("deck", deck.querySelector(".task-ask-excerpt pre"));
+    assert.deepEqual(rowOf(deck.querySelector(".task-ask-excerpt pre")), ["2"], "deck: the waiting line");
+});
+
 // --- an ml.sh command is one line where bash reads one ---
 
 test("CR, U+2028 and U+2029 in an ml.sh command have a mark and no break, asked and finished", async () => {

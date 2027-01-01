@@ -877,7 +877,9 @@ export function CodeDiff({ revision, after, lang, hash, seq, failed, view: initi
 function PythonInRender({ d, live, failLine, ctx, failed, pause, toolsHosted, refusedAt }: { d: Extract<RenderDescriptor, { type: "python-in" }>; live?: boolean; failLine?: number | null; ctx?: CodeCtx; failed?: boolean; pause?: PauseSite | PauseSite[]; toolsHosted?: boolean; refusedAt?: RefusedAt }) {
     const rv = rev.value;   // subscribe: a landed annotation repaints the block (retained via data-rev below)
     const code = useMemo(() => pyLines(d.code), [d.code]);   // every line number below is Python's
-    const fmt = useMemo(() => pyFormat(code), [code]);
+    // A cell with a lone carriage return is drawn as written: `Code` draws the mark and the line break after it.
+    const asWritten = hasLoneLineEnd(d.code, "python");
+    const fmt = useMemo(() => asWritten ? { text: code, map: [], changed: false } : pyFormat(code), [code, asWritten]);
     // WHERE IT BROKE, marked on the code rather than only in the traceback — the traceback tells you a
     // number, and the number is only useful once you have found the line it names. Mapped through the
     // formatter, so it survives the reflow.
@@ -934,7 +936,7 @@ function PythonInRender({ d, live, failLine, ctx, failed, pause, toolsHosted, re
                         ref={block} tabIndex={0} onKeyDown={find.onKey}>
                         {find.bar ? <div class="code-find">{find.bar}</div> : null}
                         {ctx && !toolsHosted && !d.revision ? <CodeTools ctx={ctx} lang="python" src={fmt.text} /> : null}
-                        <Code text={fmt.text} lang="python" hash={ctx?.hash} atStep={ctxStep(ctx)} lineIds="pyline" markLine={failAt} markTitle={failNote} notes={notesForBlock(ctx, rv)} pause={paused.length ? paused : undefined} refused={refused} />
+                        <Code text={asWritten ? d.code : fmt.text} lang="python" hash={ctx?.hash} atStep={ctxStep(ctx)} lineIds="pyline" markLine={failAt} markTitle={failNote} notes={notesForBlock(ctx, rv)} pause={paused.length ? paused : undefined} refused={refused} />
                     </div>);
                 return d.revision ? <CodeDiff revision={d.revision} after={fmt.text} lang="python" hash={ctx?.hash} seq={ctx?.seq} failed={failed}
                     tools={ctx ? <CodeTools ctx={ctx} lang="python" src={fmt.text} /> : null}>{blk}</CodeDiff> : blk;

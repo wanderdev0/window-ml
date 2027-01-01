@@ -13,6 +13,7 @@ import { ApprovalSurface, VisibleText } from "../visible-text";
 import { IntentSentence, intentFor, codeOf, ensureCodeSummary, ensureActionSummary, codeSummaries } from "../transcript/summaries";
 import { refusedOnShown, displaySource } from "../code-block";
 import { refusalMarkIn, refusedPlaceOf } from "../../refused-at";
+import { pyLines } from "../../python/py-format";
 import { HostAccessNote, JsBridgeNote, OutputRaiseNote, externalSheetGrant } from "../transcript/agent-detail";
 
 /** THE CONSENT SURFACE for a gated call — what the agent wants to do, said as an intent sentence with
@@ -40,7 +41,7 @@ export function ApprovalBody({ st, hash, goal }: { st: AgentStep; hash: string; 
     // Where the dialect refused it: Python is drawn here as written, JavaScript as `Code` draws it below.
     const refusedAt = refusedPlaceOf(st.askWhy);
     const refused = !code || !refusedAt ? undefined
-        : code.lang === "python" ? refusalMarkIn(code.text, refusedAt)
+        : code.lang === "python" ? refusalMarkIn(pyLines(code.text), refusedAt)
         : refusedOnShown(refusedAt, st.arguments?.js ?? st.arguments?.code, code.text, displaySource(code.text, code.lang, true, drawn?.marks));
     const isType = !!intent && intent.verb.toLowerCase() === "type";
     return (
