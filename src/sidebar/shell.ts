@@ -22,7 +22,7 @@ import { stepBudget } from "../agent/step-budget";
 import { resolveContextContainer, domToContext, queryAll, viewportRect, setClosedRootReader } from "../dom/dom";   // the content script sees the page DOM
 import type { ElementContext } from "../contract/contract-run";
 import type { DebugMode } from "../contract/contract-config";
-import { eventSession, pageMayWrite, withoutPageCuts, type WorkerClaim } from "../event-admission";
+import { eventSession, pageMayWrite, withoutPageWhy, type WorkerClaim } from "../event-admission";
 import { cardFocusGate } from "./card-focus-gate";
 import { personField, watchPersonField } from "./person-field";
 import { answerShotRects, pageShotGate, clickHideGate, sheetText, fromWorker, HOST_STYLE, type ShotRoots } from "./shell-shot";
@@ -1011,7 +1011,7 @@ function feedDebug(ev: any, fromWorker: boolean): void {
     } else {
         if (!pageMayWrite(ev.kind, workerClaim(ev), !!h && workerSessions.withheld.has(h))) return;
         if (h) workerSessions.page.add(h);
-        ev = withoutPageCuts(ev);
+        ev = withoutPageWhy(ev);
     }
     const d = { __mlDebug: ev };
     // Feed the corner HUD card, when it's active: OFF mode always, DEVTOOLS when the coexist toggle
