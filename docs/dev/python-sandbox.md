@@ -561,6 +561,14 @@ deadline. `asyncio.sleep` is untouched: it yields already. In Chromium, a bench 
   the cap or a Stop, where CPython raises `OverflowError`.
 - **Which names are left** is said wherever a stop is reported (docs/spec/ASYNC_CALLS.md, ruling (b)). This build never
   produces the sentence for a cell the sandbox says nothing of; it is the fallback.
+- **A Stop read before the cell's first statement is delivered at it.** The worker says `started` before the cell's
+  own `try` opens. In between a handler of ours notes the Stop (`src/python/launch-hold.ts`); the first thing inside
+  the `try` puts the earlier handler back and sends the Stop again, so a handler an approved cell set gets it, with
+  our frame as its `frame`; at an inside cell's start it runs as the approved code it is, in mid-cell under the
+  dialect. A cell that fails to launch puts the handler back too. Only our launch code and what an approved cell left
+  run in between: an approved cell can change what a later cell's launch runs, the hold included, and a Stop it
+  swallows ends the sandbox after the grace. An inside cell reaches none of it. It costs each cell about 0.3 ms
+  (`tests/python-launch-hold.test.mjs`).
 - **What still loses the names** is a C call that runs past the grace, and a cell that catches `KeyboardInterrupt` and goes on.
 
 **The bench editor's COMPLETION is Jedi, in the sandbox (`COMPLETE_HELPER`/`completeIn`, python-runtime.ts).**

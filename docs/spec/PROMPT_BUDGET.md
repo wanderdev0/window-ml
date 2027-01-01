@@ -1071,3 +1071,9 @@ asked for. Not measured against a bench.
 The clause every run with no tab and `exec` carries now says a read-only script also reads files (`ml.fs`): 17 more
 characters. An `exec` that names `ml.fs` and is not read-only is refused with a text of its own, paid once by the call it
 answers: 95 characters, 131 with the `python_exec` sentence. Not measured against a bench.
+
+## 2027-01-01: a stopped cell whose interpreter crashed says the names are lost (`pyCancelText`, `src/sw/sw-python-task.ts`)
+
+Nothing is added to a request. Once per such cell the model reads one sentence of 111 characters (about 27 tokens):
+"the Python interpreter crashed before the cell ended, so the sandbox was terminated; this run's names are lost."
+Before, it read that the names were kept, which was wrong.
