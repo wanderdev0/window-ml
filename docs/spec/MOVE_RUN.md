@@ -300,6 +300,8 @@ loop the page hosts ends with its page, and is unchanged.
   session was brought here. Choose again.") when the token is not the last list's, was used by a move that was made or queued, or
   the tab picked now is another or shows another site. That site goes with the move, as the HUD's does. A tab named in
   the message is not read. A covered tab and a page that is not http or https get no list and no token.
+  A list refused for either reason ends the one before it, token included. A worker that restarted holds no list, so the
+  move is refused and the person chooses again.
   A popup.html inside another of the extension's pages could not be told apart, since the browser gives a frame's id only
   for a sender in a tab; no page of the extension frames it, and no site can, since it is not web-accessible. A private
   window counts as any other: the browser hands the worker one only where the person allowed the extension there.
