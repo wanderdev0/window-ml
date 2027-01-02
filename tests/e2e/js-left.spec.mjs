@@ -15,9 +15,9 @@ import { WMLHOST, NO_WMLHOST, chatPage, expectNothingRunning } from "./backgroun
 const toolAnswer = (fake, i) => String(fake.calls()[i].messages.filter((m) => m.role === "tool").at(-1)?.content ?? "");
 const STILL = /\n\nStill running: work this cell started is task (t[0-9a-f]{6})\. It runs on after your answer\. `task` can await or cancel it\.$/;
 
-/** A script that starts `argv` with `ml.sh`, leaves it on a `.then` and returns a value. The loop puts it outside the read-only
- *  dialect, so it runs in the sandbox. */
-const leaving = (argv) => ({ tool: "exec", args: { js: ["for (let i = 0; i < 1; i++) {}",
+/** A script that starts `argv` with `ml.sh`, leaves it on a `.then` and returns a value. The loop's `var` puts it outside the
+ *  read-only dialect, so it runs in the sandbox. */
+const leaving = (argv) => ({ tool: "exec", args: { js: ["for (var i = 0; i < 1; i++) {}",
     `ml.sh.run(${JSON.stringify(argv)}).then((r) => console.log(r.stdout.text));`,
     'return "CELL-VALUE-" + (40 + 2);'].join("\n") } });
 
@@ -130,7 +130,7 @@ test("a no-tab cell leaves a call open: the step answers with the value and the 
         GATED,
         (body) => {
             id = STILL.exec(String(body.messages.filter((m) => m.role === "tool").at(-1)?.content ?? ""))?.[1] ?? "";
-            return { tool: "exec", args: { js: 'for (let i = 0; i < 1; i++) {}\nreturn "SECOND-" + 7 * 3;' } };
+            return { tool: "exec", args: { js: 'for (var i = 0; i < 1; i++) {}\nreturn "SECOND-" + 7 * 3;' } };
         },
         () => ({ tool: "task", args: { op: "await", id, timeout_ms: 60_000 } }),
         { content: "Read it." },
