@@ -468,7 +468,8 @@ function decodePng(buf) {
 }
 
 // Two rasters of the same glyph differ by at most this much per channel when Chromium re-rasterizes a tile: the
-// anti-aliasing rounding moves by 1 to 3. Ink on the page differs by hundreds.
+// anti-aliasing rounding moves by a few counts, an ink difference is hundreds. The formulas of blocks outside the
+// batch are hidden in both screenshots, so toggling the batch's pieces re-rasters no neighbour between them.
 const AA_TOLERANCE = 8;
 
 /** Pixels that differ between two screenshots outside the rects [x0, x1) x [y0, y1); a shape difference is one too. */
@@ -746,9 +747,9 @@ function settledScrollInFrame({ marker }) {
 
 /**
  * Runs the pixel comparison over one surface: waits for the blocks, assigns their markers, then for each visible
- * batch screenshots the surface with the batch's formulas drawn and again with those pieces hidden, and compares
- * every pixel outside the pieces' boxes, each grown by its reach. `control` sets the repair aside and stops at the
- * first block that differs.
+ * batch hides the formulas of every other block and screenshots the surface with the batch's formulas drawn and
+ * again with those pieces hidden, and compares every pixel outside the pieces' boxes, each grown by its reach.
+ * `control` sets the repair aside and stops at the first block that differs.
  */
 async function surfaceRun({ label, page, frame, frameRect, blocks, mode, topPad, bottomPad, control }) {
     const rootSel = '[data-e4-root="1"]';
@@ -802,7 +803,6 @@ async function surfaceRun({ label, page, frame, frameRect, blocks, mode, topPad,
             }
         }
         const batchMarkers = batch.map((m) => m.marker);
-        const shotA = decodePng(await page.screenshot({ clip, caret: "hide" }));
         const hide = (markers, hidden) => frame.evaluate(({ rootSel, markers, hidden }) => {
             const root = document.querySelector(rootSel);
             for (const mk of markers) {
@@ -814,6 +814,19 @@ async function surfaceRun({ label, page, frame, frameRect, blocks, mode, topPad,
                 }
             }
         }, { rootSel, markers, hidden });
+        const hideOutside = (markers, hidden) => frame.evaluate(({ rootSel, markers, hidden }) => {
+            const root = document.querySelector(rootSel);
+            for (const el of root.querySelectorAll("[data-e4]")) {
+                if (markers.includes(el.getAttribute("data-e4"))) continue;
+                for (const p of el.querySelectorAll(".tex-piece")) {
+                    if (hidden) p.style.setProperty("visibility", "hidden", "important");
+                    else p.style.removeProperty("visibility");
+                }
+            }
+        }, { rootSel, markers, hidden });
+        await hideOutside(batchMarkers, true);
+        await frame.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+        const shotA = decodePng(await page.screenshot({ clip, caret: "hide" }));
         await hide(batchMarkers, true);
         await frame.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
         const shotB = decodePng(await page.screenshot({ clip, caret: "hide" }));
@@ -840,6 +853,7 @@ async function surfaceRun({ label, page, frame, frameRect, blocks, mode, topPad,
             diffHere = `${d.count} pixels differ outside the formula's boxes, first at ${JSON.stringify(first)} in the frame, at ${JSON.stringify(dbg)}`;
         }
         await hide(batchMarkers, false);
+        await hideOutside(batchMarkers, false);
         await frame.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
         if (diffHere) res.pixelBad.push(`${batch[0].marker}..${batch[batch.length - 1].marker}: ${diffHere}`);
         if (!res.differs && (diffHere || overlapHere)) {
