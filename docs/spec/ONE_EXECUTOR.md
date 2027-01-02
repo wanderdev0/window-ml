@@ -413,10 +413,24 @@ document are judged.
 
 - It does not go through `injected.js` and the page's `exec` tool, which is how an `exec` in the page's world runs
   today. That path lives in the page's heap, and fails on a page whose policy forbids `eval`.
-- **To measure before the first commit**, on the pinned Chromium, dated, one build: does a user script given as a
-  code string run in the main world of a page with `script-src 'self'` and of one that requires Trusted Types. If
-  it does not, such a page is served through the debugger when that setting is on, and otherwise the call is
-  refused with a sentence that names the page's policy. No third route.
+- **Measured on 2027-01-02** by the build's lane: Chromium 151.0.7922.34 (Playwright 1.62.1), headless, one
+  build, one run per cell, a bare probe extension and not our build. A user script given as a code string
+  (`world: "MAIN"`, one `documentIds` entry) and a `Runtime.evaluate` in the top frame's context both ran, a
+  synchronous function and an `async` one waiting on a timer, on a page with no policy, with `script-src 'self'`,
+  with `script-src 'none'`, with `require-trusted-types-for 'script'`, with that plus `trusted-types 'none'`, and
+  in a `sandbox allow-scripts` document. So no page policy needs the debugger or a refusal. Not measured: our own
+  build, frames, a page that replaced its built-ins, a navigation during the call.
+- **The one document that refuses is a `sandbox` without `allow-scripts`.** There a user script does not run and
+  answers `null` with no error; over the debugger synchronous code runs and promises settle, but timers never
+  fire. The call is refused with a sentence of its own. How the worker tells that document apart without trusting
+  a page built-in is owed before the build: a missing envelope (below) shows it for user scripts, and the debugger
+  route has no signal yet.
+- **The answer is an envelope.** `chrome.userScripts.execute` answers `null` alike for a throw, a rejection, a
+  syntax error and `undefined`. So the wrapper catches, and answers one JSON text that says which of value,
+  `undefined` or error it carries. An answer with no envelope means nothing ran. The envelope is the page's to
+  forge, which gives it nothing: the value and the error text are the page's to choose already.
+- **`eval` inside the function** obeys the page's policy with user scripts and works regardless over the debugger.
+  The two mechanisms differ there and are not evened out.
 - The debugger route does not use `cdpEval`. That function is for an `exec` in the page: it adds a console binding
   to the page's global, renders the value as text for the model, and stops waiting at `CDP_EXEC_CAP_MS`. None of
   the three belongs here. The new evaluate shares only the context lookup and the document check.
@@ -452,9 +466,9 @@ document are judged.
   page's code did to its own built-ins decides only what data comes back, which was the page's to choose anyway.
   `undefined` comes back as `undefined`.
 - **Bounds:** arguments 1 MiB as JSON text together, the result 1 MiB (`WIRE_VALUE_CAP`, so one figure covers
-  Python's wire, QuickJS's and this). A call over a bound runs nothing in the page. A script may make 256 `page`
-  calls (`ISO_PAGE_ASK_MAX`, the figure `ISO_ASK_MAX` has for the channel's general operations); the next one is
-  refused with the count.
+  Python's wire, QuickJS's and this). A call over a bound runs nothing in the page. `page` calls count toward the
+  256 requests a script may make on the channel (`ISO_ASK_MAX`, shared with its other general operations); the
+  next one is refused with the count.
 - **An error thrown in the page** rejects the promise with an `Error` whose message is `page error: ` and the
   page's own name and message, cut at 2,000 characters. No stack crosses. The text is the page's, so wherever it
   reaches the model it is under the same heading as other page-written text.
@@ -469,8 +483,9 @@ document are judged.
 - **The read-only dialect:** `ml.page` is named as a member that always asks, in the worker's and in the page's
   interpreter, so that a script naming it is never handed to the page to decide. Page code can do anything, so no
   argument makes the call free.
-- **The card.** The script is shown as it is. Its note gains one sentence through the place the world notes use
-  (`worldCardNote`): "Calls `ml.page`: the functions it passes run in the page's own world, and the page can read
+- **The card.** The script is shown as it is. It gains one sentence on a line of its own beside the world note
+  (`worldCardNote` answers nothing when a script lands where the default would, which is the usual case here):
+  "Calls `ml.page`: the functions it passes run in the page's own world, and the page can read
   the arguments they are given."
 - **Remembering.** A saved allow that covers the script covers its calls. Nothing new is remembered for `ml.page`
   itself, and a script that uses a kept name is still never remembered by its text (section 9).
@@ -500,11 +515,11 @@ Final strings come to the coordinator before the push; these are the drafts. Eac
 | no source that runs as an expression | `ml.page cannot send this function: a bound or built-in function, a class, a generator, a method or a getter cannot run in the page. Pass an arrow function.` |
 | a `@tool:` pointer in the function's body | `ml.page cannot send this function: it names a @tool: pointer, and the page cannot read one. Read the value in the script and pass it as an argument.` |
 | the script reached `ml.page` without naming it | `ml.page was not run: this script did not name ml.page in its text, so its card could not say so. Write the call as ml.page(...).` |
-| over the call limit | `ml.page was not run: this script has made <n> calls, the limit.` |
+| over the channel's request limit | `ml.page was not run: this script has made <n> requests, the limit.` |
 | an argument that is not data | `ml.page argument <n> cannot cross to the page: <reason>.` |
 | a result that is not data | `ml.page result cannot cross back: <reason>. Return plain data.` |
 | the page changed | `ml.page was not run: the page changed since this script started.` |
-| the page's policy forbids it | `ml.page was not run: this page's content security policy forbids it.` |
+| a sandboxed document without scripts | `ml.page was not run: this document does not allow scripts.` |
 | `ml` named inside the function (found by the parse, before the call) | `ml is not available inside a function given to ml.page: it runs in the page. Call ml from the script and pass the value in.` |
 | a ReferenceError inside the function | the page's own error, then: `A function given to ml.page cannot see the script's variables: pass them as arguments.` |
 
@@ -582,7 +597,8 @@ A row about what the page gets runs a real page world, in the unit harness where
     arguments.
 19. A navigation between the judgement and the send, forced in the harness, on both mechanisms: the new document
     receives nothing and the call answers "the page changed".
-20. The call limit: call 257 is refused and the page receives nothing of it.
+20. The request limit: the request after the 256th is refused and the page receives nothing of it. A sandboxed
+    document without scripts: refused by its sentence on both mechanisms.
 21. The record of a call over 16 KiB and of call 33: the length and both hashes are those of what the page
     received.
 
@@ -602,7 +618,7 @@ hint is worth; they decide nothing about the design.
 
 ### Order
 
-1. The measurement under "How it runs".
+1. The signal for a sandboxed document over the debugger ("How it runs").
 2. One PR: the channel operation, both mechanisms, the refusals, routing, the dialect entry, the card sentence,
    the step's record with the raw view, both exports and the schema, the red-team file, `agent_api_docs`. The
    record is part of the decided rule (section 3), so the member does not reach main without it. Labels `@api`,
