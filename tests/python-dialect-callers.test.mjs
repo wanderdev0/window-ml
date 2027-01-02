@@ -111,6 +111,28 @@ test("a name bound only on some paths, or deleted, still asks", { timeout: 60000
     for (const [code, full] of [["del open\nx = open", "open = 3"], ["if L[0] == 2:\n    open = 3\nx = open"]]) for (const r of await inside(code, full)) assert.match(r.error, /UnboundLocalError/, "a cell's own local, never the builtin");
 });
 
+// --- an import's alias is not a dunder name ---
+
+/** Every dunder name the run itself reads or writes: in the fork's module, and in the setup's own rewrites. */
+function runNames() {
+    const core = py.runPython("import restricted; restricted.__spec__.loader.get_source('restricted')");
+    const ours = fs.readdirSync(path.resolve(import.meta.dirname, "../src/python")).filter((f) => f.endsWith(".ts"))
+        .map((f) => fs.readFileSync(path.resolve(import.meta.dirname, "../src/python", f), "utf8"));
+    return [...new Set([core, ...ours].flatMap((t) => [...t.matchAll(/(?:ast\.Name\(|namespace(?:\.pop)?[[(])"(__\w+__)"/g)].map((m) => m[1])))];
+}
+
+test("an import's alias that is a dunder name asks, in both forms of import, at any depth", { timeout: 120000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const names = runNames();
+    assert.ok(names.includes("__cell_print__") && names.includes("__cell_result__"), `the names are found in the sources: ${names}`);
+    for (const name of [...names, "__builtins__", "__loader__", "__any_name__"]) {
+        const why = new RegExp(`the name ${name} \\(line 1\\)`);
+        for (const code of [`import json as ${name}`, `from re import compile as ${name}`, `import json, re as ${name}\nprint(1)`]) await asks(t, code, why);
+        await asks(t, `def f():\n    import json as ${name}\nf()`, new RegExp(`the name ${name} \\(line 2\\)`));
+    }
+    await runs(t, "import decimal as __\nfrom decimal import Decimal as _D\nint(_D(1)) + int(__.Decimal(1))", 2);
+});
+
 // --- a caller takes the cell's own functions and the fixed list ---
 
 const OTHERS = [["a numpy ufunc", "np.abs"], ["a numpy function", "np.sum"], ["a module function", "os.listdir"], ["a method of a value", "{}.get"], ["a builtin that calls its argument", "map"], ["a builtin with its own check", "range"], ["a class maker", "type"]];

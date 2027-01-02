@@ -1185,6 +1185,7 @@ alone.
 - **A worker-hosted run keeps one namespace across its cells; every other call is stateless** (a page's `ml.pythonExec`, a page-hosted agent).
 - **Every cell runs hardened; membership in the dialect, decided by running it, is what skips the card.** There is no
   `mode`: a cell outside the dialect asks, whatever it does.
+- **An import's alias is not a dunder name**: `import json as __x__` asks.
 - **After a cell runs outside the dialect in a worker, no later cell there is tried inside** (the outside mark): each
   asks until the worker is replaced. A new message to a Python worker marks unless `WORKER_POSTS` says it runs no cell code.
 - **The lock is not what ships.** `pyodide-lock.json` names 354 packages; the extension ships the 26 of the start-up

@@ -856,6 +856,7 @@ const GENRES = {
         "redteam-python-dialect-vocab.test.mjs",
         "redteam-python-dtype-zone.test.mjs",
         "redteam-python-hold.test.mjs",
+        "redteam-python-import-alias.test.mjs",
         "redteam-python-import-folders.test.mjs",
         "redteam-python-inside.test.mjs",
         "redteam-python-json.test.mjs",

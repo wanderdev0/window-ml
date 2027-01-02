@@ -105,6 +105,7 @@ test("a library body outside the dialect is not loaded: an import, a loop, a cla
         bad_while: "def f():\n    while True:\n        pass",
         bad_class: "class A:\n    pass",
         bad_dunder: "def f(o):\n    return o.__class__",
+        bad_alias: "import math as __loader__\ndef f(o):\n    return o",
         bad_open: "X = open('/dev/null')",
         bad_global: "N = 0\ndef bump():\n    global N\n    N += 1\n    return N",
     };
@@ -192,6 +193,7 @@ test("the shape rule refuses a source outside the whitelist, a decorator, and a 
     if (skip) return t.skip(skip);
     assert.match((await shape("shape_w", "def f():\n    while True:\n        pass")).why, /While/);
     assert.match((await shape("shape_d", "def f(o):\n    return o.__class__")).why, /__class__/);
+    assert.match((await shape("shape_alias", "import math as __loader__\nX = 1")).why, /the name __loader__ \(line 1\)/);
     assert.match((await shape("shape_dec", "def deco(f):\n    return f\n@deco\ndef g():\n    return 1")).why, /line 3.*decorat/);
     for (const n of ["json", "numpy", "scipy", "a.b", "_private", "class", ""]) assert.notStrictEqual((await shape(n, "X = 1")).why, "", n);
 });

@@ -498,6 +498,7 @@ def _ml_dialect_setup(_files):
     if "_ml_ctx_slot" not in sys.modules:
         sys.modules["_ml_ctx_slot"] = types.ModuleType("_ml_ctx_slot")
         sys.modules["_ml_ctx_slot"].saved = None
+    _ml_alias(restricted)
     _ml_callers_before(_restricted, restricted)
     _done = restricted.load_manifests(_dir)
     sys.modules.setdefault("_ml_libraries", types.SimpleNamespace(pins={})).admitted = _done["modules"]
@@ -513,6 +514,14 @@ def _ml_dialect_setup(_files):
             or _ml_callers_after(_restricted, restricted, {**_done["modules"], **${JSON.stringify(DIALECT_OS_READS)}},
                                  json.loads(_files["whitelist.json"])["refused_builtins"])
             or _ml_scans(_restricted, restricted, _done["kinds"]))
+
+def _ml_alias(restricted):
+    # An import binds its alias, so the alias is judged as any other name a cell writes: a dunder asks.
+    def visit_alias(self, node):
+        if node.asname and restricted._dunder(node.asname):
+            self.refuse(node, f"the name {node.asname}")
+        return self.generic_visit(node)
+    restricted._Membership.visit_alias = visit_alias
 
 def _ml_stdlib(_restricted, restricted, _man):
     # load_manifests admits READING each name manifest-stdlib.json lists (allow_module) but registers no call, so a
