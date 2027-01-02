@@ -308,6 +308,20 @@ export function writeSession(db: ArchiveDb, p: PreparedSession, archivedTs: numb
     });
 }
 
+/**
+ * File a session the live store is moving here: {@link writeSession}, unless the archive already holds events of it that
+ * this copy lacks. Then nothing is written and the answer is false. A live session may have begun again under the id of an
+ * archived one, and its few events must not replace the whole ones. Compared by each event's kind and time, in order: a
+ * picture in an archived event may have been re-encoded since.
+ */
+export function fileSession(db: ArchiveDb, p: PreparedSession, archivedTs: number): boolean {
+    const held = db.selectObjects("SELECT kind, ts FROM events WHERE hash = ? ORDER BY pos", [p.input.summary.id.hash]);
+    const has = p.input.events;
+    if (!held.every((h, i) => has[i] && h.kind === has[i].kind && h.ts === (typeof has[i].ts === "number" ? has[i].ts : null))) return false;
+    writeSession(db, p, archivedTs);
+    return true;
+}
+
 /** One archived session's row, as a list shows it. */
 export interface ArchivedRow {
     summary: SessionSummary;

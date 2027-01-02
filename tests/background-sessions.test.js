@@ -616,6 +616,56 @@ test("a worker starting with sessions past their retention forgets them before l
     assert.deepEqual(bg.pyDeletes.map((m) => m.run), ["0ld00001"]);
 });
 
+// --- the worker moves an expired session to the archive ---
+
+/** A worker with one saved session, idle for 40 days, whose archive answers `put` with `put()`. `expire()` shortens the retention. */
+async function archivingWorker(put) {
+    const { IDBFactory } = require("fake-indexeddb");
+    const { indexedDbBackend } = await import("../src/session/session-store.ts");
+    const idb = new IDBFactory(), ops = [], lastTs = Date.now() - 40 * 24 * 60 * 60 * 1000;
+    const summary = { id: { runtime: "local", hash: "0ld00009" }, kind: "agent", status: "done", createdTs: lastTs, lastTs, pendingApprovals: 0, saved: true };
+    await indexedDbBackend(idb).append({ hash: "0ld00009", summary, lastTs, createdTs: lastTs, bytes: 10, count: 1 }, 0, [start("0ld00009")]);
+    const bg = loadBackground({
+        config: { ...config, sessionArchive: true }, indexedDB: idb,
+        onArchiveOp: async (msg) => {
+            if (msg.op === "put" || msg.op === "remove") ops.push([msg.op, msg.args?.hash ?? msg.args?.input.summary.id.hash]);
+            return { ok: true, result: msg.op === "put" ? await put() : msg.op === "list" ? [] : msg.op === "remove" ? true : null };
+        },
+    });
+    const page = openPage(bg);
+    const until = async (ok) => { for (let i = 0; i < 100 && !ok(); i++) await new Promise((r) => setTimeout(r, 20)); assert.ok(ok(), JSON.stringify(ops)); };
+    await until(() => page.rows().has("0ld00009"));
+    return { bg, page, ops, until, expire: () => bg.setSync({ sessionRetentionDays: 30 }) };
+}
+
+test("a session pinned while the worker archives it is removed from the archive again and stays listed", T, async () => {
+    let go;
+    const w = await archivingWorker(() => new Promise((r) => { go = () => r(true); }));
+    w.expire();
+    await w.until(() => go);
+    w.page.port.send({ type: "cmd", id: 9, command: { type: "session.pin", session: { runtime: "local", hash: "0ld00009" }, pinned: true } });
+    await w.until(() => w.page.rows().get("0ld00009")?.pinned === true);
+    go();
+    await w.until(() => w.ops.length === 2);
+    assert.deepEqual(w.ops, [["put", "0ld00009"], ["remove", "0ld00009"]]);
+    assert.ok(w.page.rows().has("0ld00009"));
+});
+
+test("a session whose archived copy holds more than the live one stays listed, and the log says it was kept", T, async () => {
+    const w = await archivingWorker(async () => false);
+    w.expire();
+    await w.until(() => w.ops.length === 1);
+    const log = async () => (await w.bg.send({ type: "DUMP_HOUSEKEEPING", payload: {} }, { url: "chrome-extension://test/sidebar/devtools.html" })).data.filter((e) => e.subsystem === "sessions" && e.key === "0ld00009");
+    let said = [];
+    for (let i = 0; i < 100 && !said.length; i++) { said = await log(); await new Promise((r) => setTimeout(r, 20)); }
+    assert.deepEqual(said.map((e) => [e.kind, e.detail.outcome]), [["archive-failed", "kept"]]);
+    assert.match(said[0].detail.error, /the archive holds events of this session that the live copy does not/);
+    assert.ok(w.page.rows().has("0ld00009"));
+    assert.deepEqual(w.ops, [["put", "0ld00009"]]);
+});
+
+// --- what of a saved session reaches the store ---
+
 test("every event of a saved session reaches the store, not only the ones that changed its row", T, async () => {
     // Keyed on the index's `summary`, which is null when the row did not change, the write dropped most of a run: seven
     // events in, two stored. A restarted worker and `session.backfill` both read the store.

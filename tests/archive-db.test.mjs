@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import init from "@sqlite.org/sqlite-wasm";
-import { ARCHIVE_SCHEMA, appendEvents, wasmDb, archiveStats, archivedHashes, listArchived, migrate, prepareSession, readArchived, removeArchived, writeSession } from "../src/archive/db.ts";
+import { ARCHIVE_SCHEMA, appendEvents, wasmDb, archiveStats, archivedHashes, fileSession, listArchived, migrate, prepareSession, readArchived, removeArchived, writeSession } from "../src/archive/db.ts";
 
 const sqlite3 = await init();
 // WRAPPED THE WAY THE WORKER WRAPS IT. The shared SQL runs over a neutral surface now (`ArchiveDb`) so the phone's
@@ -130,6 +130,40 @@ test("bytes that are not an archive file are refused, and leave nothing attached
     const db = fresh();
     assert.throws(() => importBytes(sqlite3, db.raw, new TextEncoder().encode("not sqlite at all, just text")));
     assert.deepEqual(db.selectValues("SELECT name FROM pragma_database_list").sort(), ["main"]);
+});
+
+// --- filing a session the live store moves here: a copy that lacks archived events is refused ---
+
+test("a moved session replaces an archived copy only when it holds every event of it", async () => {
+    const db = fresh(), hash = "aaaa0008", all = events(hash);
+    const file = async (evs, lastTs) => fileSession(db, await prepareSession({ summary: summary(hash, lastTs), events: evs, history: null, bytes: 1 }), 5000);
+    const held = () => readArchived(db, hash).events;
+    assert.equal(await file(all.slice(0, 2), 100), true, "nothing was held");
+    assert.equal(await file(all, 200), true, "a longer copy that begins the same");
+    assert.deepEqual(held(), all);
+    const begunAgain = [{ kind: "agent", id: hash, ts: 50, session: { hash, turn: 0 }, task: "another" }];
+    for (const less of [[], all.slice(0, 3), all.slice(1), begunAgain, [...begunAgain, ...all], all.map((e) => ({ ...e, ts: e.ts + 1 }))]) {
+        assert.equal(await file(less, 300), false);
+        assert.deepEqual(held(), all);
+    }
+    assert.equal(readArchived(db, hash).summary.lastTs, 200, "a refused copy leaves the row as it was");
+    assert.equal(await file(all.map((e) => (e.images ? { ...e, images: [OTHER] } : e)), 400), true, "a picture's bytes are not compared: an archived one may have been re-encoded");
+});
+
+// --- upgrade: what an older build left in the archive ---
+
+test("UPGRADE: a session an older build archived with fewer events than its history and size say is listed, found and read back with what it holds", async () => {
+    const db = fresh(), hash = "aaaa0007", held = events(hash).slice(0, 2);
+    const history = { kind: "agent", messages: [{ role: "user", content: "find the brass lamp" }, { role: "assistant", content: "Found it for 40 euros" }] };
+    // As that build wrote it: the summary, the size and the history are the whole session's, the last events are not there.
+    writeSession(db, await prepareSession({ summary: summary(hash, 100, { steps: 2 }), events: held, history, bytes: 999 }), 5000);
+    migrate(db);
+    assert.deepEqual(listArchived(db).map((r) => r.summary.id.hash), [hash]);
+    assert.equal(listArchived(db, { query: "brass lamp" }).length, 1);
+    const back = readArchived(db, hash);
+    assert.deepEqual(back.events, held);
+    assert.deepEqual(back.history, history);
+    assert.deepEqual(back.summary, summary(hash, 100, { steps: 2 }));
 });
 
 // --- a search's snippet: the match marked, and each end that was cut ---

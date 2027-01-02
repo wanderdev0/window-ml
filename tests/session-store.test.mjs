@@ -2,6 +2,8 @@
 // full. The IndexedDB backend is replaced by a map, so the policy is tested without a database.
 import test from "node:test";
 import assert from "node:assert/strict";
+import init from "@sqlite.org/sqlite-wasm";
+import { fileSession, migrate, prepareSession, readArchived, wasmDb } from "../src/archive/db.ts";
 import { SessionStore, carryNsDropped, planEviction, planExpiry, sizeOf, storedBytes, STORE_BUDGET_BYTES } from "../src/session/session-store.ts";
 
 const T = { timeout: 5000 };
@@ -343,6 +345,211 @@ test("with the archive on, an evicted session is MOVED; a failed move keeps it a
     assert.deepEqual(moved, [["aaaa0001", 2], ["aaaa0002", 1]], "every event goes with it");
     assert.deepEqual(records.slice(2).map((r) => [r.hash, r.outcome]), [["aaaa0001", "archived"], ["aaaa0002", "archived"]]);
     assert.equal(store.has("aaaa0001"), false);
+});
+
+// --- an archive move holds every event before the live copy is deleted ---
+
+/** A store whose session of three events is past its time; `gate(name)` holds the named step until it is released. */
+async function expiring(opts = {}) {
+    const be = backend(), held = new Map(), archived = new Map(), records = [];
+    const gate = (name) => { let go; const reached = new Promise((at) => { held.set(name, { at, wait: new Promise((r) => { go = r; }) }); }); return { reached, go: () => { held.delete(name); go(); } }; };
+    const pass = async (name) => { const h = held.get(name); if (h) { h.at(); await h.wait; } };
+    const clock = { now: 2 * DAY };
+    const { append } = be;
+    be.append = async (...a) => { await pass("append"); return append(...a); };
+    const store = new SessionStore(be, {
+        flushMs: 60_000, now: () => clock.now, retainMs: () => 5 * DAY, onEvicted: (e) => records.push(e), onEvict: opts.onEvict, protect: opts.protect,
+        archive: { enabled: () => true, move: async (row, events, history) => { await pass("move"); await pass(`move ${row.hash}`); if (opts.file) return opts.file(row, events, history); archived.set(row.hash, { n: events.map((e) => e.content), history }); }, takeBack: async (hash) => { archived.delete(hash); } },
+    });
+    const put = (n) => store.put(summary("aaaa0001", { lastTs: 1 * DAY }), ev("aaaa0001", n, { ts: 1 * DAY }));
+    for (const n of [0, 1, 2]) put(n);
+    await store.flush();
+    /** the events that survive somewhere, and where */
+    const kept = async () => (store.has("aaaa0001") ? { live: (await store.read("aaaa0001")).map((e) => e.content) } : { archived: archived.get("aaaa0001")?.n });
+    return { store, be, clock, put, gate, archived, records, kept };
+}
+const ANSWERS = (n) => Array.from({ length: n }, (_, i) => `answer ${i}`);
+
+test("a sweep started while a write is under way archives the events of that write before the live copy goes", T, async () => {
+    const w = await expiring();
+    const g = w.gate("append");
+    w.put(3); w.put(4);
+    const writing = w.store.flush();
+    await g.reached;
+    w.clock.now = 10 * DAY;
+    const swept = w.store.sweep();
+    await new Promise((r) => setTimeout(r, 20));
+    g.go();
+    await Promise.all([writing, swept]);
+    assert.deepEqual(await w.kept(), { archived: ANSWERS(5) });
+});
+
+// What can reach a session while the archive takes it: each stays live and whole, with no copy left in the archive.
+const MEANWHILE = {
+    "an event": [(w) => w.put(3), (w) => w.kept().then((k) => assert.deepEqual(k, { live: ANSWERS(4) }))],
+    "a history": [(w) => w.store.putHistory("aaaa0001", agentH([msg(7)])), async (w) => assert.deepEqual(await w.store.history("aaaa0001"), agentH([msg(7)]))],
+    "a pin": [(w) => w.store.putSummary(summary("aaaa0001", { lastTs: 1 * DAY, pinned: true })), async (w) => assert.equal((await w.store.open()).find((r) => r.hash === "aaaa0001").summary.pinned, true)],
+};
+for (const [what, [act, holds]] of Object.entries(MEANWHILE)) test(`${what} that arrives while its session is being archived keeps it live, and the archive's copy is taken back`, T, async () => {
+    const w = await expiring();
+    w.clock.now = 10 * DAY;
+    const g = w.gate("move");
+    const swept = w.store.sweep();
+    await g.reached;
+    act(w);
+    g.go();
+    assert.deepEqual(await swept, []);
+    assert.equal(w.store.has("aaaa0001"), true);
+    assert.equal(w.archived.has("aaaa0001"), false, "one session is not in both places");
+    assert.deepEqual(w.records, [], "nothing was evicted, and nothing failed");
+    await holds(w);
+});
+
+test("a folder set while its session is being archived keeps it live, and the archive's copy is taken back", T, async () => {
+    const w = await expiring(), folder = { root: "r1", name: "aaaa0001" };
+    w.clock.now = 10 * DAY;
+    const g = w.gate("move");
+    const swept = w.store.sweep();
+    await g.reached;
+    await w.store.setFolder("aaaa0001", folder);
+    g.go();
+    assert.deepEqual(await swept, []);
+    assert.deepEqual([w.archived.has("aaaa0001"), await w.store.folder("aaaa0001")], [false, folder]);
+});
+
+test("a session opened while it is being archived stays live, and the archive's copy is taken back", T, async () => {
+    const open = [], w = await expiring({ protect: () => open });
+    w.clock.now = 10 * DAY;
+    const g = w.gate("move");
+    const swept = w.store.sweep();
+    await g.reached;
+    open.push("aaaa0001");
+    g.go();
+    assert.deepEqual(await swept, []);
+    assert.deepEqual([w.archived.has("aaaa0001"), await w.kept()], [false, { live: ANSWERS(3) }]);
+});
+
+// Two sessions due in one sweep: the second waits while the first is moved, and is judged again when its turn comes.
+const SECOND = "bbbb0002";
+/** {@link expiring} with a second session of two events, due after the first; the sweep stands inside the first one's move. */
+async function twoDue(opts) {
+    const w = await expiring(opts);
+    const putB = (n) => w.store.put(summary(SECOND, { lastTs: 1.5 * DAY }), ev(SECOND, n, { ts: 1.5 * DAY }));
+    putB(0); putB(1);
+    await w.store.flush();
+    w.clock.now = 10 * DAY;
+    const g = w.gate("move aaaa0001");
+    const swept = w.store.sweep();
+    await g.reached;
+    return { ...w, putB, swept, go: g.go };
+}
+const OPENED = [];
+const WAITING = {
+    deleted: [(w) => w.store.forget([SECOND]), null],
+    "given an event": [(w) => w.putB(2), ANSWERS(3)],
+    opened: [() => { OPENED.push(SECOND); }, ANSWERS(2)],
+};
+for (const [what, [act, live]] of Object.entries(WAITING)) test(`a session ${what} while an earlier one is being archived is not moved`, T, async () => {
+    OPENED.length = 0;
+    const w = await twoDue({ protect: () => OPENED });
+    await act(w);
+    w.go();
+    assert.deepEqual(await w.swept, ["aaaa0001"]);
+    assert.equal(w.archived.has(SECOND), false);
+    assert.deepEqual(w.store.has(SECOND) ? (await w.store.read(SECOND)).map((e) => e.content) : null, live);
+    assert.deepEqual(w.records.map((r) => [r.hash, r.outcome]), [["aaaa0001", "archived"]]);
+});
+
+test("an archived session leaves the list at once, and one that begins again under its id while another is moved never replaces what the archive holds", T, async () => {
+    const db = wasmDb(new (await init()).oo1.DB(":memory:"));
+    migrate(db);
+    const left = [];
+    const w = await twoDue({
+        onEvict: (hashes) => left.push(...hashes),
+        file: async (row, events, history) => { if (!fileSession(db, await prepareSession({ summary: row.summary, events, history, bytes: row.bytes }), 5000)) throw new Error("not whole"); },
+    });
+    const g = w.gate(`move ${SECOND}`);
+    w.go();
+    await g.reached;
+    assert.deepEqual(left, ["aaaa0001"], "told before the second session's move ends");
+    assert.equal(w.store.has("aaaa0001"), false);
+    w.put(3);
+    g.go();
+    assert.deepEqual(await w.swept, ["aaaa0001", SECOND]);
+    const live = async () => (await w.store.read("aaaa0001")).map((e) => e.content);
+    assert.deepEqual(await live(), ["answer 3"], "what came after the move is still here straight after the sweep");
+    await w.store.flush();
+    assert.deepEqual(await w.store.sweep(), []);
+    assert.deepEqual(w.records.at(-1).outcome, "kept");
+    assert.deepEqual([readArchived(db, "aaaa0001").events.map((e) => e.content), await live()], [ANSWERS(3), ["answer 3"]]);
+});
+
+test("a session brought back from the archive and continued is archived again, over the copy a failed removal left there", T, async () => {
+    const db = wasmDb(new (await init()).oo1.DB(":memory:"));
+    migrate(db);
+    const w = await expiring({ file: async (row, events, history) => { if (!fileSession(db, await prepareSession({ summary: row.summary, events, history, bytes: row.bytes }), 5000)) throw new Error("not whole"); } });
+    w.clock.now = 10 * DAY;
+    assert.deepEqual(await w.store.sweep(), ["aaaa0001"]);
+    const back = readArchived(db, "aaaa0001");
+    await w.store.restoreSession(back.summary, back.events, back.history, w.clock.now);
+    w.put(3);
+    await w.store.flush();
+    w.clock.now = 20 * DAY;
+    assert.deepEqual(await w.store.sweep(), ["aaaa0001"]);
+    assert.deepEqual(readArchived(db, "aaaa0001").events.map((e) => e.content), ANSWERS(4));
+    assert.deepEqual(w.records.map((r) => r.outcome), ["archived", "archived"]);
+});
+
+test("a session deleted while it is being archived is not left in the archive", T, async () => {
+    const w = await expiring();
+    w.clock.now = 10 * DAY;
+    const g = w.gate("move");
+    const swept = w.store.sweep();
+    await g.reached;
+    await w.store.forget(["aaaa0001"]);
+    g.go();
+    assert.deepEqual(await swept, []);
+    assert.deepEqual([w.store.has("aaaa0001"), w.archived.has("aaaa0001")], [false, false]);
+});
+
+test("a session kept because it changed is archived whole by the next sweep", T, async () => {
+    const w = await expiring();
+    w.clock.now = 10 * DAY;
+    const g = w.gate("move");
+    const swept = w.store.sweep();
+    await g.reached;
+    w.put(3);
+    g.go();
+    await swept;
+    await w.store.flush();
+    await w.store.sweep();
+    assert.deepEqual(await w.kept(), { archived: ANSWERS(4) });
+});
+
+test("a worker that stops after the archive has the session and before the live copy goes: the next start has it whole, and moves it again", T, async () => {
+    const w = await expiring();
+    w.clock.now = 10 * DAY;
+    w.be.remove = () => new Promise(() => { /* the worker is gone */ });
+    void w.store.sweep();
+    for (let i = 0; i < 100 && !w.archived.has("aaaa0001"); i++) await new Promise((r) => setTimeout(r, 1));
+    assert.deepEqual(w.archived.get("aaaa0001").n, ANSWERS(3));
+
+    const rows = w.be._rows, moved = [];
+    w.be.remove = async (hashes) => { for (const h of hashes) { rows.delete(h); w.be._events.delete(h); } };
+    const next = new SessionStore(w.be, { flushMs: 60_000, now: () => w.clock.now, retainMs: () => 5 * DAY, archive: { enabled: () => true, move: async (row, events) => { moved.push([row.hash, events.map((e) => e.content)]); } } });
+    assert.deepEqual((await next.open()).map((r) => r.hash), ["aaaa0001"]);
+    assert.deepEqual((await next.read("aaaa0001")).map((e) => e.content), ANSWERS(3), "the live copy is whole");
+    assert.deepEqual(await next.sweep(), ["aaaa0001"]);
+    assert.deepEqual(moved, [["aaaa0001", ANSWERS(3)]], "written over the first copy, which the archive replaces");
+    assert.equal(rows.size, 0);
+});
+
+test("a move started by a write, and sweeps asked for during it, all end", T, async () => {
+    const w = await expiring();
+    w.clock.now = 10 * DAY;
+    w.put(3);
+    await Promise.all([w.store.flush(), w.store.sweep(), w.store.sweep(), w.store.flush()]);
+    assert.deepEqual(await w.kept(), { archived: ANSWERS(4) });
 });
 
 test("a session brought back from the archive is written whole, and not archived again by the next sweep", T, async () => {
