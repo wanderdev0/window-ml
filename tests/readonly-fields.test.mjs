@@ -4,7 +4,8 @@
 // script cannot call. A call that builds an object from data gives it each name as a plain field. A list keeps its items as they are, and
 // the script reads a function among them as that reference. The first table decides every admitted call; the second walks every way a
 // value reaches a variable against every way a field is written.
-// A new way in inside a kind of syntax that already has a row (a parameter with a default, say) is not noticed.
+// A new way in inside a kind of syntax that already has a row (a parameter with a default, say) is not noticed,
+// nor is a new call of a kind that `NO_CALLBACK` gives one reason for as a whole.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
@@ -155,14 +156,22 @@ const ANSWERS = {
     "string.replace": { as: "used", of: (f) => `"a".replace("a", ${f})` }, "string.replaceAll": { as: "used", of: (f) => `"a".replaceAll("a", ${f})` },
     "collection.forEach": { as: "used", of: null }, "tokenlist.forEach": { as: "used", of: null },   // it answers nothing, and needs a document
 };
-/** The admitted calls that run no callback, by kind: every one of a kind (a reason), or the names. */
+/** What the calls of a kind below are called on. */
+const ON = { array: "[1, 2]", string: '"aa"', regexp: "/a/", set: "new Set([1])", map: "new Map([[1, 1]])", ObjectCtor: "Object", ArrayCtor: "Array", PromiseCtor: "Promise", "*": "[1]", new: "new " };
+/** The admitted calls that run no callback, by kind: every one of a kind (a reason), or each name with the arguments it takes. */
 const NO_CALLBACK = {
-    array: ["slice", "concat", "flat", "splice", "keys", "values", "entries", "at", "pop", "shift", "reverse", "fill", "includes", "indexOf", "lastIndexOf", "join", "push", "unshift"],
-    string: ["split", "match", "matchAll", "substring", "substr", "toLowerCase", "toUpperCase", "trim", "trimStart", "trimEnd", "startsWith", "endsWith", "padStart", "padEnd", "repeat", "charAt", "charCodeAt", "codePointAt", "normalize", "localeCompare", "search", "includes", "indexOf", "lastIndexOf", "slice", "concat", "at"],
-    set: ["keys", "values", "entries", "add", "has", "delete", "clear"], map: ["keys", "values", "entries", "get", "set", "has", "delete", "clear"], collection: ["keys", "values", "entries", "item", "at"], tokenlist: ["keys", "values", "entries", "contains", "item"],
-    ObjectCtor: ["keys", "values", "entries", "fromEntries", "assign"], ArrayCtor: ["of", "isArray"], PromiseCtor: ["all", "allSettled"], "*": ["toString"], new: ["Set", "Map", "WeakSet", "WeakMap", "Array", "Date", "RegExp", "Number", "String", "Boolean", "Error", "Object"],
-    table: ["col", "select", "records", "head", "copy"],
-    regexp: "text", element: "a selector or a name", document: "a selector or a name", embedding: "numbers", ml: "data for the worker", answer: "text", vars: "a name and data", fs: "a path and data", number: "numbers", date: "numbers", style: "a name", console: "printed",
+    array: { slice: ["0", "1"], concat: ["[3]", "4"], flat: ["1"], splice: ["0", "1", "3"], keys: [], values: [], entries: [], at: ["0"], pop: [], shift: [], reverse: [], fill: ["1", "0", "1"], includes: ["1", "0"], indexOf: ["1", "0"], lastIndexOf: ["1", "0"], join: ["','"], push: ["3"], unshift: ["3"] },
+    string: {
+        split: ["'a'", "1"], match: ["/a/"], matchAll: ["/a/g"], substring: ["0", "1"], substr: ["0", "1"], toLowerCase: [], toUpperCase: [], trim: [], trimStart: [], trimEnd: [], startsWith: ["'a'", "0"], endsWith: ["'a'", "1"], padStart: ["4", "'b'"], padEnd: ["4", "'b'"],
+        repeat: ["2"], charAt: ["0"], charCodeAt: ["0"], codePointAt: ["0"], normalize: ["'NFC'"], localeCompare: ["'b'", "'en'"], search: ["/a/"], includes: ["'a'", "0"], indexOf: ["'a'", "0"], lastIndexOf: ["'a'", "0"], slice: ["0", "1"], concat: ["'b'"], at: ["0"],
+    },
+    regexp: { exec: ["'a'"], test: ["'a'"] },
+    set: { keys: [], values: [], entries: [], add: ["2"], has: ["1"], delete: ["1"], clear: [] }, map: { keys: [], values: [], entries: [], get: ["1"], set: ["1", "2"], has: ["1"], delete: ["1"], clear: [] },
+    ObjectCtor: { keys: ["{ a: 1 }"], values: ["{ a: 1 }"], entries: ["{ a: 1 }"], fromEntries: ["[['a', 1]]"], assign: ["{}", "{ a: 1 }"] }, ArrayCtor: { of: ["1", "2"], isArray: ["[1]"] }, PromiseCtor: { all: ["[1]"], allSettled: ["[1]"] }, "*": { toString: ["10"] },
+    new: { Set: ["[1]"], Map: ["[[1, 1]]"], WeakSet: ["[{}]"], WeakMap: ["[[{}, 1]]"], Array: ["1", "2"], Date: ["0", "1"], RegExp: ["'a'", "'g'"], Number: ["1"], String: ["1"], Boolean: ["1"], Error: ["'a'"], Object: ["{}"] },
+    collection: { keys: [], values: [], entries: [], item: [], at: [] }, tokenlist: { keys: [], values: [], entries: [], contains: [], item: [] },   // these need a document, so they are named and not run
+    table: { col: [], select: [], records: [], head: [], copy: [] },
+    element: "a selector or a name", document: "a selector or a name", embedding: "numbers", ml: "data for the worker", answer: "text", vars: "a name and data", fs: "a path and data", number: "numbers", date: "numbers", style: "a name", console: "printed",
     Math: "numbers", DateCtor: "numbers", NumberCtor: "numbers", sh: "words", tasks: "a name", fsnode: "nothing", view: "data", effects: "names", call: "a value it converts",
 };
 /** Each place a value enters a script variable `x`, and the ways through it; `body` runs with `x` there. A way through a call is named by
@@ -229,7 +238,7 @@ function became(r, g) {
 
 test("every admitted call runs no callback, or says what becomes of the callback's answer, and the table of fields has a way for it", async () => {
     const all = [...new Set([BUILDS, KEEPS_MARK].flatMap((t) => Object.entries(t).flatMap(([kind, calls]) => Object.keys(calls).map((m) => named(kind, m)))))];
-    const none = (c) => { const [kind, m] = [c.slice(0, c.lastIndexOf(".")), c.slice(c.lastIndexOf(".") + 1)], w = NO_CALLBACK[kind]; return typeof w === "string" || w?.includes(m) === true; };
+    const none = (c) => { const [kind, m] = [c.slice(0, c.lastIndexOf(".")), c.slice(c.lastIndexOf(".") + 1)], w = NO_CALLBACK[kind]; return typeof w === "string" || Object.hasOwn(w ?? {}, m); };
     assert.ok(all.length > 100);
     assert.deepEqual(all.filter((c) => none(c) === Object.hasOwn(ANSWERS, c)), [], "a call in neither table, or in both");
     assert.deepEqual(Object.keys(ANSWERS).filter((c) => !all.includes(c)), [], "a row for no admitted call");
@@ -252,6 +261,27 @@ test("every admitted call runs no callback, or says what becomes of the callback
         if (as === "named") assert.ok(Object.hasOwn(STORES, call), `${call}: a way of putting a value under a name`);
         if (as === "item" || as === "answer") assert.ok(Object.hasOwn(ENTRIES["what a callback answered"], call), call);
     }
+});
+
+/** A call and the place where a function stops it before it starts, and why: the place takes what a function is not. */
+const STOPS = {
+    "array.join, place 1": "a separator is text", "string.normalize, place 1": "one of four names", "new.RegExp, place 2": "the letters of its flags", "ObjectCtor.assign, place 1": "an object or a list the script built",
+    ...Object.fromEntries(["ObjectCtor.fromEntries", "PromiseCtor.all", "PromiseCtor.allSettled", "new.Set", "new.Map", "new.WeakSet", "new.WeakMap"].map((c) => [`${c}, place 1`, "a list to walk"])),
+};
+
+test("a call listed as running no callback runs none, in whatever place it is given one", async () => {
+    const wrong = [];
+    const stopped = new Set();
+    let ran = 0;
+    for (const realm of REALMS) for (const [kind, on] of Object.entries(ON)) for (const [m, takes] of Object.entries(NO_CALLBACK[kind])) for (let at = 0; at <= takes.length; at++) {
+        const given = [...takes]; given[at] = "f";
+        const cell = `${named(kind, m)}, place ${at + 1}`, js = kind === "new" ? `new ${m}(${given})` : `${on}.${m}(${given})`;
+        const end = await withPage(`const seen = []; const f = () => { seen.push(1); return 1; }; let end = "ended"; try { await ${js}; } catch (e) { end = "threw: " + e.message; } return [seen.length, end]`, page(), realm).catch((e) => { if (!asks(e)) throw e; return [0, `asked: ${e.message}`]; });
+        if (end[0] === 0 && end[1] === "ended") ran++; else if (end[0] === 0 && Object.hasOwn(STOPS, cell)) stopped.add(cell); else wrong.push(`${realm} ${cell}: ${end.join(" ")}`);
+    }
+    assert.ok(ran > 100);
+    assert.deepEqual(wrong, []);
+    assert.deepEqual([...stopped].sort(), Object.keys(STOPS).sort(), "a row for a place that stops nothing");
 });
 
 test("every admitted call that hands a callback one of the page's values is a way through the table", () => {
