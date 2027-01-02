@@ -139,7 +139,7 @@ together, so one delete removes all of it and one MAC covers all of it.
 | After an eviction for space | `Python state: removed on 3 Jan to free space` |
 | Summary line, not saved, this browser | `Python state: not saved (<reason>)`, the reason one of: `a task was still running`, `too large`, `not enough memory`, `turned off in Settings`, `this browser did not give its version or system`, `a package may not have loaded completely` |
 | Summary line, not saved, a hub client | `Python state: not saved (<reason>)`, with the same reasons |
-| Summary line, refused | `Python state: could not be restored (<reason>)`: `the file was changed`, `this version differs`, `the layout differs`, `its packages could not be loaded the same way`, `the restore did not finish`, `turned off in Settings` |
+| Summary line, refused | `Python state: could not be restored (<reason>)`: `the file could not be verified`, `this version differs`, `the layout differs`, `its library <module> was removed or changed`, `its packages could not be loaded the same way`, `the restore did not finish`, `turned off in Settings` |
 
 The person may see the fine reason; the model never does (Conditions 4). No reason names a secret (there is no scan,
 Conditions 11), so a hub client's line reads as this browser's. A skip leaves no
@@ -186,12 +186,23 @@ forever, and a later front end (a byte-reading command, a backup reader, a host 
 
 - **A MAC over the record and the image**, HMAC-SHA-256 under a key that only the extension's own realms hold, written
   beside them when the image is taken and verified BEFORE a byte is written on restore, before the layout guard.
-- **Where the key lives.** Recommended: a new random 32-byte key in `chrome.storage.local`, the class of
-  `FAKE_KEY_STORAGE` (`src/sw/sw-fake-key.ts`: "never sync, never in a backup, an export or anything the model reads"),
-  under its own name, never derived from the fakes' key. It survives a worker eviction and a browser restart, and the
-  offscreen document can read it (it already uses `chrome.storage`). It never reaches a Python worker: the MAC is
-  computed and checked in the offscreen document over the bytes the worker hands over. Declared with `defineState`,
-  audience `never`. Losing it (a cleared profile) makes every image fail its MAC, which deletes it: safe.
+- **Where the key lives** (decided 2027-01-01). One HMAC-SHA-256 `CryptoKey`, `extractable: false`, usages `sign` and
+  `verify` and no other, stored in the IndexedDB database of the extension's own origin that holds the age mark
+  (Conditions 4). The offscreen document makes it with `crypto.subtle.generateKey` and is the only code that uses it: the
+  MAC is computed and checked there, over the bytes the Python worker hands over, and the key is in no message, to a worker
+  or to anything else. Extension code can ask for the key to be used; nothing can copy it. The pattern is the one
+  `src/sw/secret-vault.ts` and `src/hub/keys.ts` follow. It is never derived from another key, and it survives a worker
+  eviction and a browser restart.
+- **Who cannot reach it.** A page and a content script have another origin, so this database is not among theirs. The run's
+  Python worker has the extension's origin but cannot open the database that holds the key: `indexedDB` is removed from it
+  before any cell runs (`src/python/lockdown.ts`; the browser row is "a READONLY cell reads NONE of the net/IO names, and
+  the same probe finds every one in a FULL worker (route 1)", `tests/e2e/redteam-hard-python-realm.spec.mjs`). A worker
+  started without that lockdown could open it; no product code starts one, and a message that leaves `hardened` out gets
+  the locked worker (both in `tests/python-hardened-senders.test.mjs`). Who may ask the offscreen document to start a
+  worker at all is `docs/dev/site-access.md`, "What the content script sends outside the gate".
+- **A key that is missing or is not this key.** A stored key that is extractable, or has another algorithm or other usages,
+  counts as lost. With no key every image fails its MAC and is deleted, and a new key is made for the next one. The key and
+  the age marks are in one database, so losing the database deletes every image: safe.
 - **What fails it.** Anything altered, replaced, truncated or copied from another session (the session hash is inside
   the MACed record). It is deleted, logged, and the run cold-starts. So the person deleting the file, or anything else
   editing it, is harmless by construction: the worst outcome is a cold start.
@@ -250,6 +261,16 @@ Each is a test or a row a builder writes.
      then name a library that was refused, never a name or a hash of the cell's choosing. A replay loads it under the same
      check, and the image carries the outside mark. A recorded library that is refused when replayed refuses the restore:
      it is never skipped, and the image is never restored without it.
+   - **A library's names** (decided 2027-01-01; built in slice 2). A library's entry also holds the names a cell may read
+     from it, taken from our own message and never from the interpreter's answer. The entry holds the names given at the
+     load that took effect, the first of that module in the worker: a repeat at the same pin changes nothing in the
+     interpreter, so it changes nothing in the entry.
+   - **A replay takes a library from the person's store**, its source and its names, never from the image. The stored
+     library must have the entry's module, its sha256 and the same set of names. If it is gone or differs in any of them,
+     the restore is refused before a byte is written, reason `loads`, and the image is deleted: a restore never brings back
+     an import the person has withdrawn. A library approved since the image does not refuse it; the next inside cell loads
+     it. The cost: removing a library, or approving it with other names, loses the saved names of each run that had loaded
+     it. What the person reads of the refusal names the module, not its names.
    - **A compiled wheel** is one entry. Its libraries are loaded when they are first imported, and that moment is not in the
      list (Open point 16).
    - **A load of unknown outcome** (it threw, or its answer could not be read) leaves no entry and sets a mark on the
@@ -323,10 +344,11 @@ Each is a test or a row a builder writes.
    | `browser`, at the restore | `refused` | `snapshot-refused` | `this version differs` |
    | `browser`, at the sweep | `removed` | `snapshot-sweep` | none |
    | `build` at the restore, `build-changed` at the sweep | `refused`, `removed` | `snapshot-refused`, `snapshot-sweep` | `this version differs`, none |
-   | `mac` | `refused` | `snapshot-refused` | `the file was changed` |
+   | `mac` | `refused` | `snapshot-refused` | `the file could not be verified` |
    | `layout` | `refused` | `snapshot-refused` | `the layout differs` |
    | `loads`, at the take: a load of unknown outcome | `not-saved` | `snapshot-skip` | `a package may not have loaded completely` |
-   | `loads`, at the restore | `refused` | `snapshot-refused` | `its packages could not be loaded the same way` |
+   | `loads`, at the restore: a library of the list is gone or differs | `refused` | `snapshot-refused` | `its library <module> was removed or changed` |
+   | `loads`, at the restore: anything else | `refused` | `snapshot-refused` | `its packages could not be loaded the same way` |
    | `restore-unfinished` | `refused` | `snapshot-refused` | `the restore did not finish` |
    | `unreadable`: a record the sweep cannot read | `removed` | `snapshot-sweep` | none |
    | `evicted` | `removed` | `snapshot-evict`, reason `budget` | `removed on <date> to free space` |
@@ -516,13 +538,15 @@ Each is a test or a row a builder writes.
     deletes it (`forgetAgentFiles` extended). A refused restore deletes it.
 17. **State registry.** The image and its record are run state: `defineState` id `python.snapshot`, scope `session`,
     realm `worker`, audience `human`, declared in `src/sw/sw-agent-files.ts` beside `session.files`, reading the record
-    (size, time taken, usable or not), never the bytes. The MAC key: `defineState`, audience `never`, beside its storage.
+    (size, time taken, usable or not), never the bytes. The MAC key: `defineState` id `python.snapshotKey`, realm
+    `offscreen`, audience `never`, beside the age mark.
     The seed, the outside mark and the bridge mark are fields of the record, not stores of their own (`docs/dev/state.md`:
     no fourth copy). The age mark is the one exception, because it changes after the image is written: `defineState` id
     `python.snapshotAge`, scope `session`, realm `offscreen`, audience `human`, beside its database. Its `lostOn` is
     empty: the registry's losses (`StateLoss`, `src/state-registry.ts`) have no value for a backup, and it survives each
-    one they name. The backup inventory classifies the MAC key and the age mark's database as `never`, so a restored
-    backup carries no mark, and an image met without its mark restores with the older wording.
+    one they name. The backup inventory classifies the database that holds the MAC key and the age marks as `never`, so a
+    restored backup carries neither: an image that came with it fails its MAC and is deleted. Only a mark that is missing
+    alone, its key still there, gives the older wording.
 18. **Red team before it ships.** The restore is a new way state enters the sandbox. A red-team session writes, failing
     first: a run cannot read, write, stat or list the image by any path (every row above); a tampered image (one flipped
     byte of `restricted.c`'s allow tables, a wrong layout, a truncation, an image copied from another session) is
@@ -606,12 +630,22 @@ Beside the rows named in Conditions 1 and 18 and in the slices table. Each is a 
   no browser row is swept the same way.
 - **The person's line.** An image not taken because the browser gave no version, system or architecture reads `this
   browser did not give its version or system`, and the model's line is the one every `not-saved` gives.
+- **The MAC key.** `exportKey` rejects, in every format. A stored key that is extractable, and one with another usage or
+  another algorithm, a row each: every image fails and is deleted, and the next image is under a new key. The database
+  lost: every image is deleted, with no older wording. The mark lost alone: the image restores with the older wording.
+  A restored backup: its images are deleted. No message to a Python worker carries the key: a row over every kind in
+  `WORKER_POSTS` (`src/python/py-mark.ts`). The key is made and used in the offscreen document only.
 - **The outside mark.** Missing, and any value but the two written ones: refused. Changed with the MAC not redone:
   refused. A marked worker restored, saved and restored again is still marked.
 - **The lines.** Clean; older with n = 1 ("before your last cell", never "last 1 cells"), with n = 3 and with no count.
   Each is on the first cell after the restore and not on the second.
 - **The load list.** No image is taken of a full worker. A worker whose record carries the mark of an unknown outcome takes
   none. A recorded library that is refused when replayed refuses the restore.
+- **A library's names.** A row each, the image made with a library and the store then changed: the library removed; the
+  same source with fewer names; the same source with more; the same module at another pin: each refused, reason `loads`,
+  and the image deleted. Another library approved since: restores. A second load at the same pin with other names, fewer
+  and more, leaves the entry as it was, and the restore against the changed store is refused. A cell that falsifies the
+  interpreter's answer changes no name in the entry.
 - **The lifetimes list.** Setting on, off, and on with 0 idle minutes; the figure follows `pythonIdleMinutes`;
   `LIFETIMES_RE` matches every form and a prompt stored by an older build; no run of two spaces in any form.
 
@@ -672,15 +706,7 @@ A failure in items 1 to 3 resets that item's count after the repair.
 
 1. The folder's and the file's names (`system/`, `python-state`), and the panel's label for the folder.
 2. Closed 2026-12-26: the files panel's delete is built; it needs `system/python-state` as a third place ("Deleting it").
-3. Where the MAC key lives: `chrome.storage.local` is the fakes' key's class, but `storage.local` is readable by the
-   extension's content scripts by default; whether to restrict its access level, or keep the key in
-   `chrome.storage.session` (lost at a browser restart, which deletes every image by failing the MAC). What main does
-   today: nothing in `src/` calls `chrome.storage.local.setAccessLevel`, so `storage.local` keeps Chrome's default
-   (trusted and untrusted contexts), and `FAKE_KEY_STORAGE` (`src/sw/sw-fake-key.ts`) is readable by the extension's
-   own content scripts. That is an existing condition this feature inherits and must not rely on. `setAccessLevel`
-   sets a whole storage area, not one key. Recommended: restrict `chrome.storage.local` to trusted contexts, which
-   covers both keys, after checking that no content script reads `storage.local` today; if one does, keep this key
-   where no content script reads it and say which.
+3. Closed 2027-01-01: the MAC key is a non-extractable key in the age mark's database ("Where the key lives").
 4. Whether the live-turn reap (`REAP_LIVE_MS`) takes an image too (recommended yes), and whether a release keeps an
    image already taken (recommended yes: a release frees memory, which the image does not hold).
 5. Pending tasks: skip (recommended) or cancel.

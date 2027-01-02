@@ -19,7 +19,7 @@ const store = new Map();
 before(async () => {
     const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { pretendToBeVisual: true, url: "https://extension.test/" });
     win = dom.window; doc = win.document;
-    globalThis.window = win; globalThis.document = doc; globalThis.Node = win.Node;
+    globalThis.window = win; globalThis.document = doc; globalThis.Node = win.Node; globalThis.FileReader = win.FileReader;
     globalThis.requestAnimationFrame = (f) => setTimeout(f, 0);
     globalThis.cancelAnimationFrame = (i) => clearTimeout(i);
     globalThis.localStorage = {
@@ -289,6 +289,89 @@ test("a refused start puts the text back once, in the box and in the store, with
     assert.equal(draftOf(NEW(K)), "task refused");
 });
 
+// --- pictures an older build stored in the card's draft ---
+
+const PNG = "data:image/png;base64,iVBORw0KGgo=", PNG2 = "data:image/png;base64,iVBORw0KGgoAAAAB";
+const SVG = `data:image/svg+xml;base64,${Buffer.from("<svg/>").toString("base64")}`;
+const DRAWN = "data:image/png;base64,iVBORw0KGgoDRAWN";
+
+test("UPGRADE: the card's stored SVG is shown, sent and kept as a PNG, and a kept file stays beside a left-out picture", async () => {
+    const proto = win.HTMLCanvasElement.prototype, { getContext, toDataURL } = proto, Real = globalThis.Image;
+    proto.getContext = () => ({ drawImage() {} });
+    proto.toDataURL = () => DRAWN;
+    let release;
+    globalThis.Image = class { naturalWidth = 4; naturalHeight = 3; set src(url) { if (url === SVG) release = () => this.onload(); else setTimeout(() => this.onerror(), 0); } };
+    const thumbs = () => [...root().querySelectorAll(".cthumb img")].map((i) => i.getAttribute("src"));
+    try {
+        const BROKEN = `data:image/svg+xml;base64,${Buffer.from("<svg").toString("base64")}`;
+        drafts.saveDraftImages(NEW(K), [PNG, SVG, BROKEN, PNG2]);
+        drafts.saveDraftFiles(NEW(K), [{ name: "notes.txt", type: "text/plain", text: "a\n" }]);
+        await open();
+        await waitFor(() => release && root().querySelectorAll(".file-pill").length === 2, "one picture waiting, one left out");
+        const asks = asked;
+        await type("saved while it is drawn");
+        await waitFor(() => asked > asks, "a save");
+        await tick();
+        assert.deepEqual(drafts.loadDraftImages(NEW(K)), [PNG, SVG, PNG2], "the picture still being drawn is kept as stored");
+        release();
+        await waitFor(() => thumbs().length === 3, "the drawn picture");
+        // The draft is written in an effect, after the draw that shows the picture.
+        await waitFor(() => drafts.loadDraftImages(NEW(K)).includes(DRAWN), "the drawn picture in the draft");
+        assert.deepEqual(thumbs(), [PNG, DRAWN, PNG2]);
+        assert.deepEqual(drafts.loadDraftImages(NEW(K)), [PNG, DRAWN, PNG2]);
+        assert.deepEqual([...root().querySelectorAll(".file-pill .el-pill-txt")].map((e) => e.textContent.split(" · ")[0]), ["notes.txt", "A picture was left out: this browser cannot draw it."]);
+        await send();
+        await waitFor(() => posts.some((p) => p.__mlSidebarApp === "startRun"), "the run did not go");
+        assert.deepEqual(posts.find((p) => p.__mlSidebarApp === "startRun").images, [PNG, DRAWN, PNG2]);
+        S.startSurfaced(Date.now() + 1000);
+    } finally {
+        Object.assign(proto, { getContext, toDataURL });
+        globalThis.Image = Real;
+    }
+});
+
+test("a picture left out before the card has its draft key does not keep the kept file out of the box", async () => {
+    const Real = globalThis.Image;
+    globalThis.Image = class { set src(_url) { setTimeout(() => this.onerror(), 0); } };
+    try {
+        drafts.saveDraftFiles(NEW(K), [{ name: "notes.txt", type: "text/plain", text: "a\n" }]);
+        let give;
+        services.installServices({ ...ext, draftKey: () => new Promise((res) => { give ??= []; give.push(res); }) });
+        await open();
+        const input = root().querySelector('input[type="file"]');
+        Object.defineProperty(input, "files", { configurable: true, value: [new win.File(["<svg"], "no.svg", { type: "image/svg+xml" })] });
+        input.dispatchEvent(new win.Event("change", { bubbles: true }));
+        const pills = () => [...root().querySelectorAll(".file-pill .el-pill-txt")].map((e) => e.textContent.split(" · ")[0]);
+        await waitFor(() => pills().length === 1, "the refusal");
+        services.installServices({ ...ext, draftKey });
+        give.forEach((res) => res(K));
+        await tick();
+        assert.deepEqual(pills(), ["notes.txt", "no.svg was left out: this browser cannot draw it."]);
+    } finally { globalThis.Image = Real; }
+});
+
+test("a box that starts with only a picture still to draw keeps it over an empty kept draft", async () => {
+    const proto = win.HTMLCanvasElement.prototype, { getContext, toDataURL } = proto, Real = globalThis.Image;
+    proto.getContext = () => ({ drawImage() {} });
+    proto.toDataURL = () => DRAWN;
+    let release;
+    globalThis.Image = class { naturalWidth = 4; naturalHeight = 3; set src(_url) { release = () => this.onload(); } };
+    try {
+        // Set by hand: a refused start in the app hands back drawn pictures only.
+        S.composerDraft.value = { text: "", imgs: [SVG], files: [], element: null, refusal: "no" };
+        drafts.saveDraftImages(NEW(K), []);
+        await open();
+        await waitFor(() => release, "the drawing");
+        await tick();
+        release();
+        await tick();
+        assert.deepEqual([...root().querySelectorAll(".cthumb img")].map((i) => i.getAttribute("src")), [DRAWN]);
+    } finally {
+        Object.assign(proto, { getContext, toDataURL });
+        globalThis.Image = Real;
+    }
+});
+
 // --- the upgrade: what the build before this one left in localStorage ---
 
 test("UPGRADE: the transcript composer's drafts and a held send are left byte-identical, and the HUD composer opens empty", async () => {
@@ -310,3 +393,90 @@ test("UPGRADE: the transcript composer's drafts and a held send are left byte-id
     for (const [k, v] of Object.entries(fixture)) assert.equal(store.get(k), v, `${k} changed`);
     assert.deepEqual([...store.keys()].filter((k) => !(k in fixture)), [`wml-draft:${NEW(K)}`], "the HUD wrote more than its own draft");
 });
+
+// --- a send waits for what is still being read or drawn, and it stays with its run ---
+
+const PREPARING = "Still preparing what you attached.";
+const preparing = () => [...root().querySelectorAll('[role="status"]')].map((e) => e.textContent).filter((t) => t === PREPARING);
+const enter = async () => { box().dispatchEvent(new win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); await tick(); };
+const sendButton = () => [...root().querySelectorAll("button")].find((b) => b.textContent === "Send");
+const sendsOf = () => posts.filter((p) => p.__mlSidebarApp === "startRun" || p.__mlSidebarApp === "sessionSend");
+
+/** A picture that draws only at `drawn()` and a text file that reads only at `read()`; `done` undoes the stand-ins. */
+function slowAttach() {
+    const proto = win.HTMLCanvasElement.prototype, { getContext, toDataURL } = proto, Real = globalThis.Image;
+    proto.getContext = () => ({ drawImage() {} });
+    proto.toDataURL = () => DRAWN;
+    const drawings = [], reads = [];
+    globalThis.Image = class { naturalWidth = 4; naturalHeight = 3; set src(_url) { drawings.push(() => this.onload()); } };
+    const give = async (f) => {
+        const input = root().querySelector('input[type="file"]');
+        Object.defineProperty(input, "files", { configurable: true, value: [f] });
+        input.dispatchEvent(new win.Event("change", { bubbles: true }));
+        await tick();
+    };
+    return {
+        picture: () => give(new win.File(["<svg/>"], "slow.svg", { type: "image/svg+xml" })),
+        textFile: () => {
+            const f = new win.File(["a\n"], "slow.txt", { type: "text/plain" });
+            Object.defineProperty(f, "arrayBuffer", { value: () => new Promise((res) => reads.push(() => res(new TextEncoder().encode("a\n").buffer))) });
+            return give(f);
+        },
+        drawn: async () => { drawings.splice(0).forEach((f) => f()); await tick(); },
+        read: async () => { reads.splice(0).forEach((f) => f()); await tick(); },
+        done: () => { Object.assign(proto, { getContext, toDataURL }); globalThis.Image = Real; },
+    };
+}
+
+for (const [what, kind, release] of [["picture", "picture", "drawn"], ["text file", "textFile", "read"]]) {
+    test(`while a ${what} is still being read, Enter and Send send nothing and keep the text; then they send it`, async () => {
+        const slow = slowAttach();
+        try {
+            answer = kind === "picture" ? "c".repeat(64) : "d".repeat(64);
+            await open();
+            await type("look at this");
+            await slow[kind]();
+            assert.deepEqual(preparing(), [PREPARING]);
+            assert.equal(sendButton().disabled, true);
+            await enter();
+            await send();
+            assert.deepEqual(sendsOf(), [], "nothing went");
+            assert.equal(box().value, "look at this");
+            await slow[release]();
+            assert.deepEqual(preparing(), []);
+            assert.equal(sendButton().disabled, false);
+            assert.deepEqual(sendsOf(), [], "and nothing went by itself");
+            await enter();
+            await waitFor(() => sendsOf().length === 1, "the run did not go");
+            const [run] = sendsOf();
+            assert.equal(run.task, "look at this");
+            assert.equal(run.images.length + (run.files?.length ?? 0), 1, "with what was attached");
+            S.startSurfaced(Date.now() + 1000);
+        } finally { slow.done(); }
+    });
+
+    for (const [turn, from] of [["a new task to a run", { mode: "new" }], ["one run to another", { mode: "append", hash: "run-one" }]]) {
+        test(`a ${what} still being read when the card turns from ${turn} is not put there, and holds nothing up`, async () => {
+            const slow = slowAttach();
+            try {
+                services.installServices({ ...ext, draftKey, acceptsFiles: () => true });
+                answer = (kind === "picture" ? "e" : "f").repeat(63) + (from.mode === "new" ? "0" : "1");
+                S.composerTarget.value = from;
+                S.composerOpen.value = true;
+                await tick();
+                await slow[kind]();
+                assert.deepEqual(preparing(), [PREPARING], "control: it is being read");
+                S.composerTarget.value = { mode: "append", hash: "run-two" };
+                await tick();
+                assert.deepEqual(preparing(), []);
+                assert.equal(root().querySelectorAll(".cthumb-load").length, 0);
+                await slow[release]();
+                assert.equal(root().querySelectorAll(".cthumb, .file-pill").length, 0);
+                await type("for the second");
+                await send();
+                await waitFor(() => sendsOf().length === 1, "the follow-up did not go");
+                assert.deepEqual([sendsOf()[0].hash, sendsOf()[0].images, sendsOf()[0].files], ["run-two", [], undefined]);
+            } finally { slow.done(); }
+        });
+    }
+}

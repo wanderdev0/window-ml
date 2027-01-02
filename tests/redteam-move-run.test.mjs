@@ -43,7 +43,7 @@ import { createRequire } from "node:module";
 import { IDBFactory } from "fake-indexeddb";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground, loadPageWorld } = require("./helpers");
+const { jsonResponse, loadBackground, loadPageWorld, runIdOf } = require("./helpers");
 const { HANDLE_MAP, PAGE_STARTED_TYPES, PAGE_RELAYED_EXTRA, PAGE_UNGATED_TYPES, RUN_CONTROL_TYPES } = require("../src/page-relay.ts");
 
 const SITE_URL = "https://site.example/page";
@@ -647,7 +647,7 @@ test("a run a page built, or one with nothing to rebuild, is never moved mid-tur
     bg.commit?.(HOME, { documentId: "doc-7", url: SITE_URL });
     bg.commit?.(ELSEWHERE, { documentId: "doc-8", url: OTHER_URL });
     const started = [];
-    for (const [runId, name, extra] of [["pagerun1", "pageToolA", { rebuild: rebuild("pageToolA") }], ["pagerun2", "pageToolB", {}]]) {
+    for (const [runId, name, extra] of [[runIdOf("pagerun1"), "pageToolA", { rebuild: rebuild("pageToolA") }], [runIdOf("pagerun2"), "pageToolB", {}]]) {
         script.push({ name, args: { text: "x" } });
         void bg.send({ type: "START_RUN", payload: { runId, task: "x", systemPrompt: "S", tools: tools(name), model: "m", think: null, maxSteps: 3, surface: "off", autoApproveReadonly: false, ...extra } }, pageFrame(HOME));
         started.push(runId);
@@ -655,7 +655,7 @@ test("a run a page built, or one with nothing to rebuild, is never moved mid-tur
     }
     const state = bg.context.__mlRunStateForTest();
     assert.ok(started.every((id) => state.controllers.includes(id)), "positive control: both page runs are running");
-    assert.ok(state.rebuilds.includes("pagerun1") && !state.rebuilds.includes("pagerun2"), "positive control: one has a rebuild, the other none");
+    assert.ok(state.rebuilds.includes(runIdOf("pagerun1")) && !state.rebuilds.includes(runIdOf("pagerun2")), "positive control: one has a rebuild, the other none");
     const adopts = () => bg.tabMessages.filter(([t, m]) => t === ELSEWHERE && m?.type === "ADOPT_RUN_NOW").length;
     for (const runId of started) {
         const moved = await within(bg.send({ type: "MOVE_RUN", payload: { runId } }, hudFrame(ELSEWHERE)));

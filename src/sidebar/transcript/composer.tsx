@@ -2,7 +2,7 @@
 // message routes to the page (via the parent shell/panel) → the handle by hash (STEER a running loop, or
 // start a new turn). Includes the shared image-attach hook (file/paste → data URLs) and the thumb-strip /
 // element-pill chips, reused by the HUD Spotlight composer. Extracted from app.tsx.
-import { useState, useRef, useEffect } from "preact/hooks";
+import { useState, useRef, useEffect, useMemo } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import { services } from "../services";
 import { loadDraft, loadDraftFiles, loadDraftImages, onDraftRestored, saveDraft, saveDraftFiles, saveDraftImages, sendHeld } from "../drafts";
@@ -11,6 +11,8 @@ import type { Session } from "../store";
 import { IconSend, IconStop } from "../icons";
 import { ClickableImg } from "../ui-kit";
 import { FilePill } from "./user-text";
+import { attachablePicture } from "./picture-attach";
+import { rasterRefusal } from "../../raster";
 import { TurnChips, useTurnScan, type FileScanView } from "./turn-scan-ui";
 import { PDF_ATTACH_MAX, readMaxBytes, tooLargeHeld, b64Bytes, PDF_FILE_ACCEPT, TEXT_FILE_ACCEPT, decodeTextFile, encodePdfFile, fileInfo, fileSummary, looksPdf, pendingRefusals, sizeLabel, tooLarge, tooLargePdf, type FileTarget } from "../../attached-files";
 import { TURN_IMAGES_MAX, imagesRefusal, type SentFile } from "../../contract/contract-run";
@@ -29,59 +31,113 @@ const COMPOSER_MAX_H = 180;
 // the page deciding from the handle's live state. Claude-Code touch: while a run is IN FLIGHT and the box
 // is EMPTY, the submit button becomes a STOP that cancels; type anything and it's a send again.
 /** A file waiting in a box. `text` is its decoded text; a refused file has none, or has `why`/`tooBig` instead. */
-export interface PendingFile { name: string; type: string; text?: string; /** a PDF's bytes, base64 */ data?: string; /** refused: not a text file, or this runtime takes no files */ why?: string; /** refused unread: its size in bytes */ tooBig?: number; /** a PDF refused unread */ pdf?: true }
+export interface PendingFile { name: string; type: string; text?: string; /** a PDF's bytes, base64 */ data?: string; /** refused: not a text file, or this runtime takes no files */ why?: string; /** refused unread: its size in bytes */ tooBig?: number; /** a PDF refused unread */ pdf?: true; /** a picture left out, with its sentence in `why` */ picture?: true }
 /** What a box needs to take text files: where the message goes, whether the runtime takes them, what the draft held. */
 export interface FileAttachOpts { target: () => FileTarget; accepts: () => boolean; /** the runtime reads PDFs (`capabilities.attachPdf`) */ acceptsPdf?: () => boolean; initial?: () => SentFile[] }
+
+/** A picture a box holds. While `waiting` it is a stored one still to be drawn: kept in the draft, never shown or sent. */
+interface Picture { url: string; waiting: boolean }
+const storedPicture = (url: string): Picture => ({ url, waiting: rasterRefusal(url) !== null });
+
+/** What is still being read or drawn for one box: how many, and the adding of the last picture given. A box turned to
+ *  another session gets a new one, and what was still being read for the session before is dropped. */
+interface Reading { box: string; n: number; turn: Promise<void> }
+const newReading = (box: string): Reading => ({ box, n: 0, turn: Promise.resolve() });
+
+/** What every box says while a send is held back by an attachment still being read or drawn. */
+const STILL_PREPARING = "Still preparing what you attached.";
 
 /**
  * THE ATTACH STATE of a box, shared by BOTH composers (session and Spotlight) and the start page: a file upload, a
  * clipboard paste or a drop becomes data URLs for images, with a `loading` count so the thumb strip can show spinners
- * while FileReader decodes.
+ * while a picture is read. A picture is attached as `attachablePicture` gives it; one it leaves out is kept in `docs`
+ * with the sentence saying so, and is never sent. Pictures are added in the order the files were given in.
+ *
+ * Stored pictures (`initial`, and what `restore` puts back) go through `attachablePicture` too. One that needs no
+ * drawing is in `imgs` at once; another waits, counted in `loading`, and takes its place when drawn. `draftImgs` is
+ * what a draft keeps: every picture in order, a waiting one as it was stored.
+ *
+ * `holdsSend` says a send must be refused now: something is still being read or drawn, or there are too many pictures.
+ * Every surface asks it, and `ThumbStrip` says why. What is still being read when the box turns to another session
+ * (`opts.box`) is dropped.
  *
  * With `opts.files` it also takes TEXT FILES (docs/spec/FILE_ATTACHMENTS.md, slice 1): read as UTF-8 one after another,
  * and kept as `docs` beside the images, each with the reason it will not be sent when it is refused. The composer sends
  * `sendable`; a refused file stays in the box with its reason until it is removed.
  * @param initial the images the box starts with (a draft)
- * @param opts `files`: where the message goes, whether the runtime takes files, and the files the draft held
+ * @param opts `files`: where the message goes, whether the runtime takes files, and the files the draft held; `box`: the
+ * session the box is for now, where one box serves several
  */
-export function useImageAttach(initial?: () => string[], opts?: { files: FileAttachOpts }) {
-    const [imgs, setImgs] = useState<string[]>(initial ?? []);
-    const [docs, setDocs] = useState<PendingFile[]>(() => opts?.files.initial?.() ?? []);
-    const [loading, setLoading] = useState(0);
+export function useImageAttach(initial?: () => string[], opts?: { files?: FileAttachOpts; box?: string }) {
+    const [pictures, setPictures] = useState<Picture[]>(() => (initial?.() ?? []).map(storedPicture));
+    const held = useRef(pictures);   // state: ui — `pictures` as of the last change, for a drawing that ends before the next render
+    const change = (next: (all: Picture[]) => Picture[]): void => { held.current = next(held.current); setPictures(held.current); };
+    const drawing = useRef(new WeakSet<Picture>());   // state: plumbing — the waiting pictures already being drawn
+    const imgs = useMemo(() => pictures.filter(p => !p.waiting).map(p => p.url), [pictures]);
+    const draftImgs = useMemo(() => pictures.map(p => p.url), [pictures]);
+    const [docs, setDocs] = useState<PendingFile[]>(() => opts?.files?.initial?.() ?? []);
+    const box = opts?.box ?? "";
+    const reading = useRef(newReading(box));   // state: plumbing — the reads of the session the box is for now
+    if (reading.current.box !== box) reading.current = newReading(box);   // during the render, so no read ends in between
+    const [, setRead] = useState(0);   // state: ui — bumped to draw `reading.current.n` again
+    const redraw = (): void => setRead(n => n + 1);
     const fileRef = useRef<HTMLInputElement>(null);
     const fileOpts = opts?.files;
-    const addDoc = async (f: File): Promise<void> => {
-        if (!fileOpts?.accepts()) { setDocs(a => [...a, { name: f.name, type: f.type, why: `${f.name} cannot be sent: this runtime does not take files yet` }]); return; }
+    const leftOut = (name: string, type: string, why: string): void => setDocs(a => [...a, { name, type, why, picture: true }]);
+    useEffect(() => {
+        for (const stored of pictures) {
+            if (!stored.waiting || drawing.current.has(stored)) continue;
+            drawing.current.add(stored);
+            // A stored picture has no file name.
+            void attachablePicture(stored.url, "A picture").then(p => {
+                if (!held.current.includes(stored)) return;   // removed, or restored over
+                change(all => ("url" in p ? all.map(x => (x === stored ? { url: p.url, waiting: false } : x)) : all.filter(x => x !== stored)));
+                if ("why" in p) leftOut("A picture", "image", p.why);
+            });
+        }
+    }, [pictures]);
+    const addDoc = async (f: File, here: Reading): Promise<void> => {
+        const put = (d: PendingFile): void => { if (reading.current === here) setDocs(a => [...a, d]); };
+        if (!fileOpts?.accepts()) { put({ name: f.name, type: f.type, why: `${f.name} cannot be sent: this runtime does not take files yet` }); return; }
         // A PDF goes as its bytes, read by the runtime; its size is checked before it is read.
         const pdf = !!fileOpts.acceptsPdf?.();
         const named = looksPdf(f.name, f.type, new Uint8Array());
-        if (pdf && named && f.size > PDF_ATTACH_MAX) { setDocs(a => [...a, { name: f.name, type: f.type, tooBig: f.size, pdf: true }]); return; }
-        if (!(pdf && named) && f.size >= readMaxBytes(fileOpts.target())) { setDocs(a => [...a, { name: f.name, type: f.type, tooBig: f.size }]); return; }
+        if (pdf && named && f.size > PDF_ATTACH_MAX) { put({ name: f.name, type: f.type, tooBig: f.size, pdf: true }); return; }
+        if (!(pdf && named) && f.size >= readMaxBytes(fileOpts.target())) { put({ name: f.name, type: f.type, tooBig: f.size }); return; }
         try {
             const bytes = new Uint8Array(await f.arrayBuffer());
             if (pdf && looksPdf(f.name, f.type, bytes)) {
                 const p = encodePdfFile(f.name, bytes);
-                setDocs(a => [...a, p.ok ? { name: p.file.name, type: p.file.type, data: p.file.data } : { name: f.name, type: f.type, why: p.reason }]);
+                put(p.ok ? { name: p.file.name, type: p.file.type, data: p.file.data } : { name: f.name, type: f.type, why: p.reason });
                 return;
             }
             const r = decodeTextFile(f.name, f.type, bytes);
-            setDocs(a => [...a, r.ok ? { name: r.file.name, type: r.file.type, text: r.file.text } : { name: f.name, type: f.type, why: r.reason }]);
-        } catch { setDocs(a => [...a, { name: f.name, type: f.type, why: `${f.name} could not be read` }]); }
+            put(r.ok ? { name: r.file.name, type: r.file.type, text: r.file.text } : { name: f.name, type: f.type, why: r.reason });
+        } catch { put({ name: f.name, type: f.type, why: `${f.name} could not be read` }); }
     };
     const addFiles = (files: FileList | File[] | null | undefined) => {
         const all = [...(files || [])].filter(f => !!f);
         const list = all.filter(f => f.type.startsWith("image/"));
         const other = fileOpts ? all.filter(f => !f.type.startsWith("image/")) : [];
         if (!list.length && !other.length) return;
-        setLoading(n => n + list.length + other.length);
+        const here = reading.current;
+        const done = (): void => { here.n--; if (reading.current === here) redraw(); };
+        here.n += list.length + other.length;
+        redraw();
         for (const f of list) {
-            const rd = new FileReader();
-            rd.onload = () => { const url = String(rd.result || ""); if (url.startsWith("data:image/")) setImgs(a => [...a, url]); setLoading(n => Math.max(0, n - 1)); };
-            rd.onerror = () => setLoading(n => Math.max(0, n - 1));
-            rd.readAsDataURL(f);
+            // Read and drawn at once, added in turn: a slow one is not overtaken by a file given after it.
+            const made = readDataUrl(f).then(url => (url.startsWith("data:image/") ? attachablePicture(url, f.name) : null), () => null);
+            here.turn = here.turn.then(async () => {
+                const p = await made;
+                if (reading.current === here) {
+                    if (p && "url" in p) change(all => [...all, { url: p.url, waiting: false }]);
+                    else if (p) leftOut(f.name, f.type, p.why);
+                }
+                done();
+            });
         }
         // One after another, so the pills come in the order the files were attached.
-        void (async () => { for (const f of other) { await addDoc(f); setLoading(n => Math.max(0, n - 1)); } })();
+        void (async () => { for (const f of other) { await addDoc(f, here); done(); } })();
     };
     // Paste a screenshot straight into the box (the common flow). Returns true when it consumed an image
     // (so the caller can preventDefault); false lets a normal text paste through.
@@ -105,15 +161,27 @@ export function useImageAttach(initial?: () => string[], opts?: { files: FileAtt
     let k = 0;
     const reasons = docs.map((d): string | null => d.why ?? (d.tooBig != null ? (d.pdf ? tooLargePdf(d.name, d.tooBig) : target === "agent" ? tooLargeHeld(d.name, d.tooBig, false) : tooLarge(d.name, d.tooBig, false, target)) : fits[k++] ?? null));
     const sendable: SentFile[] = docs.map((d, i) => (reasons[i] ? null : sentFile(d))).filter((f): f is SentFile => !!f);
+    const loading = reading.current.n + pictures.filter(p => p.waiting).length;
     return {
-        imgs, setImgs, loading, addFiles, onPaste, onDragOver, onDrop, fileRef,
+        imgs, draftImgs, loading, holdsSend: loading > 0 || !!imagesRefusal(imgs.length), addFiles, onPaste, onDragOver, onDrop, fileRef,
         docs, setDocs, reasons, sendable, canFiles: !!fileOpts, acceptsFiles: !!fileOpts?.accepts(),
         fileAccept: fileOpts?.accepts() ? `image/*,${TEXT_FILE_ACCEPT}${fileOpts.acceptsPdf?.() ? `,${PDF_FILE_ACCEPT}` : ""}` : "image/*",
-        remove: (i: number) => setImgs(a => a.filter((_, j) => j !== i)),
+        restore: (stored: readonly string[]) => change(() => stored.map(storedPicture)),
+        /** Take out the `i`th of `imgs`. */
+        remove: (i: number) => { let n = -1; change(all => all.filter(p => p.waiting || ++n !== i)); },
         removeDoc: (i: number) => setDocs(a => a.filter((_, j) => j !== i)),
-        clear: () => { setImgs([]); setDocs([]); },
+        // A picture still being drawn was never sent, so it stays.
+        clear: () => { change(all => all.filter(p => p.waiting)); setDocs([]); },
     };
 }
+
+/** A file read as a data URL. */
+const readDataUrl = (f: File): Promise<string> => new Promise((resolve, reject) => {
+    const rd = new FileReader();
+    rd.onload = () => resolve(String(rd.result || ""));
+    rd.onerror = () => reject(rd.error);
+    rd.readAsDataURL(f);
+});
 
 /** A pending file as a command carries it, or null while it is refused unread. */
 export const sentFile = (d: PendingFile): SentFile | null =>
@@ -127,7 +195,8 @@ function pendingSummary(d: PendingFile): string {
 
 /** The text files waiting in a box, as pills with their reasons: a refused one says why and is not sent.
  *  @group sidebar/transcript
- *  @gallery {"docs": [{"name": "server.log", "type": "text/plain", "text": "a\nb\n"}, {"name": "x.bin", "type": "application/octet-stream", "why": "x.bin is not a text file"}], "reasons": [null, "x.bin is not a text file"], "onRemove": null} */
+ *  @gallery {"docs": [{"name": "server.log", "type": "text/plain", "text": "a\nb\n"}, {"name": "x.bin", "type": "application/octet-stream", "why": "x.bin is not a text file"}], "reasons": [null, "x.bin is not a text file"], "onRemove": null}
+ *  @gallery pictures left out {"docs": [{"name": "diagram.svg", "type": "image/svg+xml", "why": "diagram.svg was left out: this browser cannot draw it."}, {"name": "scan.bmp", "type": "image/bmp", "why": "scan.bmp was left out: it is too large as a picture."}], "reasons": ["diagram.svg was left out: this browser cannot draw it.", "scan.bmp was left out: it is too large as a picture."], "onRemove": null} */
 export function FileStrip({ docs, reasons, onRemove, progress, scans }: { docs: PendingFile[]; reasons: (string | null)[]; onRemove: (i: number) => void; progress?: (FileProgress | undefined)[]; /** per file, the registered values the scan found in it (turn-scan-ui.tsx) */ scans?: (FileScanView | null)[] }) {
     if (!docs.length) return null;
     return (
@@ -173,17 +242,21 @@ export function UploadStrip({ uploads }: { uploads: SendUpload[] }) {
     );
 }
 
-// The attached-image thumbnail strip: previews with an × to remove, plus spinner placeholders for
-// in-flight decodes. Renders nothing when there are no images and nothing decoding. A thumbnail opens full size
-// on click, as a sent image does (`ClickableImg`), so what is about to be sent can be checked before sending.
-// Past the cap (`TURN_IMAGES_MAX`), the images that do not fit are drawn faded with the reason, and the send waits for
-// them to be removed: a message is never sent with fewer images than were attached.
+/** The attached-image thumbnail strip: previews with an × to remove, plus spinner placeholders for
+ *  in-flight decodes. Renders nothing when there are no images and nothing decoding. A thumbnail opens full size
+ *  on click, as a sent image does (`ClickableImg`), so what is about to be sent can be checked before sending.
+ *  Past the cap (`TURN_IMAGES_MAX`), the images that do not fit are drawn faded with the reason, and the send waits for
+ *  them to be removed: a message is never sent with fewer images than were attached. While anything is still being read or
+ *  drawn (`loading`) the send waits for that too, and the strip says so.
+ *  @gallery {"imgs": ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="], "loading": 0, "onRemove": null}
+ *  @gallery still preparing {"imgs": ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="], "loading": 1, "onRemove": null} */
 export function ThumbStrip({ imgs, loading, onRemove }: { imgs: string[]; loading: number; onRemove: (i: number) => void }) {
     if (!imgs.length && !loading) return null;
     const why = imagesRefusal(imgs.length);
     return (
         <div class="cthumbs">
             {why ? <div class="cthumbs-why" role="status">{why}</div> : null}
+            {loading ? <div class="cthumbs-why waiting" role="status">{STILL_PREPARING}</div> : null}
             {imgs.map((src, i) => (
                 <div class={`cthumb${i >= TURN_IMAGES_MAX ? " over" : ""}`} key={i}>
                     <ClickableImg src={src} alt="attachment" />
@@ -267,6 +340,7 @@ export function Composer({ s, multiline, tools, keys }: { s: Session; multiline?
     const key = s.hash;
     const [text, setText] = useState(() => loadDraft(key));
     const att = useImageAttach(() => loadDraftImages(key), {
+        box: key,
         files: { target: () => (s.kind === "agent" ? "agent" : "chat"), accepts: () => services().acceptsFiles(key), acceptsPdf: () => services().acceptsPdf(key), initial: () => loadDraftFiles(key) },
     });
     const type = (t: string) => { setText(t); saveDraft(key, t); };
@@ -280,12 +354,12 @@ export function Composer({ s, multiline, tools, keys }: { s: Session; multiline?
     useEffect(() => {
         if (shown.current === key) return;
         shown.current = key;
-        setText(loadDraft(key)); att.setImgs(loadDraftImages(key)); att.setDocs(loadDraftFiles(key));
+        setText(loadDraft(key)); att.restore(loadDraftImages(key)); att.setDocs(loadDraftFiles(key));
     }, [key]);
-    useEffect(() => { saveDraftImages(key, att.imgs); }, [key, att.imgs]);
+    useEffect(() => { saveDraftImages(key, att.draftImgs); }, [key, att.draftImgs]);
     // Only files that were READ are a draft: a refused one (not text, too big unread) has no text to keep.
     useEffect(() => { saveDraftFiles(key, att.docs.filter(d => d.text !== undefined).map(d => ({ name: d.name, type: d.type, text: d.text! }))); }, [key, att.docs]);
-    useEffect(() => onDraftRestored((k) => { if (k === key) { setText(loadDraft(key)); att.setImgs(loadDraftImages(key)); att.setDocs(loadDraftFiles(key)); } }), [key]);
+    useEffect(() => onDraftRestored((k) => { if (k === key) { setText(loadDraft(key)); att.restore(loadDraftImages(key)); att.setDocs(loadDraftFiles(key)); } }), [key]);
     // Every session is continuable: an AGENT session has a steerable handle in the page's registry
     // (say/run/cancel); a plain CHAT session continues via its history in the session registry (a fresh turn,
     // or the in-flight fetch aborted). The page routes `sessionSend`/`sessionCancel` to whichever it is.
@@ -300,7 +374,7 @@ export function Composer({ s, multiline, tools, keys }: { s: Session; multiline?
     const send = () => {
         const t = text.trim();
         if (!t && !att.imgs.length && !att.sendable.length) return;
-        if (imagesRefusal(att.imgs.length)) return;   // the strip says why
+        if (att.holdsSend) return;   // the strip says why
         const imgs = att.imgs, files = att.sendable, asIs = scan.asIs();
         setText(""); att.clear(); scan.reset();
         // A file going ahead in chunks reports each accepted one; the strip goes when the send has its answer.

@@ -45,14 +45,17 @@ export function askValuesOf(v: unknown): AskValue[] | undefined {
 
 /**
  * A request's `site` as every hop of the wire reads it: the span ({@link askSiteOf}) and, inside it, the values the cell
- * sent with it. Values with no good span are nothing, and bad values cost the span nothing.
+ * sent with it and where the cell was stopped (`at`). Values with no good span are nothing, and bad values cost the span nothing.
  * @param v what arrived (a request's `site`)
  * @returns fresh objects, or undefined when there is no span
  */
-export function sentSiteOf(v: unknown): (AskSite & { values?: AskValue[] }) | undefined {
+export function sentSiteOf(v: unknown): (AskSite & { values?: AskValue[]; at?: AskSite | null }) | undefined {
     const site = askSiteOf(v);
-    const values = site && askValuesOf((v as { values?: unknown }).values);
-    return site && values?.length ? { ...site, values } : site;
+    if (!site) return undefined;
+    const values = askValuesOf((v as { values?: unknown }).values);
+    // Absent is a sandbox that does not say; a bad one is null, "it cannot be told", and draws no arrow.
+    const at = Object.prototype.hasOwnProperty.call(v, "at") ? { at: askSiteOf((v as { at?: unknown }).at) ?? null } : undefined;
+    return { ...site, ...(values?.length ? { values } : {}), ...at };
 }
 
 /** The code inside an f-string's braces, joined by spaces; empty for any other string. A nested format spec's braces

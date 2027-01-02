@@ -20,7 +20,7 @@ export const FLUSH_DELAY_MS = 1_000;
 export class StorageRing<T> {
     private pending: T[] = [];
     private timer: ReturnType<typeof setTimeout> | null = null;
-    private chain: Promise<void> = Promise.resolve();
+    private chain: Promise<unknown> = Promise.resolve();
 
     constructor(protected area: SessionArea, private key: string, private trim: (records: T[]) => T[], protected now: () => number = Date.now) {}
 
@@ -31,14 +31,18 @@ export class StorageRing<T> {
         return Array.isArray(got[this.key]) ? (got[this.key] as T[]) : [];
     }
 
-    /** Writes buffered records now. Serialized, so two flushes never read the same ring and drop each other's. */
-    flush(): Promise<void> {
+    /**
+     * Writes buffered records now. Serialized, so two flushes never read the same ring and drop each other's.
+     * Never rejects: resolves false when the records buffered at this call could not be written, true when they
+     * were or when there were none. A batch an earlier flush took is that flush's answer, not this one's.
+     */
+    flush(): Promise<boolean> {
         if (this.timer) { clearTimeout(this.timer); this.timer = null; }
         const batch = this.pending;
         this.pending = [];
         // Read before the chain, so what a subclass contributes is the state at the moment flush was ASKED for.
         const extra = this.extras();
-        this.chain = this.chain.then(async () => {
+        const written = this.chain.then(async () => {
             const items: Record<string, unknown> = { ...extra };
             if (batch.length) {
                 const got = await this.area.get([this.key]);
@@ -46,8 +50,9 @@ export class StorageRing<T> {
                 items[this.key] = this.trim(ring.concat(batch));
             }
             if (Object.keys(items).length) await this.area.set(items);
-        }).catch(() => { /* a lost batch costs history, never correctness — see the header */ });
-        return this.chain;
+        }).then(() => true, () => batch.length === 0);   // a lost batch costs history, never correctness (see the header)
+        this.chain = written;
+        return written;
     }
 
     /** Buffers one record and schedules the write. */
@@ -59,8 +64,9 @@ export class StorageRing<T> {
     /** Replaces the stored ring, dropping anything buffered — how a log is emptied. */
     protected replace(records: T[]): Promise<void> {
         this.pending = [];
-        this.chain = this.chain.then(() => this.area.set({ [this.key]: records })).catch(() => {});
-        return this.chain;
+        const written = this.chain.then(() => this.area.set({ [this.key]: records })).catch(() => {});
+        this.chain = written;
+        return written;
     }
 
     /** Anything else to write in the same batch: a subclass's own keys, read when `flush` is called. */

@@ -9,7 +9,7 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 const { runControlPayloadError, RUN_PAYLOAD_LIMITS } = await import("../src/sw/run-payload-check.ts");
 const { ourToolTexts } = await import("../src/sw/builtin-texts.ts");
 
@@ -39,7 +39,7 @@ const marker = (n = 24) => {
     return randomUpper(n);
 };
 const tool = (o = {}) => ({ name: "site_tool", description: "d", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [], ...o });
-const start = (tools, extra = {}) => ({ runId: "caprun1", task: "t", systemPrompt: "S", tools, model: "m", think: null, maxSteps: 3, autoApprovePython: false, autoApproveReadonly: false, surface: "off", ...extra });
+const start = (tools, extra = {}) => ({ runId: runIdOf("caprun1"), task: "t", systemPrompt: "S", tools, model: "m", think: null, maxSteps: 3, autoApprovePython: false, autoApproveReadonly: false, surface: "off", ...extra });
 const check = (tools) => runControlPayloadError("START_RUN", start(tools));
 const SCHEMA_BASE = { type: "object", properties: { q: { type: "string", description: "" } } };
 

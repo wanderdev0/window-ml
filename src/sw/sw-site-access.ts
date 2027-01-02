@@ -10,7 +10,7 @@ import { type AgentLevel, type SenderFacts, type SiteEdit, type SiteLevels, type
 import { AGENT_LEVEL_TYPES, PAGE_STARTED_TYPES } from "../page-relay";
 import { START_REFUSED } from "../agent-start";
 import { defineState } from "../state-registry";
-import { tabCovered } from "./sw-privacy";
+import { PRIVACY_REFUSAL, tabCovered } from "./sw-privacy";
 import { isNoTab } from "./no-tab";
 import { tabNow, topFrame } from "./top-frame";
 
@@ -215,6 +215,21 @@ export async function senderSelfApproves(facts: SenderFacts): Promise<boolean> {
     return selfApproves(await readSiteLists(), facts);
 }
 
+/** The refusal a page of an origin that is not approved gets. */
+const unapprovedText = (origin: string): string => `Refused: ${origin} is not approved to use window.ml. Allow it from the extension's toolbar button.`;
+
+/**
+ * The answer to a request the router let through and privacy mode covered since: what {@link pageRefusal} answers a
+ * covered tab's page, which does not tell the page the switch is on. One of the extension's own frames gets the fixed text.
+ * @param sender the browser's facts about who sent it
+ * @returns the refusal
+ */
+export function coveredPageRefusal(sender: chrome.runtime.MessageSender): string {
+    if (isExtensionSender(sender)) return PRIVACY_REFUSAL;
+    const g = grantableOrigin(senderFacts(sender));
+    return "refused" in g ? `Refused: ${g.refused}.` : unapprovedText(g.origin);
+}
+
 /**
  * The router's gate. Null when the message may go on to its handler; otherwise the refusal to answer it with.
  *
@@ -230,7 +245,7 @@ export async function pageRefusal(type: unknown, sender: chrome.runtime.MessageS
     if (sender.tab == null || isExtensionSender(sender)) return null;
     const g = grantableOrigin(senderFacts(sender));
     if ("refused" in g) return `Refused: ${g.refused}.`;
-    const unapproved = `Refused: ${g.origin} is not approved to use window.ml. Allow it from the extension's toolbar button.`;
+    const unapproved = unapprovedText(g.origin);
     // Privacy mode (PRIVACY_MODE.md, gate 9): a covered tab gets the refusal an unapproved origin gets, byte for byte, and
     // never the model's fixed text, which would tell the page the switch is on. By the tab, never by anything it says.
     if (sender.tab.id != null && await tabCovered(sender.tab.id)) return unapproved;

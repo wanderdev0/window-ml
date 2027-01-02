@@ -3,8 +3,10 @@
 // Every update renders the whole reply again (its open Markdown closed first, stream-close.ts, so the text only ever
 // grows), and then marks the words. Each word is remembered by its POSITION in the text, with the moment it first
 // appeared; a word still inside its fade is wrapped in a span whose animation delay is how far into the fade it already
-// is (negative), so drawing the reply again does not restart it. That is why there is no DOM diffing here: the HTML can
-// be replaced wholesale and nothing visible restarts.
+// is (negative), so drawing the reply again does not restart it.
+//
+// A finished block is KEPT: an update replaces only the top-level blocks whose HTML changed, or that were still fading
+// (`drawBlocks`). So a selection, a scrolled code block or a drawn diagram above the last line stands while the rest arrives.
 //
 // New words are also PACED: the stream arrives in bursts, and a burst of twelve words fading in together reads as a
 // block appearing. Each word starts a little after the one before, never more than `FADE_LAG_MS` behind the stream.
@@ -28,18 +30,56 @@ export const FADE_STEP_MS = 24;
 /** The most a word may be held back behind the stream to keep the pace even. */
 export const FADE_LAG_MS = 150;
 
+/** A top-level block of a drawn reply: its node, the HTML it was drawn from, and how many words that holds. */
+export interface DrawnBlock { node: ChildNode; html: string; words: number }
+
+/** The text nodes of a block in order, itself when it is one. A word is counted in each it has a part in. */
+function textsIn(n: ChildNode): Text[] {
+    if (n.nodeType === 3) return [n as Text];
+    const walker = n.ownerDocument!.createTreeWalker(n, 4 /* NodeFilter.SHOW_TEXT */), out: Text[] = [];
+    for (let t = walker.nextNode(); t; t = walker.nextNode()) out.push(t as Text);
+    return out;
+}
+
+/** A node's HTML, or a text node's text. */
+const sourceOf = (n: ChildNode): string => (n.nodeType === 1 ? (n as Element).outerHTML : `#${n.textContent}`);
+
+/**
+ * Draw `html` into `root`, keeping the blocks at its start that are as they were drawn: the same HTML, still in place, and
+ * nothing in them still fading. Everything from the first other block on is replaced. What is drawn is what a wholesale
+ * replacement draws.
+ * @param root the reply's element
+ * @param html the whole reply's HTML
+ * @param before what the last call returned, empty at first
+ * @returns the blocks as they now stand, and how many of them, from the first, were kept
+ */
+export function drawBlocks(root: Element, html: string, before: readonly DrawnBlock[]): { blocks: DrawnBlock[]; kept: number } {
+    const next = root.ownerDocument.createElement("template");
+    next.innerHTML = html;
+    const fresh = [...next.content.childNodes];
+    const fading = (n: ChildNode): boolean => n.nodeType === 1 && ((n as Element).matches(".w-in, .b-in") || !!(n as Element).querySelector(".w-in, .b-in"));
+    const sources = fresh.map(sourceOf);
+    let kept = 0;
+    while (kept < fresh.length && kept < before.length && before[kept].html === sources[kept] && root.childNodes[kept] === before[kept].node && !fading(before[kept].node)) kept++;
+    while (root.childNodes.length > kept) root.lastChild!.remove();
+    const blocks = [...before.slice(0, kept), ...fresh.slice(kept).map((node, i) => ({ node, html: sources[kept + i], words: textsIn(node).reduce((n, t) => n + (t.data.match(/\S+/g)?.length ?? 0), 0) }))];
+    root.append(...fresh.slice(kept));
+    return { blocks, kept };
+}
+
 /**
  * Mark the words under `root` that are still fading. `starts[k]` is when the k-th word of the text first appeared;
  * a word seen for the first time is given a start now (paced after the previous new word), or, when `live` is false,
  * none at all (`-Infinity`: it was already there, as on a reply redrawn after it settled). A word whose fade is over
- * is left as plain text.
+ * is left as plain text. A block of `kept` ({@link drawBlocks}) is not marked: its words are past their fade, and they
+ * count as the number it was drawn with, whatever has been drawn in their place since (a diagram).
  */
-export function fadeWords(root: Element, starts: number[], now: number, fadeMs: number, live = true): void {
+export function fadeWords(root: Element, starts: number[], now: number, fadeMs: number, live = true, kept: readonly DrawnBlock[] = []): void {
     const doc = root.ownerDocument;
-    const walker = doc.createTreeWalker(root, 4 /* NodeFilter.SHOW_TEXT */);
     const texts: Text[] = [];
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) texts.push(n as Text);
     let k = 0;
+    for (const b of kept) k += b.words;
+    for (let n = kept.length ? kept[kept.length - 1].node.nextSibling : root.firstChild; n; n = n.nextSibling) texts.push(...textsIn(n));
     const boxes = new Map<Element, number>();
     let last = starts.length ? Math.max(...starts.filter(Number.isFinite), -Infinity) : -Infinity;
     for (const t of texts) {
@@ -130,14 +170,17 @@ export function StreamingMd({ content, live, msg }: { content: string; live: boo
     // What had streamed before the chat was opened was not watched arriving: it stands, and only what comes next fades in.
     const drawn = useDrawnWithHistory(true);
     const painted = useRef(false);
+    // state: ui (the blocks of THIS bubble as last drawn, so the next update keeps the finished ones)
+    const blocks = useRef<DrawnBlock[]>([]);
     const { md, restore } = setAsideTokens(content, undefined, live);
     const html = restore(markdown(md, { math: true, addr: linkTipFor, msg: msgOpt(msg), file: fileOpt(msg) }));
     useLayoutEffect(() => {
         const el = ref.current;
         if (!el) return;
-        el.innerHTML = html;
+        const now = drawBlocks(el, html, blocks.current);
+        blocks.current = now.blocks;
         const ms = cssDurationMs(el, "--word-fade-ms");
-        if (ms) fadeWords(el, starts.current, performance.now(), ms, live && !(drawn && !painted.current));
+        if (ms) fadeWords(el, starts.current, performance.now(), ms, live && !(drawn && !painted.current), now.blocks.slice(0, now.kept));
         painted.current = true;
     }, [html, live]);
     // `md-live`: a ```mermaid fence that closes in here closes in front of the reader, so it is drawn with its states

@@ -34,7 +34,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { loadBackground, jsonResponse, pageKey } = require("./helpers");
+const { loadBackground, jsonResponse, pageKey, runIdOf } = require("./helpers");
 
 const T = { timeout: 20000 };
 const A = "https://alpha.test", B = "https://beta.test";
@@ -128,19 +128,19 @@ async function heldPageRun({ runId, tabId = 7, origin = A }) {
 // --- the index: an event from a stale-tab sender stays B's -----------------------------------------------
 
 test("RED TEAM: a page whose tab moved from A to B (origin and url B, stale tab.url A) cannot end or write into A's live run", T, async () => {
-    const r = await heldPageRun({ runId: "dsr1" });
-    const before = JSON.stringify(r.rows().get("dsr1"));
+    const r = await heldPageRun({ runId: runIdOf("dsr1") });
+    const before = JSON.stringify(r.rows().get(runIdOf("dsr1")));
     assert.equal(JSON.parse(before).status, "running", "positive control: A's run row is running");
     const stale = staleTab(7, B, A);
     for (const type of ["ML_SESSION_EVENT", "ML_DEBUG_EVENT"]) {
-        void r.bg.send({ type, event: resultEv("dsr1", { summary: "B-WROTE-THIS" }) }, stale);
-        void r.bg.send({ type, event: startEv("dsr1", { task: "B-TASK" }) }, stale);
+        void r.bg.send({ type, event: resultEv(runIdOf("dsr1"), { summary: "B-WROTE-THIS" }) }, stale);
+        void r.bg.send({ type, event: startEv(runIdOf("dsr1"), { task: "B-TASK" }) }, stale);
     }
     await r.fence(7, B);
-    assert.equal(r.rows().get("dsr1")?.status, "running", "the stale-tab sender ended A's live run");
-    assert.equal(JSON.stringify(r.rows().get("dsr1")), before, "the stale-tab sender changed A's live run's row");
-    assert.equal(r.rows().has(pageKey(A, "dsr1")), false, "B's event was indexed under A's origin key");
-    assert.ok(live(r.bg, "dsr1"), "the stale-tab sender stopped A's run");
+    assert.equal(r.rows().get(runIdOf("dsr1"))?.status, "running", "the stale-tab sender ended A's live run");
+    assert.equal(JSON.stringify(r.rows().get(runIdOf("dsr1"))), before, "the stale-tab sender changed A's live run's row");
+    assert.equal(r.rows().has(pageKey(A, runIdOf("dsr1"))), false, "B's event was indexed under A's origin key");
+    assert.ok(live(r.bg, runIdOf("dsr1")), "the stale-tab sender stopped A's run");
     await r.finish();
 });
 
@@ -179,18 +179,18 @@ test("RED TEAM: a stale-tab sender for B cannot read or replace A's saved sessio
 // --- START_RUN and RESUME_RUN: A's run id is refused with the one literal --------------------------------
 
 test("RED TEAM: a stale-tab sender for B has A's live run id refused for START_RUN and RESUME_RUN with the one refusal, and A's run stays running", T, async () => {
-    const r = await heldPageRun({ runId: "dsr2" });
-    const before = JSON.stringify(r.rows().get("dsr2"));
+    const r = await heldPageRun({ runId: runIdOf("dsr2") });
+    const before = JSON.stringify(r.rows().get(runIdOf("dsr2")));
     const stale = staleTab(7, B, A);
-    const started = await r.bg.send(startReq("dsr2"), stale);
+    const started = await r.bg.send(startReq(runIdOf("dsr2")), stale);
     assert.equal(started?.error, WORKER_RUN_REFUSED, `START_RUN under A's live run id from B's stale tab read ${JSON.stringify(started)}`);
-    const resumed = await r.bg.send({ type: "RESUME_RUN", payload: { runId: "dsr2", task: "FORGED-RESUME" } }, stale);
+    const resumed = await r.bg.send({ type: "RESUME_RUN", payload: { runId: runIdOf("dsr2"), task: "FORGED-RESUME" } }, stale);
     assert.equal(resumed?.error, WORKER_RUN_REFUSED, `RESUME_RUN under A's live run id from B's stale tab read ${JSON.stringify(resumed)}`);
     await r.fence(7, B);
-    assert.equal(r.rows().get("dsr2")?.status, "running", "B's stale-tab start or resume stopped A's run");
-    assert.equal(JSON.stringify(r.rows().get("dsr2")), before, "B's stale-tab start or resume changed A's run's row");
-    assert.ok(live(r.bg, "dsr2"), "B's stale-tab start or resume stopped A's run controller");
-    assert.equal(r.rows().has(pageKey(A, "dsr2")), false, "B's start or resume filed a row under A's origin key");
+    assert.equal(r.rows().get(runIdOf("dsr2"))?.status, "running", "B's stale-tab start or resume stopped A's run");
+    assert.equal(JSON.stringify(r.rows().get(runIdOf("dsr2"))), before, "B's stale-tab start or resume changed A's run's row");
+    assert.ok(live(r.bg, runIdOf("dsr2")), "B's stale-tab start or resume stopped A's run controller");
+    assert.equal(r.rows().has(pageKey(A, runIdOf("dsr2"))), false, "B's start or resume filed a row under A's origin key");
     await r.finish();
     assert.equal(r.bodies.some((b) => b.includes("FORGED-RESUME")), false, "the forged resume reached the model");
 });
@@ -198,18 +198,18 @@ test("RED TEAM: a stale-tab sender for B has A's live run id refused for START_R
 // --- the steer: refused byte-equal with an unknown run's answer -----------------------------------------
 
 test("RED TEAM: a stale-tab sender for B cannot steer A's live run or make it wait for the person", T, async () => {
-    const r = await heldPageRun({ runId: "dsr3" });
-    const before = JSON.stringify(r.rows().get("dsr3"));
+    const r = await heldPageRun({ runId: runIdOf("dsr3") });
+    const before = JSON.stringify(r.rows().get(runIdOf("dsr3")));
     r.bg.tabMessages.length = 0;
     const stale = staleTab(7, B, A);
-    const plain = await r.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "dsr3", text: "FORGED STEER" } }, stale);
+    const plain = await r.bg.send({ type: "INJECT_MESSAGE", payload: { runId: runIdOf("dsr3"), text: "FORGED STEER" } }, stale);
     assert.equal(JSON.stringify(plain), JSON.stringify({ data: false }), `B's stale-tab steer read ${JSON.stringify(plain)}`);
-    const wait = await r.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "dsr3", text: "", waitForPerson: "FORGED WAIT" } }, stale);
+    const wait = await r.bg.send({ type: "INJECT_MESSAGE", payload: { runId: runIdOf("dsr3"), text: "", waitForPerson: "FORGED WAIT" } }, stale);
     assert.equal(JSON.stringify(wait), JSON.stringify({ data: false }), `B's stale-tab wait read ${JSON.stringify(wait)}`);
     await r.fence(7, B);
-    assert.equal(r.rows().get("dsr3")?.status, "running", "B's stale-tab steer stopped or ended A's run");
-    assert.equal(JSON.stringify(r.rows().get("dsr3")), before, "B's stale-tab steer changed A's run's row");
-    assert.ok(live(r.bg, "dsr3"), "B's stale-tab steer stopped A's run controller");
+    assert.equal(r.rows().get(runIdOf("dsr3"))?.status, "running", "B's stale-tab steer stopped or ended A's run");
+    assert.equal(JSON.stringify(r.rows().get(runIdOf("dsr3"))), before, "B's stale-tab steer changed A's run's row");
+    assert.ok(live(r.bg, runIdOf("dsr3")), "B's stale-tab steer stopped A's run controller");
     assert.equal(pageEvents(r.bg).some((e) => /FORGED (STEER|WAIT)/.test(JSON.stringify(e ?? {}))), false, "B's stale-tab steer or wait reached the page");
     assert.equal(says(r.bg).some((e) => /FORGED STEER/.test(String(e?.text ?? ""))), false, "B's stale-tab steer was shown as a say");
     await r.finish();
@@ -225,25 +225,25 @@ test("mirror: origin and url at A with a stale tab.url at B still speaks for A: 
     await w.fence(7, A);
     assert.equal(w.rows().get(pageKey(A, "dsm01"))?.origin, A, "A's own event was not filed under A's key");
     assert.equal(w.rows().has(pageKey(B, "dsm01")), false, "A's event was filed under the stale tab.url's key B");
-    const r = await heldPageRun({ runId: "dsm02" });
-    void r.bg.send({ type: "ML_SESSION_EVENT", event: resultEv("dsm02", { summary: "A-ENDED" }) }, staleTab(7, A, B));
+    const r = await heldPageRun({ runId: runIdOf("dsm02") });
+    void r.bg.send({ type: "ML_SESSION_EVENT", event: resultEv(runIdOf("dsm02"), { summary: "A-ENDED" }) }, staleTab(7, A, B));
     await r.fence(7, A);
-    assert.equal(r.rows().get("dsm02")?.status, "done", "A's own event for its run was refused because tab.url showed B");
-    assert.equal(r.rows().has(pageKey(B, "dsm02")), false, "A's event for its run was filed under B's key");
+    assert.equal(r.rows().get(runIdOf("dsm02"))?.status, "done", "A's own event for its run was refused because tab.url showed B");
+    assert.equal(r.rows().has(pageKey(B, runIdOf("dsm02"))), false, "A's event for its run was filed under B's key");
     await r.finish();
 });
 
 test("mirror: stale tab.url at B does not deny A's own START_RUN or steer", T, async () => {
-    const r = await heldPageRun({ runId: "dsm11" });
-    const reply = await r.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "dsm11", text: "A STEER" } }, staleTab(7, A, B));
+    const r = await heldPageRun({ runId: runIdOf("dsm11") });
+    const reply = await r.bg.send({ type: "INJECT_MESSAGE", payload: { runId: runIdOf("dsm11"), text: "A STEER" } }, staleTab(7, A, B));
     assert.equal(JSON.stringify(reply), JSON.stringify({ data: true }), `A's own steer was refused because tab.url showed B: ${JSON.stringify(reply)}`);
     assert.equal(says(r.bg).find((e) => String(e.text).includes("A STEER"))?.site, A, "A's steer was not shown as A's");
     await r.finish();
     const w = world();
-    const started = await w.bg.send(startReq("dsm12"), staleTab(7, A, B));
+    const started = await w.bg.send(startReq(runIdOf("dsm12")), staleTab(7, A, B));
     assert.equal(started?.data?.summary, "done", `A's own start was refused because tab.url showed B: ${JSON.stringify(started)}`);
-    assert.equal(w.rows().get("dsm12")?.origin, A, "A's run was filed under the stale tab.url's origin B");
-    assert.equal(w.rows().has(pageKey(B, "dsm12")), false, "A's run was filed under B's key");
+    assert.equal(w.rows().get(runIdOf("dsm12"))?.origin, A, "A's run was filed under the stale tab.url's origin B");
+    assert.equal(w.rows().has(pageKey(B, runIdOf("dsm12"))), false, "A's run was filed under B's key");
 });
 
 // --- the synthetic shape: origin outranks url and tab.url ------------------------------------------------
@@ -266,18 +266,18 @@ test("RED TEAM: a sender whose origin is B while its url and tab.url both say A 
     const got = await w.bg.send({ type: "GET_SESSION", payload: { hash: "dss03" } }, synthetic);
     assert.equal(got?.data ?? null, null, `origin B read A's saved session because url said A: ${JSON.stringify(got?.data)?.slice(0, 120)}`);
     // A's live run id is refused with the one literal, and the steer gets `{ data: false }`.
-    const r = await heldPageRun({ runId: "dss04" });
-    const beforeRun = JSON.stringify(r.rows().get("dss04"));
-    const started = await r.bg.send(startReq("dss04"), synthetic);
+    const r = await heldPageRun({ runId: runIdOf("dss04") });
+    const beforeRun = JSON.stringify(r.rows().get(runIdOf("dss04")));
+    const started = await r.bg.send(startReq(runIdOf("dss04")), synthetic);
     assert.equal(started?.error, WORKER_RUN_REFUSED, `START_RUN read ${JSON.stringify(started)}`);
-    const resumed = await r.bg.send({ type: "RESUME_RUN", payload: { runId: "dss04", task: "FORGED-RESUME" } }, synthetic);
+    const resumed = await r.bg.send({ type: "RESUME_RUN", payload: { runId: runIdOf("dss04"), task: "FORGED-RESUME" } }, synthetic);
     assert.equal(resumed?.error, WORKER_RUN_REFUSED, `RESUME_RUN read ${JSON.stringify(resumed)}`);
-    const steer = await r.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "dss04", text: "FORGED STEER" } }, synthetic);
+    const steer = await r.bg.send({ type: "INJECT_MESSAGE", payload: { runId: runIdOf("dss04"), text: "FORGED STEER" } }, synthetic);
     assert.equal(JSON.stringify(steer), JSON.stringify({ data: false }), `steer read ${JSON.stringify(steer)}`);
     await r.fence(7, B);
-    assert.equal(r.rows().get("dss04")?.status, "running", "origin B's messages stopped A's run");
-    assert.equal(JSON.stringify(r.rows().get("dss04")), beforeRun, "origin B's messages changed A's run's row");
-    assert.ok(live(r.bg, "dss04"), "origin B's messages stopped A's run controller");
+    assert.equal(r.rows().get(runIdOf("dss04"))?.status, "running", "origin B's messages stopped A's run");
+    assert.equal(JSON.stringify(r.rows().get(runIdOf("dss04"))), beforeRun, "origin B's messages changed A's run's row");
+    assert.ok(live(r.bg, runIdOf("dss04")), "origin B's messages stopped A's run controller");
     await r.finish();
 });
 
@@ -291,12 +291,12 @@ test("control: when origin, url and tab.url agree, A's event, start and steer ar
     await w.fence(8, B);
     assert.equal(w.rows().get(pageKey(A, "dsc01"))?.origin, A, "A's event is A's");
     assert.equal(w.rows().get(pageKey(B, "dsc01"))?.origin, B, "B's event is B's");
-    const r = await heldPageRun({ runId: "dsc02" });
-    const refused = await r.bg.send(startReq("dsc02"), pageOf(8, B));
+    const r = await heldPageRun({ runId: runIdOf("dsc02") });
+    const refused = await r.bg.send(startReq(runIdOf("dsc02")), pageOf(8, B));
     assert.equal(refused?.error, WORKER_RUN_REFUSED, `control: B's sender was not refused A's live run id: ${JSON.stringify(refused)}`);
-    const accepted = await r.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "dsc02", text: "A STEER" } }, pageOf(7, A));
+    const accepted = await r.bg.send({ type: "INJECT_MESSAGE", payload: { runId: runIdOf("dsc02"), text: "A STEER" } }, pageOf(7, A));
     assert.equal(JSON.stringify(accepted), JSON.stringify({ data: true }), `control: A's own sender could not steer its run: ${JSON.stringify(accepted)}`);
-    const denied = await r.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "dsc02", text: "B STEER" } }, pageOf(8, B));
+    const denied = await r.bg.send({ type: "INJECT_MESSAGE", payload: { runId: runIdOf("dsc02"), text: "B STEER" } }, pageOf(8, B));
     assert.equal(JSON.stringify(denied), JSON.stringify({ data: false }), `control: B's own sender steered A's run: ${JSON.stringify(denied)}`);
     await r.finish();
     assert.equal(r.bodies.some((b) => b.includes("B STEER")), false, "control: B's steer reached the model");

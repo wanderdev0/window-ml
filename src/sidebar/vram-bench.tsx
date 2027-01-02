@@ -311,7 +311,8 @@ export function PythonBench({ drag, shape }: { drag?: (e: PointerEvent) => void;
         setRunning(true); setResult(null); setLive(null); benchLost.value = false; benchStopping.value = false;
         // Each chunk carries the instant the WORKER produced it — Pyodide stamps it there, because anything
         // downstream would be measuring the message bus. `marks` is [offset in the accumulated text, epoch].
-        const onChunk = (msg: { type?: string; requestId?: string; chunk?: string; ts?: number }) => {
+        const onChunk = (msg: { type?: string; requestId?: string; chunk?: string; ts?: number }, sender: chrome.runtime.MessageSender) => {
+            if (sender.id !== chrome.runtime.id || sender.tab) return;   // the service worker's word only
             if (msg?.type !== "PYTHON_STREAM" || msg.requestId !== requestId) return;
             const text = String(msg.chunk ?? "");
             if (!text) return;

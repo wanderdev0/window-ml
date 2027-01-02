@@ -29,6 +29,8 @@ import { carryCuts, REGISTRY_NAME, scrubRegistry, shiftCuts, type RedactionCut }
 import { registryIsReady, registrySubsNow } from "./sw-secret-registry";
 import { readStoredText, releaseFileKeys, storeTaskImage, storeText } from "./sw-values";
 import { IMAGE_GONE, lighterTables, withImageSaid, type LighterTable } from "./lighter-tasks";
+import { rasterRefusal } from "../raster";
+import { imageLeftOut, type ImageRefusal } from "../step-images";
 import { capMinutes, clampDetachedMs, PY_LEASE_MAX_MS } from "../python/py-lease";
 import { MAX_TIMER_MS } from "../python/py-reap";
 import { tabNow } from "./top-frame";
@@ -179,6 +181,8 @@ export interface StoredTask {
     v: 1; id: string; tool: string; startedMs: number; leaseMs: number; expectMs: number | null; status: TaskStatus;
     result: string | null; text: string | null; delivered: boolean; endedMs?: number; code: number | null;
     value?: string; chars?: number; image?: string; ref?: TaskRef;
+    /** {@link Task.imageRefused}. Absent on a row stored before it, whose image is checked as the row is read back. */
+    imageRefused?: ImageRefusal;
     /** The value store's key of an image longer than {@link IMAGE_IN_ROW_MAX}, in place of `image`. Absent on a row stored
      *  before it, whose image is in the row whatever its size. */
     imageKey?: string;
@@ -275,6 +279,8 @@ interface Task extends Omit<TaskSpec, "exec" | "what" | "onAsk"> {
     image?: string;
     /** {@link StoredTask.imageKey}: memory keeps `image` as well. */
     imageKey?: string;
+    /** An image came with the result and the check (`rasterRefusal`) refused it: why. Never beside `image`; `text` says it to the model. */
+    imageRefused?: ImageRefusal;
     /** Where the scrubs cut a registered value out of `text`, offsets in it: what the `task` tool's answer carries for the
      *  step's pills (SECRET_HANDLES.md, "Cuts made inside a tool"). */
     cuts?: RedactionCut[];
@@ -317,7 +323,7 @@ const unread = new Set<string>();   // state: plumbing — runs whose stored row
 const reading = new Map<string, number>();   // state: plumbing — runs whose storage read is in flight, and how many persists waited on it
 const unmerged = new Map<string, { rows: unknown[]; from: number }>();   // state: plumbing — the rows a read got, and the first the merge has not finished: a persist meanwhile keeps those from it on
 /** Where a run's finished task is announced to its surfaces (the run host's fan), set while the run's turn is live. */
-const sinks = new Map<string, (text: string, id: string, end: TaskEnd, image?: string) => void>();   // state: plumbing — the run host's fan, for the live turn
+const sinks = new Map<string, (text: string, id: string, end: TaskEnd, image?: string, imageRefused?: ImageRefusal) => void>();   // state: plumbing — the run host's fan, for the live turn
 defineState({
     id: "run.tasks", scope: "run", realm: "worker", audience: "model", lostOn: ["browser-restart"],
     exposedAs: "ml.current.tasks",
@@ -504,7 +510,7 @@ async function startTurnFor(runId: string, t: Task): Promise<void> {
  * @param runId the run
  * @param fan the run host's announcement to its surfaces
  */
-export function openTasks(runId: string, fan: (text: string, id: string, end: TaskEnd, image?: string) => void): void {
+export function openTasks(runId: string, fan: (text: string, id: string, end: TaskEnd, image?: string, imageRefused?: ImageRefusal) => void): void {
     sinks.set(runId, fan);
     const inbox = runInboxes.get(runId);
     if (!inbox) return;
@@ -750,7 +756,7 @@ function rowOf(t: Task): StoredTask {
     return {
         v: 1, id: t.id, tool: t.tool, startedMs: t.startedMs, leaseMs: t.leaseMs, expectMs: t.expectMs, status: t.status,
         result: t.result, text: t.text, delivered: t.delivered, ...(t.endedMs !== undefined ? { endedMs: t.endedMs } : {}), code: t.code,
-        ...(t.value ? { value: t.value } : {}), ...(t.chars !== undefined ? { chars: t.chars } : {}), ...(t.kind ? { kind: t.kind } : {}), ...(t.imageKey ? { imageKey: t.imageKey } : t.image ? { image: t.image } : {}),
+        ...(t.value ? { value: t.value } : {}), ...(t.chars !== undefined ? { chars: t.chars } : {}), ...(t.kind ? { kind: t.kind } : {}), ...(t.imageKey ? { imageKey: t.imageKey } : t.image ? { image: t.image } : {}), ...(t.imageRefused ? { imageRefused: t.imageRefused } : {}),
         ...(t.ref ? { ref: t.ref } : {}), ...(t.queuedBehind !== undefined && t.status === "running" ? { queuedBehind: t.queuedBehind } : {}), ...(t.cell !== undefined && t.status === "running" && storableCell(t.cell) ? { cell: t.cell } : {}), ...(t.releasedAt !== undefined ? { releasedAt: t.releasedAt } : {}), ...(t.cuts?.length ? { cuts: t.cuts } : {}),
         ...(t.summary ? { summary: t.summary } : {}), ...(t.step !== undefined ? { step: t.step } : {}), ...(t.stepNo !== undefined ? { stepNo: t.stepNo } : {}),
         ...(t.localStep !== undefined ? { localStep: t.localStep } : {}), ...(t.title ? { title: t.title } : {}),
@@ -1003,12 +1009,18 @@ async function mergeStored(runId: string, stored: unknown[], images: ReadonlyMap
             continue;
         }
         const r = row as StoredTask;
-        const image = typeof r.imageKey === "string" ? images.get(r.imageKey) : r.image;
-        const imageGone = typeof r.imageKey === "string" && !image;
-        if (imageGone) changed = true;
-        const base = { id: r.id, tool: r.tool, startedMs: Number(r.startedMs) || now, leaseMs: Number(r.leaseMs) || 0, expectMs: r.expectMs ?? null, status: r.status, result: r.result ?? null, text: imageGone ? withImageSaid(r.text ?? null, IMAGE_GONE) : r.text ?? null,
+        const had = typeof r.imageKey === "string" ? images.get(r.imageKey) : r.image;
+        const imageGone = typeof r.imageKey === "string" && !had;
+        // A row stored before the check at a task's end: the same check as it is read back.
+        const refused = had ? rasterRefusal(had) : null;
+        const image = refused ? undefined : had;
+        const imageRefused = refused ?? (r.imageRefused === "type" || r.imageRefused === "size" ? r.imageRefused : undefined);
+        const text = imageGone ? withImageSaid(r.text ?? null, IMAGE_GONE) : refused ? withImageSaid(r.text ?? null, imageLeftOut(refused)) : r.text ?? null;
+        if (imageGone || refused) changed = true;
+        if (refused && typeof r.imageKey === "string") void releaseFileKeys(runId, [r.imageKey]).catch(() => { /* the store's own sweep takes it */ });
+        const base = { id: r.id, tool: r.tool, startedMs: Number(r.startedMs) || now, leaseMs: Number(r.leaseMs) || 0, expectMs: r.expectMs ?? null, status: r.status, result: r.result ?? null, text,
             delivered: r.delivered === true, ...(r.endedMs !== undefined ? { endedMs: r.endedMs } : {}), code: r.code ?? null,
-            ...(r.value ? { value: r.value } : {}), ...(r.chars !== undefined ? { chars: r.chars } : {}), ...(r.kind === "json" ? { kind: "json" as const } : {}), ...(image ? { image, ...(r.imageKey ? { imageKey: r.imageKey } : {}) } : {}), ...(r.ref ? { ref: r.ref } : {}),
+            ...(r.value ? { value: r.value } : {}), ...(r.chars !== undefined ? { chars: r.chars } : {}), ...(r.kind === "json" ? { kind: "json" as const } : {}), ...(image ? { image, ...(r.imageKey ? { imageKey: r.imageKey } : {}) } : {}), ...(imageRefused ? { imageRefused } : {}), ...(r.ref ? { ref: r.ref } : {}),
             ...(cellOf(r.cell) !== undefined ? { cell: cellOf(r.cell) } : {}),
             ...(typeof r.releasedAt === "number" ? { releasedAt: r.releasedAt } : {}), ...(storedCuts(r.cuts).length ? { cuts: storedCuts(r.cuts) } : {}),
             // The task list's fields (absent on a row stored before it): each kept only in the shape it was written in.
@@ -1112,18 +1124,21 @@ export async function detachedCapMs(): Promise<number> {
  * A task ended: record it, then hand its result to whoever is waiting, or to the inbox. With no turn live it is
  * parked in the table and read at the next turn; one ended by `endTasks` (session release, archive) is dropped.
  */
-async function finish(runId: string, t: Task, o: TaskOutcome): Promise<void> {
+async function finish(runId: string, t: Task, outcome: TaskOutcome): Promise<void> {
     if (t.ending) return;
     if (t.claimed) { recordRunLog(runId, { subsystem: "task", kind: "dropped", reason: "claimed", detail: { id: t.id, tool: t.tool } }); return; }
     // Ended already (its run's end, a page change's cancel): a result that comes late is dropped, and nothing starts.
     if (t.status !== "running") { recordRunLog(runId, { subsystem: "task", kind: "dropped", reason: "late-result", detail: { id: t.id, tool: t.tool } }); return; }
     t.ending = true;
+    // An image the check refuses goes nowhere from here: not to the store, the row, whoever waits, or the inbox.
+    const refused = outcome.image ? rasterRefusal(outcome.image) : null;
+    const o = refused ? { ...outcome, image: undefined } : outcome;
     taskEnded(runId, t.id, o.status === "cancelled" || o.status === "orphaned" ? "cancelled" : "finished");
     const endedMs = Date.now();
     const scrubbed = await forModel(o.text);
-    const text = scrubbed.text;
+    const text = refused ? withImageSaid(scrubbed.text, imageLeftOut(refused)) : scrubbed.text;
     // The executor's own scrub cut first (an `ml.sh` task's streams): its cuts are carried through this one's.
-    const cuts = carryCuts(o.cuts, o.text, text, scrubbed.cuts);
+    const cuts = carryCuts(o.cuts, o.text, scrubbed.text, scrubbed.cuts);
     // Only a whole longer than the text is kept: one the cap did not cut is already all there in the text.
     const whole = o.whole && o.whole.length > o.text.length ? (await forModel(o.whole)).text : undefined;
     const value = whole ? await storeText(whole, `task ${t.id}`).catch(() => undefined) : undefined;
@@ -1148,6 +1163,7 @@ async function finish(runId: string, t: Task, o: TaskOutcome): Promise<void> {
     if (value) { t.value = value; t.chars = whole!.length; }
     else if (o.value) { t.value = o.value; t.chars = o.chars; if (o.kind === "json") t.kind = "json"; }
     if (o.image) t.image = o.image;
+    if (refused) t.imageRefused = refused;
     if (imageKey) t.imageKey = imageKey;
     // An orphan is recorded as the page change's and the run's end record theirs: the cancel was not confirmed.
     if (o.status === "orphaned") recordRunLog(runId, { level: "warn", subsystem: "task", kind: "orphaned", reason: "cancel", ms: Date.now() - t.startedMs, detail: { id: t.id, tool: t.tool } });
@@ -1214,7 +1230,7 @@ export function taskDrained(runId: string, id: string, text: string, image?: str
     if (!t || t.delivered || t.collectors?.size) return false;
     deliver(t);
     persist(runId);
-    sinks.get(runId)?.(text, id, { status: t.status, ms: (t.endedMs ?? Date.now()) - t.startedMs, code: t.code }, image);
+    sinks.get(runId)?.(text, id, { status: t.status, ms: (t.endedMs ?? Date.now()) - t.startedMs, code: t.code }, image, t.imageRefused);
     recordRunLog(runId, { subsystem: "task", kind: "collected", reason: "inbox", detail: { id } });
     return true;
 }
@@ -1256,7 +1272,7 @@ export async function endTasks(runId: string, reason: "session-release" | `relea
         for (const [id, t] of mine) {
             if (t.status === "running" || t.delivered || t.endedMs === undefined || t.text === null) continue;
             // What the call drew and the key of the whole it was cut from go with the value: the row keeps only its text.
-            t.result = null; delete t.image; delete t.imageKey; delete t.value; delete t.chars; t.releasedAt = at; t.collectors = undefined;
+            t.result = null; delete t.image; delete t.imageKey; delete t.imageRefused; delete t.value; delete t.chars; t.releasedAt = at; t.collectors = undefined;
             kept.set(id, t);
         }
     }

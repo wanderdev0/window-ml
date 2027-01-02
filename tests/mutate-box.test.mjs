@@ -378,9 +378,11 @@ test("the script started in a marked worktree refuses, with nothing told to it a
 test("a copy below the queue's version floor sends nothing", (t) => {
     // guards: scripts/mutate-box.mjs prepare (floorRefusal). The test name is in no table, so a row that fails still sends nothing.
     const r = repo(), slot = TMP(), floor = SCRIPT_VERSION + 1;
+    // The script refuses by the setting of the checkout it lies in first: a copy in the sample repository has none, whatever this one says.
+    for (const f of ["scripts", "tests/e2e/bench/memory-budget.mjs"]) fs.cpSync(path.join(ROOT, f), path.join(r.cwd, f), { recursive: true });
     t.after(() => fs.rmSync(slot, { recursive: true, force: true }));
     const args = ["--commit", r.commit, "--tests", "no-such-file.test.mjs", "--patch", r.make("one.patch", "src/a.ts", "ONE\ntwo\n")];
-    const at = (v) => { fs.writeFileSync(path.join(slot, "script-version"), `${v}\n`); return spawnSync(process.execPath, [path.join(ROOT, "scripts", "mutate-box.mjs"), ...args], { cwd: r.cwd, encoding: "utf8", timeout: 30_000, env: { ...process.env, HOME: TMP(), TEST_SLOT_DIR: slot } }); };
+    const at = (v) => { fs.writeFileSync(path.join(slot, "script-version"), `${v}\n`); return spawnSync(process.execPath, [path.join(r.cwd, "scripts", "mutate-box.mjs"), ...args], { cwd: r.cwd, encoding: "utf8", timeout: 30_000, env: { ...process.env, HOME: TMP(), TEST_SLOT_DIR: slot } }); };
     const old = at(floor);
     assert.deepEqual([old.status, old.stdout], [2, ""]);
     assert.ok(old.stderr.includes(versionRefusal(floor)), old.stderr);

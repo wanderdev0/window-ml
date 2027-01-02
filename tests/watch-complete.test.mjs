@@ -69,7 +69,7 @@ test("ADVERSARIAL: no mutator is ever offered, on any kind, since what a complet
 });
 
 test("the namespaces offer their statics as the dialect allows them; an unknown receiver offers nothing", () => {
-    assert.deepEqual(labels("Object."), ["keys", "values", "entries", "fromEntries", "assign"], "assign writes only into a target the script built");
+    assert.deepEqual(labels("Object."), ["keys", "values", "entries", "fromEntries", "assign", "groupBy"], "assign writes only into a target the script built");
     assert.ok(labels("Math.").includes("max"));
     assert.deepEqual(labels("JSON."), ["stringify", "parse"]);
     assert.deepEqual(labels("document."), [], "the page is not a watch's");

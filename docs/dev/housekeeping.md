@@ -29,6 +29,7 @@ you add an emitter.
 | `fetch-cache/evict` (`reason: budget`, `key`, `bytes`) | the page (`injected.ts`, `FetchCache`'s `onEvict`) | Page-origin, so only the tab that fetched the URL reads the key back. |
 | `files/delete-resumed` (`key` = session hash, `detail.file` = the file's id, `detail.outcome`) | the worker (`finishOpenFileDeletes`, `sw-files-manage.ts`) | An attached file's delete the last worker left open was carried on with at this start. `outcome` is `finished` or `still-open`. Never the file's name. |
 | `run-state/drop` (`reason: restarted`, `key` = run id) | the worker (`dropUnlistedRestart`, `sw-sessions.ts`) | A page's run from before the browser restarted: nothing lists it. Its `ml_bgrun_` snapshot is deleted once the session index is restored. |
+| `run-log/settle-read-failed`, `run-log/settle-write-failed` (`level: warn`, `key` = run id) | the worker (`settleEndedStored`, `sw-asks.ts`) | A task ask an earlier worker left waiting was settled, and the run log could not be read for it, or its record could not be written. The line holds the run's id, and nothing else. No line when no ask was settled. The housekeeping log shares `storage.session`, so a failure of the whole area loses this line too. |
 | `sessions/evict` (`reason: retention / budget`, `key` = session hash, `bytes`, `detail.outcome`, `detail.idleDays`) | the worker (`SessionStore`'s `onEvicted`, `sw-sessions.ts`) | A saved session the store dropped on its own: past `sessionRetentionDays`, or to fit its size and count caps. Pinned sessions never appear. `outcome` is `deleted` today and will be `archived` once an archive folder exists. A `session.delete` is asked for, so it is not logged. |
 
 `tests/e2e/housekeeping.spec.mjs` covers what only a real browser can: the log surviving a stopped worker (CDP
@@ -75,7 +76,7 @@ Declared today:
 | Screenshot compaction | `sw-image-compact.ts` `compactionJob` | `sessions/compact-pass` → `compact-pass-done` / `compact-images-failed` | running, sessions waiting, the quiet timer's due time |
 | Saved-session cleanup | `sw-sessions.ts` | none: each `sessions/evict` is a run, `archive-failed` a failure | none |
 | Saved-session upgrade | `sw-sessions.ts` (`SessionStore.migrate`) | none: each `sessions/migrate` is one session moved to the version-2 form, `migrate-failed` and `write-failed` failures | none |
-| Stored-value sweep | `sw-values.ts` | none: each `value-store/evict` | its alarm's next time |
+| Stored-value sweep | `sw-values.ts` | none: each `value-store/evict`; the `ml.vars` of a session nothing holds as `value-store/vars-dropped` (`sw-vars-life.ts`) | its alarm's next time |
 | Archive folder sync | `sw-archive.ts` `syncFolder` | `archive/folder-sync` → `folder-sync-done` / `folder-sync-failed`, only while a folder is connected | running, month files waiting, the debounce's due time, `blocked` when the grant lapsed |
 | Price snapshot refresh | `sw-prices.ts` `startRefresh` | `prices/refresh` → `refresh-done` / `refresh-failed` | running |
 | Archive screenshot compaction | `sw-image-compact.ts` `archiveImageCompactor` | `archive/image-compact` → `image-compact-done` / `image-compact-failed` | running, archived PNGs waiting (known once a pass has asked), the quiet timer's due time |
@@ -115,7 +116,8 @@ the browser restarts.
 
 **Batching.** Events buffer in memory and flush one second after the first, in one read-append-write. Flushes are
 chained on one promise, so two never read the same ring and overwrite each other's batch. A failed write loses that
-batch and nothing after it.
+batch and nothing after it. `flush()` never rejects: it resolves false when the records buffered at that call could not
+be written, and true otherwise.
 
 **Inferred eviction.** Every flush also writes a heartbeat (`ml_hk_seen`), and every incoming message calls
 `beat()`, throttled to one heartbeat per 5 s. There is no timer: a timer keeps a worker alive and changes what is

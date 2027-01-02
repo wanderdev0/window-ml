@@ -7,7 +7,7 @@
 // walks the whitelists to fail for a name in neither or in both. A name in neither is not marked: a write to its result
 // is put to the person.
 //
-// Eight kinds here are not receivers of `kindOf`: `ml`, `answer`, `sh`, `tasks`, `view` and `effects` are the facades, told by identity,
+// Ten kinds here are not receivers of `kindOf`: `ml`, `answer`, `sh`, `tasks`, `vars`, `fs`, `view` and `effects` are the facades, told by identity,
 // `new` is the constructors and `call` the bare roots.
 
 /** Whether one admitted call built what it returned: always, or judged from its arguments and its result. */
@@ -16,7 +16,7 @@ const built = (...names: string[]): Record<string, Built> => Object.fromEntries(
 /** The admitted calls, by receiver kind, whose result is a NEW container and so the script's own to write (its outer
  *  container only: what is in it keeps the mark it had). */
 export const BUILDS: Readonly<Record<string, Readonly<Record<string, Built>>>> = {
-    array: built("map", "filter", "slice", "concat", "flat", "flatMap", "splice", "keys", "values", "entries"),
+    array: built("map", "filter", "slice", "concat", "flat", "flatMap", "splice", "toSorted", "keys", "values", "entries"),
     string: built("split", "match", "matchAll"),
     regexp: built("exec"),
     set: built("keys", "values", "entries"),
@@ -29,10 +29,12 @@ export const BUILDS: Readonly<Record<string, Readonly<Record<string, Built>>>> =
     embedding: built("rank"),
     // With a reviver the root is whatever the reviver returned for it, which may be any value the script could read.
     JSON: { parse: (args) => typeof args[1] !== "function" },
-    ObjectCtor: built("keys", "values", "entries", "fromEntries"),
+    ObjectCtor: built("keys", "values", "entries", "fromEntries", "groupBy"),
     ArrayCtor: built("from", "of"),
     ml: built("queryAll", "range", "a11y", "jsonPath", "models", "serverTools", "capabilities", "config", "ps", "info", "settings", "embed", "table"),
     answer: built("dump"),
+    vars: built("get", "keys"),
+    fs: built("readdir", "statfs"),
     new: {
         ...built("Set", "Map", "WeakSet", "WeakMap", "Array", "Date", "RegExp", "Number", "String", "Boolean", "Error"),
         // `new Object(o)` is `o` itself when `o` is an object.
@@ -82,6 +84,9 @@ export const KEEPS_MARK: Readonly<Record<string, Readonly<Record<string, string>
     answer: kept(PRIMITIVE, "add", "remove", "clear"),
     sh: kept("a promise of the worker's answer", "run", "read"),
     tasks: kept("a promise of the worker's answer", "tail"),
+    vars: kept("a promise of nothing", "set", "delete"),
+    fs: keeps(kept(PRIMITIVE, "readFile", "access", "realpath"), kept("frozen data the facade made", "stat", "lstat")),
+    fsnode: kept(PRIMITIVE, "isFile", "isDirectory", "isSymbolicLink", "isBlockDevice", "isCharacterDevice", "isFIFO", "isSocket"),
     view: kept("a promise of the worker's answer", "compile"),
     effects: kept(PRIMITIVE, "has", "uses"),
     call: keeps(kept(PRIMITIVE, "String", "Number", "Boolean", "parseInt", "parseFloat", "isNaN", "isFinite"), kept(NODE, "getComputedStyle"),

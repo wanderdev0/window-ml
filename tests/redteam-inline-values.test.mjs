@@ -14,7 +14,7 @@ import path from "node:path";
 import { sameNode } from "./same-node.mjs";
 
 const require = createRequire(import.meta.url);
-const { closeSidebarWorlds, loadSidebarWorld, jsonResponse, loadBackground } = require("./helpers");
+const { closeSidebarWorlds, loadSidebarWorld, jsonResponse, loadBackground, runIdOf } = require("./helpers");
 const { agentStart, agentStep, agentResult } = require("./sidebar-helpers");
 after(closeSidebarWorlds);
 
@@ -256,13 +256,13 @@ function world() {
 // guards: a page's dump holds no value of an ask, from its run's events nor from an event the page adds, and another origin reads none.
 test("C4: a page's dump carries no ask values, from its run's events nor from an event the page adds", T, async () => {
     const bg = world();
-    const built = await bg.send({ type: "START_RUN", payload: { runId: "pagebuilt1", task: "first", systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 2, surface: "off", rebuild: REBUILD } }, SA);
+    const built = await bg.send({ type: "START_RUN", payload: { runId: runIdOf("pagebuilt1"), task: "first", systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 2, surface: "off", rebuild: REBUILD } }, SA);
     assert.equal(built?.error, undefined, `the page-built run started: ${JSON.stringify(built)}`);
     await flush();
     const d0 = await dumpOf(bg);
     assert.ok(Array.isArray(d0), "the page reads a dump");
     const VALUE_TEXT = "page-ask-value-marker-9f3a", KEEP_TEXT = "page-own-text-7c2d", SINGULAR = "page-singular-ask-value-5b1e";
-    const base = { id: "pagebuilt1", ts: Date.now(), save: false, session: { hash: "pagebuilt1", turn: 0 } };
+    const base = { id: runIdOf("pagebuilt1"), ts: Date.now(), save: false, session: { hash: runIdOf("pagebuilt1"), turn: 0 } };
     const askWith = (values) => ({ id: "a1", kind: "fetch", facts: { url: "u" }, state: "allowed", values });
     await pageWrites(bg, { ...base, kind: "agent", task: KEEP_TEXT, model: "m", maxSteps: 5, config: null, asks: [askWith([{ name: "i", text: VALUE_TEXT }])] });
     await pageWrites(bg, { ...base, kind: "agent", task: "second", model: "m", maxSteps: 5, config: null, ask: askWith([{ name: "i", text: SINGULAR }]) });
@@ -272,7 +272,7 @@ test("C4: a page's dump carries no ask values, from its run's events nor from an
     assert.ok(has(d, KEEP_TEXT), "control: an admitted page event is in its dump");
     assert.equal(has(d, VALUE_TEXT), false, "a value the page put on its own event's asks or ask");
     assert.equal(has(d, SINGULAR), false, "a value on a singular ask the page put on its own event");
-    assert.equal(d.some((e) => e.kind === "agent-step" && e.id === "pagebuilt1"), false, "a page's step is refused");
+    assert.equal(d.some((e) => e.kind === "agent-step" && e.id === runIdOf("pagebuilt1")), false, "a page's step is refused");
     assert.equal(d.some((e) => e.kind === "agent-task-ask"), false, "a page's task ask is refused");
     for (const e of d) {
         for (const a of Array.isArray(e?.asks) ? e.asks : []) assert.equal("values" in a, false, `values on ${e.kind}`);

@@ -67,6 +67,7 @@ const { ensureRunState, dropWorkerTools } = await import("../src/sw/worker-tools
 const { hostAsks, stepAsks } = await import("../src/sw/sw-asks.ts");
 const { pendingApprovals, resolveApproval } = await import("../src/sw/sw-consent.ts");
 const priv = await import("../src/sw/sw-privacy.ts");
+const { bindRunRows, shownUrl, warmRunCover } = await import("../src/sw/run-covered.ts");
 const { STEP_BUDGET, TASK_TAIL_STEPS, PIPE_CHARS_PER_STEP } = await import("../src/readonly-exec/limits.ts");
 const { ASKED_TAIL_CHARS } = await import("../src/shell/sh-tail.ts");
 const { _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
@@ -209,12 +210,18 @@ test("RED TEAM (ml.tasks.tail e): the text is masked and faked as the survey's i
 
 test("RED TEAM (ml.tasks.tail f): a covered tab's client answers the survey's answer, with the tab URL hidden", async () => {
     const URL_OF_TAB = "https://mail.example/inbox";
-    fire({ privacyMode: { newValue: { all: false, tabs: [3], urls: { 3: "a".repeat(64) }, pending: [] } } }, "local");
+    // The switch holds a real hash of another page, made with a stored salt, so the page URL itself is not what covers tab 3.
+    fire({ privacyModeSalt: { newValue: "a".repeat(64) } }, "local");
+    const held = await priv.urlHash("https://bank.example/account");
+    fire({ privacyMode: { newValue: { all: false, tabs: [3], urls: { 3: held }, pending: [] } } }, "local");
+    bindRunRows({ index: { recordedUrls: () => [] } }, Promise.resolve());
+    await settle();
     try {
         assert.equal(await priv.tabCovered(3), true, "control: the tab is covered");
-        assert.equal(priv.shownUrl(4, URL_OF_TAB), URL_OF_TAB, "control: another tab is shown");
-        assert.equal(priv.shownUrl(3, URL_OF_TAB), "", "the covered tab's URL is hidden");
-        const r = run(), t = task(r), c = tried(r, { tabUrl: () => priv.shownUrl(3, URL_OF_TAB) }), survey = surveyOf(r);
+        await warmRunCover(undefined, 4, [URL_OF_TAB]);
+        assert.equal(shownUrl(undefined, 4, URL_OF_TAB), URL_OF_TAB, "control: another tab is shown");
+        assert.equal(shownUrl(undefined, 3, URL_OF_TAB), "", "the covered tab's URL is hidden");
+        const r = run(), t = task(r), c = tried(r, { tabUrl: () => shownUrl(undefined, 3, URL_OF_TAB) }), survey = surveyOf(r);
         assert.equal(wireClient(c.handle).tabUrl(), "", "the client holds no URL of the covered tab");
         assert.deepEqual((await call(r, c, "tasks.tail", t.id)).value, (await surveyOut(survey, t.id)).value, "the tail's answer is the survey's");
         await t.end({ text: "the answer", result: null });

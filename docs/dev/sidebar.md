@@ -279,7 +279,8 @@ The Markdown export keeps the source. Code: `src/mermaid/`.
   `sandbox="allow-scripts"` everywhere: an opaque origin with no extension APIs and no access to the page. It answers
   with SVG text (`securityLevel: "strict"`, `htmlLabels: false`, so no `foreignObject`), which the page shows as an
   `<img>`, where nothing in it can run. `mermaid-frame.js` is ~5 MB and loads only with the first diagram.
-- **A cache, not a component** (`mermaid-block.ts`). A reply's HTML is replaced wholesale on every streamed token, so
+- **A cache, not a component** (`mermaid-block.ts`). A streaming reply replaces the blocks whose HTML changed (`drawBlocks`,
+  streaming-md.tsx) and every other surface its whole HTML, so a diagram put into one rendering can be gone at the next:
   `markdown()` asks the cache as it builds: a fence drawn before comes out as its `<img>`, one never drawn comes out
   PENDING, and `installMermaid` (one `MutationObserver` per document) draws pending ones and upgrades them in place.
 - **The states.** A fence still open is code: `closeStreaming` closes it as `mermaid_open`, which `markdown()` treats
@@ -396,10 +397,10 @@ goes on its surface (docs/dev/policies.md, "One policy"). Removing a policy is n
   in a layout effect of the commit that adds the items, never from a timer. On the chat page the window drains
   before the store is asked for older pages (`onWindowDrained`), so two holders never restore the position at once.
   The measurements, and why `content-visibility: auto` is NOT shipped: `docs/dev/chat-page.md`, "A long transcript".
-- **The follow and a press** (`app.tsx`, `press-hold.ts`; the panel and the overlay only). The view follows its bottom
+- **The follow and a press** (`app.tsx`, `press-hold.ts`). The view follows its bottom
   while `atBottom`, and holds still while a pointer is down in it, pinning again once the click has been dispatched: a
   line arriving between press and release moved what was pressed, and the click went to nothing. The chat page's own
-  follow (`pin-glide.ts`) has no such hold.
+  follow (`pin-glide.ts`) uses the same hold: `docs/dev/chat-page.md`, "A long transcript".
 - **The toast** (`toast.tsx`, `leaving-note.ts`): `showToast(text)` puts a plain note, the chat page's `.chat-notice`, at the foot of the view,
   for a click that did not happen (today: a file that cannot be opened, `askFileOpen`, from an edits row and from a
   reply's link alike). `ToastSlot` is a row of NO HEIGHT just above the composer (`app.tsx`: the panel and the

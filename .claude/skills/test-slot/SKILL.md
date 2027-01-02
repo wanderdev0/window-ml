@@ -204,7 +204,7 @@ One setting of the worktree, `testslot.box`, turns this off:
 | unset or `changes` | the worktree as it is, as above; a full suite still goes only as a clean, pushed commit |
 | `never` | nothing, clean commits and full suites included; a `run --box` you type and `mutate-box.mjs` are refused too |
 
-Set it with **`node scripts/test-slot.mjs box never`**, and `box unset` to remove it. The command writes for the worktree you are in and no other. A `never` in the clone's shared config counts for all its worktrees: `box unset` then says so and exits 1, and `status` prints a line about it. Any other value is read as `never`. `git worktree add` copies the mark of the worktree you run it in, so a new worktree may start with a `never` you did not set.
+Set it with **`node scripts/test-slot.mjs box never`**, and `box unset` to remove it. The command writes for the worktree you are in and no other. Never use a plain `git config testslot.box never` for it: that writes the clone's shared config, and then no worktree of the clone sends anything to the box, other sessions' included. A `never` in the clone's shared config counts for all its worktrees: `box unset` then says so and exits 1, and `status` prints a line about it. Any other value is read as `never`. `git worktree add` copies the mark of the worktree you run it in, so a new worktree may start with a `never` you did not set.
 
 Each decision about a run that could go to the box is one line of `decisions.jsonl` in the queue folder: `went` is `laptop`, `box` or `back` (sent, and returned without a result), `why` is the reason, beside both estimates and whether the box had a free slot. Read it to see why a run stayed here.
 

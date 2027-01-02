@@ -31,7 +31,7 @@ contract, halting, and how to extend it. The paragraphs below are the older summ
 but the config flag `autoApproveReadonly` (ON by default) lets a **read-only DOM
 survey** (`querySelectorAll → filter → map`, no mutation) run with **no prompt**
 via a mediated mini-interpreter — `readonly-exec.ts` (`evalReadonly`), a
-dependency-free tokenizer + Pratt parser + tree-walker bundled into
+reader (acorn, then a table of allowed node kinds) + tree-walker bundled into
 `injected.js`. It (1) *is* the whitelist — only the modeled dialect runs; (2)
 never compiles a string, so it clears **Trusted Types** (Gmail); (3) is safe by
 **mediation** — reads are denylisted (`constructor`/`ownerDocument`/`window`/…)
@@ -488,7 +488,8 @@ validated as NOTHING AT ALL, which is how `python_exec`'s `tables` — declared
 null in silence. A built-in shipping a complex schema is no longer hypothetical,
 so reach for ajv only if one ships something this can't express.
 An approval-gated call also carries `approval` (`"readonly"` = auto-approved via
-the read-only interpreter · `"user"` = you approved · `"denied"` = you rejected),
+the read-only interpreter · `"user"` = you approved · `"denied"` = you or the approvals channel rejected · `"refused"` = the call did not run and
+no person's Deny decided it),
 shown as a green/red **provenance badge** + a matching left-border outline on the
 step. That badge is the slot a future interactive-approval control resolves into.
 

@@ -2287,3 +2287,50 @@ test("the Settings tab row shows that there are more tabs, at the edge they are 
         await expect.poll(mask).toBe("none");
     } finally { await ext.close(); }
 });
+
+/** A 24-bit BMP of one colour, `w` by `h`. */
+function bmp(w, h) {
+    const row = Math.ceil((w * 3) / 4) * 4, out = Buffer.alloc(54 + row * h, 0);
+    out.write("BM", 0);
+    out.writeUInt32LE(out.length, 2);
+    out.writeUInt32LE(54, 10);
+    out.writeUInt32LE(40, 14);
+    out.writeInt32LE(w, 18);
+    out.writeInt32LE(h, 22);
+    out.writeUInt16LE(1, 26);
+    out.writeUInt16LE(24, 28);
+    out.writeUInt32LE(row * h, 34);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) out[54 + y * row + x * 3] = 200;
+    return out;
+}
+
+test("an attached SVG and BMP are sent as PNG at their natural size, and a broken SVG is left out with its sentence", async () => {
+    const fake = await startFakeLlm({ model: "fake-model" });
+    const ext = await launchExtension();
+    const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="40" height="30" fill="red"/></svg>';
+    try {
+        await configureExtension(ext.sw, { chatUrl: fake.url, apiKey: "", apiFormat: "openai", model: "fake-model", debugMode: "off", defaultModelVision: "yes" });
+        fake.setScript([{ content: "seen" }]);
+        const { page: chat, errors } = await openChatPage(ext);
+        await chat.getByRole("radiogroup", { name: "Kind" }).getByRole("radio", { name: "Chat" }).click();
+        await chat.locator('.chat-start-box input[type="file"]').setInputFiles([
+            { name: "box.svg", mimeType: "image/svg+xml", buffer: Buffer.from(SVG) },
+            { name: "dot.bmp", mimeType: "image/bmp", buffer: bmp(5, 3) },
+            { name: "broken.svg", mimeType: "image/svg+xml", buffer: Buffer.from("<svg") },
+        ]);
+        const thumbs = chat.locator(".chat-start-box .cthumb img");
+        await expect(thumbs).toHaveCount(2);
+        await expect(chat.locator(".chat-start-box .file-pill.refused")).toContainText("broken.svg was left out: this browser cannot draw it.");
+        await expect(chat.locator(".chat-start-box .cthumb-load")).toHaveCount(0);
+        const drawn = await thumbs.evaluateAll((imgs) => Promise.all(imgs.map(async (i) => { await i.decode(); return { head: i.src.slice(0, 33), width: i.naturalWidth, height: i.naturalHeight }; })));
+        const head = "data:image/png;base64,iVBORw0KGgo";
+        expect(drawn).toEqual([{ head, width: 40, height: 30 }, { head, width: 5, height: 3 }]);
+
+        await chat.locator(".chat-start-box textarea").fill("what are these?");
+        await chat.locator(".chat-start-box textarea").press("Enter");
+        await expect(chat.locator(".chat-main")).toContainText("seen");
+        const sent = JSON.stringify(fake.calls()[0].messages.at(-1));
+        expect(sent.match(/data:image\/[a-z+]+;base64,/g)).toEqual(["data:image/png;base64,", "data:image/png;base64,"]);
+        expect(errors).toEqual([]);
+    } finally { await ext.context.close(); await fake.stop(); }
+});

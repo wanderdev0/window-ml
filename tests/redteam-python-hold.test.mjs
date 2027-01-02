@@ -5,7 +5,9 @@
 // the source: an inside cell can import neither `asyncio` nor `js`, so it can schedule no task and hand no callable.
 //
 // The real worker under a fake `self` (name "readonly", a message listener, a recorded postMessage) and the real
-// Pyodide in Node (dist/pyodide/, self-SKIPS without it), as python-worker-bridges.test.mjs drives it: the cells are
+// Pyodide in Node (dist/pyodide/; the rows skip without it, and the `after` zero-row guard fails the file when it is
+// present or in CI), as
+// python-worker-bridges.test.mjs drives it: the cells are
 // posted as the offscreen document posts them, and a member's answer is posted back as ML_ANSWER. A suspension is only
 // real here: the worker's own `run_sync` blocks the cell on its wire, and the test withholds the answer until the
 // writers have been tried.
@@ -33,6 +35,8 @@ let shim = null;
 const posted = [];
 let handler = null;
 let nextId = 1;
+/** Rows that have started; the `after` guard fails the file unless every row ran (with Pyodide present or in CI). */
+let rowsStarted = 0;
 
 before(async () => {
     if (!hasPyodide) return;
@@ -55,6 +59,9 @@ before(async () => {
 after(() => {
     disarmFileGuard();
     if (shim) fs.rmSync(shim, { recursive: true, force: true });
+    // A file that ends with zero rows proves nothing: a skipped row counts as a pass, so with Pyodide present or in CI
+    // a row that did not start fails the file; without either, the rows skip.
+    if (hasPyodide || process.env.CI) assert.equal(rowsStarted, EXPECTED_ROWS, `this file ran ${rowsStarted} of ${EXPECTED_ROWS} rows: ${hasPyodide ? "a row did not start" : skip}`);
 });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -89,6 +96,9 @@ const MEMBERS = [
     { name: "table", call: 'df = ml.table("current")', answer: ROWS },
 ];
 
+/** The rows this file declares: three per member, then the two dialect refusals; `after` fails the file if fewer ran. */
+const EXPECTED_ROWS = MEMBERS.length * 3 + 2;
+
 /**
  * Post an inside cell that suspends in `member`, and wait for the member's call to reach the wire (the cell is now
  * suspended and only its own awaited chain runs).
@@ -118,6 +128,7 @@ for (const member of MEMBERS) {
     // cell's namespace. The inside cell's own final binding is the witness: its copy-back happens at its end, so if the
     // second cell ran during the suspension its write is overwritten, and a later cell reads the inside cell's value.
     test(`RED TEAM (hold, ${member.name}): a second run message is held while an inside cell is suspended in it`, { skip, timeout: 900000 }, async () => {
+        rowsStarted += 1;
         const run = `hold-w1-${member.name}`;
         await cell("pass", { run });
         const a = await suspend(member, run, 'CALL\nx = "A"\nreturn int(df["a"].sum())');
@@ -145,6 +156,7 @@ for (const member of MEMBERS) {
     // returned value would show. The inside cell only READS the seeded list: writing a list it does not own is itself
     // refused by the dialect's ownership check, and the row would then prove nothing about the task.
     test(`RED TEAM (hold, ${member.name}): a task an earlier cell left is spent at its end and never runs into the next inside cell's suspension`, { skip, timeout: 900000 }, async () => {
+        rowsStarted += 1;
         const run = `hold-w2-${member.name}`;
         const seed = await cell([
             "import asyncio",
@@ -171,6 +183,7 @@ for (const member of MEMBERS) {
     // call: measured); the gate (cell-gate.ts) revokes it as the cell's result returns, so the timer fires during the
     // inside cell's suspension and runs nothing. The fire is still counted, and the next cell reports it.
     test(`RED TEAM (hold, ${member.name}): a callable an earlier cell handed to JS is revoked and fires nothing during the next inside cell's suspension`, { skip, timeout: 900000 }, async () => {
+        rowsStarted += 1;
         const run = `hold-w3-${member.name}`;
         const seed = await cell([
             "import js",
@@ -199,6 +212,7 @@ for (const member of MEMBERS) {
 // PYTHON_DIALECT.md; the row pins it here because the hold cites it, and pins that a refused cell's bindings never copy
 // back (the `mark` the inside cell sets after its refusal point does not survive).
 test("RED TEAM (hold): an inside cell cannot import asyncio — the scheduler is refused inside and its namespace is unchanged", { skip, timeout: 900000 }, async () => {
+    rowsStarted += 1;
     const run = "hold-w2a";
     await cell('mark = "before"\nreturn 0', { run });
     const refused = await cell('mark = "changed"\nimport asyncio\nreturn 1', { run, inside: true });
@@ -212,6 +226,7 @@ test("RED TEAM (hold): an inside cell cannot import asyncio — the scheduler is
 // (`python-worker.ts`: `bridges && READONLY && !inside`), and the dialect refuses the import anyway. Either alone holds;
 // the row pins that the cell cannot hand a callable to JavaScript even when it asks.
 test("RED TEAM (hold): an inside cell cannot import js even asking for the bridge lift — it can hand no callable to JavaScript", { skip, timeout: 900000 }, async () => {
+    rowsStarted += 1;
     const run = "hold-w3a";
     await cell('mark = "before"\nreturn 0', { run });
     const refused = await cell('mark = "changed"\nimport js\nreturn 1', { run, inside: true, bridges: true });

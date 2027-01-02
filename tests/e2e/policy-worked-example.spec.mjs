@@ -110,7 +110,7 @@ test("one card of four rules; navigate and a click under /user/ run with no card
     expect(nav1.approval, "navigate to B runs on the first row, with no card").toBe("consented");
     expect(nav2.approval, "the tab is on B by then: the page the run is on is the one free tier (POLICIES.md), reached once no deny or ask covers it").toBe("same-origin");
     const [anchor, button] = only(o, "click");
-    expect(anchor.approval).toBe("denied");
+    expect(anchor.approval).toBe("refused");
     expect(anchor.result).toContain('the policy "Never /admin/" denies: the click was not made');
     expect(button.approval, "the click on the button is allowed by the second row").toBe("consented");
     expect(button.result).toContain('which the policy "Never /admin/" denies: no tool runs on this page');
@@ -136,7 +136,7 @@ test("on the approvals page only Approve This Draft is clicked: Delete and Publi
     ]);
     const [del, pub, approve] = only(o, "click");
     for (const x of [del, pub]) {
-        expect(x.approval).toBe("denied");
+        expect(x.approval).toBe("refused");
         expect(x.result).toContain('Refused by the policy "Only Approve This Draft on the approvals page", without asking');
     }
     expect(approve.approval, "the one button falls through the deny to the allow").toBe("consented");
@@ -238,7 +238,7 @@ test("a click by point on the named button runs with no card; a point on a diffe
             ...clickByPoint("#approve"),
         ]);
         const [del, approve] = only(o, "click");
-        expect(del.approval, "a point on Delete is the click on Delete").toBe("denied");
+        expect(del.approval, "a point on Delete is the click on Delete").toBe("refused");
         expect(del.result).toContain('Refused by the policy "Only Approve This Draft on the approvals page", without asking');
         expect(approve.approval, "a point on the named button is allowed").toBe("consented");
         expect(o.log, "the server saw one approve and no delete").toEqual(["approve"]);

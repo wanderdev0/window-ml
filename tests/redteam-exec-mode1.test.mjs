@@ -27,7 +27,7 @@ import { dirname, join } from "node:path";
 const require = createRequire(import.meta.url);
 const { IDBFactory } = require("fake-indexeddb");
 globalThis.indexedDB = new IDBFactory();
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const T = { timeout: 20000 };
@@ -167,7 +167,7 @@ async function pageRun(extra, calls) {
         },
     });
     const done = bg.send({ type: "START_RUN", payload: {
-        runId: "pagerun9", task: "do it", systemPrompt: "S", tools: PAGE_TOOLS, model: "m", think: null, maxSteps: 4,
+        runId: runIdOf("pagerun9"), task: "do it", systemPrompt: "S", tools: PAGE_TOOLS, model: "m", think: null, maxSteps: 4,
         autoApprovePython: false, autoApproveReadonly: false, surface: "off", pageOrigin: "https://site.example", rebuild: { ...DEPOSIT }, ...extra,
     } }, { tab: { id: 7, url: "https://site.example/page" }, url: "https://site.example/page", origin: "https://site.example", frameId: 0 });
     for (let i = 0; i < 400 && turns <= calls.length; i++) await new Promise((r) => setTimeout(r, 0));
@@ -266,10 +266,10 @@ test("RED TEAM: no page-started message type reaches the task table, and task ac
         openTabs: [{ id: 7, url: "https://site.example/page", title: "Site" }],
         onFetch: async () => jsonResponse({}),
     });
-    const task = bg.context.__mlDetachTaskForTest("pagerun-task-1", "ml.sh");
+    const task = bg.context.__mlDetachTaskForTest(runIdOf("pagerun-task-1"), "ml.sh");
     const page = { tab: { id: 7, url: "https://site.example/page" }, url: "https://site.example/page", origin: "https://site.example", frameId: 0 };
     for (const type of PAGE_STARTED_TYPES) {
-        const payload = { runId: "pagerun-task-1", id: task.id, taskId: task.id, requestId: task.id, op: "cancel", task: task.id };
+        const payload = { runId: runIdOf("pagerun-task-1"), id: task.id, taskId: task.id, requestId: task.id, op: "cancel", task: task.id };
         await Promise.race([bg.send({ type, payload }, page).catch(() => undefined), wait(50)]);
     }
     task.finish({ status: "done", text: "the real result" });

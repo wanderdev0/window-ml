@@ -242,7 +242,11 @@ test("every form of a fixed list that lifts says the same as written, as stored 
     let lifted = 0;
     for (const src of FORMS) { const { tree } = liftPolicy(src, "sh"); if (!tree) continue; lifted++; agree({ src, tree, rendered: renderPredicate(tree, "sh") }, root, over, count); }
     assert.deepEqual([FORMS.length, new Set(FORMS).size], [1099, 1099]);
-    assert.ok(lifted >= 150, String(lifted));
+    // pin: a number with a leading zero is not read, so the forms written with `00` never lift.
+    const zeros = FORMS.filter((src) => src.includes(" 00") || src.includes("00 "));
+    assert.equal(zeros.length, 48);
+    for (const src of zeros) assert.match(liftPolicy(src, "sh").why, /a number with a leading zero is not supported/, src);
+    assert.ok(lifted >= 140, String(lifted));
     console.log(`  fixed list: ${FORMS.length} forms, ${lifted} lift, ${JSON.stringify(count)}`);
 });
 

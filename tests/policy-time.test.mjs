@@ -113,6 +113,11 @@ const FORMS = [
     [`(c) => { const k = "now"; return c[k] < "${T}"; }`, false], [`(c) => c["n" + "ow"] < "${T}"`, false], [`(c) => c[\`now\`] < "${T}"`, false],
     [`(c) => ["now"].some((k) => c[k] < "${T}")`, false], [`(c) => { const d = [c]; const k = "now"; return d[0][k] < "${T}"; }`, false],
     [`const f = (d, k) => d[k] < "${T}";\n(c) => f(c, "now")`, false],
+    // The function as a declaration or an expression, parentheses, and a name written with an escape.
+    [`function when(c) { return c.now < "${T}"; }`, true], [`const h = "a.com";\nfunction when(c) { return c.host === h && "${T}" > c.now; }`, true],
+    [`function when(c) { const d = c; return d.now < "${T}"; }`, false],
+    [`(function (c) { return c.now < "${T}"; })`, true], [`((c) => ((c).now) < ("${T}"))`, true], [`(c) => (c?.now) < "${T}"`, false],
+    [`(c) => c.n\\u006fw < "${T}"`, true], [`(c) => c["n\\u006fw"] < "${T}"`, false],
 ];
 const FORMS_FACTS = { host: "a.com", n: 1, l: ["n"], argv: ["a", "b"] };
 

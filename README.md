@@ -166,7 +166,7 @@ little, and each limit was met with another process, document or route:
 Several agents changing one codebase on one laptop needed plumbing of their own:
 
 - `scripts/test-slot.mjs`: one queue for every local test run, at most three at once under a memory budget.
-- CI split into three unit shards and four end-to-end shards.
+- CI split into four unit shards and four end-to-end shards.
 - `scripts/mutate-box.mjs`: deliberate breaks, run on a GPU box, to see which tests notice them
   ([notes](docs/dev/mutation.md)).
 - `scripts/pr-intake.mjs` and `scripts/merge-when-green.mjs`: the checklist for a change, and merging it.

@@ -39,6 +39,7 @@ const T = "2026-06-30T12:00:00Z";
 const BEFORE = "2026-06-30T11:59:59Z";
 const AFTER = "2026-06-30T12:00:01Z";
 const NO_NOW = "not allowed in a policy: the call has no field 'now'";
+const NO_TIME = "not allowed in a policy: this policy is given no time";;
 const COERCES = "not allowed in a policy: < between a string and a number coerces";
 const FACTS = { host: "a.com" };
 const EFFECTS = ["allow", "deny", "ask"];
@@ -108,12 +109,12 @@ test("row 1: a read of `now` that is not the literal compare is answered as the 
         "(c) => { const { now } = c; return now; }",
     ]) for (const effect of EFFECTS) for (const now of [BEFORE, T, AFTER])
         assert.deepEqual(run(src, now, effect), { decision: undefined, broken: "returned string, not true or false", readNow: true }, `${effect} at ${now}: ${src}`);
-    // Forms that never reach the instant: spread loses the field, rest is outside the dialect, `in` is not available.
+    // Forms that never reach the instant: spread and rest lose the field, `in` is not available.
     const dialect = [
         [`(c) => ({ ...c }).now < "${T}"`, "not allowed in a policy: < between a undefined and a string coerces"],
         [`(c) => ({ ...c }).now`, "returned undefined, not true or false"],
-        [`(c) => { const { ...r } = c; return r.now; }`, "not allowed in a policy: only shorthand `{ a, b }` destructuring is supported"],
-        [`(c) => { const { ...r } = c; return r.now < "${T}"; }`, "not allowed in a policy: only shorthand `{ a, b }` destructuring is supported"],
+        [`(c) => { const { ...r } = c; return r.now; }`, "returned undefined, not true or false"],
+        [`(c) => { const { ...r } = c; return r.now < "${T}"; }`, "not allowed in a policy: < between a undefined and a string coerces"],
         [`(c) => "now" in c`, "not allowed in a policy: 'in' is not available; read the field itself, or compare it with `undefined` on an object whose keys you know"],
     ];
     for (const [src, broken] of dialect) for (const effect of EFFECTS)
@@ -316,11 +317,14 @@ test("row 6: no stored row, fact, extra argument, page or import sets the instan
     const j3 = P.judgeCall(run, "fetch", P.fetchFacts("https://a.example/x"));
     assert.equal(j3.decision, "allow");
     assert.equal(j3.now, BEFORE);
-    // A policy cannot reach Date at all, the worker's clock included.
-    const d = evalPolicy("(c) => Date.now() < 1", FACTS, "allow", { now: BEFORE });
-    assert.equal(d.decision, undefined);
-    assert.equal(d.readNow, undefined);
-    assert.match(d.broken ?? "", /'Date' is not available/);
+    // A policy reaches the judgement's instant and never the worker's clock: Date.now() and new Date() answer `now`.
+    assert.deepEqual(evalPolicy(`(c) => Date.now() >= Date.parse("${T}")`, FACTS, "allow", { now: AFTER }), { decision: "allow", readNow: true });
+    assert.deepEqual(evalPolicy(`(c) => new Date() >= new Date("${T}")`, FACTS, "allow", { now: AFTER }), { decision: "allow", readNow: true });
+    assert.deepEqual(evalPolicy("(c) => Date.now() < 1", FACTS, "allow", { now: BEFORE }), { decision: undefined, readNow: true });
+    // With no instant, every clock read is broken with the one reason and marks no clock read.
+    for (const effect of EFFECTS) for (const src of ["(c) => Date.now() < 1", "(c) => new Date() < new Date(1)"]) {
+        assert.deepEqual(evalPolicy(src, FACTS, effect, {}), { decision: undefined, broken: NO_TIME }, `${effect}: ${src}`);
+    }
     // An imported row's stray fields are dropped by the import; only its source (and the clock) survives.
     const up = upgradeSettings(parseSettings({ format: "wml-settings", v: 1, created: "x", apiKeyIncluded: false, sync: {}, local: { ml_policies_global: [
         { id: "imp-stray", scope: "global", consumer: "fetch", effect: "allow", source: `(c) => c.now < "${T}"`, label: "imp until", origin: "person", created: 1, now: AFTER, at: AFTER },

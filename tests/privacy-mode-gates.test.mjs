@@ -37,6 +37,7 @@ globalThis.chrome = {
 const realFetch = globalThis.fetch;
 
 const P = await import("../src/sw/sw-privacy.ts");
+const { bindRunRows, shownUrl, warmRunCover } = await import("../src/sw/run-covered.ts");
 const { runIsolatedExec, onIsolatedMessage } = await import("../src/sw/sw-isolated-exec.ts");
 const { bgRuns, tabPageUrl } = await import("../src/sw/sw-runs.ts");
 const { injectRunTools, injectPageScripts, injectForRun } = await import("../src/sw/sw-presence.ts");
@@ -58,6 +59,7 @@ const setSwitch = async (v) => {
     await flush();
 };
 const on = (tabs) => ({ all: false, tabs, urls: {}, pending: [] });
+const off = on([]);
 const ALL = { all: true, tabs: [], urls: {}, pending: [] };
 const BANK = "https://bank.example/account?id=123";
 const THIS_TAB = "Privacy mode is on for this tab: no run can use it until it is turned off.";
@@ -127,6 +129,23 @@ for (const how of Object.keys(WORLDS)) {
             assert.match(await run(await holding("https://other.example/")), /FOUND/, "control: another page is held");
             assert.equal(await run(await holding(PAGE)), P.PRIVACY_REFUSAL);
         } finally { bgRuns.delete("r1"); tabPageUrl.delete(7); }
+    });
+
+    test(`gate 4: the same by another tab covered while its page is not known yet (${how})`, async () => {
+        const PAGE = "https://bank.example/recorded", OTHER = "https://other.example/";
+        const during = async (url, ends) => {
+            await setSwitch(off);
+            openTabs = [{ id: 7, url: BANK }, { id: 8, url }];
+            WORLDS[how](async () => { for (const v of ends ? [on([8]), off] : [on([8])]) { L[KEY] = structuredClone(v); for (const f of listeners.changed) f({ [KEY]: { newValue: v } }, "local"); } });
+            return (await runIsolatedExec(isoCall({ how }))).result;
+        };
+        assert.match(await during(PAGE, true), /FOUND/, "control: a run recorded at no page");
+        bgRuns.set("r1", { p: { pageUrl: PAGE } });
+        try {
+            assert.match(await during(OTHER, false), /FOUND/, "control: the page, once known, is not the run's");
+            assert.equal(await during(PAGE, false), P.PRIVACY_REFUSAL, "the page, once known, is the run's");
+            assert.equal(await during(OTHER, true), P.PRIVACY_REFUSAL, "the cover ended with its page never known: it may have been the run's");
+        } finally { bgRuns.delete("r1"); }
     });
 
     test(`gate 4: the same by an address the page takes and leaves while the exec runs, the switch unchanged (${how})`, async () => {
@@ -272,6 +291,67 @@ for (const how of Object.keys(TALKING)) {
     });
 }
 
+// --- an exec that was covered at any moment stores no variable after it ---
+
+/** One exec that names only `ml.vars`, over a store of its own. `during(send, cover)` is its script. */
+async function varsExec(how, during) {
+    const store = new Map([["earlier", 1]]);
+    const serve = async ({ call, args: [name, value] }) => {
+        if (call === "set") store.set(name, value);
+        if (call === "delete") store.delete(name);
+        return { ok: call === "get" ? store.get(name) : null };
+    };
+    // Covered by the run's recorded page: a cover of the tab itself detaches the debugger, which ends that route's call.
+    L[P.PRIVACY_SALT_KEY] = "a".repeat(64);
+    const PAGE = "https://bank.example/recorded";
+    bgRuns.set("r1", { p: { pageUrl: PAGE } });
+    try {
+        await setSwitch(off);
+        TALKING[how](async (world) => during((call, ...args) => world.call({ op: "vars", call, args }), async (covered) => setSwitch(covered ? await holdingPage(PAGE) : off)));
+        const { result } = await runIsolatedExec(isoCall({ how, reason: "vars", vars: true, serve }));
+        return { store: Object.fromEntries(store), result };
+    } finally { await setSwitch(off); bgRuns.delete("r1"); }
+}
+const REFUSED = { error: P.PRIVACY_REFUSAL };
+
+for (const how of Object.keys(TALKING)) {
+    test(`gate 4: an exec that was covered at any moment stores no variable after it, and its names are not kept (${how})`, async () => {
+        const got = [];
+        const r = await varsExec(how, async (vars, cover) => {
+            await cover(true); await cover(false);   // no call and no line falls in the cover
+            got.push(await vars("set", "later", 2), await vars("delete", "earlier"), await vars("get", "earlier"));
+        });
+        assert.deepEqual(got, [REFUSED, REFUSED, { ok: 1 }], "a set and a delete are refused; a read changes nothing and is judged for itself");
+        assert.deepEqual(r.store, { earlier: 1 }, "nothing new, and the earlier value stays");
+        assert.equal(r.result, P.PRIVACY_REFUSAL);
+    });
+
+    test(`gate 4: a variable set before the cover stays set, and one set under it is refused (${how})`, async () => {
+        const got = [];
+        const r = await varsExec(how, async (vars, cover) => {
+            got.push(await vars("set", "before", 2));
+            await cover(true);
+            got.push(await vars("set", "under", 3), await vars("get", "before"));
+            await cover(false);
+            got.push(await vars("set", "before", 4));
+        });
+        assert.deepEqual(got, [{ ok: null }, REFUSED, REFUSED, REFUSED]);
+        assert.deepEqual(r.store, { earlier: 1, before: 2 }, "the change made before the cover is kept as it was made");
+    });
+
+    test(`gate 4: control, an exec no cover touched sets and deletes, also when the switch covers another page meanwhile (${how})`, async () => {
+        const got = [];
+        const r = await varsExec(how, async (vars) => {
+            got.push(await vars("set", "a", 2));
+            await setSwitch(await holdingPage("https://other.example/"));
+            got.push(await vars("set", "b", 3), await vars("delete", "earlier"));
+        });
+        assert.deepEqual(got, [{ ok: null }, { ok: null }, { ok: null }]);
+        assert.deepEqual(r.store, { a: 2, b: 3 });
+        assert.match(r.result, /FOUND/);
+    });
+}
+
 test("gate 4: once a call has ended, by a result or a throw, neither a change of the switch nor of the address is judged for it", async () => {
     L[P.PRIVACY_SALT_KEY] = "a".repeat(64);
     const judged = [];
@@ -330,14 +410,20 @@ test("gate 5: the same calls on an uncovered tab do inject (positive control)", 
 // --- gate 6: a covered tab's URL and env ---
 
 test("gate 6: shownUrl is empty for a covered tab and before the first read, and the URL otherwise", async () => {
-    assert.equal(P.shownUrl(7, BANK), "", "before the first read it fails closed");
+    const X = "https://x.example/";
+    bindRunRows({ index: { recordedUrls: () => [] } }, Promise.resolve());
+    assert.equal(shownUrl(undefined, 7, BANK), "", "before the first read it fails closed");
     await P.tabCovered(7);
-    assert.equal(P.shownUrl(7, BANK), BANK);
-    await setSwitch(on([7]));
-    assert.equal(P.shownUrl(7, BANK), "");
-    assert.equal(P.shownUrl(8, "https://x.example/"), "https://x.example/");
+    assert.equal(shownUrl(undefined, 7, BANK), BANK);
+    L[P.PRIVACY_SALT_KEY] = "0123456789abcdef0123456789abcdef0123";
+    await setSwitch({ ...on([7]), urls: { 7: await P.urlHash(BANK) } });
+    assert.equal(shownUrl(undefined, 7, BANK), "");
+    assert.equal(shownUrl(undefined, 8, X), "", "not judged yet");
+    await warmRunCover(undefined, 8, [X, BANK]);
+    assert.equal(shownUrl(undefined, 8, X), X);
+    assert.equal(shownUrl(undefined, 8, BANK), "", "the covered page's URL on another tab");
     await setSwitch(ALL);
-    assert.equal(P.shownUrl(8, "https://x.example/"), "");
+    assert.equal(shownUrl(undefined, 8, X), "");
 });
 
 test("gate 6: currentEnv for a covered tab has page.url empty, approved false, and never calls chrome.tabs.get", async () => {
@@ -417,7 +503,8 @@ test("gate 8: fetchSheetCsv under \"all tabs\" rejects with the fixed text befor
 // --- the reviewer's mutants (PR #2260 review at f32c1c11): each row fails when its one line is broken, in the built worker or the module ---
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground, pageKey } = require("./helpers");
+const { jsonResponse, loadBackground, pageKey, runIdOf } = require("./helpers");
+const PAGE_RUN = runIdOf("pr1");
 const HOST = "http://host/api/chat/completions";
 const EXT = { url: "chrome-extension://test/sidebar.html" };
 const VAULT = "https://vault.test/secret?token=T0K3N";
@@ -624,10 +711,35 @@ test("not asked (sw-cdp.ts:53): a refused attach is not counted as a use of the 
     assert.equal(calls.detach.length, 1, "the release was postponed by a use that never happened");
 });
 
+test("the start event of a run whose page is held under another tab names neither the URL nor the title; another page held, it names both", { timeout: 30000 }, async () => {
+    for (const [url, held] of [[VAULT, true], ["https://other.example/", false]]) {
+        const sw = { all: false, tabs: [99], urls: { 99: createHash("sha256").update(`${"a".repeat(64)}\n${url}`).digest("hex") }, pending: [] };
+        const w = vaultWorld({ hook: (msg, bg) => { if (msg.type === "PRESENCE_CHECK") bg.setLocal({ [P.PRIVACY_SALT_KEY]: "a".repeat(64), [KEY]: sw }); } });
+        await w.bg.send({ type: "START_RUN", payload: { runId: "pr1", task: "go", systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 2, autoApprovePython: false, autoApproveReadonly: false, surface: "off", pageUrl: VAULT, pageTitle: VAULT_TITLE } }, pageOn);
+        const starts = () => w.bg.tabMessages.map(([, m]) => m.event).filter((e) => e?.kind === "agent" && e.id === "pr1");
+        assert.ok(await until(() => starts().length >= 1), `${held}: a start event was sent`);
+        assert.deepEqual([starts()[0].pageUrl, starts()[0].pageTitle], held ? [undefined, undefined] : [VAULT, VAULT_TITLE], `${url} held`);
+    }
+});
+
+test("a session render by a run whose own tab is covered is put to the person, and once approved opens another tab and asks the covered one nothing", { timeout: 30000 }, async () => {
+    const w = vaultWorld({ script: { hold: true, tool: "fetch_url", args: { url: VAULT, credentials: true, rendered: true } } });
+    const opened = [];
+    w.bg.context.chrome.tabs.create = async (o) => { opened.push(o.url); throw new Error("no tab was opened here"); };
+    void w.start();
+    await w.first;
+    cover(w.bg);
+    w.release();
+    assert.ok(await until(() => w.completions.length >= 2), "the model was asked again");
+    assert.ok(w.sends.some(([, m]) => m?.type === "ML_DEBUG_TO_PAGE" && m.event?.awaitingApproval), "a card was shown");
+    assert.ok(!w.sends.some(([, m]) => m?.type === "RUN_TOOL_IN_PAGE" && m.payload?.pageRead), "the covered page was asked for its document");
+    assert.deepEqual(opened, [VAULT], toolTexts(w.completions.at(-1)).at(-1));
+});
+
 test("mutant 7 (sw-run-host.ts:363): a page's START_RUN with env on a tab covered meanwhile puts neither the URL nor the title in the prompt", { timeout: 30000 }, async () => {
     const start = async (coverAt) => {
         const w = vaultWorld({ hook: (msg, bg) => { if (msg.type === "PRESENCE_CHECK" && coverAt) cover(bg); } });
-        await w.bg.send({ type: "START_RUN", payload: { runId: "pr1", task: "go", systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 2, autoApprovePython: false, autoApproveReadonly: false, surface: "off" } }, pageOn);
+        await w.bg.send({ type: "START_RUN", payload: { runId: PAGE_RUN, task: "go", systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 2, autoApprovePython: false, autoApproveReadonly: false, surface: "off" } }, pageOn);
         await until(() => w.completions.length >= 1);
         return JSON.stringify(w.completions[0]);
     };

@@ -12,7 +12,7 @@ import { viewId } from "../src/view/view-id.ts";
 import { findViewRecord } from "../src/view/view-embed.ts";
 
 const require = createRequire(import.meta.url);
-const { loadBackground, loadPageWorld, jsonResponse } = require("./helpers");
+const { loadBackground, loadPageWorld, jsonResponse, runIdOf } = require("./helpers");
 
 const HT = { timeout: 90000 };
 const q = JSON.stringify;
@@ -370,7 +370,7 @@ test("row 8: a privacy-covered tab compiles nothing on either route, and a page-
             return msg.payload.readonlyTry ? { readonly: false } : { result: "FROM THE PAGE" };
         },
     });
-    const done = bg.send({ type: "START_RUN", payload: { runId: "pagerun9", task: "do it", systemPrompt: "S", tools: TOOLS, model: "m", think: null, maxSteps: 4, autoApprovePython: false, autoApproveReadonly: true, surface: "off", pageOrigin: "https://site.example", rebuild: { ...REBUILD } } }, fromPage);
+    const done = bg.send({ type: "START_RUN", payload: { runId: runIdOf("pagerun9"), task: "do it", systemPrompt: "S", tools: TOOLS, model: "m", think: null, maxSteps: 4, autoApprovePython: false, autoApproveReadonly: true, surface: "off", pageOrigin: "https://site.example", rebuild: { ...REBUILD } } }, fromPage);
     for (let i = 0; i < 400 && turns <= 1; i++) await new Promise((r) => setTimeout(r, 0));
     await Promise.race([done, new Promise((r) => setTimeout(r, 200))]);
     await new Promise((r) => setTimeout(r, 30));

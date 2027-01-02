@@ -98,6 +98,9 @@ export interface MlWireRequest {
      *  the texts of the call's variables: DISPLAY ONLY, checked by `sentSiteOf` where it is read, and a bad one is ignored,
      *  never refused. Python cells only. */
     site?: unknown;
+    /** An `ml.vars.set` of a DataFrame: the row its Arrow bytes were stored under, written by the offscreen document, which
+     *  stored them for the run it is executing the cell for. Nothing a cell sends becomes this field. */
+    table?: { key: string; bytes: number };
 }
 
 /** Why a wire call failed. `Absent`: the client's realm has no such member (the dialect reports it as a refusal).
@@ -113,7 +116,9 @@ export type MlWireErrorCode = "Absent" | "Refused" | "SecretHandle" | "Denied" |
     | "Asks"
     /** `ml.tasks`: the run holds no task of that id; the wait ran out while the task (`error.task`) runs on; the code's own
      *  end came during its wait (docs/spec/ASYNC_CALLS.md "(b)"). */
-    | "UnknownTask" | "StillRunning" | "Aborted";
+    | "UnknownTask" | "StillRunning" | "Aborted"
+    /** `ml.vars`: the run has no such name; the name was set and its value was evicted since (docs/spec/ONE_EXECUTOR.md). */
+    | "NotFound" | "Evicted";
 
 /** A value too big to cross: it stays in the run's store under `token`, and a narrower read (a pipe) fetches part of it. */
 export interface MlWirePointer { token: string; label: string; size: number }
@@ -124,6 +129,9 @@ export interface MlWirePointer { token: string; label: string; size: number }
 export type MlWireAnswer =
     | { seq: number; value: unknown }
     | { seq: number; pointer: MlWirePointer }
+    /** A stored table (`ml.vars.get`): its row and its name quoted for a sentence, for the offscreen document, which hands the cell the bytes and drops the key. Its
+     *  own field, never a shape inside `value`, so no stored data can be read as one. */
+    | { seq: number; table: { key: string; name: string } }
     | { seq: number; error: { code: MlWireErrorCode; message: string; task?: string } }
     | { seq: number; ask: { card: string } };
 
@@ -135,7 +143,7 @@ export type MlWireAnswer =
  *  `PAGE_TOOL_RESULT` envelope via sendResponse. */
 export type ContentMessageType =
     | "RUN_TOOL_IN_PAGE"   // background → page: run a named tool from an active run's toolset
-    | "CANCEL_TOOL_IN_PAGE"   // background → page: the run was stopped; halt its read-only survey in flight, re-posted as PAGE_TOOL_CANCEL
+    | "CANCEL_TOOL_IN_PAGE"   // background → page: the run was stopped, or the worker no longer waits for the one `survey` names; halt its read-only surveys in flight, or that one, re-posted as PAGE_TOOL_CANCEL
     | "ML_DEBUG_TO_PAGE";  // background → page: a debug event from a background-hosted run, re-posted as __mlDebug for the overlay
 
 /** START_RUN payload — everything the background needs to run an ml.agent loop with tool execution
@@ -331,7 +339,7 @@ export interface SetApprovalPayload {
     /** The NESTED ask inside step `seq` this answers (src/sw/sw-asks.ts); absent for the step's own gate. */
     ask?: string;
     /** On approving a python_install card: the rows it showed (src/python/pkg-card.ts). The worker approves only when
-     *  they equal the rows it froze, field by field; absent or different, the answer is a denial. */
+     *  they equal the rows it froze, field by field; absent or different, the worker refuses the call. */
     files?: import("./contract-render").PkgRow[] | null;
     /** The person's "Deny the rest" for a detached task's ask (ASYNC_CALLS.md, "The contract"); read only on a denial. */
     rest?: true;

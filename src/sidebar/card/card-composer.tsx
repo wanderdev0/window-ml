@@ -19,7 +19,7 @@ import { visionChoices } from "../store";
 import { visionFor, visionTip } from "../../vision-choice";
 import { STEP_BUDGETS } from "../../agent/step-budget";
 import { toHost } from "../parent-channel";
-import { imagesRefusal, promptLine } from "../../contract/contract-run";
+import { promptLine } from "../../contract/contract-run";
 import { BringHereList, type Bringable } from "./card-bring";
 import { MOVE_SESSION_LABEL } from "./move-label";
 import { TurnChips, useTurnScan } from "../transcript/turn-scan-ui";
@@ -146,6 +146,7 @@ export function ComposerCard({ bring }: { bring?: { rows: Bringable[]; now?: num
     // run, PDFs included); a follow-up asks the runtime that holds the run, as the session composer does.
     const appendTo = target.mode === "append" ? target.hash : "";
     const att = useImageAttach(() => back?.imgs ?? [], {
+        box: appendTo,
         files: { target: () => "agent", accepts: () => !appendTo || services().acceptsFiles(appendTo), acceptsPdf: () => !appendTo || services().acceptsPdf(appendTo), initial: () => back?.files ?? [] },
     });
     // WHERE THE DRAFT IS KEPT, asked of the WORKER every time, never remembered here: an opaque key for the page this tab
@@ -158,8 +159,8 @@ export function ComposerCard({ bring }: { bring?: { rows: Bringable[]; now?: num
         .then((k) => (k ? (appendTo ? `hud:run:${appendTo}` : `hud:new:${k}`) : null), () => null);
     const loaded = useRef<string | null>(null);
     const [ready, setReady] = useState(false);
-    const cur = useRef({ text, imgs: att.imgs, docs: att.docs });
-    cur.current = { text, imgs: att.imgs, docs: att.docs };
+    const cur = useRef({ text, draftImgs: att.draftImgs, docs: att.docs });
+    cur.current = { text, draftImgs: att.draftImgs, docs: att.docs };
     /** Run `fn` with the key the box was loaded under, if the worker still answers that key now. */
     const underKey = (fn: (key: string) => void): Promise<boolean> =>
         ask().then((k) => { if (!k || k !== loaded.current || sent.current) return false; fn(k); return true; });
@@ -176,8 +177,9 @@ export function ComposerCard({ bring }: { bring?: { rows: Bringable[]; now?: num
             const typed = cur.current;
             const t = back?.held ? loadDraft(k) : joinDraft(loadDraft(k), typed.text);
             setText(t);
-            if (back?.held || !typed.imgs.length) att.setImgs(loadDraftImages(k));
-            if (back?.held || !typed.docs.length) att.setDocs(loadDraftFiles(k));
+            if (back?.held || !typed.draftImgs.length) att.restore(loadDraftImages(k));
+            // A left-out picture's pill is no file the person attached: it stays, after the kept files.
+            if (back?.held || typed.docs.every(d => d.picture)) att.setDocs(now => [...loadDraftFiles(k), ...now.filter(d => d.picture)]);
             loaded.current = k;
             setReady(true);
         });
@@ -187,15 +189,15 @@ export function ComposerCard({ bring }: { bring?: { rows: Bringable[]; now?: num
     useEffect(() => {
         if (!ready) return;
         void underKey((k) => {
-            const { text: t, imgs, docs } = cur.current;
+            const { text: t, draftImgs, docs } = cur.current;
             saveDraft(k, t);
-            saveDraftImages(k, imgs);
+            saveDraftImages(k, draftImgs);
             saveDraftFiles(k, docs.filter(d => d.text !== undefined).map(d => ({ name: d.name, type: d.type, text: d.text! })));
         });
-    }, [ready, text, att.imgs, att.docs]);
+    }, [ready, text, att.draftImgs, att.docs]);
     // A send that failed or a store restored after the box was drawn: show what came back, if the key still holds.
     useEffect(() => ready ? onDraftRestored((r) => {
-        if (r === loaded.current) void underKey((k) => { setText(loadDraft(k)); att.setImgs(loadDraftImages(k)); att.setDocs(loadDraftFiles(k)); });
+        if (r === loaded.current) void underKey((k) => { setText(loadDraft(k)); att.restore(loadDraftImages(k)); att.setDocs(loadDraftFiles(k)); });
     }) : undefined, [ready]);
     // Registered values in the draft (SECRET_HANDLES.md): chips with "send as is"; a detection never blocks the send.
     const scan = useTurnScan(text, att.docs, appendTo);
@@ -215,7 +217,7 @@ export function ComposerCard({ bring }: { bring?: { rows: Bringable[]; now?: num
         const t = text.trim();
         const files = att.sendable, asIs = scan.asIs();
         if (!t && !att.imgs.length && !files.length && !el) return;   // allow an image-only, file-only OR element-only task
-        if (imagesRefusal(att.imgs.length)) return;   // the strip says why
+        if (att.holdsSend) return;   // the strip says why
         // APPEND mode ("add to current run"): route to the open session — the page steers a running loop
         // (say) or starts a follow-up turn (run), and folds any element context into the message. No model
         // pre-flight (the run already resolved one). Optimistically flip it to working so the card morphs now.
@@ -332,7 +334,7 @@ export function ComposerCard({ bring }: { bring?: { rows: Bringable[]; now?: num
                         ))}
                     </div>
                 </div>
-                <button class="appr-btn yes" onClick={send} disabled={(!text.trim() && !att.imgs.length && !att.sendable.length && !el) || !!imagesRefusal(att.imgs.length)}>Send</button>
+                <button class="appr-btn yes" onClick={send} disabled={(!text.trim() && !att.imgs.length && !att.sendable.length && !el) || att.holdsSend}>Send</button>
             </div>
             </>}
         </div>

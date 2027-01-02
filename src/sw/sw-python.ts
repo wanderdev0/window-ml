@@ -17,7 +17,9 @@ import { activeRuns, attachedFilesOf, deletedFilesOf, execReads, hydrationDone, 
 import type { StartRunPayload } from "../contract/contract-messages";
 import type { DeletedFile, FilePointer } from "../pointers/file-pointer";
 import { TABLE_NOT_HELD } from "../pointers/value-store";
-import { valueHolders, budgetBytes as valueBudgetBytes, claimValue } from "./sw-values";
+import { valueHolders, budgetBytes as valueBudgetBytes, claimValue, varsStore } from "./sw-values";
+import { VarsBuffer, dropVars } from "./sw-ml-vars";
+import { keepVars } from "./sw-vars-door";
 import { PY_PACKAGE_LOADS } from "../python/python-env";
 import { defineJob } from "../job-registry";
 import { pyCodeCovers } from "./grant-extract";
@@ -30,7 +32,7 @@ import type { PythonTableCut } from "../table/table-fit";
 import { lostEntry, parkFilesLost } from "./sw-files-lost";
 import { hydrateTasks, rehydratedCellTask } from "./sw-tasks";
 import { plainPyOutcome } from "./sw-python-late";
-import { dialectLibraries } from "./sw-libraries";
+import { dialectLibraries, librariesReady, restartOwed, restartSettled } from "./sw-libraries";
 import type { DialectLibrary } from "../python/python-dialect-run";
 import { cellLimitMs, type CellCancelAnswer } from "../python/py-lease";
 import { defineState } from "../state-registry";
@@ -420,8 +422,11 @@ export async function runPython(payload: any, requestId: string | undefined, cal
     const cell = caller.cell && caller.wireRun ? caller.cell : null;
     const limitMs = cellLimitMs(!!cell, caller.detachedMaxMs, noTimeout);
     const deadline = limitMs === undefined ? undefined : { at: Date.now() + limitMs, limitMs };
-    const wire = complete ? null : openWireClient({ from: { kind: "offscreen" }, run: caller.wireRun ?? null, realm: outside ? "full" : "readonly", tabUrl: caller.tabUrl, ...(caller.wireStep ? { step: caller.wireStep } : {}), ...(caller.wireTurn ? { turn: caller.wireTurn } : {}), ...(caller.wireGrant ? { grant: caller.wireGrant } : {}), ...(caller.cuts ? { cuts: caller.cuts } : {}), ...(caller.views ? { views: caller.views } : {}), ...(hoisted ? { tables: hoisted } : {}), ...(deadline ? { deadline } : {}), ...(cell ? { waits: true } : {}) });
+    // What a cell inside the dialect changes in `ml.vars` waits here: a cell refused part way is run again once approved.
+    const vars = !complete && !outside && caller.wireRun ? new VarsBuffer() : undefined;
+    const wire = complete ? null : openWireClient({ from: { kind: "offscreen" }, run: caller.wireRun ?? null, realm: outside ? "full" : "readonly", ...(vars ? { vars } : {}), tabUrl: caller.tabUrl, ...(caller.wireStep ? { step: caller.wireStep } : {}), ...(caller.wireTurn ? { turn: caller.wireTurn } : {}), ...(caller.wireGrant ? { grant: caller.wireGrant } : {}), ...(caller.cuts ? { cuts: caller.cuts } : {}), ...(caller.views ? { views: caller.views } : {}), ...(hoisted ? { tables: hoisted } : {}), ...(deadline ? { deadline } : {}), ...(cell ? { waits: true } : {}) });
     if (wire) caller.onWire?.(wire.handle);
+    if (wire && vars) vars.id = wire.handle;   // the offscreen document asks by it whether the changes were kept (cell-vars.ts)
     // A KEEP holds a worker-hosted run's sandbox through long idle gaps until the turn ends (py-reap.ts); it is told in
     // the run log once per turn, so the person sees the model asked for it.
     const keep = payload?.keep === true && !!caller.wireRun;
@@ -429,9 +434,6 @@ export async function runPython(payload: any, requestId: string | undefined, cal
     const bridges = outside && caller.bridges === true && !!caller.pyCodeOk?.(String(payload?.code ?? ""));
     if (keep && !keptRuns.has(caller.wireRun!)) { keptRuns.add(caller.wireRun!); recordRunLog(caller.wireRun!, { subsystem: "python", kind: "keep" }); }
     const run = { type: "PY_RUN", principal, ...(wire ? { wire: { client: wire.handle, run: caller.wireRun ?? null } } : {}), ...(valueBudget ? { valueBudget } : {}), code: payload?.code, image: payload?.image ?? null, hardened: true, stream: !!streamId, streamId, ...(noTimeout ? { noTimeout: true } : {}), ...(payload?.env ? { env: true } : {}), ...(complete ? { complete } : {}), ...(persist ? { persist: true } : {}), ...(benchReset ? { benchReset: true } : {}), ...(inside ? { inside: true } : {}), ...(keep ? { keep: true } : {}), ...(bridges ? { bridges: true } : {}), ...(caller.edits && caller.wireRun && caller.runGated && !complete ? { edits: true } : {}), ...(cell ? { cell, ...(typeof caller.detachedMaxMs === "number" ? { detachedMaxMs: caller.detachedMaxMs } : {}) } : {}) };
-    // A cell inside the dialect may import the person's approved tier 3 libraries: they ride every inside run, and the
-    // sandbox loads each pin once.
-    if (inside) { const libraries = await dialectLibraries(); if (libraries.length) Object.assign(run, { libraries }); }
     // The packages the run installed (python_install) ride every cell of its own worker, which unpacks the ones it lacks.
     if (caller.wireRun && principal === `run:${caller.wireRun}` && !complete) {
         const installs = await runInstalls(caller.wireRun).catch(() => []);
@@ -443,7 +445,16 @@ export async function runPython(payload: any, requestId: string | undefined, cal
     // A keep is a LIVE turn's: checked again at every send, since the awaits above and the retry below can cross the turn's
     // end (`endPythonTurn`), and a keep landing after it would outlive its turn in the offscreen document.
     if (cell) liveCells.add(cell);
-    const attempt = () => ensureOffscreen().then(() => {
+    const attempt = () => ensureOffscreen().then(async () => {
+        await librariesReady;
+        // Asked again after each answer: another removal may have come while it was awaited.
+        while (restartOwed()) if (await dropPythonLibraries() === null) throw new Error(RESTART_OWED);
+        // No await from here to the send: what the cell carries is what holds when it leaves.
+        // A cell inside the dialect may import the person's approved tier 3 libraries: they ride every inside run, and the
+        // sandbox loads each pin once.
+        delete (run as { libraries?: unknown }).libraries;
+        const libraries = inside ? dialectLibraries() : [];
+        if (libraries.length) Object.assign(run, { libraries });
         // Every cell of a worker-hosted run says whether its turn is live, so the offscreen document knows the run is not between turns.
         if (caller.wireRun && runControllers.has(caller.wireRun)) Object.assign(run, { turnLive: true });
         else { delete (run as { keep?: boolean }).keep; delete (run as { turnLive?: boolean }).turnLive; }
@@ -459,6 +470,9 @@ export async function runPython(payload: any, requestId: string | undefined, cal
             forgetOffscreen();
             return attempt();
         });
+        // Closed first, so no call of the cell lands after its changes are settled.
+        const settle = vars && (wire?.close(), vars.changes.size > 0) ? await settleCellVars(caller.wireRun!, vars, !res || (res as { notInDialect?: unknown }).notInDialect !== undefined || !!caller.stopped?.(), caller.stopped) : "";
+        if (settle && res && typeof res === "object") Object.assign(res, { varsLine: settle });
         // A returned DataFrame past its preview was stored by the offscreen document, and its key is about to reach the
         // caller. Same rule as a fetched body: disclosing the key to a tab entitles that tab's page-hosted run to it.
         const key = (res as { valueKey?: string } | undefined)?.valueKey;
@@ -488,8 +502,23 @@ export async function runPython(payload: any, requestId: string | undefined, cal
     } finally {
         if (streamId) pyStreamTabs.delete(streamId);
         wire?.close();
+        if (vars?.changes.size) await settleCellVars(caller.wireRun!, vars, true);   // the cell gave no result
         if (cell) { liveCells.delete(cell); settledCells.push(cell); if (settledCells.length > SETTLED_CELLS_MAX) settledCells.shift(); }
     }
+}
+
+/**
+ * End the buffer of a cell that ran inside the dialect: keep its changes to `ml.vars`, or forget them.
+ * @param run the run
+ * @param buffer the cell's buffer
+ * @param drop the cell goes on to the person, was stopped, or gave no result
+ * @param stopped whether the turn was stopped, asked again right before the changes are written
+ * @returns a sentence for the model when they could not be kept, else ""
+ */
+async function settleCellVars(run: string, buffer: VarsBuffer, drop: boolean, stopped?: () => boolean): Promise<string> {
+    const store = varsStore();
+    if (!store) return "";
+    return drop ? (await dropVars({ store, run }, buffer).catch(() => {}), "") : keepVars({ store, run }, buffer, false, stopped);
 }
 
 /**
@@ -550,17 +579,33 @@ export function deletePythonRun(runId: string, reason?: ReleaseReason | "archive
 // A session released (its bgRuns entry purged, deleted, or pushed out of the token store) ends its Python namespace.
 onSessionRelease(deletePythonRun);
 
+/** What a cell answers when a removed library's restart could not be sent, so the cell was not either. */
+const RESTART_OWED = "Not run: the Python sandbox could not be restarted after a library was removed. The next cell tries again.";
+
+let lastRestarted = 0;   // state: plumbing — what the newest answered restart said, for a removal whose restart a cell sent first
+let restarting: Promise<number | null> = Promise.resolve(0);   // state: plumbing — restarts go one after another
+
 /**
- * A tier 3 library was removed: restart every Python worker that was handed one (READONLY_LIBRARY_MANIFEST.md, ruling
- * D), since a loaded module stays importable until its realm dies. No offscreen document means no worker holds one.
- * @returns how many workers were restarted
+ * Send the restart a removed tier 3 library owes every Python worker that was handed one (READONLY_LIBRARY_MANIFEST.md,
+ * ruling D), since a loaded module stays importable until its realm dies. Nothing owed sends nothing, and answers what
+ * the newest restart did. The mark is
+ * settled by an answer, or by there being no offscreen document, so no worker.
+ * @returns how many workers were restarted, or null when the restart could not be sent: it is still owed
  */
-export async function dropPythonLibraries(): Promise<number> {
-    try {
-        const r = await chrome.runtime.sendMessage({ type: "PY_DROP_LIBRARIES" }) as { restarted?: number } | undefined;
-        return r?.restarted ?? 0;
-    } catch { return 0; }   // no offscreen listening: no worker to restart
+export function dropPythonLibraries(): Promise<number | null> {
+    return restarting = restarting.then(async () => {
+        await librariesReady;
+        const mark = restartOwed();
+        if (!mark) return lastRestarted;
+        const r = await chrome.runtime.sendMessage({ type: "PY_DROP_LIBRARIES" }).catch(() => undefined) as { ok?: boolean; restarted?: number } | undefined;
+        if (r?.ok !== true && await Promise.resolve(chrome.offscreen?.hasDocument?.()).catch(() => undefined) !== false) return null;
+        restartSettled(mark);
+        return lastRestarted = r?.restarted ?? 0;
+    }).catch(() => null);
 }
+
+// A removal whose worker ended before its restart was answered: sent again now.
+void librariesReady.then(() => { if (restartOwed()) void dropPythonLibraries(); });
 
 /**
  * PY_REAPED: the offscreen document shut a run's idle Python worker (py-reap.ts). The run log says so when the shut cost

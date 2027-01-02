@@ -51,6 +51,8 @@ import { attachFiles, beginCellEdits, detachFiles, endCellEdits, filesMessage, r
 import type { CellEdits } from "./session/cell-edits";
 import { ML_TABLE_FILE_MAX, tableAnswerBytes } from "./python/table-answer";
 import { fakeKeyOf } from "./sw/ml-wire-serve";
+import { CellVars } from "./python/cell-vars";
+import { VarsStore } from "./pointers/vars-store";
 import type { FakedForm } from "./secret-fake";
 import { createFilesSource } from "./python/files-source";
 import { RangedReader } from "./session/ranged-reader";
@@ -75,6 +77,7 @@ import { MARKED_AGAIN, MARKED_FIRST, postMarks } from "./python/py-mark";
 import { nsResetLine } from "./python/ns-reset";
 import { makeHideRule } from "./session/files-hide-rule";
 import type { HideEntry } from "./files-hide";
+import { askSiteOf } from "./ask-site";
 import { placedNames } from "./session/step-names";
 import { sentSiteOf } from "./ask-values";
 
@@ -93,7 +96,11 @@ const store = (): ValueStore => values ??= new ValueStore({
 // what a session's runs write under `agent/` (agent-files.ts), its quota asked of the worker at each file opened for
 // writing. A file discarded unwritten is noted in the store and in the run log.
 const filesHide = makeHideRule(async (session) => ((await chrome.runtime.sendMessage({ type: "FILES_HIDE_LIST", session })) as { entries?: HideEntry[] | null } | undefined)?.entries ?? null);   // state: plumbing — one rule for the one reader
-chrome.runtime.onMessage.addListener((msg: { type?: unknown } | undefined) => { if (msg?.type === "FILES_HIDE_CHANGED") filesHide.forget(); return false; });
+chrome.runtime.onMessage.addListener((msg: { type?: unknown } | undefined, sender) => {
+    if (sender.id !== chrome.runtime.id || sender.tab) return false;
+    if (msg?.type === "FILES_HIDE_CHANGED") filesHide.forget();
+    return false;
+});
 const agentFiles = new AgentFiles();   // state: plumbing — a handle to the ml-agent-files database, declared as session.files
 const filesSource = createFilesSource({ store, send: (m) => chrome.runtime.sendMessage(m) });   // state: plumbing — the shelf the one reader reads
 const filesReader = new RangedReader({ hidden: filesHide.rule, hiddenWhy: filesHide.why, hiddenAt: filesHide.at,   // state: plumbing — the one reader, a channel per worker
@@ -259,6 +266,7 @@ defineState({
 // The principals whose worker was handed a tier 3 library (an inside run's `libraries`, or a library op): the ones a
 // removal restarts, since nothing unloads a module (READONLY_LIBRARY_MANIFEST.md, ruling D). Cleared with the worker.
 const libraryPrincipals = new Set<string>();   // state: plumbing — which live workers may hold a library module
+let libraryRemovals = 0;   // state: plumbing — counts the removals, so a cell that waited here knows one came meanwhile
 // THE IDLE REAP (py-reap.ts): a principal's worker is shut once it has sat idle long enough, unless its live turn asked
 // to keep it. One timer per idle worker, cleared when the principal posts again.
 const reapTimers = new Map<string, ReturnType<typeof setTimeout>>();   // state: plumbing — one idle clock per worker
@@ -316,7 +324,7 @@ type PendingEntry = typeof pending extends Map<number, infer E> ? E : never;
 // push, matched by `client`, arrives here.
 // `sandbox` is whose cell the entry serves: one handle is bound to ONE sandbox at a time, and each side relays a call only
 // on an entry that is its own, so even two equal handles never carry one sandbox's answer to the other's worker.
-const wireByClient = new Map<string, { sandbox: "py" | "js"; post: (m: unknown, transfer?: Transferable[]) => void; runMsgId: number; principal: string; fakeKey: string; calls: Map<number, string> }>();   // state: plumbing — one in-flight cell each
+const wireByClient = new Map<string, { sandbox: "py" | "js"; post: (m: unknown, transfer?: Transferable[]) => void; runMsgId: number; principal: string; fakeKey: string; calls: Map<number, string>; vars?: CellVars }>();   // state: plumbing — one in-flight cell each
 
 /**
  * What a cell reads when the service worker never answered its `ml` call: the relay's message was rejected because the
@@ -339,6 +347,21 @@ function unbindPyWire(id: number, wire: WireStamp | undefined): void {
     if (entry?.sandbox === "py" && entry.runMsgId === id) wireByClient.delete(wire.client);
 }
 
+/** The names in the store `ml.vars` keeps its values in, as this document reaches it. */
+const varsStore = (): VarsStore => varsNames ??= new VarsStore(store());
+let varsNames: VarsStore | undefined;   // state: plumbing — a handle on the shared database
+
+/** The `ml.vars` relay of a cell whose result is held for a worker that restarts (`PY_RESULT`), by the result. */
+const varsOfResult = new WeakMap<object, CellVars>();   // state: plumbing — gone with the held result
+
+/** A cell's secret forms with their fakes, from the service worker, or null when they cannot be read. */
+async function cellForms(session: string): Promise<FakedForm[] | null> {
+    try {
+        const got = await chrome.runtime.sendMessage({ type: "FILES_SECRET_FORMS", session }) as { forms?: FakedForm[] | null } | undefined;
+        return Array.isArray(got?.forms) ? got.forms : null;
+    } catch { return null; }
+}
+
 /**
  * Post a wire call's final answer to the cell that made it. An `ml.table` answer over a stored table or a `/files/` file
  * gets its bytes first (table-answer.ts), read in this document and transferred beside the JSON, never inside it.
@@ -353,15 +376,17 @@ async function postWireAnswer(client: string, seq: number, answer: unknown): Pro
     entry.calls.delete(seq);
     // A JS cell has no reader for a table's bytes: refused here, before the store, the file or the secret forms are read.
     const refusal = call === "table" && entry.sandbox === "js" ? jsTableRefusal(answer) : null;
-    const ready = refusal ? { answer: refusal } : call === "table"
+    const ready = refusal ? { answer: refusal } : call === "vars.get" && entry.vars && answer && typeof answer === "object" && "table" in answer
+        ? await entry.vars.getTable(answer as Parameters<CellVars["getTable"]>[0])
+        : call === "table"
         ? await tableAnswerBytes(answer, {
             stored: async (key) => { const { row, blob } = await store().get(key); return { format: row.format, buffer: await blob.arrayBuffer() }; },
             file: (path) => readWholeFile(entry.principal, path, ML_TABLE_FILE_MAX),
             ...(entry.principal.startsWith("page:") ? { unread: TABLE_NOT_HELD } : {}),
             forms: async () => {
-                const got = await chrome.runtime.sendMessage({ type: "FILES_SECRET_FORMS", session: entry.fakeKey }) as { forms?: FakedForm[] | null } | undefined;
-                if (!Array.isArray(got?.forms)) throw new Error("the secrets could not be read");
-                return got.forms;
+                const forms = await cellForms(entry.fakeKey);
+                if (!forms) throw new Error("the secrets could not be read");
+                return forms;
             },
         })
         : { answer };
@@ -674,23 +699,41 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
             // Another principal's id has no wire here: the sender is answered as a cell with none, and the victim's stamp is never used.
             const entry = own(e.data.id, "ml-call");
             const wire = entry?.wire;
-            const { seq, call, args, site } = e.data.mlCall as { seq: number; call: string; args: unknown[]; site?: unknown };
+            const { seq, call, args, site, table } = e.data.mlCall as { seq: number; call: string; args: unknown[]; site?: unknown; table?: unknown };
             const placed = sentSiteOf(site);   // display only: a bad one is dropped here, and the worker checks it again
             if (!wire || wireByClient.get(wire.client)?.sandbox !== "py") {
                 w.postMessage({ id: e.data.id, mlAnswer: { seq, answer: { seq, error: { code: "Refused", message: "this cell has no ml wire" } } } });
                 return;
             }
             wireByClient.get(wire.client)?.calls.set(seq, String(call));
-            chrome.runtime.sendMessage({ type: "ML_CALL", client: wire.client, run: wire.run, seq, call, args: args ?? [], ...(placed ? { site: placed } : {}) })
-                .then((answer: { seq?: number; ask?: unknown } | undefined) => {
+            const vars = String(call).startsWith("vars.") ? wireByClient.get(wire.client)?.vars : undefined;
+            const send = (row?: { key: string; bytes: number }) => chrome.runtime.sendMessage({ type: "ML_CALL", client: wire.client, run: wire.run, seq, call, args: args ?? [], ...(placed ? { site: placed } : {}), ...(row ? { table: row } : {}) });
+            // A DataFrame's bytes, moved from the worker beside the call: stored here, for the run this cell is executed for.
+            (vars && call === "vars.set" && table instanceof ArrayBuffer ? vars.setTable(seq, table, send) : send())
+                .then(async (answer: any) => {
+                    vars?.heard(call, args?.[0], answer);
+                    if (vars && CellVars.forgotten(answer)) {
+                        const lost = await vars.lost();
+                        if (lost) return postWireAnswer(wire.client, seq, { seq, error: { code: "Failed", message: lost } });
+                    }
                     // An `ask` first answer is NOT final: the cell suspends, and the later `ML_ANSWER` push
                     // (matched by client) is what resolves it. Hold here; do not post `mlAnswer` yet.
                     if (answer && typeof answer === "object" && "ask" in answer) return;
                     return postWireAnswer(wire.client, seq, answer ?? { seq, error: { code: "Failed", message: "the wire returned no answer" } });
-                }, () => {
+                }, async () => {
                     // Only the MESSAGE rejected: the worker stopped before it answered. Chrome's transport text never reaches the cell.
-                    w.postMessage({ id: e.data.id, mlAnswer: { seq, answer: { seq, error: { code: "Failed", message: restartedCallText(String(call)) } } } });
+                    const lost = await vars?.lost();
+                    w.postMessage({ id: e.data.id, mlAnswer: { seq, answer: { seq, error: { code: "Failed", message: lost || restartedCallText(String(call)) } } } });
                 });
+            return;
+        }
+        // Where the cell is stopped while a call of it waits: the position alone, stamped here like a call. Display only.
+        if (e.data?.mlStopped && typeof e.data.id === "number") {
+            const wire = own(e.data.id, "ml-stopped")?.wire;
+            if (wire && wireByClient.get(wire.client)?.sandbox === "py") {
+                const at = askSiteOf((e.data.mlStopped as { at?: unknown }).at) ?? null;
+                try { chrome.runtime.sendMessage({ type: "ML_STOPPED", client: wire.client, run: wire.run, at }).catch(() => { /* the worker stopped: the arrow stays as it was */ }); } catch { /* context gone */ }
+            }
             return;
         }
         const { id, ...result } = e.data as { id: number } & PyResult;
@@ -729,6 +772,9 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
                 Object.assign(result, { stdout: result.stdout ? `${line}\n${result.stdout}` : line, nsReset: line, nsResetAt: loss.at });
             }
         }
+        const cellVars = entry?.wire ? wireByClient.get(entry.wire.client)?.vars : undefined;
+        if (cellVars && !(result as { notInDialect?: unknown }).notInDialect) varsOfResult.set(result, cellVars);
+        if (died && entry) entry.stopWhy = "crashed";   // before the answer: a Stop waiting on this cell says its names are lost
         if (entry) { pending.delete(id); unbindPyWire(id, entry.wire); clearTimeout(entry.timer); entry.resolve(result); armReap(entry.principal); }
         // The kernel death's namespace record is `killWorker`'s (`dropNamespace`, reason "kernel-death"): one writer.
         if (died && workers.get(principal)?.w === w) killWorker(principal, "kernel-death");
@@ -907,9 +953,10 @@ function runInWorker(code: string, image: string | null, hardened: boolean, stre
         // Which names the cell set (`names`, name-record.ts) goes to the service worker alone, which takes it off the result
         // before any caller reads one (sw-python.ts `onCellFacts`).
         const resolve = (r: PyResult): void => {
-            const scope = own.scope;
-            if (scope === undefined) { settle(r); return; }
-            void endCellEdits(principal, scope).then((e) => settle(e ? { ...r, edits: e } : r), () => settle(r));
+            const scope = own.scope, cellVars = varsOfResult.get(r);
+            const done = (out: PyResult): void => { if (cellVars) varsOfResult.set(out, cellVars); settle(out); };   // a copy of the result, so its `ml.vars` relay follows it
+            if (scope === undefined) { done(r); return; }
+            void endCellEdits(principal, scope).then((e) => done(e ? { ...r, edits: e } : r), () => done(r));
         };
         let own: { scope?: string } = {};
         // A COMPLETION NEVER ARMS THE WATCHDOG. The timer starts when a message is POSTED, not when it runs,
@@ -935,7 +982,8 @@ function runInWorker(code: string, image: string | null, hardened: boolean, stre
         if (wire?.run) (runPrincipals.get(wire.run) ?? runPrincipals.set(wire.run, new Set()).get(wire.run)!).add(principal);
         // THE `ml` WIRE: the handle stays HERE. The worker is told only that this run has a wire and which
         // run's namespace it is — never `client` (LANE_1_PR2_DESIGN.md, "Who stamps the handle").
-        if (wire && wireByClient.get(wire.client)?.sandbox !== "js") wireByClient.set(wire.client, { sandbox: "py", post: (m, transfer) => { try { w.postMessage(m, transfer ?? []); } catch { /* worker gone */ } }, runMsgId: id, principal, fakeKey: fakeKeyOf(wire, wire.client), calls: new Map() });
+        if (wire && wireByClient.get(wire.client)?.sandbox !== "js") wireByClient.set(wire.client, { sandbox: "py", post: (m, transfer) => { try { w.postMessage(m, transfer ?? []); } catch { /* worker gone */ } }, runMsgId: id, principal, fakeKey: fakeKeyOf(wire, wire.client), calls: new Map(),
+            ...(wire.run ? { vars: new CellVars({ store: varsStore, forms: () => cellForms(fakeKeyOf(wire, wire.client)) }, wire.run, wire.client, !!inside) } : {}) });
         // A leased cell always streams to this document, which keeps its tail; the chunks go on only for a `streamId`.
         try {
         w.postMessage({ id, code, image, hardened, stream: stream || cell !== undefined, ...(wire ? { wire: true, run: wire.run } : {}), ...(env ? { env: true } : {}), ...(complete ? { complete } : {}), ...(bench?.persist ? { persist: true } : {}), ...(bench?.reset ? { benchReset: true } : {}), ...(inside ? { inside: true } : {}),
@@ -1001,7 +1049,7 @@ function ensureArchiveWorker(): Worker {
 chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     // Only the service worker asks (sw-image-compact.ts), and only ever about a PNG data URL: the worker FETCHES the
     // URL to decode it, so anything else would make it a fetcher.
-    if (msg?.type === "IMAGE_COMPACT" && !sender.tab && typeof msg.url === "string" && PNG_DATA_URL.test(msg.url)) {
+    if (msg?.type === "IMAGE_COMPACT" && sender.id === chrome.runtime.id && !sender.tab && typeof msg.url === "string" && PNG_DATA_URL.test(msg.url)) {
         void imageWorkers.compact({ url: msg.url }).then(sendResponse);
         return true;
     }
@@ -1073,6 +1121,7 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
 });
 
 chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
+    if (sender.id !== chrome.runtime.id || sender.tab) return undefined;
     // Start the runtime ahead of a run that is likely to need it (see the background's PYTHON_PREWARM). No
     // watchdog: nothing waits on it, and a run that later waits on a start that hangs arms its own. Prewarm
     // carries the same principal + mode as the run it is warming for, so it warms THAT principal's worker.
@@ -1121,6 +1170,7 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     // so we can forward straight through — no need to chain here.
     // THE `ml` WIRE: `msg.wire` is `{ client, run }` from the service worker. It is kept HERE and stamped
     // on each `ML_CALL`; the worker is told only `wire: true` + the run id (LANE_1_PR2_DESIGN.md).
+    // The listener's sender check comes first; these hold if a handler is ever called another way.
     const wireStamp: WireStamp | undefined = msg.wire && typeof msg.wire.client === "string"
         ? { client: String(msg.wire.client), run: msg.wire.run ?? null, ...(!sender.tab ? { worker: true as const } : {}) }
         : undefined;
@@ -1128,6 +1178,8 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     // Only the service worker may arm one, and only for a turn `PY_DELETE_RUN` has not ended: its cell says so with `turnLive`
     // (it checked the run was live when it sent), which a resumed turn of the same run id needs to re-open the gate.
     const ownLive = !sender.tab && !!wireStamp?.run && msg.principal === `run:${wireStamp.run}`;
+    // The store's budget holds from the cell's start: `ml.vars.set` of a DataFrame writes to the store while the cell runs.
+    if (ownLive && typeof msg.valueBudget === "number" && msg.valueBudget > 0) writeBudget = msg.valueBudget;
     if (ownLive && msg.turnLive === true) endedRuns.delete(wireStamp!.run!);   // a cell of a live turn: the run is between turns no more
     if (msg.keep === true && ownLive && (msg.turnLive === true || !endedRuns.has(wireStamp!.run!))) keptPrincipals.add(msg.principal);
     // A LOSS the session's record holds and the run was not told (TABLESS_RUN.md, "As built, part 6"): this document
@@ -1139,6 +1191,7 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
         if (l && typeof l.at === "number" && Number.isFinite(l.at) && typeof l.reason === "string" && l.reason.length <= 64 && !nsLoss.has(run) && !runPrincipals.get(run)?.size)
             nsLoss.set(run, { at: l.at, reason: l.reason });
     }
+    const removalsBefore = libraryRemovals;
     Promise.resolve()
         .then(async () => {
             const principal = String(msg.principal ?? (msg.hardened !== false ? "own" : "full"));
@@ -1151,6 +1204,9 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
                 if ("error" in got) return { ok: false, stdout: "", error: got.error };
                 wheels = got;
             }
+            // A library was removed while this cell waited above: it ends as a cell the restart found running ends. No await
+            // stands between here and the post, which lists the worker for the next removal.
+            if (libraryRemovals !== removalsBefore && ((Array.isArray(msg.libraries) && msg.libraries.length) || msg.library)) return { ok: false, stdout: "", error: "Python worker stopped (library-removed)." };
             const sent: WheelRef[] = wheels.map(({ filename, sha256 }) => ({ filename, sha256 }));
             const r = await runInWorker(msg.code, msg.image ?? null, msg.hardened !== false, msg.stream, msg.streamId, msg.env, msg.noTimeout, msg.complete, { persist: msg.persist, reset: msg.benchReset }, [], principal, wireStamp, msg.inside === true, { libraries: msg.libraries, library: msg.library },
                 // Only the service worker may lift a cell's bridge refusal: a content script is an extension context too.
@@ -1163,7 +1219,10 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
                 // A cell's edits as diffs (FILE_ATTACHMENTS.md): only the service worker asks, and only for its run's own cell.
                 msg.edits === true && ownLive && sender.id === chrome.runtime.id);
             if (w) noteWheels(w, sent, !(r as { installFailed?: boolean }).installFailed);
-            return storeReturnedTable(r, msg.valueBudget);
+            const told = await storeReturnedTable(r, msg.valueBudget);   // a copy of the result, so its `ml.vars` relay follows it
+            const cellVars = varsOfResult.get(r);
+            if (cellVars) varsOfResult.set(told, cellVars);
+            return told;
         })
         .then((r) => { sendResponse(r); return r; }, (e) => { const r = { ok: false, stdout: "", error: String(e) }; sendResponse(r); return r; })
         // A LEASED cell's end is also told by its id, apart from the reply: when the service worker that sent the cell has
@@ -1251,7 +1310,7 @@ export function interruptCell(cell: string): Promise<CellCancelAnswer> {
         entry.cancel = done;
         entry.resolve = (r) => {
             was(r);
-            done(r.stopped === "restarted" ? { how: "killed", ...(entry.stopWhy ? { why: entry.stopWhy } : {}) }
+            done(r.stopped === "restarted" || entry.stopWhy === "crashed" ? { how: "killed", ...(entry.stopWhy ? { why: entry.stopWhy } : {}) }
                 // A cell inside the dialect hands its names over only when it finishes (python-dialect-run.ts).
                 : { how: "interrupted", kept: entry.inside && !r.ok ? "earlier" : "all" });
         };
@@ -1272,8 +1331,12 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     if (sender.id !== chrome.runtime.id || sender.tab || typeof msg.cell !== "string") return undefined;
     if (msg.type === "PY_RESULT") {
         // Once: the result is forgotten as it is handed over.
-        sendResponse({ result: takeResult(msg.cell) });
-        return undefined;
+        // The worker that ran the cell is gone, and with it the changes to `ml.vars` it held back: the result says which.
+        const result = takeResult(msg.cell);
+        const cellVars = result && typeof result === "object" ? varsOfResult.get(result) : undefined;
+        if (!cellVars) { sendResponse({ result }); return undefined; }
+        void cellVars.lost().catch(() => "").then((varsLine) => sendResponse({ result: varsLine ? { ...(result as object), varsLine } : result }));
+        return true;
     }
     if (msg.type === "PY_TAIL") {
         const entry = [...pending.values()].find((p) => p.cell === msg.cell);
@@ -1385,6 +1448,7 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
 chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     if (msg?.type !== "PY_DROP_LIBRARIES") return undefined;
     if (sender.id !== chrome.runtime.id || sender.tab) return undefined;
+    libraryRemovals++;
     const principals = [...libraryPrincipals];
     for (const principal of principals) killWorker(principal, "library-removed");
     sendResponse({ ok: true, restarted: principals.length });

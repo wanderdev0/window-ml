@@ -1884,6 +1884,15 @@ test("a failed step opens on the diff, with the code one click away", async () =
     assert.deepEqual(bodies(w), { code: 1, diff: 0, split: 0 });
 });
 
+test("a retry a policy refused opens on the diff too, though its result is no error's", async () => {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart("vs5", "retry it"));
+    await w.dispatch(agentStep("vs5", 1, { ...diffStep("vs5", {}), approval: "refused", result: "Refused by the policy \"No edits\". It did not run." }));
+    w.shadow.querySelector(".row").click(); await w.tick();
+    w.shadow.querySelector(".astep-head").click(); await w.tick();
+    assert.deepEqual(bodies(w), { code: 0, diff: 1, split: 0 });
+});
+
 test("the model's claim stays with the diff views and is gone in the code view", async () => {
     const w = await loadSidebarWorld();
     await openDiffStep(w, "vs3", {});

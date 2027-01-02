@@ -2,6 +2,8 @@
 // alone: what it asks, in what order, and what a question that cannot be answered lets out.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+const { runIdOf } = (await import("node:module")).createRequire(import.meta.url)("./helpers");
+const PAGE_RUN = runIdOf("page-run"), TAKEN_RUN = runIdOf("taken-run");
 
 // The module's imports read `chrome` as they load: the site is approved, and every other read gives nothing.
 const listener = { addListener() {}, removeListener() {} };
@@ -80,8 +82,8 @@ test("a frame goes to the document that sent the message; a sender with none get
 test("a turn's answer is refused once its run is the extension's own; a steer's is not told apart by it", T, async () => {
     const sender = { tab: { id: 7, url: `${SITE}/start` }, url: `${SITE}/start`, origin: SITE, frameId: 0 };
     const ask = (type, runId) => answerRefusal({ type, payload: { runId } }, sender);
-    assert.equal(await ask("START_RUN", "page-run"), null, "control: the page's own run");
-    workerRunsStarting.add("taken-run");
-    for (const type of ["START_RUN", "RESUME_RUN"]) assert.equal(typeof await ask(type, "taken-run"), "string", type);
-    assert.equal(await ask("INJECT_MESSAGE", "taken-run"), await ask("INJECT_MESSAGE", "no-such-run"));
+    assert.equal(await ask("START_RUN", PAGE_RUN), null, "control: the page's own run");
+    workerRunsStarting.add(TAKEN_RUN);
+    for (const type of ["START_RUN", "RESUME_RUN"]) assert.equal(typeof await ask(type, TAKEN_RUN), "string", type);
+    assert.equal(await ask("INJECT_MESSAGE", TAKEN_RUN), await ask("INJECT_MESSAGE", "no-such-run"));
 });

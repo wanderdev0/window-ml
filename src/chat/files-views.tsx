@@ -11,7 +11,7 @@ import type { FileListEntry } from "../session/session-host";
 import { formatBytes } from "../resource/resource-model";
 import { shortStamp, fullStamp } from "../sidebar/format";
 import { cursorTipOn, cursorTipPlain } from "../sidebar/ui-kit";
-import type { DirState } from "./files-panel";
+import type { DirState } from "./files-tree";
 import { KindIcon, KIND_LABEL, fileKindOf } from "./files-kinds";
 import { RowNotes, canPreview, dragProps, join, rowLabel, rowOf, truncated, type RowExtra, type RowExtras, IconFolderMove } from "./files-rows";
 import { fixedThumbs, type Thumb, type ThumbSource } from "./files-thumbs";

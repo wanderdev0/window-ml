@@ -985,7 +985,7 @@ const HANDLE = () => [dir("attached", [dir("3fa91c2", [file("in.txt")])])];
 
 test("an open one-file handle folder offers Download of its file outside the tree, and nothing to download in it", async () => {
     await setup({ rt: reads(), tree: HANDLE() });
-    const { FilesTree } = await import("../src/chat/files-panel.tsx");
+    const { FilesTree } = await import("../src/chat/files-tree.ts");
     const tree = new FilesTree(store, KEY);
     for (const p of ["", "attached", "attached/3fa91c2"]) tree.open(p);
     await until(() => [...tree.dirs.value.values()].every((d) => !d.loading));

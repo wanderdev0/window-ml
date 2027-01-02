@@ -60,7 +60,7 @@ test("a `while` may change the collection it reads, because it holds nothing: th
 
 // --- the static refusal: a constant-true test and no exit ---------------------------------------------------------------
 
-test("a loop whose test is constant-true and whose body has no `return` is refused before anything runs", async () => {
+test("a loop whose test is constant-true and whose body has no `return` and no `break` of its own is refused before anything runs", async () => {
     for (const js of [
         "while (true) { }", "while (true) 1", "while (1) { }", "while (2.5) { }", "while ('a') { }", "while (!0) { }", "while (!false) { }", "while (!null) { }",
         "while (!undefined) { }", "while (!'') { }", "while ((true)) { }",
@@ -71,8 +71,9 @@ test("a loop whose test is constant-true and whose body has no `return` is refus
         "do { const f = () => { return 1 } } while (true)",
         // A loop inside, and no `return`: the inner loop's own end is not an exit of the outer.
         "while (true) { for (const x of [1]) { x } }", "while (true) { let i = 0; while (i < 3) i++ }",
-        // `break`, `throw` and a label are not in the dialect, so they are no exit either.
-        "while (true) { break }", "while (true) { throw 1 }", "while (true) { for (const x of [1]) { break } }",
+        // A `break` leaves the loop it stands in, whichever kind; a `continue` leaves none; a `throw` is not in the dialect.
+        "while (true) { throw 1 }", "while (true) { for (const x of [1]) { break } }", "while (true) { for (;;) { break } }", "for (;;) { let i = 0; while (i < 3) { break } }", "for (;;) { do { break } while (true) }",
+        "while (true) { continue }", "for (;;) { continue; }", "do { if (true) continue } while (true)",
     ]) await refusesBeforeRunning(js);
 });
 
@@ -87,17 +88,15 @@ test("a loop with an exit anywhere in its body is admitted, even one that is nev
     // Statically present is enough: the check is about what the source says, and a `return` the loop cannot reach is
     // bounded by the budget like any other loop.
     await trips("while (true) { if (false) { return 1 } }");
+    await trips("while (true) { if (false) break }");
+    await trips("for (let i = 1; i; ) { continue; }");   // `continue` as the whole body spends steps every turn
+    assert.equal((await run("while (true) { for (const x of [1]) { return 5 } }")).value, 5, "a `return` inside a nested loop leaves both");
 });
 
-test("`break`, `continue`, a label and `throw` are still not in the dialect: a loop using one is refused as before", async () => {
-    // Pinned so the gap is visible: `while` brings no new way out of a loop but `return`.
-    await assert.rejects(run("let i = 0; while (i < 3) { i++; break }"), (e) => e instanceof Denied && /'break' is not available/.test(e.message));
-    await assert.rejects(run("let i = 0; while (i < 3) { i++; continue }"), (e) => e instanceof Denied && /'continue' is not available/.test(e.message));
-    await assert.rejects(run("let i = 0; do { i++; break } while (i < 3)"), Denied);
+test("a label and `throw` are still not in the dialect: a loop using one is refused as before", async () => {
     await assert.rejects(run("let i = 0; while (i < 3) { i++; throw 1 }"), Denied);
-    await assert.rejects(run("for (const x of [1, 2]) { break }"), Denied, "nor does for…of have one");
-    await assert.rejects(run("outer: while (i < 3) { }"), NotInDialect, "a label is a parse refusal, which still asks");
-    await assert.rejects(run("let i = 0; while (i < 3) { switch (i) { } }"), Denied);
+    for (const js of ["outer: while (i < 3) { }", "outer: for (;;) { break outer }", "outer: for (const x of [1]) { for (const y of [1]) { continue outer } }"])
+        await assert.rejects(run(js), (e) => e instanceof NotInDialect && /a label is not supported/.test(e.message), "a label is a parse refusal, which still asks");
 });
 
 // --- the budget trip is its own error, and it is the model's -------------------------------------------------------------
@@ -293,8 +292,9 @@ const CAPS = [
         `Stopped: the script read over 5,000,000 cells of stored tables, the most one script may read, ${KEPT}. Read fewer rows or columns, or work in pieces.`],
     ["depth", `const f = (n) => f(n + 1); f(0)`,
         `Stopped: the script's own functions nested past the depth limit (256 calls) ${KEPT}. Write the recursion as a loop.`],
-    ["loop", `while (true) { }`,
-        "Not run: the loop has a test that is always true and no `return` in its body, so it never ends. Add a `return` or give it a test that can turn false."],
+    // One row for each loop that can lack an end, and one whose only `break` belongs to the loop inside it.
+    ...["while (true) { }", "do { } while (true)", "for (;;) { }", "for (let i = 0; true; i++) { }", "for (;;) { for (const x of [1]) { break } }", "while (true) { while (true) { break } }", "do { for (;;) { break } } while (true)"].map((js) => ["loop", js,
+        "Not run: the loop has no test, or one that is always true, and no `return` or `break` in its body, so it never ends. Add one, or give it a test that can turn false."]),
 ];
 
 test("each cap stops the script with its own text: which cap and its figure, what was kept, the way on", async () => {
@@ -336,8 +336,8 @@ test("what STILL asks a person: the ml.embed caps, a regex that could backtrack,
     await asks("/(a+)+$/.test('aaaa')", "a regex that could backtrack without end");
     await asks(`"aaa".match("(a+)+$")`, "a pattern string handed to match");
     await asks("document.body.remove()", "an effect");
-    await asks("for (;;) {}", "a loop form outside the dialect");
-    for (const js of ["/(a+)+$/.test('aaaa')", "for (;;) {}", "[].constructor"])
+    await asks("for (const k in {}) {}", "a loop form outside the dialect");
+    for (const js of ["/(a+)+$/.test('aaaa')", "for (const k in {}) {}", "[].constructor"])
         assert.equal((await evalReadonlyInWorker({ js }, { ml: embedHost })).kind, "refused", `${js}: the worker still hands it to the person`);
 });
 
@@ -357,11 +357,11 @@ test("a pipe's size stop names the STAGE that hit it, at each of text-pipe's thr
     await stage(`ml.pipe("a".repeat(3000000), "grep -on .")`, "grep");
 });
 
-test("a policy containing `while` or `do…while` is broken when parsed: the loop forms are exec-realm only", () => {
-    for (const src of ["(c) => { while (false) { } return true }", "(c) => { let i = 0; while (i < 2) { i++ } return true }", "(c) => { do { } while (false); return true }"]) {
+test("a policy containing `while`, `do…while` or `for (;;)` is broken when parsed: the loop forms are exec-realm only", () => {
+    for (const src of ["(c) => { while (false) { } return true }", "(c) => { let i = 0; while (i < 2) { i++ } return true }", "(c) => { do { } while (false); return true }", "(c) => { for (let i = 0; i < 2; i++) { } return true }"]) {
         const r = evalPolicy(src, {}, "allow");
         assert.equal(r.decision, undefined, src);
-        assert.match(r.broken, /^not allowed in a policy: `while` and `do…while` are for scripts/, src);
+        assert.match(r.broken, /^not allowed in a policy: `while`, `do…while` and `for \(;;\)` are for scripts/, src);
     }
     // The same source in a policy that loops with for…of is untouched.
     assert.equal(evalPolicy("(c) => { for (const x of [1]) { } return true }", {}, "allow").decision, "allow");
@@ -395,8 +395,8 @@ test("a policy with a constant-true `while` is broken with the policy's own sent
     for (const src of ["(c) => { while (true) { } return true }", "(c) => { do { } while (true); return true }"]) {
         const r = evalPolicy(src, {}, "allow");
         assert.equal(r.decision, undefined, src);
-        assert.match(r.broken, /^not allowed in a policy: `while` and `do…while` are for scripts, not policies/, src);
-        assert.doesNotMatch(r.broken, /ResourceStop|Add a `return`/, src);
+        assert.match(r.broken, /^not allowed in a policy: `while`, `do…while` and `for \(;;\)` are for scripts, not policies/, src);
+        assert.doesNotMatch(r.broken, /ResourceStop|Add one/, src);
     }
 });
 

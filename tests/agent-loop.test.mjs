@@ -451,6 +451,18 @@ test("pythonOutsideWhy: no recorded reason (an edited cell, or one never tried) 
     assert.equal("policy" in pythonOutsideWhy("x"), false, "no policy: the run log does not record it as a lapsed one");
 });
 
+test("the gate reads a refusal's place where it fits the call's own script, and the reason without it where it does not", async () => {
+    const why = { line: "Outside", detail: "", cause: "outside-dialect" }, script = "a = 1\nos.remove(a)";
+    const fits = { line: 2, col: 0, endLine: 2, endCol: 9 };
+    for (const [tool, args] of [["python_exec", { code: script }], ["exec", { js: script }], ["python_exec", { code: script, js: "x" }]]) {
+        for (const [at, kept] of [[fits, fits], [{ line: 2 }, { line: 2 }], [{ line: 3 }, undefined], [{ ...fits, endCol: 40 }, undefined]]) {
+            const { deps, calls } = makeDeps({ turns: [toolCall(tool, args), reply("done")], approve: () => false });
+            await runAgentLoop("x", { tools: [{ name: tool, requiresApproval: true }] }, { ...deps, askWhy: () => ({ ...why, at }) });
+            assert.deepEqual(calls.approve.map((c) => c.askWhy), [kept ? { ...why, at: kept } : why], `${tool} ${JSON.stringify(at)}`);
+        }
+    }
+});
+
 test("SALVAGE: empty content + reasoning → the reasoning becomes the answer (thinking model that never 'said' it)", async () => {
     // gemma (esp. right after a vision step) sometimes puts its whole conclusion in the reasoning/thinking
     // channel and returns EMPTY content + no tool call. The loop would otherwise return a BLANK summary even

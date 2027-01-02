@@ -210,7 +210,8 @@ export const BENCH_PAGE = "tests/e2e/bench/page/";
  * its groups; a custom module is only named (its entries are read at run time, in the page or by `gallery.mjs`).
  */
 export function galleryManifest({ only } = {}) {
-    const project = new Project(ROOT);
+    // Without the tests: they are most of the repo's text, no component imports one, and with them the checker needs 2 GB.
+    const project = new Project(ROOT, "tsconfig.json", (f) => f.startsWith("src/") || f.startsWith(BENCH_PAGE) || f.endsWith(".d.ts"));
     const checker = project.program().getTypeChecker();
     const rows = indexedComponents().filter((r) => !only || only.test(r.name));
     const counts = new Map();

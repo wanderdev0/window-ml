@@ -863,3 +863,47 @@ test("after a restart, a release before any turn whose run-log write fails ends 
     }, { sessionFails: { set: (o) => fail.on && keysOf(o).includes("ml_run_log") } });
     assert.deepEqual(seen, [], "nothing thrown");
 });
+
+/** The run-log lines of the new worker's housekeeping log, without their time. The dump writes what is buffered first. */
+async function settleLines(bg) {
+    const dump = await bg.send({ type: "DUMP_HOUSEKEEPING" }, EXT);
+    return dump.data.filter((e) => e.subsystem === "run-log").map(({ t: _t, ...line }) => line);
+}
+
+/** Release the run before any turn and wait until its stored ask is cleared from its row and its record is written or lost. */
+async function releaseAndSettle(bg, hash) {
+    await command(bg, { type: "session.release", session: { runtime: "local", hash } });
+    await until(() => !(bg.sessionStore[`ml_tasks:${hash}`] ?? []).some((t) => t.askWaiting));
+    await sleep(300);
+}
+
+/** The one line a settle leaves for a run-log failure: the run's id, and nothing else. */
+const settleLine = (kind, hash) => ({ level: "warn", subsystem: "run-log", kind, key: hash, origin: "worker" });
+
+test("a settle whose run-log read fails leaves one warn housekeeping line with the run's id, and nothing else", T, async () => {
+    const fail = { on: false };
+    await restartedWithWaitingAsk(async (bg2, _turns, hash) => {
+        fail.on = true;
+        await releaseAndSettle(bg2, hash);
+        assert.deepEqual(await settleLines(bg2), [settleLine("settle-read-failed", hash)]);
+    // The first read of the run log fails and no other, so the write goes through.
+    }, { sessionFails: { get: (k) => { if (!fail.on || !keysOf(k).includes("ml_run_log")) return false; fail.on = false; return true; } } });
+});
+
+test("a settle whose run-log write fails leaves one warn housekeeping line with the run's id, and nothing else", T, async () => {
+    const fail = { on: false };
+    await restartedWithWaitingAsk(async (bg2, _turns, hash) => {
+        fail.on = true;
+        await releaseAndSettle(bg2, hash);
+        fail.on = false;
+        assert.deepEqual(await settleLines(bg2), [settleLine("settle-write-failed", hash)]);
+    }, { sessionFails: { set: (o) => fail.on && keysOf(o).includes("ml_run_log") } });
+});
+
+test("a settle whose run-log read and write succeed leaves no housekeeping line", T, async () => {
+    await restartedWithWaitingAsk(async (bg2, _turns, hash) => {
+        await releaseAndSettle(bg2, hash);
+        assert.ok((bg2.sessionStore.ml_run_log ?? []).some((e) => e.kind === "task-ask" && e.reason === "ended"), "positive control: the settle ran, with its record");
+        assert.deepEqual(await settleLines(bg2), []);
+    });
+});

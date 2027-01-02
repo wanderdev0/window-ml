@@ -63,6 +63,15 @@ export function openedSite(asked: string, landed: string | undefined): string {
     return a.protocol === "http:" && l.protocol === "https:" && a.hostname === l.hostname && !a.port && !l.port ? l.origin : a.origin;
 }
 
+/** What a command that needs a session's tab answers when it has none. */
+const TAB_CLOSED = "the tab this session ran on is closed";
+/** The same when that tab is open and shows another site, or a page the extension cannot run on. Names no page. */
+const TAB_MOVED = "the tab this session ran on is now on another page";
+/** The origin of a web page's address, or undefined for any other address or none. */
+const webOrigin = (url: string | undefined): string | undefined => {
+    try { const u = new URL(url ?? ""); return /^https?:$/.test(u.protocol) ? u.origin : undefined; } catch { return undefined; }
+};
+
 /** What a page said it did with a relayed session action. `no-answer`: it did not reply in time. */
 export type PageOutcome = "steer" | "turn" | "cancelled" | "continued" | "busy" | "none" | "no-answer";
 
@@ -137,8 +146,8 @@ export interface CommandDeps {
     toPage(tabId: number, action: "send" | "cancel" | "continue", body: { hash: string; text?: string; images?: string[]; files?: SentFile[]; elementContext?: unknown; maxSteps?: number; asIs?: string[] }, origin?: PromptOrigin, way?: MessageWay): Promise<PageOutcome>;
     /** bring a tab and its window to the front; false when the tab is gone */
     focusTab(tabId: number, windowId?: number): Promise<boolean>;
-    /** outline an element or point on a tab's page (fire and forget) */
-    highlight(tabId: number, ref: { selector: string } | { token: string } | null): void;
+    /** outline an element or point on a tab's page (fire and forget). `documentId`: only the document that was checked, when the tab was read from the session's row */
+    highlight(tabId: number, ref: { selector: string } | { token: string } | null, documentId?: string): void;
     /** push a message into a RUNNING background loop's inbox and show it in the transcript; false when no loop runs.
      *  Throws {@link TurnUnreadable} when the secrets it is scrubbed against cannot be read (ruling 44) */
     steer(hash: string, text: string, origin?: PromptOrigin, asIs?: string[], way?: MessageWay): boolean | Promise<boolean>;
@@ -228,9 +237,14 @@ export interface CommandDeps {
      * tab leaves a run, its next message a turn with no page. `"held"` when the worker holds it so now, or already did;
      * `"on-tab"` when it holds it on an open tab. Absent where the runtime offers none (`capabilities.detachedResume`).
      * `fromUrl`: the page it was last on, which the model's note names (the payload's `pageUrl` when absent). `python`:
-     * what {@link CommandDeps.pythonState} answered for the run, asked once for the note and the divider alike.
+     * what {@link CommandDeps.pythonState} answered for the run, asked once for the note and the divider alike. `tabMoved`:
+     * its tab is open and shows another page, which the note says in place of a tab that is not open.
      */
-    resumeDetached?(hash: string, history: SessionHistory, fromUrl?: string, python?: SessionResumedPython): Promise<"held" | "on-tab" | "none">;
+    resumeDetached?(hash: string, history: SessionHistory, fromUrl?: string, python?: SessionResumedPython, tabMoved?: boolean): Promise<"held" | "on-tab" | "none">;
+    /** Why privacy mode places nothing on a tab, in the person's sentence, or null: asked before anything of the tab is read. */
+    tabRefusal?(tabId: number): Promise<string | null>;
+    /** A session's run no longer has the tab its row names, which is open but shows another page: the row stops naming it. */
+    leaveTab?(hash: string): void;
     /**
      * A run live on a tab when the browser restarted, held by this worker with no tab since (TABLESS_RUN.md, "A run live when
      * the browser restarted"): its snapshot as a history, for a resume with no tab when the store holds none (it stopped
@@ -252,7 +266,7 @@ export interface CommandDeps {
     detachFromTab?(hash: string): Promise<"detached" | "not-held" | { refused: string }>;
     /** note in the session's own transcript that it has been picked up on another page, or with none (`url` and `tabId`
      *  absent) */
-    noteResumed(hash: string, tabId: number | undefined, note: { id: string; url?: string; fromUrl?: string; afterMs: number; dropped: string[]; kept?: string[]; python?: SessionResumedPython }): void;
+    noteResumed(hash: string, tabId: number | undefined, note: { id: string; url?: string; fromUrl?: string; afterMs: number; dropped: string[]; kept?: string[]; python?: SessionResumedPython; tabMoved?: true }): void;
     /** start a run on a tab, assembled in the worker (`startUserRun`), never by the page it acts on; resolves with how it started */
     /** `error`: why nothing started, in words the person can act on */
     startAgent(tabId: number, opts: { task: string; images?: string[]; files?: SentFile[]; model?: string; maxSteps?: number; vision?: true; stream?: true; asIs?: string[] }, origin?: PromptOrigin): Promise<{ outcome: PageOutcome | "started"; hash?: string; error?: string }>;
@@ -273,6 +287,11 @@ export interface CommandDeps {
     /** capture a tab as a data URL, only while it is the one its window shows; null when it is not, or stopped being
      *  while the capture was taken (`captureOwnTab`, sw-capture.ts) */
     captureTab(tabId: number, opts: { format: "png" | "jpeg"; quality?: number }): Promise<string | null>;
+    /** capture a tab its window does not show, through the debugger with our own panels masked: a PNG, or the sentence it
+     *  is refused with (`shotBehind`, shot-behind.ts). Absent, such a tab is not captured */
+    captureBehind?(tabId: number): Promise<{ image: string } | { refused: string }>;
+    /** a PNG of `captureBehind` as a JPEG of `quality` percent */
+    asJpeg?(image: string, quality: number): Promise<string>;
     now(): number;
 }
 
@@ -401,7 +420,30 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
         if (b?.tabId != null) return { tabId: b.tabId };
         // The index names no tab for a run the worker holds with none, or one brought to a tab since: the worker's record says.
         const held = deps.workerTab?.(hash);
-        return held != null ? { tabId: held } : { error: fail("unavailable", "the tab this session ran on is closed") };
+        return held != null ? { tabId: held } : { error: closedTab() };
+    };
+    /** Its two refusals, one site each: the tab is closed, or open and on another page. */
+    const closedTab = (): CommandResult<any> => fail("unavailable", TAB_CLOSED);
+    const movedTab = (): CommandResult<any> => fail("unavailable", TAB_MOVED);
+    /** The refusal for a page that gave no answer, or whose document the browser does not report. */
+    const noAnswer = (): CommandResult<any> => fail("unavailable", "that page did not answer; it may still be loading");
+    /**
+     * The tab a look at a session's page (a highlight, a screenshot) goes to: its bound one, else the open tab its row
+     * names, only while that tab is still on the site the run was last on. `documentId` is the document read before that
+     * was compared, for the caller to hold to: with none reported nothing was checked, so the look is refused. Privacy
+     * mode is asked before anything of the tab is read.
+     */
+    const lookAt = async (hash: string): Promise<{ tabId: number; documentId?: string; error?: undefined } | { tabId?: undefined; documentId?: undefined; error: CommandResult<any> }> => {
+        const bound = tabOf(hash), tabId = deps.index.get(hash)?.page?.tabId;
+        if (!bound.error || tabId == null) return bound;
+        const covered = await deps.tabRefusal?.(tabId);
+        if (covered) return { error: fail("forbidden", covered) };
+        const documentId = await deps.documentOf?.(tabId);
+        const tab = await deps.getTab(tabId);
+        if (!tab) return bound;
+        const site = lastSite(hash);
+        if (!site || webOrigin(tab.url) !== site) return { error: movedTab() };
+        return documentId ? { tabId, documentId } : { error: noAnswer() };
     };
     /**
      * Is this session a chat with no page behind it, and therefore this worker's to answer?
@@ -458,26 +500,88 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
 
     /** Hold a run with NO tab, from its history, and say so in its transcript: what `session.resume` with a `detached`
      *  target does, and what `session.send` does first for a run this worker no longer holds. */
-    const holdNoTab = async (id: SessionId, summary: SessionSummary, history: SessionHistory): Promise<CommandResult<any> | null> => {
+    const holdNoTab = async (id: SessionId, summary: SessionSummary, history: SessionHistory, tabMoved = false): Promise<CommandResult<any> | null> => {
         // The page it was last on is the row's, as the divider says (`noteResume`): the payload's `pageUrl` is the
         // page it STARTED on, and a resume of a saved session onto a tab does not move it.
         const python = await deps.pythonState?.(id.hash, history).catch(() => undefined);
-        const held = await deps.resumeDetached!(id.hash, history, summary.page?.url, python);
+        const held = await deps.resumeDetached!(id.hash, history, summary.page?.url, python, ...(tabMoved ? [true] as const : []));
         if (held === "on-tab") return fail("conflict", "that session is on a tab; bring it to another tab instead");
         if (held !== "held") return fail("failed", "this browser could not hold that session with no tab");
-        noteResume(id.hash, summary, undefined, undefined, python);
+        if (tabMoved) deps.leaveTab?.(id.hash);
+        noteResume(id.hash, summary, undefined, undefined, python, tabMoved);
         return null;
     };
-    /** Before a settled run's next turn: hold it again with no tab when its row says it has none and this worker does not
-     *  hold it (an eviction drops a settled run). null when nothing needs holding, at once: the caller then goes on with no wait. Else a promise of the
+    /** Hand a saved run to a tab (`adoptSession`): taken, on another site by then, or the refusal the person reads. */
+    const adoptOn = async (tabId: number, hash: string, history: SessionHistory, site: string, documentId?: string): Promise<"adopted" | "other-site" | { refused: CommandResult<any> }> => {
+        let outcome: PageOutcome | "adopted" | "other-site";
+        try { outcome = await deps.adoptSession(tabId, hash, history, site, documentId); }
+        catch (e) {
+            // Privacy mode refused the adopt (gate 1, judged by the run or its destination): the person's own switch
+            // is the reason, as for a covered tab, never "not reachable".
+            if (e instanceof PlacementRefused) return { refused: fail("forbidden", e.message) };
+            return { refused: fail("unavailable", "that page is not reachable; the extension may not run there") };
+        }
+        if (outcome === "adopted" || outcome === "other-site") return outcome;
+        if (outcome === "no-answer") return { refused: noAnswer() };
+        if (outcome === "busy") return { refused: fail("conflict", "the session is running: wait for its turn to end, or stop it, then resume it") };
+        return { refused: fail("failed", "that page did not take the session") };
+    };
+    /** The site a session's run was last on, by the index's own record (a client's row may have it masked), else by its saved
+     *  payload; undefined when neither names a web page. */
+    const lastSite = (hash: string, history?: SessionHistory | null): string | undefined => {
+        const saved = history?.kind === "agent" ? history.payload?.pageUrl : undefined;
+        return webOrigin(deps.index.recordedUrls(hash).at(-1) ?? saved);
+    };
+    /**
+     * Put a stored run back on the open tab its row names (an eviction dropped it from the worker's memory, not from its
+     * tab). Privacy mode is asked before anything of the tab is read. Only on the site the run was last on, and only in the
+     * document read before that site was compared: `adoptSession` refuses any other, so a navigation in between places
+     * nothing. A tab showing anything else is left alone and the run is held with no tab.
+     * @returns null once the run is held, or why nothing was
+     */
+    const backOnTab = async (id: SessionId, row: SessionSummary, tabId: number): Promise<CommandResult<any> | null> => {
+        const history = await deps.history(id.hash);
+        if (history?.kind !== "agent" || !history.payload) return fail("not-found", "this browser kept no history for that session");
+        const covered = await deps.tabRefusal?.(tabId);
+        if (covered) return fail("forbidden", covered);
+        const site = lastSite(id.hash, history);
+        const documentId = await deps.documentOf?.(tabId);
+        const tab = await deps.getTab(tabId);
+        if (tab && site && webOrigin(tab.url) === site) {
+            const placed = await adoptOn(tabId, id.hash, history, site, documentId);
+            if (typeof placed !== "string") return placed.refused;
+            if (placed === "adopted") {
+                noteResume(id.hash, row, tabId, tab.url, await deps.pythonState?.(id.hash, history).catch(() => undefined));
+                return null;
+            }
+        }
+        return deps.resumeDetached ? holdNoTab(id, row, history, !!tab) : tab ? movedTab() : closedTab();
+    };
+    /** The runs being put back now, by session: a second message waits for the first one's placement, never starts its own. */
+    const puttingBack = new Map<string, Promise<CommandResult<any> | null>>();   // state: plumbing — emptied as each ends
+    /** Before a settled run's next turn, when this worker does not hold it (an eviction drops a settled run): hold it again
+     *  with no tab when its row says it has none, or put it back on the open tab its row names ({@link backOnTab}). null when nothing needs holding, at once: the caller then goes on with no wait. Else a promise of the
      *  refusal, or of null once it is held. */
     const heldAgain = (id: SessionId, row: SessionSummary): Promise<CommandResult<any> | null> | null => {
-        if (row.kind !== "agent" || !row.saved || !row.background?.noTab || !deps.resumeDetached || deps.workerTab?.(id.hash) != null) return null;
+        const going = puttingBack.get(id.hash);
+        if (going) return going;
+        // A page's own session is the page's: its message is relayed there (`viaPage`), and it is never placed.
+        if (row.kind !== "agent" || !row.saved || id.hash.startsWith(PAGE_KEY_PREFIX) || deps.workerTab?.(id.hash) != null) return null;
+        const tabId = row.page?.tabId;
+        if (!row.background?.noTab && tabId != null && deps.index.binding(id.hash)?.tabId == null) {
+            const back = backOnTab(id, row, tabId).finally(() => puttingBack.delete(id.hash));
+            puttingBack.set(id.hash, back);
+            return back;
+        }
+        if (!row.background?.noTab || !deps.resumeDetached) return null;
         return deps.history(id.hash).then((history) => (history?.kind === "agent" && history.payload ? holdNoTab(id, row, history) : null));
     };
     /** Relay to the session's page; a page with nothing listening, or no answer, is unavailable. */
     const viaPage = async (hash: string, action: "send" | "cancel" | "continue", body: { text?: string; images?: string[]; files?: SentFile[]; elementContext?: unknown; maxSteps?: number; asIs?: string[] } = {}, origin?: PromptOrigin, way?: MessageWay): Promise<PageOutcome | CommandResult<any>> => {
-        const t = tabOf(hash);
+        // A page's own session restored from disk has no binding, only the tab its row names. The relay hands a page nothing
+        // but a session of its own origin (`toPage`), so that tab is asked.
+        const named = hash.startsWith(PAGE_KEY_PREFIX) ? deps.index.get(hash)?.page?.tabId : undefined;
+        const bound = tabOf(hash), t = bound.error && named != null ? { tabId: named } : bound;
         if (t.error) return t.error;
         try {
             const outcome = await (way ? deps.toPage(t.tabId, action, { hash, ...body }, origin, way) : deps.toPage(t.tabId, action, { hash, ...body }, origin));
@@ -507,7 +611,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
      * @param url the page it is on now; absent for a resume with no tab
      * @param python what its Python namespace kept (`deps.pythonState`); absent when the run has none
      */
-    const noteResume = (hash: string, summary: SessionSummary, tabId?: number, url?: string, python?: SessionResumedPython): void => {
+    const noteResume = (hash: string, summary: SessionSummary, tabId?: number, url?: string, python?: SessionResumedPython, tabMoved = false): void => {
         const at = deps.now();
         const kept = deps.runPolicyLabels?.(hash) ?? [];
         // An archive took its run policies (POLICIES.md, "Scopes"): said here, never silent.
@@ -525,6 +629,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             dropped,
             ...(kept.length ? { kept } : {}),
             ...(python ? { python } : {}),
+            ...(tabMoved ? { tabMoved: true as const } : {}),
         });
     };
 
@@ -768,20 +873,9 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             // address of the tab this command opened, which may have led elsewhere.
             const opened = (c.target as { kind?: unknown } | undefined)?.kind !== "tab";
             const site = from.site ?? (opened ? openedSite(t.url, (await deps.getTab(t.tabId))?.url) : new URL(t.url).origin);
-            let outcome: PageOutcome | "adopted" | "other-site";
-            try { outcome = await deps.adoptSession(t.tabId, s.id.hash, resumed, site, t.documentId); }
-            catch (e) {
-                // Privacy mode refused the adopt (gate 1, judged by the run or its destination): the person's own switch
-                // is the reason, as for a covered tab, never "not reachable".
-                if (e instanceof PlacementRefused) return fail("forbidden", e.message);
-                return fail("unavailable", "that page is not reachable; the extension may not run there");
-            }
-            if (outcome !== "adopted") {
-                if (outcome === "other-site") return fail("conflict", OTHER_SITE);
-                if (outcome === "no-answer") return fail("unavailable", "that page did not answer; it may still be loading");
-                if (outcome === "busy") return fail("conflict", "the session is running: wait for its turn to end, or stop it, then resume it");
-                return fail("failed", "that page did not take the session");
-            }
+            const placed = await adoptOn(t.tabId, s.id.hash, resumed, site, t.documentId);
+            if (placed === "other-site") return fail("conflict", OTHER_SITE);
+            if (placed !== "adopted") return placed.refused;
             // Only once the page holds it: a note about a resume that did not happen would be a lie in the place a
             // reader trusts (the divider and the exports; the model does not read the note).
             noteResume(s.id.hash, summary, t.tabId, t.url, await deps.pythonState?.(s.id.hash, resumed).catch(() => undefined));
@@ -1011,11 +1105,11 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             const valid = ref === null
                 || (typeof ref === "object" && ref != null && (typeof (ref as { selector?: unknown }).selector === "string" || typeof (ref as { token?: unknown }).token === "string"));
             if (!valid) return fail("invalid", "a highlight needs a selector, a token or null");
-            const t = tabOf(s.id.hash);
+            const t = await lookAt(s.id.hash);
             if (t.error) return t.error;
             const none = noPage(t.tabId);
             if (none) return none;
-            deps.highlight(t.tabId, ref);
+            if (t.documentId) deps.highlight(t.tabId, ref, t.documentId); else deps.highlight(t.tabId, ref);
             return ok({});
         },
 
@@ -1215,30 +1309,44 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
         "tab.screenshot": async (c) => {
             const bad = ownRuntime(c);
             if (bad) return bad;
-            let tabId: number;
+            let tabId: number, documentId: string | undefined;
             const target = c.target as { tabId?: unknown; session?: unknown } | undefined;
             if (target && typeof target.tabId === "number") tabId = target.tabId;
             else if (target && target.session !== undefined) {
                 const s = session({ session: target.session });
                 if (s.error) return s.error;
-                const t = tabOf(s.id.hash);
+                const t = await lookAt(s.id.hash);
                 if (t.error) return t.error;
                 const none = noPage(t.tabId);
                 if (none) return none;
-                tabId = t.tabId;
+                ({ tabId, documentId } = t);
             } else return fail("invalid", "a screenshot needs a tab or a session");
             const tab = await deps.getTab(tabId);
-            if (!tab) return fail("not-found", "no such tab");
-            // The browser can capture only what a window shows. Attaching the debugger to capture a background tab
-            // would put a banner on someone's screen for a remote look, so that is not done on the quiet.
-            if (!tab.active || tab.windowId == null) return fail("conflict", "that tab is not in front in its window, so it cannot be captured");
+            if (!tab || !/^https?:/i.test(tab.url)) return fail("not-found", "no such tab");
+            // Privacy mode's refusal, from either way, is the person's sentence.
+            const failed = (err: unknown): CommandResult<any> => (err instanceof PlacementRefused ? fail("forbidden", err.message) : fail("failed", (err as Error)?.message || String(err)));
+            // The browser itself captures only what a window shows. Any other tab is captured through the debugger, which
+            // shows Chrome's bar meanwhile (SESSION_CONTRACT.md, "A one-off screenshot").
+            const inFront = tab.active && tab.windowId != null;
+            if (!inFront && !deps.captureBehind) return fail("conflict", "that tab is not in front in its window, so it cannot be captured");
+            let behind = "";
+            if (!inFront) {
+                try {
+                    const r = await deps.captureBehind!(tabId);
+                    if ("refused" in r) return fail("conflict", r.refused);
+                    behind = r.image;
+                } catch (err) { return failed(err); }
+            }
             const ceiling = Math.min(Number.isFinite(c.maxBytes) && (c.maxBytes as number) > 0 ? (c.maxBytes as number) : SCREENSHOT_MAX_BYTES, SCREENSHOT_MAX_BYTES);
             const attempts: { format: "png" | "jpeg"; quality?: number }[] = [{ format: "png" }, { format: "jpeg", quality: 80 }, { format: "jpeg", quality: 60 }, { format: "jpeg", quality: 40 }];
             for (const a of attempts) {
                 let image: string | null;
-                try { image = await deps.captureTab(tabId, a); }
-                catch (err) { return fail("failed", (err as Error)?.message || String(err)); }
+                // One capture of a tab behind is taken, and re-encoded: another would be another attach, of a later page.
+                try { image = inFront ? await deps.captureTab(tabId, a) : a.format === "png" || !deps.asJpeg ? behind : await deps.asJpeg(behind, a.quality!); }
+                catch (err) { return failed(err); }
                 if (image === null) return fail("conflict", "that tab is not in front in its window, so it cannot be captured");
+                // Navigated while it was taken: the picture may be of another page, so it is dropped.
+                if (documentId && await deps.documentOf?.(tabId) !== documentId) return movedTab();
                 if (dataUrlBytes(image) > ceiling) continue;
                 const size = imageSize(image);
                 if (!size) return fail("failed", "the capture was not a readable image");
