@@ -142,22 +142,24 @@ export function getRun(runId: string): PageRun | undefined { return runs.get(run
  *  executeTool already validates args + catches errors (never throws), so this only reduces the
  *  envelope: real nodes → a count, and an answer-capable tool's nodes are stashed page-side. */
 const VERIFY_TEXT_MAX = 8000;   // cap the navigate verify:"text" Markdown so a big page can't flood the turn
-/** The Stop of each run's read-only survey in flight on this page, by run id: the worker's `CANCEL_TOOL_IN_PAGE`,
- *  relayed as `PAGE_TOOL_CANCEL`, aborts it and the interpreter is not resumed again. The page can post that message
- *  too; all it can do with it is refuse its own survey, which then asks the person (docs/dev/readonly-exec.md). */
-const surveyStops = new Map<string, AbortController>();   // state: plumbing
+/** The read-only surveys in flight on this page, each with its run and the id the worker gave it: the worker's
+ *  `CANCEL_TOOL_IN_PAGE`, relayed as `PAGE_TOOL_CANCEL`, aborts one and its interpreter is not resumed again. The page can
+ *  post that message too; all it can do with it is refuse its own survey, which then asks the person (docs/dev/readonly-exec.md). */
+const surveysInFlight = new Map<AbortController, { runId: string; survey?: string }>();   // state: plumbing
 
-/** Stop run `runId`'s read-only survey in flight on this page, if one is: what `PAGE_TOOL_CANCEL` does. */
-export const stopSurvey = (runId: string): void => { surveyStops.get(runId)?.abort(); };
+/** What `PAGE_TOOL_CANCEL` does: stop run `runId`'s read-only surveys in flight on this page, or only the one named. */
+export const stopSurvey = (runId: string, survey?: string): void => {
+    for (const [stop, at] of surveysInFlight) if (at.runId === runId && (survey === undefined || at.survey === survey)) stop.abort();
+};
 
 /** A tool of a BACKGROUND-hosted run, executed in the page. Every model call made on its behalf — the tool's
  *  own, and the verify captures below that call vision directly — is labelled as part of the run that caused it
  *  (RequestHint: `use: "agent"`, the run's session). */
-export async function runDelegatedTool(runId: string, name: string, args: Record<string, unknown>, opts: { names?: NamesToPage; renderOnly?: boolean; readonlyTry?: boolean; precheck?: boolean; verifyAt?: { x: number; y: number }; verifyViewport?: boolean; verifyText?: "strip" | "all"; verifyPipe?: string; verifyElement?: string; verifyFocus?: boolean; verifyInWorker?: boolean; reads?: PreRead[]; answerShape?: AnswerShapeItem[]; answerSelect?: AnswerArgs; geometry?: GeometryRequest; pageRead?: PageReadRequest; crossOriginWord?: boolean; onStream?: (text: string, ts?: number) => void } = {}): Promise<PageToolEnvelope> {
+export async function runDelegatedTool(runId: string, name: string, args: Record<string, unknown>, opts: { names?: NamesToPage; survey?: string; renderOnly?: boolean; readonlyTry?: boolean; precheck?: boolean; verifyAt?: { x: number; y: number }; verifyViewport?: boolean; verifyText?: "strip" | "all"; verifyPipe?: string; verifyElement?: string; verifyFocus?: boolean; verifyInWorker?: boolean; reads?: PreRead[]; answerShape?: AnswerShapeItem[]; answerSelect?: AnswerArgs; geometry?: GeometryRequest; pageRead?: PageReadRequest; crossOriginWord?: boolean; onStream?: (text: string, ts?: number) => void } = {}): Promise<PageToolEnvelope> {
     return withRunSession(hintSession(runId), () => runDelegatedToolIn(runId, name, args, opts));
 }
 
-async function runDelegatedToolIn(runId: string, name: string, args: Record<string, unknown>, opts: { names?: NamesToPage; renderOnly?: boolean; readonlyTry?: boolean; precheck?: boolean; verifyAt?: { x: number; y: number }; verifyViewport?: boolean; verifyText?: "strip" | "all"; verifyPipe?: string; verifyElement?: string; verifyFocus?: boolean; verifyInWorker?: boolean; reads?: PreRead[]; answerShape?: AnswerShapeItem[]; answerSelect?: AnswerArgs; geometry?: GeometryRequest; pageRead?: PageReadRequest; crossOriginWord?: boolean; onStream?: (text: string, ts?: number) => void } = {}): Promise<PageToolEnvelope> {
+async function runDelegatedToolIn(runId: string, name: string, args: Record<string, unknown>, opts: { names?: NamesToPage; survey?: string; renderOnly?: boolean; readonlyTry?: boolean; precheck?: boolean; verifyAt?: { x: number; y: number }; verifyViewport?: boolean; verifyText?: "strip" | "all"; verifyPipe?: string; verifyElement?: string; verifyFocus?: boolean; verifyInWorker?: boolean; reads?: PreRead[]; answerShape?: AnswerShapeItem[]; answerSelect?: AnswerArgs; geometry?: GeometryRequest; pageRead?: PageReadRequest; crossOriginWord?: boolean; onStream?: (text: string, ts?: number) => void } = {}): Promise<PageToolEnvelope> {
     const run = runs.get(runId);
     if (!run) return { result: `Error: no active agent run "${runId}" on this page (it may have ended).`, noRun: true };
     // A worker-built run's `answer` tool runs in the worker, and asks the page only for a selector's elements: this
@@ -301,7 +303,7 @@ async function runDelegatedToolIn(runId: string, name: string, args: Record<stri
         // A `world` this page's run cannot give (an isolated one) is never surveyed here in the main world: the precheck refuses it.
         if (pageWorldRefusal((args as { world?: unknown }).world)) return { result: "", readonly: false };
         const stop = new AbortController();
-        surveyStops.set(runId, stop);
+        surveysInFlight.set(stop, { runId, ...(opts.survey ? { survey: opts.survey } : {}) });
         // The worker's: which names the script may read here and which it leaves (names-wire.ts). None for a page-built run.
         const names = opts.names ? namesInPage(opts.names) : undefined;
         const namesLeft = () => (names?.left ? { names: leftFromPage(names.left) } : {});
@@ -334,7 +336,7 @@ async function runDelegatedToolIn(runId: string, name: string, args: Record<stri
             const { in: renderIn } = descriptorFor(tool, { result: msg }, args);
             return { result: msg, renderIn, renderOut: { type: "exec-out" as const, error: `${errText(e)}${where}`, ...(at ? { errorLine: at } : {}) }, readonly: true, ...namesLeft() };
         } finally {
-            if (surveyStops.get(runId) === stop) surveyStops.delete(runId);
+            surveysInFlight.delete(stop);
         }
     }
     // A tool (look/locate, or click/type/wait with verify) may make its own delegated vision sub-calls —
@@ -418,7 +420,7 @@ export function envelopeFrom(tool: MlTool, args: Record<string, unknown>, env: A
 export function installToolDelegation(): void {
     onIsolated(async (event: ChannelMessage) => {
         if (!event.data || event.data.type !== "PAGE_TOOL_RUN") return;
-        const { callId, runId, name, args, reads, renderOnly, readonlyTry, precheck, verifyAt, verifyViewport, verifyText, verifyPipe, verifyElement, verifyFocus, verifyInWorker: inWorker, stream, finish, ifLeft, answerShape, answerSelect, geometry, pageRead, crossOriginWord, names } = event.data as { names?: NamesToPage; crossOriginWord?: boolean; verifyInWorker?: boolean; answerShape?: AnswerShapeItem[]; answerSelect?: AnswerArgs; geometry?: GeometryRequest; pageRead?: PageReadRequest; callId: string; runId: string; name: string; args: Record<string, unknown>; reads?: PreRead[]; renderOnly?: boolean; readonlyTry?: boolean; precheck?: boolean; verifyAt?: { x: number; y: number }; verifyViewport?: boolean; verifyText?: "strip" | "all"; verifyPipe?: string; verifyElement?: string; verifyFocus?: boolean; stream?: boolean; finish?: boolean; ifLeft?: boolean };
+        const { callId, runId, name, args, reads, renderOnly, readonlyTry, precheck, verifyAt, verifyViewport, verifyText, verifyPipe, verifyElement, verifyFocus, verifyInWorker: inWorker, stream, finish, ifLeft, answerShape, answerSelect, geometry, pageRead, crossOriginWord, names, survey } = event.data as { names?: NamesToPage; survey?: unknown; crossOriginWord?: boolean; verifyInWorker?: boolean; answerShape?: AnswerShapeItem[]; answerSelect?: AnswerArgs; geometry?: GeometryRequest; pageRead?: PageReadRequest; callId: string; runId: string; name: string; args: Record<string, unknown>; reads?: PreRead[]; renderOnly?: boolean; readonlyTry?: boolean; precheck?: boolean; verifyAt?: { x: number; y: number }; verifyViewport?: boolean; verifyText?: "strip" | "all"; verifyPipe?: string; verifyElement?: string; verifyFocus?: boolean; stream?: boolean; finish?: boolean; ifLeft?: boolean };
         // The END of a turn of a run the WORKER holds (sw-run-host.ts): it ends the run's registration here, as the page
         // path's caller does. Nothing of the run comes with it (the worker keeps the run's answer), and nothing goes back.
         if (finish) {
@@ -440,15 +442,16 @@ export function installToolDelegation(): void {
             try { toIsolated({ type: "PAGE_TOOL_STREAM", runId, chunk, ts, ...(skipped ? { skipped } : {}) }); } catch { /* non-cloneable → drop */ }
         }) : null;
         const onStream = sender ? (chunk: string, ts?: number) => sender.push(chunk, ts) : undefined;
-        const envelope = await runDelegatedTool(runId, name, args || {}, { reads: Array.isArray(reads) ? reads : [], renderOnly: !!renderOnly, readonlyTry: !!readonlyTry, precheck: !!precheck, verifyAt, verifyViewport: !!verifyViewport, verifyText, verifyPipe, verifyElement, verifyFocus, verifyInWorker: inWorker === true, ...(Array.isArray(answerShape) ? { answerShape } : {}), ...(answerSelect && typeof answerSelect === "object" ? { answerSelect } : {}), ...(geometry && typeof geometry === "object" ? { geometry } : {}), ...(pageRead && typeof pageRead === "object" ? { pageRead } : {}), ...(crossOriginWord === true ? { crossOriginWord: true } : {}), ...(names && typeof names === "object" ? { names } : {}), onStream });
+        const envelope = await runDelegatedTool(runId, name, args || {}, { reads: Array.isArray(reads) ? reads : [], renderOnly: !!renderOnly, readonlyTry: !!readonlyTry, precheck: !!precheck, verifyAt, verifyViewport: !!verifyViewport, verifyText, verifyPipe, verifyElement, verifyFocus, verifyInWorker: inWorker === true, ...(Array.isArray(answerShape) ? { answerShape } : {}), ...(answerSelect && typeof answerSelect === "object" ? { answerSelect } : {}), ...(geometry && typeof geometry === "object" ? { geometry } : {}), ...(pageRead && typeof pageRead === "object" ? { pageRead } : {}), ...(crossOriginWord === true ? { crossOriginWord: true } : {}), ...(names && typeof names === "object" ? { names } : {}), ...(typeof survey === "string" ? { survey } : {}), onStream });
         sender?.flush();   // the last lines go out BEFORE the result, which supersedes the live view
         toIsolated({ type: "PAGE_TOOL_RESULT", callId, envelope });
     });
     // STOP of a survey in flight (content.ts relays the worker's CANCEL_TOOL_IN_PAGE): only the named run's.
     onIsolated((event: ChannelMessage) => {
         if (!event.data || event.data.type !== "PAGE_TOOL_CANCEL") return;
-        const { runId } = event.data as { runId?: unknown };
-        if (typeof runId === "string") stopSurvey(runId);
+        const { runId, survey } = event.data as { runId?: unknown; survey?: unknown };
+        // One that names a survey stops that one or nothing, never the run's others.
+        if (typeof runId === "string" && (survey === undefined || typeof survey === "string")) stopSurvey(runId, survey);
     });
     // THE STATE INSPECTOR'S READ of this page's realm (sw-run-state.ts): content.ts relays RUN_STATE_IN_PAGE as
     // PAGE_STATE_READ, and the members this bundle declares answer for the run. Only the page's own: the worker reads

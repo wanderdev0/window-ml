@@ -53,6 +53,7 @@ lifted calls are computed or thrown and then dropped; no wire-call count exists.
 | `marked` | not tried inside, because the worker carries the outside mark |
 | `argument` | a tool argument was refused before the cell ran (`not-run`) |
 | `routing` | the cell had to run in another world or host than the dialect's (`ml.current`, a pointer, an unapproved page). Both languages; for Python only when the run executes its Python on the page |
+| `no-answer` | the page the cell was sent to did not answer in time (`PAGE_SILENCE_CAP_MS`) |
 
 **2026-11-28 (#2136): the share of `inside` JS cells is not comparable across #2136,** for two reasons. A JS cell that
 tripped a bound asked the person and was recorded `outside` with `why.kind: budget`; after #2136 the same cell is

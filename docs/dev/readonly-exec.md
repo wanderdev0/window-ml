@@ -484,11 +484,22 @@ reset it, and the run ends when it is spent (ruling 104). It needs no restrictio
   loop discards its sink), nothing is stored (a pointer read only reads, and the stored-cell count lives on the
   evaluator). What it cannot take back is what left the interpreter through a member judged on its own, a program
   `ml.sh` started or an `ml.embed` request; both are bounded and judged as always.
+- **Waiting has a limit of its own** (`wait-clock.ts`). A waiting `await` spends no steps, so a survey waits at most
+  `SURVEY_WAIT_MS` (two minutes) in all for values of its own, and then the call asks the person: `WaitedOut`, a
+  `NotInDialect`, ends it as a Stop does ("Stopped by the run"). The time an `ml` call takes is not counted; a call that
+  never answers holds the survey until the run's Stop. On a page the limit runs on the page's timers, which the page can
+  slow or stop, so the bound there is the worker's: it waits for a survey it sent to the page no longer than
+  `PAGE_SILENCE_CAP_MS` (four minutes, an `ml` call's time included), then the call asks the person and the page's
+  interpreter is told to stop, which a page that blocks its thread does not hear. A page-built run's own survey has the
+  page's timers only: a page that stalls them holds the run it built itself, until Stop. The timer is the one the page
+  script found as it loaded, which is before the page's own scripts unless it was put into a page already open.
+  `tests/readonly-wait-limit.test.mjs`, `tests/readonly-wait-legs.test.mjs`.
 - **Every resource refusal, and whether it asks.** An error is for a bound the script can work within by being smaller;
   an ask is for a decision that is not the script's to make.
 
 | Bound | Limit | Outcome | Why |
 | --- | --- | --- | --- |
+| time waited for the script's own values (`WaitClock`) | `SURVEY_WAIT_MS` 120 s | asks | what it waits for may still come |
 | steps spent (`tick`) | `STEP_BUDGET` 3,000,000 | error, `steps` | the work does not end; a person cannot make it end |
 | a regex search priced over what is left (`regexCharge`) | what is left of the budget | error, `steps-left` | the same fuel, decided before the search runs |
 | a walk over what is left (`expanded`) | `fuel * EXPANDED_PARTS_PER_STEP`, under `MAX_EXPANDED` | error, `steps-left` | the same fuel |
@@ -613,7 +624,8 @@ Two parts, either of which alone would leave the other half of the bug:
 
 Each realm gets the signal its own way: a page-built run passes its own; the worker realm gets the run's controller; a
 survey the worker sent to the page is told by `CANCEL_TOOL_IN_PAGE` → content.ts → the `PAGE_TOOL_CANCEL` window
-message → `stopSurvey(runId)` (run-delegation.ts). That last message is one the PAGE can post too. All a forged one does
+message → `stopSurvey(runId)` (run-delegation.ts). Past the silence cap the same message names one survey (`survey`, an id
+the worker gives each) and ends that one alone: nobody stopped the run, whose next calls and approved exec go on. That last message is one the PAGE can post too. All a forged one does
 is refuse the page's own survey, which on a run that was not stopped reaches the approval gate: a gap that asks the
 person, never one that runs. Tests: `tests/readonly-stop.test.mjs` (the escapes through `try`, `finally`, an async
 IIFE and `.then`; the checkpoint; each realm; the loop) and `tests/e2e/cancel-states.spec.mjs` (Stop in each state a
@@ -771,7 +783,7 @@ Tests: the `stored table` block in `tests/readonly-exec.test.mjs`.
   survey whose exec would run isolated, by its `world` or the default world, or `script-isolated` for one whose
   SCRIPT names `ml.current`, `ml.tasks`, `ml.vars`, `ml.dynamicTools` (function surface on) or a pointer, or names `ml.sh` and reaches past the worker's dialect before any call (`surveyMayEnterPage`);
   neither ever goes to the page's leg) or
-  `readonly-page` (`reads-page` or `refused-in-page`). The step's In is drawn in the worker too (`execIn`), so a survey the
+  `readonly-page` (`reads-page`, `refused-in-page`, or `page-silent` when the page did not answer in time). The step's In is drawn in the worker too (`execIn`), so a survey the
   worker answers never sends its script to the page.
 - **With no tab** (TABLESS_RUN.md, "As built, part 7"; JS_SANDBOX.md), nothing goes to the page's leg. A script that
   reaches for the page, names a world or throws reads C2 before any gate (`noTabExecNoPage`, no-tab.ts). One outside the

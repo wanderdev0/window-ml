@@ -411,6 +411,8 @@ const GENRES = {
             "readonly-stream.test.mjs",
             "readonly-switch.test.mjs",
             "readonly-tokenlist.test.mjs",
+            "readonly-wait-legs.test.mjs",
+            "readonly-wait-limit.test.mjs",
             "readonly-while.test.mjs",
             "sw-survey-sh.test.mjs",
         ],
