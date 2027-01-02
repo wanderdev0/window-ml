@@ -124,6 +124,18 @@ test("no space is drawn after an opening bracket whose first element stood on th
         ["d = {\n    'a': 1\n}", "d = {'a': 1}"]]) assert.equal(pyFormat(src).text, want);
 });
 
+test("a comment on a line of its own keeps its own indent, and one inside a bracket follows the statement it is in", () => {
+    for (const [src, text] of [
+        ["a=1\n# note\nb=2", "a=1\n# note\nb=2"],
+        ["# first\na=1", "# first\na=1"],
+        ["def f():\n    a=1\n    # in the body\n    b=2\n# out\nc=3", "def f():\n    a=1\n    # in the body\n    b=2\n# out\nc=3"],
+        ["if a:\n    b=1\n        # deeper\n    c=2", "if a:\n    b=1\n        # deeper\n    c=2"],
+        ["a=1 # tail", "a=1  # tail"],
+        ["if a:\n    x=f(\n        1,\n        # inside\n        2)\n    y=3", "if a:\n    x=f(1, 2)  # inside\n    y=3"],
+        ["x=[\n  # one\n  1,\n  2, # two\n]", "x=[1, 2,]  # one  # two"],
+    ]) assert.equal(pyFormat(src).text, text, JSON.stringify(src));
+});
+
 test("strings and comments are copied byte for byte", () => {
     const src = "s = 'a,b:c'   # a comment, with: punctuation\nt = \"keep  the   spaces\"";
     const r = pyFormat(src);

@@ -328,8 +328,7 @@ function reflow(src: string, width: number): PyFormatted {
         // re-wrapping around it is how a formatter changes what code means.
         const hasComment = lg.toks.some((t) => t.kind === "comment");
         const lines = hasComment
-            ? [lg.indent + joinToks(lg.toks.filter((t) => t.kind !== "comment")) +
-               (lg.toks.filter((t) => t.kind === "comment").map((t) => `  ${t.text}`).join(""))]
+            ? [lg.indent + [joinToks(lg.toks.filter((t) => t.kind !== "comment")), ...lg.toks.filter((t) => t.kind === "comment").map((t) => t.text)].filter(Boolean).join("  ")]
             : breakLine(lg.toks, lg.indent, width);
         // A triple-quoted string carries its own newlines, so the tokens it sits in cannot be re-joined onto
         // one line without changing the string. Leave the whole statement alone.
