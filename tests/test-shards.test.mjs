@@ -191,6 +191,10 @@ test("unit-shard runs SHARD_COUNT shards, each its --shard=k/N slice, and upload
     assert.match(job, new RegExp(`shard: \\[${Array.from({ length: SHARD_COUNT }, (_, i) => i + 1).join(", ")}\\]`), "the matrix matches SHARD_COUNT");
     assert.match(job, new RegExp(`^\\s*- run: npm test -- --shard=\\$\\{\\{ matrix\\.shard \\}\\}/${SHARD_COUNT} --times-out=unit-times-\\$\\{\\{ matrix\\.shard \\}\\}\\.jsonl\\s*$`, "m"),
         "the run step itself passes --shard and --times-out, not only the failure-summary echo");
+    const named = [...job.matchAll(/matrix\.shard \}\}\/(\d+)/g)].map((m) => Number(m[1]));
+    assert.ok(named.length > 1, "the job's name and its run step both name the shard count");
+    assert.deepEqual([...new Set(named)], [SHARD_COUNT], "everything the job prints or passes as k/N names SHARD_COUNT");
+    assert.match(job, /^ {4}name: unit \(\$\{\{ matrix\.shard \}\}\/\d+\)$/m, "the job's own name is unit (k/N)");
     assert.match(job, /name: unit-times-\$\{\{ matrix\.shard \}\}/);
     assert.match(job, /fail-fast: false/);
 });
