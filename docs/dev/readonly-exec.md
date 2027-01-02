@@ -377,11 +377,13 @@ did. Nor is one that hands back an argument: `new Object(o)` is `o` itself when 
 admitted method, `ml` member, constructor and bare root and fails for one in neither table or in both; at run time a
 name in neither is not marked, so a write to its result asks (`tests/readonly-owned-result.test.mjs`). The limit: a page
 that replaced a listed method on its own object (`list.slice = () => other`, or a regex's own `Symbol.matchAll`) chooses
-what the call returns, and that object is marked. `Object.assign` is the one allowed static that WRITES an argument, so
-its target meets the same rule as `o[k] = v` (owned, a plain object or array, not being iterated). Until 2026-10-15 it
-did not: the method gate is scoped by RECEIVER (`Object`), never looked at the target, and an auto-approved survey could
-assign into `document.body` (`innerHTML`) or into the host's own `Math`, `JSON` and `Array`, which outlive the survey
-and which every later guard calls. Found by the red-team pass on the policy realm.
+what the call returns, and that object is marked. A page array whose `constructor[Symbol.species]` is the page's does
+the same in `concat`, `filter`, `flat`, `flatMap`, `map` and `slice`: each runs that constructor, and the array it
+answers with is marked. `Object.assign` is the one allowed static that WRITES an argument, so its target meets the same
+rule as `o[k] = v` (owned, a plain object or array, not being iterated). Until 2026-10-15 it did not: the method gate is
+scoped by RECEIVER (`Object`), never looked at the target, and an auto-approved survey could assign into `document.body`
+(`innerHTML`) or into the host's own `Math`, `JSON` and `Array`, which outlive the survey and which every later guard
+calls. Found by the red-team pass on the policy realm.
 
 **What a call writes besides a container.** Two values change by being USED, so the same rule covers them: a script that
 was not asked about uses only its own. A regex with the `g` or `y` flag keeps its place in `lastIndex`: as the receiver
