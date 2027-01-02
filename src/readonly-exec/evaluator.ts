@@ -522,14 +522,15 @@ export class Evaluator {
             return negate ? -(u as number) : +(u as number);
         } finally { this.letGo(still); }
     }
-    /** A value as the name of a property, as the host makes one: a symbol as it is, anything else its text, judged by
-     *  {@link coerces} and held until it is one. */
-    private toKey(via: string, v: unknown): string | symbol {
+    /** A value as the name of a property, as the host makes one: its text, judged by {@link coerces} and held
+     *  until it is one. A symbol asks. */
+    private toKey(via: string, v: unknown): string {
         const still = this.judged.length;
         try {
             const [u] = this.coerces(via, v);
             this.scans(u);
-            return typeof u === "symbol" ? u : `${u}`;
+            if (typeof u === "symbol") throw new NotInDialect(`${via} with a symbol key`);
+            return `${u as string}`;
         } finally { this.letGo(still); }
     }
     /** Convert a callback's answer by `convert`. An arrow that runs inside it (the answer's own `valueOf` or `toString`) is a
@@ -627,7 +628,9 @@ export class Evaluator {
         return this.contents(via, list).map((pair) => {
             if (pair === null || typeof pair !== "object") return pair;
             if (!Array.isArray(pair)) throw new NotInDialect(`${via} was given a pair that is not an array`);
-            return [this.converts(via, this.dataItem(pair, 0, via), false, walk), this.dataItem(pair, 1, via)];
+            const k = this.converts(via, this.dataItem(pair, 0, via), false, walk);
+            if (typeof k === "symbol") throw new NotInDialect(`${via} with a symbol key`);
+            return [k, this.inert(this.dataItem(pair, 1, via))];
         });
     }
     /** A list of what an array, a Set or a Map holds (a Map's as pairs), read without its iterator: a collection's by the
@@ -1093,6 +1096,7 @@ export class Evaluator {
         const still = this.judged.length;
         let k: string;
         try {
+            if (typeof key === "symbol") throw new NotInDialect("a symbol as a property key");
             [key] = this.coerces("a computed key", key);   // a computed key is coerced with `String`, which walks an array whole
             this.scans(key);     // and a string key is hashed
             k = String(key);
@@ -1147,6 +1151,9 @@ export class Evaluator {
         return this.memberValue(v);
     }
 
+    /** A value as a field of an object the script built: a function the script did not write is the inert reference. */
+    private inert(v: unknown): unknown { return typeof v === "function" && !this.ourFns.has(v) ? METHOD_REF : v; }
+
     /** What `stack` reads as on an error: its name and its message, as `Error.prototype.toString` joins them. */
     private errorText(e: Error): string {
         const { name, message } = e as { name: unknown; message: unknown };
@@ -1177,6 +1184,25 @@ export class Evaluator {
         const from = Object(src);   // nothing of null and undefined
         // The names are taken once, and each is asked for again at its turn: a getter read before it may have deleted it.
         for (const k of Object.getOwnPropertyNames(from)) { this.tick(); if (!but?.has(k) && Object.prototype.propertyIsEnumerable.call(from, k)) into[k] = this.prop(src, k); }
+        this.credentialRead = named;   // it takes every field and names none
+        return into;
+    }
+
+    /** `Object.assign`: each field is written as `o[k] = v` writes one, so a key that assignment asks for asks here, a symbol included.
+     *  A value is a mediated read, but for an arrow of the script's, which an assignment keeps. */
+    private assigned([into, ...sources]: readonly unknown[]): unknown {
+        const named = this.credentialRead;
+        for (const src of sources) {
+            const from = Object(src), enumerable = (k: PropertyKey): boolean => Object.prototype.propertyIsEnumerable.call(from, k);
+            if (Object.getOwnPropertySymbols(from).some(enumerable)) throw new NotInDialect("Object.assign from an object with a symbol key");
+            for (const k of Object.getOwnPropertyNames(from)) {
+                this.tick();
+                if (!enumerable(k)) continue;
+                const held = Object.getOwnPropertyDescriptor(from, k)?.value;
+                const v = typeof held === "function" && this.ourFns.has(held) ? (this.guardKey(k), held) : this.prop(src, k);
+                (into as Record<string, unknown>)[k] = v;
+            }
+        }
         this.credentialRead = named;   // it takes every field and names none
         return into;
     }
@@ -1478,7 +1504,7 @@ export class Evaluator {
                         if ("spread" in p) {
                             this.copyFields(yield* this.eval(p.spread, scope), o);
                         } else {
-                            o[p.key] = yield* this.eval(p.value, scope);
+                            o[p.key] = this.inert(yield* this.eval(p.value, scope));
                         }
                     }
                     return this.own(o);
@@ -1570,7 +1596,7 @@ export class Evaluator {
                     const before = node.op === "=" ? undefined : this.prop(obj, key);
                     const rhs = yield* this.eval(node.value, scope);
                     const val = node.op === "=" ? rhs : this.applyBinary(node.op, before, rhs);
-                    obj[key] = val;
+                    obj[key] = this.inert(val);
                     return val;
                 }
                 // `n++` / `--o.count`: the same two mediated targets as an assignment, and the same refusals. Postfix
@@ -1876,9 +1902,12 @@ export class Evaluator {
                     if (names.includes("stack")) throw new NotInDialect("JSON.stringify with `stack` in its list of names is not read here: read the fields you want and build an object of them");
                     if (names.some((n) => n !== null && (typeof n === "object" || typeof n === "function"))) throw new NotInDialect("JSON.stringify with an object in its list of names is not read here: use strings");
                 }
-                const given = kind === "JSON" && key === "stringify" && this.looped && !replaces(args[1]) ? [args[0], asIs, args[2]] : args;
+                // What a reviver answers is put under a name.
+                const revives = kind === "JSON" && key === "parse" && typeof args[1] === "function" ? args[1] as (k: string, v: unknown) => unknown : null;
+                const given = kind === "JSON" && key === "stringify" && this.looped && !replaces(args[1]) ? [args[0], asIs, args[2]]
+                    : revives ? [args[0], (k: string, v: unknown) => this.inert(revives(k, v))] : args;
                 if (key === "stringify") this.looped = false;
-                try { out = fn.apply(obj, given); } finally { for (const h of held) this.release(h); this.coercingAt = wasCoercing; this.coercingFor = wasFor; this.groupingAt = wasGrouping; this.replacing = wasReplacing; }
+                try { out = kind === "ObjectCtor" && key === "assign" ? this.assigned(given) : fn.apply(obj, given); } finally { for (const h of held) this.release(h); this.coercingAt = wasCoercing; this.coercingFor = wasFor; this.groupingAt = wasGrouping; this.replacing = wasReplacing; }
                 // A Map, Set or Array ITERATOR is materialised into an array when a host call returns one: a walk cannot see
                 // through an iterator without consuming it, and a Map's could carry a shared-part key into `Object.fromEntries`.
                 // Only one the call MADE: `[it].at(0)` hands back an iterator somebody else holds, and draining it would use it up.
@@ -1957,7 +1986,7 @@ export async function runAsync(gen: Ev, stop?: AbortSignal): Promise<unknown> {
         if (stop?.aborted) throw new Stopped("the run was stopped while this survey ran");
         const r = hasErr ? gen.throw(err) : gen.next(sent);
         hasErr = false;
-        if (r.done) return r.value;
+        if (r.done) return stop ? untilStopped(r.value, stop) : r.value;   // what a script returns is waited for too
         try { sent = await (stop ? untilStopped(r.value, stop) : r.value); }
         catch (e) { err = e; hasErr = true; }
     }
