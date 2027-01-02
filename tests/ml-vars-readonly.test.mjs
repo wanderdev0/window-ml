@@ -120,7 +120,7 @@ test("a list read whole may be longer than one a script may build, and every loo
     assert.equal((await evalIt(`return (await ml.vars.get("a")).length`)).value, 4_190_000);
     const kinds = {
         steps: ["v.unshift(1)", "v.shift()", "v.splice(0, 1)", "v.splice(1, 0, 1)", "v.indexOf(9)", "v.includes(9)", "v.some((x) => x > 5)", "v.map((x) => x)", "[...v]", "v.sort((a, b) => a - b)"],
-        collection: ["v.slice(1)", "v.concat([1])", "v.fill(2)", "v.reverse()", "v.flat()", "v.sort()", "Array.from(v)", "Object.keys(v)", "v.keys()"],
+        collection: ["v.slice(1)", "v.concat([1])", "v.fill(2)", "v.reverse()", "v.flat()", "v.sort()", "Array.from(v)", "Object.keys(v)", "[...v.keys()]"],
         "steps-left": ["JSON.stringify(v)"],
     };
     for (const [kind, ops] of Object.entries(kinds)) for (const op of ops)

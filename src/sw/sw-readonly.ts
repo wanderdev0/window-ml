@@ -17,7 +17,7 @@
 // The call site is the host's `tryReadonly` (sw-run-host.ts), which hands it the run's `ml.current` and a read-only `ml`
 // with the run's pointers (worker-readonly-ml.ts), and records where each survey went in the execution log.
 
-import { evalReadonly, NeedsPage, NotInDialect, Denied, ResourceStop, STOP_BOUND, newCellMeter, type CellMeter, type SurveyNames } from "../readonly-exec";
+import { evalReadonly, WaitedOut, NeedsPage, NotInDialect, Denied, ResourceStop, STOP_BOUND, newCellMeter, type CellMeter, type SurveyNames } from "../readonly-exec";
 import type { CellNote } from "../agent/cell-facts";
 import { execIn, execSource } from "./exec-source";
 import { formatReadonlyExec } from "../agent/approval";
@@ -67,12 +67,12 @@ export interface WorkerReadonlyDeps {
 
 /** The outcome. `answered`: auto-approved, with the result the page path would have produced. `needs-page`: delegate
  *  it to the page as before. `refused`: out of dialect, so it goes to the human gate (`refusal`: the dialect's refusal, said
- *  to the model only by a run with no tab, which has no gate to go to). A script that ran out of steps is `answered`, with the
+ *  to the model only by a run with no tab, which has no gate to go to; `waited`: it spent its waiting time). A script that ran out of steps is `answered`, with the
  *  trip as its error result: asking a person about work that does not end is the wrong question. */
 export type WorkerReadonlyOutcome =
     | { kind: "answered"; result: string; renderIn?: RenderDescriptor; renderOut?: RenderDescriptor; cell?: CellNote }
     | { kind: "needs-page" }
-    | { kind: "refused"; cell?: CellNote; refusal?: string };
+    | { kind: "refused"; cell?: CellNote; refusal?: string; waited?: true };
 
 /**
  * What the worker's meter saw of a survey, as the cell's note (docs/spec/CELL_FACTS.md): the step meter, each host
@@ -88,8 +88,8 @@ function noteOf(m: CellMeter, e?: NotInDialect | Denied | ResourceStop): CellNot
     note.wire = [...m.wire].map(([member, calls]) => ({ member, calls }));
     if (e instanceof ResourceStop) note.stopped = { kind: "budget", name: STOP_BOUND[e.kind] };
     else if (e) {
-        const kind = e instanceof Denied ? "denied" : e.budget ? "budget" : "not-in-dialect";
-        note.why = e.refusedName !== undefined ? { kind, name: e.refusedName } : { kind };
+        const kind = e instanceof WaitedOut ? "waited" : e instanceof Denied ? "denied" : e.budget ? "budget" : "not-in-dialect";
+        note.why = e.refusedName !== undefined && kind !== "waited" ? { kind, name: e.refusedName } : { kind };
     }
     return note;
 }
@@ -150,7 +150,7 @@ export async function evalReadonlyInWorker(args: Record<string, unknown>, deps: 
         return { kind: "answered", result, renderIn, renderOut, cell: noteOf(meter) };
     } catch (e) {
         if (e instanceof NeedsPage) { out?.drop(); return { kind: "needs-page" }; }
-        if (e instanceof NotInDialect || e instanceof Denied) { out?.drop(); return { kind: "refused", cell: noteOf(meter, e), refusal: e.message }; }
+        if (e instanceof NotInDialect || e instanceof Denied) { out?.drop(); return { kind: "refused", cell: noteOf(meter, e), refusal: e.message, ...(e instanceof WaitedOut ? { waited: true } : {}) }; }
         // A trip is answered here as an error, and what the run printed before it is taken back with the rest of the attempt.
         if (e instanceof ResourceStop) out?.drop(); else out?.settle();
         // A runtime error in the script is the model's to fix, reported with its line, exactly as the page path does.

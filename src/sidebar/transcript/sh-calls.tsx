@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { AgentStep } from "../store";
 import { Disclosure } from "../disclosure";
 import { CopyableCode } from "../code-block";
+import { ApprovalSurface, VisibleText } from "../visible-text";
 import { Dot } from "../ui-kit";
 import { IconWarn } from "../icons";
 import { FactList } from "./ask-card";
@@ -24,7 +25,8 @@ const commandOf = (argv: readonly string[]): string => argv.map(quoteArg).join("
 
 /** The start of what a call ran, for its row: a script's first line that says something, else the arguments. */
 function previewOf(e: ShEntry): string {
-    if (e.script != null) return e.script.split("\n").find((l) => l.trim() && !l.trim().startsWith("#!"))?.trim() ?? "";
+    // Blanks only, never `trim()`: that takes characters the row marks.
+    if (e.script != null) return e.script.split(/\r?\n/).map((l) => l.replace(/^[ \t]+|[ \t]+$/g, "")).find((l) => l && !l.startsWith("#!")) ?? "";
     return commandOf(e.argv.slice(1));
 }
 
@@ -50,8 +52,8 @@ export function ShEntryCard({ e, hash, defaultOpen }: { e: ShEntry; hash?: strin
     const label = (
         <span class={`shc-row ${e.verdict}`}>
             <Dot status={status} warn={e.warn ? flagged(e) : undefined} hollow={e.verdict === "denied"} tip={e.verdict === "denied" ? deniedTip(e) : undefined} />
-            <span class="shc-prog">{e.program}</span>
-            <span class="shc-prev">{previewOf(e)}</span>
+            <span class="shc-prog"><VisibleText text={e.program} line /></span>
+            <span class="shc-prev"><VisibleText text={previewOf(e)} line /></span>
             <span class="shc-said">{e.said}</span>
             {e.durationMs != null ? <span class="shc-ms">{fmtDur(e.durationMs)}</span> : null}
         </span>
@@ -62,13 +64,14 @@ export function ShEntryCard({ e, hash, defaultOpen }: { e: ShEntry; hash?: strin
                 <div class="shc-body">
                     {/* The row is the fold's own button, so the policy's name is a button here, under it. */}
                     {e.refusedBy ? <div class="shc-by">Refused by the policy <QuotedPolicyName session={hash} id={e.refusedBy.id} label={e.refusedBy.label} /></div> : null}
-                    {e.note ? <div class="shc-note">“{e.note}”</div> : null}
+                    {e.note ? <div class="shc-note">“<VisibleText text={e.note} />”</div> : null}
+                    {/* The marks its ask drew: what ran reads as it did when it was allowed. */}
                     {e.argv.length
-                        ? <CopyableCode text={raw ? JSON.stringify(e.argv) : e.script ?? commandOf(e.argv)} block lang={raw ? "json" : "bash"}
+                        ? <ApprovalSurface.Provider value={true}><CopyableCode text={raw ? JSON.stringify(e.argv) : e.script ?? commandOf(e.argv)} block lang={raw ? "json" : "bash"}
                             tip={raw ? "copy the argv" : e.script != null ? "copy the script" : "copy the command"}
-                            extra={<button class="code-tool" aria-pressed={raw} onClick={() => setRaw((v) => !v)}>{raw ? "command" : "raw argv"}</button>} />
+                            extra={<button class="code-tool" aria-pressed={raw} onClick={() => setRaw((v) => !v)}>{raw ? "command" : "raw argv"}</button>} /></ApprovalSurface.Provider>
                         : null}
-                    {e.script != null && !raw ? <div class="shc-via">run as <code>{commandOf(e.argv.slice(0, 2))} …</code></div> : null}
+                    {e.script != null && !raw ? <div class="shc-via">run as <code><VisibleText text={commandOf(e.argv.slice(0, 2))} line /> …</code></div> : null}
                     {e.facts.length ? <FactList lines={e.facts} cls="shc-facts" skipCommand /> : null}
                 </div>
             </Disclosure>

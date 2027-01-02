@@ -304,7 +304,7 @@ Three rules make it a mechanism rather than a lookup table:
   `Map` are identified by borrowing their prototype's own `size` getter, which throws on anything that is not
   one — a brand no shape-copying can fake. So are `Date` (`Date.prototype.getTime`), a String object
   (`String.prototype.valueOf`), a RegExp (the `global` accessor) and an Array/Set/Map iterator (the intrinsic
-  `next`, `drainIterator`). **Never by `Object.prototype.toString`**: a page answers that tag through a
+  `next`, `iteratorPlace`). **Never by `Object.prototype.toString`**: a page answers that tag through a
   `Symbol.toStringTag` getter, which both picks the kind and RUNS (the red team's pin, #1381,
   `tests/readonly-exec.test.mjs` "a kind is decided by a BRAND").
 
@@ -399,13 +399,20 @@ pattern of `matchAll`, `split` or `search` it is free, because the first two wor
 back. A literal and `new RegExp(re)` are the script's, and a regex with neither flag writes nothing and is free. The
 flags are read by the intrinsic accessors, never the object's own. An iterator is used up by walking it: a spread,
 `for…of`, destructuring, `Object.fromEntries`, `Promise.all` and `Promise.allSettled` ask for one the script did not make
-(`Array.from` and the collection constructors take none at all), and a call that hands back an iterator it did not build
-returns it as it is, never walked. An array, a Set, a Map, a string or a DOM list starts an iterator of its own at each
-walk and stays free. The remaining admitted methods write nothing but an `owned` receiver, and `Object.assign` its
-target: a test calls each admitted method on and with a page's array, Map, Set, Date, regex, iterator and object and
-compares them after (`tests/readonly-owned-result.test.mjs`). Two limits. Any regex use, the script's own included,
-updates the legacy statics (`RegExp.$1`, `RegExp.lastMatch`) of the realm the interpreter runs in. Awaiting a page's
-promise, or calling `then` on it, marks it handled, so a later rejection of it raises no `unhandledrejection` event.
+(`Array.from`, `Object.groupBy` and the collection constructors take neither that nor a `matchAll` iterator), and a call
+that hands back an iterator it did not build returns it as it is, never walked. An iterator the script made is walked
+once, as in JavaScript: a loop left by `break` or `return` leaves the rest for the next walk, and `it.next()` answers.
+Its other methods ask (`it.map`, `it.toArray`). Every walk of it goes by the intrinsic `next`, never the object's own
+(`taken`, `nextOf`). Printed, returned or given to an `ml` member it is the list of what it has left, at any depth of
+what the script built (`listed`). A later use goes on with that list, and asks once the script has written to the
+collection (`writesTo`); a change the page itself makes to its own collection in between is not seen. Its place lives
+as long as the script does: a script that runs again makes its iterators anew, and no name keeps one
+for the next `exec`. An array, a Set, a Map, a string or a DOM list starts an iterator of its own at each walk and stays
+free. The remaining admitted methods write nothing but an `owned` receiver, and `Object.assign` its target: a test calls
+each admitted method on and with a page's array, Map, Set, Date, regex, iterator and object and compares them after
+(`tests/readonly-owned-result.test.mjs`). Two limits. Any regex use, the script's own included, updates the legacy
+statics (`RegExp.$1`, `RegExp.lastMatch`) of the realm the interpreter runs in. Awaiting a page's promise, or calling
+`then` on it, marks it handled, so a later rejection of it raises no `unhandledrejection` event.
 
 **A list handed to `ml.table` is read unasked only when it is the script's own all through.** `ownRecords` asks it of
 the list, of each record and of each object held in a record, before the preflight walks the arguments and before
@@ -486,11 +493,23 @@ reset it, and the run ends when it is spent (ruling 104). It needs no restrictio
   loop discards its sink), nothing is stored (a pointer read only reads, and the stored-cell count lives on the
   evaluator). What it cannot take back is what left the interpreter through a member judged on its own, a program
   `ml.sh` started or an `ml.embed` request; both are bounded and judged as always.
+- **Waiting has a limit of its own** (`wait-clock.ts`). A waiting `await` spends no steps, so a survey waits at most
+  `SURVEY_WAIT_MS` (two minutes) in all for values of its own, and then the call asks the person: `WaitedOut`, a
+  `NotInDialect`, ends it as a Stop does ("Stopped by the run"). The time an `ml` call takes is not counted; a call that
+  never answers holds the survey until the run's Stop. On a page the limit runs on the page's timers, which the page can
+  slow or stop, so the bound there is the worker's: it waits for a survey it sent to the page no longer than
+  `PAGE_SILENCE_CAP_MS` (four minutes, an `ml` call's time included), then the call asks the person and the page's
+  interpreter is told to stop, which a page that blocks its thread does not hear. The content script between them waits ten
+  seconds longer than that for a survey, on the worker's word that the call is one, and 120 s for any other call. A page-built run's own survey has the
+  page's timers only: a page that stalls them holds the run it built itself, until Stop. The timer is the one the page
+  script found as it loaded, which is before the page's own scripts unless it was put into a page already open.
+  `tests/readonly-wait-limit.test.mjs`, `tests/readonly-wait-legs.test.mjs`.
 - **Every resource refusal, and whether it asks.** An error is for a bound the script can work within by being smaller;
   an ask is for a decision that is not the script's to make.
 
 | Bound | Limit | Outcome | Why |
 | --- | --- | --- | --- |
+| time waited for the script's own values (`WaitClock`) | `SURVEY_WAIT_MS` 120 s | asks | what it waits for may still come |
 | steps spent (`tick`) | `STEP_BUDGET` 3,000,000 | error, `steps` | the work does not end; a person cannot make it end |
 | a regex search priced over what is left (`regexCharge`) | what is left of the budget | error, `steps-left` | the same fuel, decided before the search runs |
 | a walk over what is left (`expanded`) | `fuel * EXPANDED_PARTS_PER_STEP`, under `MAX_EXPANDED` | error, `steps-left` | the same fuel |
@@ -616,7 +635,8 @@ Two parts, either of which alone would leave the other half of the bug:
 
 Each realm gets the signal its own way: a page-built run passes its own; the worker realm gets the run's controller; a
 survey the worker sent to the page is told by `CANCEL_TOOL_IN_PAGE` → content.ts → the `PAGE_TOOL_CANCEL` window
-message → `stopSurvey(runId)` (run-delegation.ts). That last message is one the PAGE can post too. All a forged one does
+message → `stopSurvey(runId)` (run-delegation.ts). Past the silence cap the same message names one survey (`survey`, an id
+the worker gives each) and ends that one alone: nobody stopped the run, whose next calls and approved exec go on. That last message is one the PAGE can post too. All a forged one does
 is refuse the page's own survey, which on a run that was not stopped reaches the approval gate: a gap that asks the
 person, never one that runs. Tests: `tests/readonly-stop.test.mjs` (the escapes through `try`, `finally`, an async
 IIFE and `.then`; the checkpoint; each realm; the loop) and `tests/e2e/cancel-states.spec.mjs` (Stop in each state a
@@ -774,7 +794,7 @@ Tests: the `stored table` block in `tests/readonly-exec.test.mjs`.
   survey whose exec would run isolated, by its `world` or the default world, or `script-isolated` for one whose
   SCRIPT names `ml.current`, `ml.tasks`, `ml.vars`, `ml.dynamicTools` (function surface on) or a pointer, or names `ml.sh` and reaches past the worker's dialect before any call (`surveyMayEnterPage`);
   neither ever goes to the page's leg) or
-  `readonly-page` (`reads-page` or `refused-in-page`). The step's In is drawn in the worker too (`execIn`), so a survey the
+  `readonly-page` (`reads-page`, `refused-in-page`, or `page-silent` when the page did not answer in time). The step's In is drawn in the worker too (`execIn`), so a survey the
   worker answers never sends its script to the page.
 - **With no tab** (TABLESS_RUN.md, "As built, part 7"; JS_SANDBOX.md), nothing goes to the page's leg. A script that
   reaches for the page, names a world or throws reads C2 before any gate (`noTabExecNoPage`, no-tab.ts). One outside the
@@ -910,8 +930,9 @@ harmless, `npm test` or `git commit` is not). So:
   `ml.sh` call (`run` or `read`, whatever its outcome: ok, error, denied, aborted), the script never runs again on any leg. Every exit
   that would fall through (`needs-page`, a refusal, a thrown `NotInDialect`, any other throw) is the step's FINAL result instead: an
   error to the model naming each call by program and outcome (no output: it has not been through the bounds a result goes through),
-  saying the script was stopped there and NOT run again, and that the page work belongs in its own exec. A run-log record
-  (`routing` / `readonly-sh-stopped`) says which exit it was.
+  saying the script was stopped there and NOT run again, and that the page work belongs in its own exec. A survey that spent its
+  waiting time says that instead, with the limit's figure, and nothing about page work. A run-log record (`routing` /
+  `readonly-sh-stopped`) says which exit it was.
 - **Started means counted before the judge**, not after the answer: a call waiting on a nested ask already blocks the re-run.
 - **No static pre-scan.** A script that names `ml.sh` and, say, `ml.queryAll` is not refused up front: it loses valid scripts that
   never reach the page branch. The cost is the stop above, which only happens to a script that actually did both, in that order.

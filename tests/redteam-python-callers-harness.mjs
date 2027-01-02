@@ -341,8 +341,6 @@ export const HOLDER_PRE = `${HOLDER_SETUP}\n${DEFAULT_PRE}`;
 export const APPLYMAP_REASON = "not in dialect: attribute '_internal_names_set' of DataFrame (line 1)";
 export const HOLDER_CONSTRUCT = {
     "h_dict_sub()": "not in dialect: the name h_dict_sub, which holds the class D (line 1)",
-    "h_ordered()": "not in dialect: attribute 'OrderedDict' of module (line 1)",
-    "h_defaultdict()": "not in dialect: attribute 'defaultdict' of module (line 1)",
     "h_userdict()": "not in dialect: attribute 'UserDict' of module (line 1)",
     "h_chainmap()": "not in dialect: attribute 'ChainMap' of module (line 1)",
     "h_mapping()": "not in dialect: the name h_mapping, which holds the class MappingHolder (line 1)",
@@ -350,7 +348,6 @@ export const HOLDER_CONSTRUCT = {
     "h_list_sub()": "not in dialect: the name h_list_sub, which holds the class L (line 1)",
     "h_namedtuple()": "not in dialect: the name h_namedtuple, which holds the class NT (line 1)",
     "h_userlist()": "not in dialect: attribute 'UserList' of module (line 1)",
-    "h_deque()": "not in dialect: attribute 'deque' of module (line 1)",
     "h_map()": "not in dialect: map() is handed a callable that is not the program's own function (<lambda>) (line 1)",
     "h_chain()": "not in dialect: attribute 'chain' of module (line 1)",
     "GEN": "not in dialect: the name GEN, which holds a value of the class generator, which the dialect does not know (line 1)",
@@ -364,7 +361,8 @@ export const HOLDER_CONSTRUCT = {
     "h_callable_obj()": "not in dialect: the name h_callable_obj, which holds the class CallHolder (line 1)",
 };
 export const HOLDER_TOP_TYPE = {
-    "h_dict()": "dict", "h_values()": "dict_values", "h_items()": "dict_items", "h_list()": "list",
+    "h_dict()": "dict", "h_ordered()": "OrderedDict", "h_defaultdict()": "defaultdict", "h_deque()": "deque",
+    "h_values()": "dict_values", "h_items()": "dict_items", "h_list()": "list",
     "h_tuple()": "tuple", "h_set()": "set", "h_frozenset()": "frozenset", "h_filter()": "filter",
     "h_zip()": "zip", "h_enumerate()": "enumerate", "h_reversed()": "list_reverseiterator",
 };
@@ -375,8 +373,6 @@ export const PANDAS_OPAQUE = new Set(["filter", "zip", "enumerate", "list_revers
 export const HOLDER_PRE_CONSTRUCT = new Set(["h_dict_sub()", "h_mapping()", "h_list_sub()", "h_namedtuple()", "GEN", "h_iter_obj()", "h_getitem_obj()", "h_dataclass()", "h_bound()", "h_callable_obj()"]);
 export const W_CONSTRUCT = {
     w_dict_sub: "not in dialect: the name w_dict_sub, which holds the class D (line 1)",
-    w_ordered: "not in dialect: attribute 'OrderedDict' of module (line 1)",
-    w_defaultdict: "not in dialect: attribute 'defaultdict' of module (line 1)",
     w_userdict: "not in dialect: attribute 'UserDict' of module (line 1)",
     w_chainmap: "not in dialect: attribute 'ChainMap' of module (line 1)",
     w_mapping: "not in dialect: the name w_mapping, which holds the class MappingHolder (line 1)",
@@ -384,7 +380,6 @@ export const W_CONSTRUCT = {
     w_list_sub: "not in dialect: the name w_list_sub, which holds the class L (line 1)",
     w_namedtuple: "not in dialect: the name w_namedtuple, which holds the class NT (line 1)",
     w_userlist: "not in dialect: attribute 'UserList' of module (line 1)",
-    w_deque: "not in dialect: attribute 'deque' of module (line 1)",
     w_map: "not in dialect: map() is handed a callable that is not the program's own function (<lambda>) (line 1)",
     w_chain: "not in dialect: attribute 'chain' of module (line 1)",
     w_iter_obj: "not in dialect: the name w_iter_obj, which holds the class IterHolder (line 1)",
@@ -397,6 +392,7 @@ export const W_CONSTRUCT = {
 };
 export const W_TOP_TYPE = {
     w_dict: "dict", w_values: "dict_values", w_items: "dict_items", w_list: "list", w_tuple: "tuple",
+    w_ordered: "OrderedDict", w_defaultdict: "defaultdict", w_deque: "deque",
     w_filter: "filter", w_zip: "zip", w_enumerate: "enumerate", w_reversed: "list_reverseiterator", w_generator: "generator",
 };
 export const W_OPAQUE = new Set(["filter", "zip", "enumerate", "list_reverseiterator", "generator"]);
