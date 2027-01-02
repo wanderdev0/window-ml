@@ -604,7 +604,8 @@ Two parts, either of which alone would leave the other half of the bug:
   the rest of that message's calls answer `cancelled` without running, and the run ends. No pointer is minted for a
   stopped call, and its stream fan is closed, so a line or a discard arriving after the step's DONE changes nothing.
 - **The interpreter halts** (`runAsync`'s `stop`, `evalReadonly`'s `signal`). Once the signal aborts, the driver never
-  resumes the generator again, and an await in progress rejects at once. It throws `Stopped`, a `NotInDialect`, so
+  resumes the generator again, and an await in progress rejects at once. A value a script returns is waited for under
+  Stop as an awaited one is (`tests/stopped-call-return.test.mjs`). It throws `Stopped`, a `NotInDialect`, so
   the checkpoint is restored and every caller reads it as a refusal. It is not thrown INTO the script: the `Try` case
   runs a finalizer after a guard error and a finalizer can await and print, so a stop delivered as a throw would let
   `finally { … }` carry on. Checking at awaits is enough: a cancel message can only arrive between tasks, and a

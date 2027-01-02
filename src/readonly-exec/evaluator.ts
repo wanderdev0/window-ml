@@ -1986,7 +1986,7 @@ export async function runAsync(gen: Ev, stop?: AbortSignal): Promise<unknown> {
         if (stop?.aborted) throw new Stopped("the run was stopped while this survey ran");
         const r = hasErr ? gen.throw(err) : gen.next(sent);
         hasErr = false;
-        if (r.done) return r.value;
+        if (r.done) return stop ? untilStopped(r.value, stop) : r.value;   // what a script returns is waited for too
         try { sent = await (stop ? untilStopped(r.value, stop) : r.value); }
         catch (e) { err = e; hasErr = true; }
     }
