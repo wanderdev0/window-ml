@@ -379,7 +379,7 @@ worker drives with `autoApprovePython` on:
      name) asks, with "wrap it in list(...)".
    - **`defaultdict`.** Its factory is `bool`, `dict`, `float`, `int`, `list`, `set`, `str`, `tuple`, `Decimal` or None; a
      function of the cell's own asks. Reading a missing key writes it, so a cell that can reach a defaultdict it does not
-     own asks at an item read of any, and a refused cell's added keys are taken out again. A library method handed a
+     own asks at an item read of any, and a refused cell's added keys are taken out again. A pandas method handed a
      defaultdict the cell does not own, or a container holding one, asks. So does a numpy function given one as its
      dtype.
    - **Counter** compares, adds and subtracts as Python code under the gate, so the result is the cell's own.
