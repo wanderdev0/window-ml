@@ -94,7 +94,7 @@ export function FilesStatsView({ stats, quotaBytes, mounts = [], largest, onLarg
                             : used == null ? <>What files made by runs use is not known{quota != null ? ` (limit ${formatBytes(quota)})` : ""}.</>
                                 : <>Files made by runs use {used}{quota != null ? ` of ${formatBytes(quota)}` : "; the limit is not known"}</>}
                     </p>
-                    {frac != null ? <span class={`usage-track sum-files-bar${nearlyFull(agent!.bytes, quota!) ? " near" : ""}`} aria-hidden="true"><span class="usage-fill" style={{ width: `${Math.min(100, frac * 100).toFixed(1)}%` }} /></span> : null}
+                    {frac != null ? <span class={`usage-track sum-files-bar${frac >= 1 ? " over" : nearlyFull(agent!.bytes, quota!) ? " near" : ""}`} aria-hidden="true"><span class="usage-fill" style={{ width: `${Math.min(100, frac * 100).toFixed(1)}%` }} /></span> : null}
                     {frac != null && frac >= 1 ? <p class="sum-files-over" data-field="over">Runs can't write files until you delete some.</p> : null}
                     {walking ? null : <p class="sum-files-note" data-field="attached">{sent == null ? "What attached files use is not known." : `Attached files use ${sent}, not counted in the limit.`}</p>}
                     {onLargest && !largest ? <button type="button" class="btn sum-files-btn" onClick={onLargest}>Largest files</button> : null}

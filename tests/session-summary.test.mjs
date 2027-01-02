@@ -672,10 +672,10 @@ test("files tab: at the limit it says runs cannot write", async () => {
     p.done();
 });
 
-test("files tab: the bar is marked nearly full from 90% of the limit, by bytes, and past it", async () => {
-    for (const [bytes, near] of [[899, false], [900, true], [1001, true]]) {
+test("files tab: the bar is marked nearly full from 90% of the limit, by bytes, and full at it", async () => {
+    for (const [bytes, mark] of [[899, ""], [900, "near"], [999, "near"], [1000, "over"], [1001, "over"]]) {
         const p = await filesPage({ tree: [d("agent", [f("a.bin", bytes)])], props: { filesQuota: 1000 } });
-        assert.equal(p.el.querySelector(".sum-files-bar").classList.contains("near"), near, `${bytes} of 1000`);
+        assert.deepEqual([...p.el.querySelector(".sum-files-bar").classList].filter((c) => c === "near" || c === "over").join(), mark, `${bytes} of 1000`);
         p.done();
     }
     const unknown = await filesPage({ tree: [d("agent", [f("a.bin", 1001)])] });

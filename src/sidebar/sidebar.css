@@ -5747,6 +5747,7 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .usage-track.sum-files-bar { display: block; align-self: stretch; width: auto; }
 .sum-files-bar .usage-fill { background: var(--accent); }
 .sum-files-bar.near .usage-fill { background: var(--warn); }
+.sum-files-bar.over .usage-fill { background: var(--err); }
 /* `.sum-files-list`: the largest files and the folders on disk, one `.sum-files-row` each: icon, name, folder, size. */
 .sum-files-list { align-self: stretch; list-style: none; margin: 0; padding: 0; min-width: 0; }
 .sum-files-row { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: 30px; box-sizing: border-box; padding: 3px 6px; border: none; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: left; }

@@ -192,7 +192,7 @@ What it reads today, all of it what the files panel reads:
   counts once per handle folder, so the same bytes attached twice count twice.
 - The limit is the `filesQuotaMB` setting, known only to this browser's extension pages (`ChatExtras.filesQuota`, and the
   sidebar's own config). On the web build and for a hub runtime it reads `the limit is not known`, and no bar is drawn;
-  where there is a bar, its fill turns amber from 90% of the limit.
+  where there is a bar, its fill is amber from 90% of the limit and red at it.
 - No hidden count is drawn.
 
 The rest of this section is the proposal the built tab started from. `files.stats` would replace the walk and carry the
