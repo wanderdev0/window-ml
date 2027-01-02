@@ -184,7 +184,15 @@ pointer (`_image`) asks the page nothing at all, nor does an attached document's
 })`): the loop holds the shelf, checks the pages against the file and `LOOK_DOC_PAGES_MAX` (8), draws them from the
 stored bytes in the offscreen document (`renderPages`, `drawStoredPages` in sw-attach.ts, read only for a run that holds
 them) and hands them down as `_images`, with no navigation wait and no document pin. The loop drops any `_`-prefixed
-argument the model writes, to any tool, before adding its own, and the run host refuses to send `_images` to a page. The run's adopt posted to the page's window names no model and no
+argument the model writes, to any tool, before adding its own, and the run host refuses to send `_images` to a page. Both forms
+therefore work in a run with no tab (`looksOffPage`, no-tab.ts); every other target still answers that `look` needs a page.
+An image pointer may be one the model was not shown when it was made: a figure, or a page tool's own picture. Pixels are
+never masked, so text drawn into a picture reaches the model or its reader as drawn. A figure draws what the cell was
+served, where a registered secret is its fake; the one picture a cell takes from outside is its `image` screenshot. A cell
+makes one image pointer at most, its open figures stacked top to bottom, the first six. A picture looked at through a
+reader goes to the reader only. While privacy mode covers the run every form of `look` is refused, with a tab or without,
+an attached document's pages included, and is judged again once the reader has answered
+(`tests/look-held-image.test.mjs`). The run's adopt posted to the page's window names no model and no
 vision fact (`pageRebuild`, run-assembly.ts). A preview (an approval card, a pending step) still asks the page to draw
 the In label, sent the target only (`lookPreviewArgs`: `selector`, `index`), never the question. A refused call is
 `Error: ` and the host's fixed sentence, never half a result. A full-page look is bounded by the host (eight screens,

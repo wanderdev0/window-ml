@@ -267,7 +267,9 @@ export const buildLookTool = (ml: MlApi, { model = null, maxTokens = READER_MAX_
                 const note = `\n\n${pointedImageNote(_imageLabel, _imageDrawn)}`;
                 try {
                     const desc = await host.chat(q + note, { images: [_image], model, maxTokens, numCtx: VISION_NUM_CTX }) as string;
-                    return { content: desc.trim() ? desc : lookReaderSaidNothing(model), image: _image, imageLabel: _imageLabel || "captured earlier" };
+                    // The picture stays in the render: this driver cannot take one, and a request that holds one ends its run.
+                    const render: RenderDescriptor = { type: "look", image: _image, model, output: desc, label: _imageLabel || "captured earlier", prompt: q };
+                    return { content: desc.trim() ? desc : lookReaderSaidNothing(model), render };
                 } catch (e) { return `Error: ${errText(e)}`; }
             }
             const fullPage = scope === "page" && !selector;

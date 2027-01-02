@@ -114,6 +114,21 @@ test("a huge figsize is drawn at a lower dpi, not as gigapixels", T, async () =>
     assert.ok(w > h, "the proportions are kept");
 });
 
+
+test("a figure drawn from text that held a registered secret draws its fake: what code is served never holds the value", { skip }, async () => {
+    const { deriveFakes, sessionFakeKey, fakeValue } = await import("../src/secret-fake.ts");
+    const VALUE = "hunter2-correct-horse";
+    const forms = await deriveFakes(await sessionFakeKey(Uint8Array.from({ length: 32 }, (_, i) => i), "s1"), [{ name: "DB_PASS", index: 0, find: VALUE }]);
+    const served = fakeValue({ line: `pass=${VALUE}` }, forms).line;
+    assert.ok(!served.includes(VALUE));
+    const { cell } = await sandbox();
+    const drawn = async (text) => (await cell(`import matplotlib.pyplot as plt\nfig = plt.figure(figsize=(4, 1))\nfig.text(0.1, 0.5, ${JSON.stringify(text)})\nfig`)).value;
+    const [figure, fake, real] = [await drawn(served), await drawn(`pass=${forms[0].fake}`), await drawn(`pass=${VALUE}`)];
+    assert.match(String(figure), /^data:image\/png;base64,|^iVBOR/);
+    assert.equal(figure, fake, "the pixels are the fake's");
+    assert.notEqual(figure, real, "control: the value would draw other pixels");
+});
+
 // --- every figure is closed after the cell, so none reaches the next ---
 
 test("figures are closed after each cell, a failing one included: the next cell starts with none", T, async () => {

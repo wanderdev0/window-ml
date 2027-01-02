@@ -21,8 +21,27 @@ export const NO_TAB = -1;
 export const isNoTab = (tabId: number | undefined): boolean => tabId === NO_TAB;
 
 /**
+ * Whether a `look` looks at pixels the run holds, which the loop handed down: the image of an `@tool:` pointer (`_image`)
+ * or the drawn pages of an attached file (`_images`). The loop drops both keys from what a model writes.
+ * @param args the call's arguments as the loop handed them on
+ * @returns true when the page is asked nothing
+ */
+export const looksOffPage = (args?: Record<string, unknown>): boolean =>
+    Array.isArray(args?._images) || (typeof args?._image === "string" && args._image !== "");
+
+/**
+ * Whether a `look` as the model WROTE it names pixels off the page, before the loop has resolved it: an `@tool:` pointer
+ * or an attached file's `doc`. The loop answers one it cannot resolve with its own sentence, and hands on no call.
+ * @param args the model's arguments
+ * @returns true when the loop, not the page, settles what is looked at
+ */
+export const namesOffPage = (args?: Record<string, unknown>): boolean =>
+    args?.doc != null || /^@tool:/.test(String(args?.selector ?? "").trim());
+
+/**
  * Whether a tool call needs the run's page: every page-realm builtin and every tool a site registered (an undeclared
- * name), and `look`/`locate` unless they look at an attached file's pages, which the worker drew. The worker's own
+ * name), and `look`/`locate` unless they look at an attached file's pages, which the worker drew, or `look` at an image
+ * the run holds ({@link looksOffPage}). The worker's own
  * tools (`python_exec`, `fetch_url`, `task`, ...), a server's remote tools and `chat_metadata`, which the loop answers,
  * need none, and nor does `navigate`, which from no tab opens the tab the run moves onto (no-tab-nav.ts).
  * @param name the tool's name
@@ -35,10 +54,14 @@ export function needsPage(name: string, args?: Record<string, unknown>, remote =
     // The loop answers chat_metadata itself (agent-loop.ts, the `meta` capability), above the dispatch: no page is involved.
     if (name === "chat_metadata") return false;
     if (name === "navigate") return false;
-    if (name === "look" || name === "locate") return !Array.isArray(args?._images);
+    if (name === "look") return !looksOffPage(args);
+    if (name === "locate") return !Array.isArray(args?._images);
     const realm = builtinTool(name)?.realm;
     return realm === undefined || realm === "page";
 }
+
+/** What {@link noPageText} adds for `look`, which reads an image the run holds with no page. */
+const LOOK_POINTER_CLAUSE = "An `@tool:<id>` pointer to an image needs no page. ";
 
 /**
  * What the model reads for a page tool called by a run with no tab: the tool stays listed, and the result says why it
@@ -48,7 +71,7 @@ export function needsPage(name: string, args?: Record<string, unknown>, remote =
  * @returns the tool result's text
  */
 export const noPageText = (name: string, canNavigate = false): string =>
-    `Error: "${name}" needs a page, and this run has no tab. The tools that need no page still work. ` +
+    `Error: "${name}" needs a page, and this run has no tab. ${name === "look" ? LOOK_POINTER_CLAUSE : ""}The tools that need no page still work. ` +
     (canNavigate ? "A `navigate` to an absolute http(s) URL opens a tab once the person approves, or the person can bring this session to a tab." : "The person can bring this session to a tab.");
 
 /** What a run with no tab can do with `exec` (TABLESS_RUN.md, "Tier 1"): the run and its box, never a page. */
