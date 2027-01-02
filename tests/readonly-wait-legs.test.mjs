@@ -146,11 +146,20 @@ test("the content script waits for a survey longer than the worker does, and for
     await sleep(20);
     const wait = w.context.setTimeout;
     w.context.setTimeout = (fn, ms, ...a) => { delays.push(ms); return wait(fn, Math.min(ms ?? 0, 5), ...a); };
-    for (const readonlyTry of [true, false]) await w.fireRuntimeMessage({ type: "RUN_TOOL_IN_PAGE", payload: { runId: "r1", name: "exec", args: { js: "1" }, readonlyTry } });
+    const told = (payload) => w.fireRuntimeMessage({ type: "RUN_TOOL_IN_PAGE", payload: { runId: "r1", name: "exec", args: { js: "1" }, ...payload } });
+    for (const payload of [{ readonlyTry: true }, {}, { readonlyTry: "true" }, { readonlyTry: true, name: "wait" }]) await told(payload);
     const long = delays.filter((ms) => ms > 60000);
-    assert.equal(long.length, 2, JSON.stringify(delays));
+    assert.equal(long.length, 4, JSON.stringify(delays));
     assert.ok(long[0] > PAGE_SILENCE_CAP_MS, "a survey: the worker's wait ends first");
-    assert.equal(long[1], 120000);
+    assert.deepEqual(long.slice(1), [120000, 120000, 120000]);
+    // A page that says a call is a survey starts no wait at all: only the worker's message is a call.
+    delays.length = 0;
+    for (const data of [{ type: "RUN_TOOL_IN_PAGE", payload: { runId: "r1", name: "exec", args: { js: "1" }, readonlyTry: true } }, { type: "PAGE_TOOL_RUN", callId: "c", runId: "r1", name: "exec", args: { js: "1" }, readonlyTry: true }]) {
+        w.asInjected(data);
+        w.context.window.postMessage(data);
+    }
+    await sleep(20);
+    assert.deepEqual(delays.filter((ms) => ms > 60000), []);
 });
 
 // --- a run the page built ---

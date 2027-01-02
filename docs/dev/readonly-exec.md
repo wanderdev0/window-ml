@@ -490,7 +490,8 @@ reset it, and the run ends when it is spent (ruling 104). It needs no restrictio
   never answers holds the survey until the run's Stop. On a page the limit runs on the page's timers, which the page can
   slow or stop, so the bound there is the worker's: it waits for a survey it sent to the page no longer than
   `PAGE_SILENCE_CAP_MS` (four minutes, an `ml` call's time included), then the call asks the person and the page's
-  interpreter is told to stop, which a page that blocks its thread does not hear. A page-built run's own survey has the
+  interpreter is told to stop, which a page that blocks its thread does not hear. The content script between them waits ten
+  seconds longer than that for a survey, on the worker's word that the call is one, and 120 s for any other call. A page-built run's own survey has the
   page's timers only: a page that stalls them holds the run it built itself, until Stop. The timer is the one the page
   script found as it loaded, which is before the page's own scripts unless it was put into a page already open.
   `tests/readonly-wait-limit.test.mjs`, `tests/readonly-wait-legs.test.mjs`.
@@ -919,8 +920,9 @@ harmless, `npm test` or `git commit` is not). So:
   `ml.sh` call (`run` or `read`, whatever its outcome: ok, error, denied, aborted), the script never runs again on any leg. Every exit
   that would fall through (`needs-page`, a refusal, a thrown `NotInDialect`, any other throw) is the step's FINAL result instead: an
   error to the model naming each call by program and outcome (no output: it has not been through the bounds a result goes through),
-  saying the script was stopped there and NOT run again, and that the page work belongs in its own exec. A run-log record
-  (`routing` / `readonly-sh-stopped`) says which exit it was.
+  saying the script was stopped there and NOT run again, and that the page work belongs in its own exec. A survey that spent its
+  waiting time says that instead, with the limit's figure, and nothing about page work. A run-log record (`routing` /
+  `readonly-sh-stopped`) says which exit it was.
 - **Started means counted before the judge**, not after the answer: a call waiting on a nested ask already blocks the re-run.
 - **No static pre-scan.** A script that names `ml.sh` and, say, `ml.queryAll` is not refused up front: it loses valid scripts that
   never reach the page branch. The cost is the stop above, which only happens to a script that actually did both, in that order.

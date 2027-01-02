@@ -28,7 +28,8 @@ const INJECTED_ABSENT_GRACE_MS = 4_000;
 // Backstop bound once injected IS alive but a tool doesn't answer: generous — longer than any realistic tool
 // (a long `wait`, a heavy `python_exec`) — so it only ever catches a genuine hang, not a slow-but-live tool.
 const TOOL_RELAY_TIMEOUT_MS = 120_000;
-/** The same for a read-only survey, which the worker stops waiting for itself, and then tells the page which one to end: past that. */
+/** The same for a read-only survey, which the worker stops waiting for itself, and then tells the page which one to end: past that.
+ *  The worker's message alone says a call is one; nothing the page posts starts a call here. */
 const SURVEY_RELAY_TIMEOUT_MS = PAGE_SILENCE_CAP_MS + 10_000;
 /** How long the content script waits for the page to answer a state read before answering the worker with nothing. */
 const PAGE_STATE_RELAY_MS = 1200;
@@ -271,7 +272,7 @@ function onWorkerMessage(message: PageMessage & { event?: unknown }, _sender: ch
         if (done) return;
         clearTimeout(graceTimer);
         finish({ result: `Error: the page didn't respond while running "${name}" (timed out). It may be mid-navigation. Re-check the page (look / pageInfo) and retry, or navigate to a different page.` }, false);
-    }, readonlyTry ? SURVEY_RELAY_TIMEOUT_MS : TOOL_RELAY_TIMEOUT_MS);
+    }, name === "exec" && readonlyTry === true ? SURVEY_RELAY_TIMEOUT_MS : TOOL_RELAY_TIMEOUT_MS);
     onPage(onResult);
     toPage({ type: "PAGE_TOOL_RUN", callId, runId, name, args, reads, renderOnly, readonlyTry, precheck, verifyAt, verifyViewport, verifyText, verifyPipe, verifyElement, verifyFocus, verifyInWorker, stream, finish: finishTurn, ...(ifLeft === true ? { ifLeft: true } : {}), answerShape, answerSelect, geometry, pageRead, names, crossOriginWord: crossOriginWord === true, ...(typeof survey === "string" ? { survey } : {}), ...(offered === true ? { offered: true } : {}) });
     return true;   // async sendResponse (the window round-trip completes later)

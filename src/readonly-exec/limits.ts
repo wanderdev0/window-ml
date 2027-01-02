@@ -46,10 +46,13 @@ export class Stopped extends NotInDialect {}
  *  time an `ml` call takes is not counted (docs/dev/readonly-exec.md, "Halting"). */
 export const SURVEY_WAIT_MS = 120_000;
 
+/** What a survey that spent its waiting time did, in words: the figure is the limit it had. */
+export const waitedOutText = (ms: number): string => `waited ${ms / 1000} s in all for values that did not arrive`;
+
 /** The survey spent its waiting time: the driver stops resuming the script, as for {@link Stopped}, and the call asks the person. */
 export class WaitedOut extends NotInDialect {
     /** @param ms the time it had, in all */
-    constructor(ms: number) { super(`the script waited ${ms / 1000} s in all for values that did not arrive`, { name: "await" }); }
+    constructor(ms: number) { super(`the script ${waitedOutText(ms)}`, { name: "await" }); }
 }
 
 /** Why a script was stopped by a RESOURCE bound, which is not a refusal. `steps`: the step budget is spent; `steps-left`:

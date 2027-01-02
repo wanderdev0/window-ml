@@ -37,7 +37,7 @@ import { PrintSwap, safeStr } from "./readonly-exec/print";
 import { Evaluator, runAsync, type CellMeter, type GivenName } from "./readonly-exec/evaluator";
 import { COPY_MAX, COPY_RUN_MAX, takeCopy, type NameCopy, type NoCopy } from "./readonly-exec/name-copy";
 
-export { NotInDialect, Denied, NeedsPage, Stopped, WaitedOut, SURVEY_WAIT_MS, ResourceStop, STOP_BOUND, STEP_BUDGET, MAX_COLLECTION, MAX_STORED_CELLS, MAX_STRING, MAX_CALL_DEPTH, PIPE_CHARS_PER_STEP, riskyRegex } from "./readonly-exec/limits";
+export { NotInDialect, Denied, NeedsPage, Stopped, WaitedOut, waitedOutText, SURVEY_WAIT_MS, ResourceStop, STOP_BOUND, STEP_BUDGET, MAX_COLLECTION, MAX_STORED_CELLS, MAX_STRING, MAX_CALL_DEPTH, PIPE_CHARS_PER_STEP, riskyRegex } from "./readonly-exec/limits";
 export { ML_READONLY_METHODS } from "./readonly-exec/policy";
 export { newCellMeter, type CellMeter } from "./readonly-exec/evaluator";
 export type { ReadonlyRealm } from "./readonly-exec/policy";
