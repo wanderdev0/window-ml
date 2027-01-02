@@ -1196,6 +1196,7 @@ export class Evaluator {
             const from = Object(src), enumerable = (k: PropertyKey): boolean => Object.prototype.propertyIsEnumerable.call(from, k);
             if (Object.getOwnPropertySymbols(from).some(enumerable)) throw new NotInDialect("Object.assign from an object with a symbol key");
             for (const k of Object.getOwnPropertyNames(from)) {
+                this.tick();
                 if (!enumerable(k)) continue;
                 const held = Object.getOwnPropertyDescriptor(from, k)?.value;
                 const v = typeof held === "function" && this.ourFns.has(held) ? (this.guardKey(k), held) : this.prop(src, k);
@@ -1901,7 +1902,10 @@ export class Evaluator {
                     if (names.includes("stack")) throw new NotInDialect("JSON.stringify with `stack` in its list of names is not read here: read the fields you want and build an object of them");
                     if (names.some((n) => n !== null && (typeof n === "object" || typeof n === "function"))) throw new NotInDialect("JSON.stringify with an object in its list of names is not read here: use strings");
                 }
-                const given = kind === "JSON" && key === "stringify" && this.looped && !replaces(args[1]) ? [args[0], asIs, args[2]] : args;
+                // What a reviver answers is put under a name.
+                const revives = kind === "JSON" && key === "parse" && typeof args[1] === "function" ? args[1] as (k: string, v: unknown) => unknown : null;
+                const given = kind === "JSON" && key === "stringify" && this.looped && !replaces(args[1]) ? [args[0], asIs, args[2]]
+                    : revives ? [args[0], (k: string, v: unknown) => this.inert(revives(k, v))] : args;
                 if (key === "stringify") this.looped = false;
                 try { out = kind === "ObjectCtor" && key === "assign" ? this.assigned(given) : fn.apply(obj, given); } finally { for (const h of held) this.release(h); this.coercingAt = wasCoercing; this.coercingFor = wasFor; this.groupingAt = wasGrouping; this.replacing = wasReplacing; }
                 // A Map, Set or Array ITERATOR is materialised into an array when a host call returns one: a walk cannot see

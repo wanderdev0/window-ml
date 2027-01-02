@@ -4,6 +4,7 @@
 // script cannot call. A call that builds an object from data gives it each name as a plain field. A list keeps its items as they are, and
 // the script reads a function among them as that reference. The first table decides every admitted call; the second walks every way a
 // value reaches a variable against every way a field is written.
+// A new way in inside a kind of syntax that already has a row (a parameter with a default, say) is not noticed.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
@@ -37,8 +38,8 @@ const DEFINES = {
     "ObjectCtor.fromEntries": { key: (k) => `Object.fromEntries([[${JSON.stringify(k)}, 1]])`, symbol: "Object.fromEntries(p.symbolPairs)", fn: "Object.fromEntries(p.pairs)" },
     // A group is an array, and what it holds are items.
     "ObjectCtor.groupBy": { key: (k) => `Object.groupBy([1], () => ${JSON.stringify(k)})`, symbol: "Object.groupBy([1], () => p.sym)", fn: null },
-    // Text holds no symbol and no function.
-    "JSON.parse": { key: (k) => `JSON.parse(${JSON.stringify(JSON.stringify({ x: 1 }).replace("x", k))})`, symbol: null, fn: null },
+    // Text holds no symbol and no function; what a reviver answers may be one.
+    "JSON.parse": { key: (k) => `JSON.parse(${JSON.stringify(JSON.stringify({ x: 1 }).replace("x", k))})`, symbol: null, fn: `JSON.parse('{"slice":1}', (k, v) => k === "" ? v : p.list.at(0))` },
     // A column's name is text, and a cell holds no function: `ml.table` refuses one.
     "table.records": { key: (k) => `p.tables[${JSON.stringify("t_" + k)}].records().at(0)`, symbol: null, fn: null },
 };
@@ -88,11 +89,13 @@ test("`Object.assign` asks for each key a written field asks for, and for a symb
     for (const realm of REALMS) for (const target of ["[1, 2]", "{}"]) {
         for (const k of DENIED_PROPS) {
             const key = JSON.stringify(k), own = Object.defineProperty({}, k, { value: 1, enumerable: true });
-            for (const src of [`const o = ${target}; o[${key}] = 1`, `Object.assign(${target}, p)`, `Object.assign(${target}, { a: 1 }, Object.fromEntries([[${key}, 1]]))`])
+            for (const src of [`const o = ${target}; o[${key}] = 1`, `Object.assign(${target}, p)`, `Object.assign(${target}, { a: 1 }, Object.fromEntries([[${key}, 1]]))`, `Object.assign(${target}, Object.fromEntries([[${key}, (x) => 1]]))`])
                 await assert.rejects(withPage(src, own, realm), (e) => e instanceof Denied && e.message.includes(`'${k}'`), `${realm}: ${src}`);
         }
         const p = page();
         await assert.rejects(withPage(`return Object.assign(${target}, p.bySymbol)`, p, realm), (e) => asks(e) && /^Object\.assign from an object with a symbol key/.test(e.message));
+        // A symbol that no copy takes is no reason to ask.
+        assert.equal((await withPage(`return Object.assign(${target}, p)`, Object.defineProperty({ a: 1 }, p.sym, { value: 1 }), realm)).a, 1);
         const got = await withPage(`return Object.assign(${target}, p.named)`, p, realm);
         assert.equal(typeof got.slice, "function");
         assert.notEqual(got.slice, p.f);
@@ -141,6 +144,27 @@ test("a call that would hold a page's function given as an argument asks for it"
 
 // --- however a value reached a variable, and however it is put under a name ---
 
+/** Each admitted call that runs a callback, by what becomes of what the callback answers: put under a name ("named"), an item of a list
+ *  ("item"), the call's own answer ("answer"), or nothing the script can take out again ("used"). `of` is the call, given the callback. */
+const ANSWERS = {
+    "JSON.parse": { as: "named", of: (f) => `JSON.parse('{"k":1}', ${f})` }, "JSON.stringify": { as: "used", of: (f) => `JSON.stringify({ k: 1 }, ${f})` },
+    "array.map": { as: "item", of: (f) => `[1].map(${f})` }, "array.flatMap": { as: "item", of: (f) => `[1].flatMap(${f})` }, "ArrayCtor.from": { as: "item", of: (f) => `Array.from([1], ${f})` },
+    "array.reduce": { as: "answer", of: (f) => `[1, 2].reduce(${f})` }, "array.reduceRight": { as: "answer", of: (f) => `[1, 2].reduceRight(${f})` }, "*.then": { as: "answer", of: (f) => `Promise.all([1]).then(${f})` },
+    ...Object.fromEntries(["filter", "find", "findLast", "findIndex", "findLastIndex", "some", "every", "sort", "toSorted", "forEach"].map((m) => [`array.${m}`, { as: "used", of: (f) => `[1, 2].${m}(${f})` }])),
+    "set.forEach": { as: "used", of: (f) => `new Set([1]).forEach(${f})` }, "map.forEach": { as: "used", of: (f) => `new Map([[1, 1]]).forEach(${f})` }, "ObjectCtor.groupBy": { as: "used", of: (f) => `Object.groupBy([1], ${f})` },
+    "string.replace": { as: "used", of: (f) => `"a".replace("a", ${f})` }, "string.replaceAll": { as: "used", of: (f) => `"a".replaceAll("a", ${f})` },
+    "collection.forEach": { as: "used", of: null }, "tokenlist.forEach": { as: "used", of: null },   // it answers nothing, and needs a document
+};
+/** The admitted calls that run no callback, by kind: every one of a kind (a reason), or the names. */
+const NO_CALLBACK = {
+    array: ["slice", "concat", "flat", "splice", "keys", "values", "entries", "at", "pop", "shift", "reverse", "fill", "includes", "indexOf", "lastIndexOf", "join", "push", "unshift"],
+    string: ["split", "match", "matchAll", "substring", "substr", "toLowerCase", "toUpperCase", "trim", "trimStart", "trimEnd", "startsWith", "endsWith", "padStart", "padEnd", "repeat", "charAt", "charCodeAt", "codePointAt", "normalize", "localeCompare", "search", "includes", "indexOf", "lastIndexOf", "slice", "concat", "at"],
+    set: ["keys", "values", "entries", "add", "has", "delete", "clear"], map: ["keys", "values", "entries", "get", "set", "has", "delete", "clear"], collection: ["keys", "values", "entries", "item", "at"], tokenlist: ["keys", "values", "entries", "contains", "item"],
+    ObjectCtor: ["keys", "values", "entries", "fromEntries", "assign"], ArrayCtor: ["of", "isArray"], PromiseCtor: ["all", "allSettled"], "*": ["toString"], new: ["Set", "Map", "WeakSet", "WeakMap", "Array", "Date", "RegExp", "Number", "String", "Boolean", "Error", "Object"],
+    table: ["col", "select", "records", "head", "copy"],
+    regexp: "text", element: "a selector or a name", document: "a selector or a name", embedding: "numbers", ml: "data for the worker", answer: "text", vars: "a name and data", fs: "a path and data", number: "numbers", date: "numbers", style: "a name", console: "printed",
+    Math: "numbers", DateCtor: "numbers", NumberCtor: "numbers", sh: "words", tasks: "a name", fsnode: "nothing", view: "data", effects: "names", call: "a value it converts",
+};
 /** Each place a value enters a script variable `x`, and the ways through it; `body` runs with `x` there. A way through a call is named by
  *  the call, so a call the dialect admits later is in no row here and fails the check below until it is given one. */
 const ENTRIES = {
@@ -159,6 +183,7 @@ const ENTRIES = {
         "map.get": (body) => `const x = p.map.get("k"); ${body}`, "a built Map's get": (body) => `const x = new Map(p.pairs).get("slice"); ${body}`, "the script's own arrow": (body) => `const g = () => p.list.at(0); const x = g(); ${body}`,
         "a group's item": (body) => `Object.groupBy(p.list, () => "k").k.forEach((x) => { ${body} })`,
     },
+    "what a callback answered": Object.fromEntries(Object.entries(ANSWERS).filter(([, { as }]) => as === "item" || as === "answer").map(([call, { as, of }]) => [call, (body) => `const r = await ${of("() => p.list.at(0)")}; const x = ${as === "item" ? "r.at(0)" : "r"}; ${body}`])),
     "an awaited value": { "Promise.all": (body) => `const x = (await Promise.all(p.list)).at(0); ${body}`, then: (body) => `const x = await Promise.all(p.list).then((l) => l.at(0)); ${body}` },
     "a spread argument": { "a list": (body) => `((x) => { ${body} })(...p.list)`, "a Set": (body) => `((x) => { ${body} })(...p.set)` },
     "what a catch is given": { "a getter's throw": (body) => `try { const y = p.throws; } catch (x) { ${body} }` },
@@ -167,7 +192,7 @@ const ENTRIES = {
 };
 /** Where each kind of syntax the reader names lets a value into a variable: an entry above, or in words why it lets none in. */
 const SYNTAX = {
-    ArrowFunctionExpression: ["a callback's argument", "a spread argument"], FunctionExpression: ["a callback's argument", "a spread argument"], ForOfStatement: ["a loop's item"], CallExpression: ["a call's result"], AwaitExpression: ["an awaited value"],
+    ArrowFunctionExpression: ["a callback's argument", "a spread argument"], FunctionExpression: ["a callback's argument", "a spread argument"], ForOfStatement: ["a loop's item"], CallExpression: ["a call's result", "what a callback answered"], AwaitExpression: ["an awaited value"],
     TryStatement: ["what a catch is given"], MemberExpression: ["a read"], VariableDeclaration: ["a read", "a value the script holds"], AssignmentExpression: ["a value the script holds"], ConditionalExpression: ["a value the script holds"], LogicalExpression: ["a value the script holds"],
     Identifier: ["a value the script holds"], ArrayExpression: "a container: an item is read from it", ObjectExpression: "a container, and the table of stores", NewExpression: "a container: a value is read from it by a call",
     ParenthesizedExpression: "the expression inside", ChainExpression: "the expression inside", Literal: "the script's own text", TemplateLiteral: "text", UnaryExpression: "text, a number or a truth", BinaryExpression: "text, a number or a truth", UpdateExpression: "a number",
@@ -180,6 +205,7 @@ const STORES = {
     "a written member": (k) => `o = {}; o.${k} = x;`, "a computed member": (k) => `o = {}; o[${JSON.stringify(k)}] = x;`, "a member of an array": (k) => `o = [1, 2]; o.${k} = x;`, "a logical assignment": (k) => `o = { ${k}: null }; o.${k} = o.${k} ?? x;`,
     "a literal's field": (k) => `o = { ${k}: x };`, "a shorthand field": (k) => `const ${k} = x; o = { ${k} };`, "a spread of a literal": (k) => `o = { ...{ ${k}: x } };`,
     "Object.assign": (k) => `o = Object.assign([1, 2], { ${k}: x });`, "Object.fromEntries": (k) => `o = Object.fromEntries([[${JSON.stringify(k)}, x]]);`,
+    "JSON.parse": (k) => `o = JSON.parse('{"${k}":1}', (n, v) => n === "" ? v : x);`,
 };
 /** What a name is for: the script's own call of it, and what the engine looks it up for by itself. */
 const NAMES = { slice: "o.slice()", toString: "`${o}`", valueOf: "+o", toJSON: "JSON.stringify(o)", then: "await o" };
@@ -194,19 +220,46 @@ test("every kind of syntax says where it lets a value into a variable, and every
     assert.deepEqual(Object.entries(ENTRIES).filter(([, ways]) => Object.keys(ways).length === 0), []);
 });
 
-test("every admitted call that hands a callback one of the page's values is a way through the table", async () => {
-    const given = { array: "[...p.two]", set: "p.set", map: "p.map" }, statics = { ArrayCtor: "Array", ObjectCtor: "Object", PromiseCtor: "Promise", JSON: "JSON" }, found = [];
-    for (const [kind, of] of [...Object.entries(given), ...Object.entries(statics)]) {
-        const calls = new Set([BUILDS, KEEPS_MARK].flatMap((t) => Object.keys(t[kind] ?? {})));
-        assert.ok(calls.size > 0, kind);
-        for (const m of calls) {
-            const args = Object.hasOwn(given, kind) ? "" : "p.two, ";
-            const ran = await withPage(`const seen = []; try { await ${of}.${m}(${args}(a, b) => { seen.push(1); return 1; }); } catch (e) {} return seen.length`, page(), "page").catch((e) => { if (!asks(e)) throw e; return 0; });
-            if (ran > 0) found.push(named(kind, m));
-        }
+/** What became of `g`, which a callback answered, in the value `r` a call gave. */
+function became(r, g) {
+    if (r === g) return "answer";
+    if (Array.isArray(r)) return r.includes(g) ? "item" : "used";
+    return r !== null && typeof r === "object" && Object.values(r).includes(g) ? "named" : "used";
+}
+
+test("every admitted call runs no callback, or says what becomes of the callback's answer, and the table of fields has a way for it", async () => {
+    const all = [...new Set([BUILDS, KEEPS_MARK].flatMap((t) => Object.entries(t).flatMap(([kind, calls]) => Object.keys(calls).map((m) => named(kind, m)))))];
+    const none = (c) => { const [kind, m] = [c.slice(0, c.lastIndexOf(".")), c.slice(c.lastIndexOf(".") + 1)], w = NO_CALLBACK[kind]; return typeof w === "string" || w?.includes(m) === true; };
+    assert.ok(all.length > 100);
+    assert.deepEqual(all.filter((c) => none(c) === Object.hasOwn(ANSWERS, c)), [], "a call in neither table, or in both");
+    assert.deepEqual(Object.keys(ANSWERS).filter((c) => !all.includes(c)), [], "a row for no admitted call");
+    // Each row is what the call does: the callback ran, and its answer, an arrow of the script's, is where the row says.
+    const count = { named: 0, item: 0, answer: 0, used: 0 };
+    for (const realm of REALMS) for (const [call, { as, of }] of Object.entries(ANSWERS)) {
+        count[as]++;
+        if (of === null) continue;
+        // `groupBy` and a comparator convert the answer, and ask for an arrow: what ran is seen with a number.
+        const ran = await withPage(`const seen = []; await ${of("() => { seen.push(1); return 1; }")}; return seen.length`, page(), realm);
+        assert.ok(ran > 0, `${call}: the callback ran`);
+        const got = await withPage(`const g = () => 1; const r = await ${of("() => g")}; return [[r], g]`, page(), realm).catch((e) => { if (!asks(e)) throw e; return [[null], 1]; });
+        if (call === "JSON.parse") {   // the last answer is the whole value, so the callback answers the arrow for the name only
+            const [o, g] = await withPage(`const g = () => 1; return [${of('(k, v) => k === "" ? v : g')}, g]`, page(), realm);
+            assert.equal(became(o, g), as, call);
+        } else assert.equal(became(got[0][0], got[1]), as, `${realm}: ${call}`);
     }
-    assert.ok(found.length > 10);
-    assert.deepEqual(found.filter((c) => !Object.hasOwn(ENTRIES["a callback's argument"], c)), []);
+    for (const [as, n] of Object.entries(count)) assert.ok(n > 0, as);
+    for (const [call, { as }] of Object.entries(ANSWERS)) {
+        if (as === "named") assert.ok(Object.hasOwn(STORES, call), `${call}: a way of putting a value under a name`);
+        if (as === "item" || as === "answer") assert.ok(Object.hasOwn(ENTRIES["what a callback answered"], call), call);
+    }
+});
+
+test("every admitted call that hands a callback one of the page's values is a way through the table", () => {
+    // What these hand over is a number, a text, a node or a list: `then` has a route by its own name.
+    const other = { "JSON.parse": "what the text says", "string.replace": "text", "string.replaceAll": "text", "collection.forEach": "a node", "tokenlist.forEach": "text", "*.then": "what was awaited" };
+    const ways = ENTRIES["a callback's argument"];
+    assert.ok(Object.keys(ways).length > 10);
+    assert.deepEqual(Object.keys(ANSWERS).filter((c) => Object.hasOwn(ways, c) === Object.hasOwn(other, c)), []);
 });
 
 /** Wait for a use to end, whatever it ends with, and no longer than a moment: a page's function awaited as `then` never answers. */

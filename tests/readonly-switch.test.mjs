@@ -348,7 +348,9 @@ test("in a policy a rest reads what a spread of the call reads: no credential by
     const spread = read("(c) => { const o = { ...c }; return o.host === 'a.com' }");
     assert.equal(spread[0], undefined);
     for (const src of ["(c) => { const { ...o } = c; return o.host === 'a.com' }", "({ ...o }) => o.host === 'a.com'", "(c) => { const { host, ...o } = c; return host === 'a.com' }"]) assert.deepEqual(read(src), spread, src);
+    for (const src of ["(c) => Object.assign({}, c).host === 'a.com'", "(c) => Object.assign({ n: 1 }, { m: 2 }, c).host === 'a.com'"]) assert.equal(read(src)[0], undefined, src);
     assert.equal(read("(c) => { const { credential, ...o } = c; return o.host === 'a.com' }")[0], true, "control: one the pattern names is read by name");
+    assert.equal(read("(c) => { const named = c.credential === 'none'; return Object.assign({}, c).host === 'a.com' && named }")[0], true, "control: an assign does not take back a read by name");
 });
 
 test("in a policy, after a rest or a spread of the call, the scan for the times a rule names counts a key computed at run time as another read of the time", () => {
