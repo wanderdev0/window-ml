@@ -349,9 +349,10 @@ export class SessionStore {
             /**
              * Move a session to the long-term archive instead of deleting it: resolves once it is safely there. Absent,
              * or `enabled()` false, and an eviction deletes as before. A move that fails KEEPS the session: deleting
-             * what someone asked to have archived is the one outcome here that cannot be undone.
+             * what someone asked to have archived is the one outcome here that cannot be undone. `takeBack` removes the
+             * archive's copy of a session that changed while it was being moved, which then stays here.
              */
-            archive?: { enabled(): boolean; move(row: StoredSessionRow, events: MlDebugEvent[], history: SessionHistory | null): Promise<void> };
+            archive?: { enabled(): boolean; move(row: StoredSessionRow, events: MlDebugEvent[], history: SessionHistory | null): Promise<void>; takeBack?(hash: string): Promise<void> };
             /** Something was written: what schedules the image compaction, which waits for the writes to stop. */
             onWrite?: () => void;
             onError?: (err: unknown) => void;
@@ -389,7 +390,10 @@ export class SessionStore {
      */
     async sweep(): Promise<string[]> {
         await this.open();
-        return this.evict();
+        // On the write lock: a write under way has its events in neither the queue nor the database.
+        const work = this.flushing.then(() => this.evict());
+        this.flushing = work.then(() => { /* the lock carries no value */ }, (err) => this.opts.onError?.(err));
+        return work;
     }
 
     /** Retention first: what has expired should not survive because the budget happened to have room, and what it
@@ -409,6 +413,7 @@ export class SessionStore {
         return [...(this.opts.protect?.() ?? []), ...this.running()];
     }
 
+    /** Delete these sessions, or move them to the archive. Runs INSIDE the write lock. */
     private async drop(hashes: string[], reason: StoreEviction["reason"]): Promise<string[]> {
         if (!hashes.length) return [];
         const now = this.now();
@@ -420,8 +425,16 @@ export class SessionStore {
             // A move that failed recently is not retried on every write, which would log the same failure each time.
             if (now - (this.archiveFailed.get(row.hash) ?? -Infinity) < ARCHIVE_RETRY_MS) continue;
             try {
+                const unchanged = this.watch(row);
                 await archive.move(row, await this.read(row.hash), await this.readHistory(row));
                 this.archiveFailed.delete(row.hash);
+                if (!unchanged()) {
+                    // The archive's copy is short, or is of a session deleted meanwhile: it goes, and what is live stays.
+                    await archive.takeBack?.(row.hash);
+                    continue;
+                }
+                // In this same tick, so nothing arrives between the check and the delete.
+                await this.forget([row.hash]);
                 gone.push({ row, outcome: "archived" });
             } catch (err) {
                 this.archiveFailed.set(row.hash, now);
@@ -429,10 +442,18 @@ export class SessionStore {
             }
         }
         const dropped = gone.map((g) => g.row.hash);
-        await this.forget(dropped);
+        await this.forget(gone.filter((g) => g.outcome === "deleted").map((g) => g.row.hash));
         if (dropped.length) this.opts.onEvict?.(dropped);
         for (const { row, outcome } of gone) this.opts.onEvicted?.({ hash: row.hash, reason, outcome, bytes: row.bytes, idleMs: Math.max(0, now - row.lastTs) });
         return dropped;
+    }
+
+    /** Call before a session is read whole; the answer says whether the store still holds just what it held then. The
+     *  write lock must be held: only the queues can change under it. */
+    private watch(row: StoredSessionRow): () => boolean {
+        const held = () => [this.rows.get(row.hash), row.summary, row.folder, this.pending.get(row.hash)?.length ?? 0, this.queuedHistory.get(row.hash)];
+        const before = held();
+        return () => held().every((v, i) => v === before[i]);
     }
 
     /** The largest saved sessions, by the size their rows record. */

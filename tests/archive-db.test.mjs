@@ -132,6 +132,22 @@ test("bytes that are not an archive file are refused, and leave nothing attached
     assert.deepEqual(db.selectValues("SELECT name FROM pragma_database_list").sort(), ["main"]);
 });
 
+// --- upgrade: what an older build left in the archive ---
+
+test("UPGRADE: a session an older build archived with fewer events than its history and size say is listed, found and read back with what it holds", async () => {
+    const db = fresh(), hash = "aaaa0007", held = events(hash).slice(0, 2);
+    const history = { kind: "agent", messages: [{ role: "user", content: "find the brass lamp" }, { role: "assistant", content: "Found it for 40 euros" }] };
+    // As that build wrote it: the summary, the size and the history are the whole session's, the last events are not there.
+    writeSession(db, await prepareSession({ summary: summary(hash, 100, { steps: 2 }), events: held, history, bytes: 999 }), 5000);
+    migrate(db);
+    assert.deepEqual(listArchived(db).map((r) => r.summary.id.hash), [hash]);
+    assert.equal(listArchived(db, { query: "brass lamp" }).length, 1);
+    const back = readArchived(db, hash);
+    assert.deepEqual(back.events, held);
+    assert.deepEqual(back.history, history);
+    assert.deepEqual(back.summary, summary(hash, 100, { steps: 2 }));
+});
+
 // --- a search's snippet: the match marked, and each end that was cut ---
 
 test("a search row carries a plain-text snippet with the match marked", async () => {

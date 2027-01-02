@@ -49,6 +49,8 @@ here instead. Decided with Shane on 2026-09-19; the design and the probe behind 
   against the live rows (`SessionStore.restoreSession`).
 - **A failed move KEEPS the session.** Deleting what someone asked to have archived is the one outcome that cannot be
   undone. It is logged as `sessions/archive-failed` and not retried for an hour (`ARCHIVE_RETRY_MS`).
+- **The live copy is deleted only once the archive holds everything the store and its queue held.** A move runs on the
+  store's write lock; a session that changes or is deleted while it is being moved is taken back out of the archive.
 - **Nothing starts SQLite unless the archive is on.** A delete, and the Storage report, ask the archive only then.
 
 ## The folder

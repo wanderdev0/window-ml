@@ -328,6 +328,17 @@ test("sessions.list merges the live index and the archive by last activity, a pa
     assert.equal(code(await w.run({ type: "sessions.list", runtime: "laptop" })), "not-found");
 });
 
+test("a session both live and archived, as after a worker that stopped between the two, is listed and found once, as the live one", async () => {
+    const live = new SessionIndex({ runtime: "local", spawn: "w", now: () => 1000 });
+    live.ingest(ev("c0000001", "agent", { task: "Buy a brass lamp", model: "m", maxSteps: 3, config: null }), { tabId: TAB, trusted: true });
+    const both = { summary: { id: { runtime: "local", hash: "c0000001" }, kind: "agent", status: "done", task: "Buy a brass lamp", createdTs: 1, lastTs: 1000, pendingApprovals: 0, saved: true } };
+    const w = world({ index: live, listArchived: async () => [both] });
+    for (const c of [{ type: "sessions.list" }, { type: "sessions.search", query: "brass" }]) {
+        const r = await w.run({ ...c, runtime: "local" });
+        assert.deepEqual(r.data.sessions.map((s) => [s.id.hash, !!s.archived]), [["c0000001", false]], c.type);
+    }
+});
+
 test("sessions.search: a live session by its task with the match marked, the archive by what it said", async () => {
     const live = new SessionIndex({ runtime: "local", spawn: "w" });
     live.ingest(ev("c0000001", "agent", { task: "Buy a Brass lamp", model: "m", maxSteps: 3, config: null }), { tabId: TAB, trusted: true });

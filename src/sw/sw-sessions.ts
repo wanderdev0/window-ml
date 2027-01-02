@@ -904,6 +904,7 @@ export const sessionStore = (() => {
                     await archiveCall<boolean>("put", { input: { summary, events, history, split: row.split, bytes: row.bytes, folder: row.folder ?? null }, archivedTs: Date.now() });
                     scheduleFolderSync();
                 },
+                takeBack: async (hash) => { if (await archiveCall<boolean>("remove", { hash })) scheduleFolderSync(); },
             },
             retainMs: () => Math.max(0, retentionDays) * DAY_MS,
             // Refused while the open deletes are not known: a payload handed on without them would list a deleted file.
