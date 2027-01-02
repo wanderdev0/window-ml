@@ -147,12 +147,13 @@ async function startMinted(tabId: number, tab: chrome.tabs.Tab | undefined, url:
     const shellOn = await getConfig().then(shellOffered, () => false);
     // The function surface is the WORKER's to set, from the settings, never the request's (docs/spec/FUNCTION_SURFACE.md).
     const functionSurface = await getConfig().then((c) => c.functionSurface === true, () => false);
+    const pySaved = await getConfig().then((c) => c.pythonSaveState === true, () => false);
     // `task` wherever a call can detach: an ml.sh call, a python_exec cell past its lease (sw-python-task.ts), or an
     // isolated exec past its (sw-exec-task.ts).
     const base = [...(recipe.options.tools ?? (ml as { domTools?: { name: string }[] }).domTools ?? []), ...(recipe.options.extraTools ?? [])];
     const extraTools = [...(recipe.options.extraTools ?? []), proposePolicyTool(defineTool, undefined, { shell: shellOn }), changeSettingTool(defineTool), ...(shellOn ? [proposeManifestTool(defineTool), proposeFilesRuleTool(defineTool)] : []), ...(offersTask(shellOn, base.map((t) => t?.name)) ? [taskTool(defineTool)] : []),
         ...(OFFER_PYTHON_INSTALL ? [pythonInstallTool(defineTool)] : []), ...(OFFER_COMPILE_VIEW ? [compileViewTool(defineTool)] : [])];
-    const asm = await assembleRun(ml, recipe.task, { ...recipe.options, extraTools, ...(shellOn ? { shell: true } : {}), ...(opts.answer ? { answer: true } : {}), current: true, functionSurface, jsNames: true });
+    const asm = await assembleRun(ml, recipe.task, { ...recipe.options, extraTools, ...(shellOn ? { shell: true } : {}), ...(opts.answer ? { answer: true } : {}), current: true, functionSurface, jsNames: true, pySaved });
     const rebuild = rebuildFor(asm, true, "worker");
     noteWorkerVision(runId);   // its vision facts are the worker's own (run-vision.ts)
     // Remote tools, and the builtins that never read the page, run HERE (sw-local-tools.ts, worker-tools.ts); everything

@@ -54,15 +54,16 @@ export function calledPython(...histories: (readonly NeutralMessage[] | undefine
  * the offscreen document holds its namespace (and how many names), the session's stored drop record, and whether the
  * run ever called it. A held namespace wins over a record, which is kept for good and older than the names held now.
  * @param offers whether the run offers `python_exec`
- * @param ns what the offscreen document answered
+ * @param ns what the offscreen document answered; `saved` when it holds none and a saved state is on disk: nothing is said of it
  * @param record the session's stored drop record, if any
  * @param called whether the run ever called `python_exec` ({@link calledPython}); without a namespace or a record, a run
  *   that never did lost nothing
  * @returns the event's `python`, or undefined when the run has no Python or never used it
  */
-export function resumePython(offers: boolean, ns: { held: boolean; count?: number }, record: { at: number; reason: string; names?: string[]; total?: number } | undefined, called: boolean): SessionResumedPython | undefined {
+export function resumePython(offers: boolean, ns: { held: boolean; count?: number; saved?: true }, record: { at: number; reason: string; names?: string[]; total?: number } | undefined, called: boolean): SessionResumedPython | undefined {
     if (!offers) return undefined;
     if (ns.held) return { kept: typeof ns.count === "number" ? { count: ns.count } : {} };
+    if (ns.saved) return undefined;   // whether it comes back is known once its next cell runs, which says so
     if (record) return { reset: { at: record.at, reason: record.reason, ...(record.names ? { names: record.names } : {}), ...(record.total !== undefined ? { total: record.total } : {}) } };
     return called ? { gone: true } : undefined;
 }

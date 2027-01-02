@@ -57,6 +57,7 @@ test("held wins over a record; not held with a record is a reset; neither is gon
     assert.deepEqual(R.resumePython(true, { held: true, count: 3 }, rec, true), { kept: { count: 3 } }, "a held namespace is newer than any record");
     assert.deepEqual(R.resumePython(true, { held: true }, rec, true), { kept: {} });
     assert.deepEqual(R.resumePython(true, { held: false }, rec, true), { reset: rec });
+    assert.equal(R.resumePython(true, { held: false, saved: true }, rec, true), undefined, "a saved state: only its next cell knows whether it came back");
     assert.deepEqual(R.resumePython(true, { held: false }, { at: 5, reason: "idle" }, true), { reset: { at: 5, reason: "idle" } }, "no names: none invented");
     assert.deepEqual(R.resumePython(true, { held: false }, undefined, true), { gone: true });
     assert.equal(R.resumePython(false, { held: true, count: 3 }, rec, true), undefined);

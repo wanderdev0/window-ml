@@ -272,12 +272,14 @@ export const PYTHON_CLAUSE = "\n\nYou have `python_exec`. You predict tokens and
  * @param tokens the run has tool tokens: only then does the list name `@tool:` values (with them off the prompt says
  *     nothing of the feature)
  * @param shell `ml.sh` is named in the prompt (`shellClause`'s condition): only then is a detached call named beside a cell
+ * @param saved the run's Python state is saved when its idle worker is shut (`pythonSaveState`, a run the worker drives)
  * @param js the worker drives the run and it has `exec`: only then does the list name JavaScript names (docs/spec/ONE_EXECUTOR.md, section 9).
  *     Without them the text is the one an older build wrote, so {@link LIFETIMES_RE} knows a stored prompt of either
  */
-export const lifetimesClause = (idleMin: number, capMin: number, tokens = true, shell = true, js = true): string =>
-    "\n\nHOW LONG THINGS LAST. Python variables: this run; gone if the sandbox dies" +
-    (idleMin > 0 ? `, or after ${idleMin} min idle between turns` : "") + ". " +
+export const lifetimesClause = (idleMin: number, capMin: number, tokens = true, shell = true, js = true, saved = false): string =>
+    "\n\nHOW LONG THINGS LAST. Python variables: this run; " +
+    (saved ? `${idleMin > 0 ? `after ${idleMin} min idle between turns or ` : ""}if the sandbox dies, restored from the last save if any, else gone (the next cell says which). `
+        : `gone if the sandbox dies${idleMin > 0 ? `, or after ${idleMin} min idle between turns` : ""}. `) +
     (js ? `JavaScript names: until the page changes${idleMin > 0 ? ", or the same idle time" : ""}. ` : "") +
     "`/files/`: this session. " +
     (tokens ? "`@tool:` values: this session; gone if the extension's worker restarts. " : "") +
@@ -285,7 +287,7 @@ export const lifetimesClause = (idleMin: number, capMin: number, tokens = true, 
     `An exec task: until you answer, the page changes, or ${EXEC_DETACHED_MAX_MS / 60_000} min. A fetch task: until you answer, or ${FETCH_DETACHED_MAX_MS / 60_000} min. A page-bound task: this page.`;
 
 /** A pattern matching {@link lifetimesClause} with any figures, for `siteInstructions` to recognise it as the extension's. */
-export const LIFETIMES_RE: RegExp = new RegExp([7, 0].flatMap((i) => [true, false].flatMap((t) => [true, false].flatMap((sh) => [true, false].map((js) => lifetimesClause(i, 8, t, sh, js)))))
+export const LIFETIMES_RE: RegExp = new RegExp([7, 0].flatMap((i) => [true, false].flatMap((t) => [true, false].flatMap((sh) => [true, false].flatMap((js) => [true, false].map((saved) => lifetimesClause(i, 8, t, sh, js, saved))))))
     .map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/[78]/g, "\\d+(?:\\.\\d+)?")).join("|"), "g");
 
 // Appended when ml.agent({ unattended: true }) — a headless/scripting run with no human to approve.

@@ -2076,6 +2076,12 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                         onChange={(e: any) => { const n = parseInt(e.target.value, 10); setField("pythonIdleMinutes", Number.isFinite(n) && n >= 0 ? n : DEFAULT_CONFIG.pythonIdleMinutes); }} />
                 </label>
                 <div class="set-hint">A run's Python names (variables, imports) last as long as the run, across its turns. Between turns the sandbox holding them is shut after this many idle minutes, and the run is told on its next cell and in its transcript. 0 never shuts it for idleness; it still ends with the session. A python_exec keep: true holds it only through its own turn.</div>
+                <label data-setting="pythonSaveState" class="set-check">
+                    <OnOff checked={c.pythonSaveState}
+                        onChange={(e: any) => setField("pythonSaveState", e.target.checked)} />
+                    <SettingLbl k="pythonSaveState" />
+                </label>
+                <div class="set-hint">Default off. When an idle session's Python sandbox is shut, its variables and imports are saved to this computer's disk, and the session's next Python call gets them back. Files written outside /files and open files are not kept. A saved state holds whatever the session's Python has read, and it is deleted with the session, when the session is archived, and after an update of the extension or the browser. Turned off, a saved state is deleted the next time its session uses Python.</div>
                 <label data-setting="detachedTaskMaxMin" class="set-field"><SettingLbl k="detachedTaskMaxMin" />
                     <input type="number" min="1" max="60" step="1" value={c.detachedTaskMaxMin}
                         onChange={(e: any) => { const n = parseInt(e.target.value, 10); setField("detachedTaskMaxMin", Number.isFinite(n) && n >= 1 && n <= 60 ? n : DEFAULT_CONFIG.detachedTaskMaxMin); }} />
