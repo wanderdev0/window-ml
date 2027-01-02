@@ -936,7 +936,7 @@
           "type": "string"
         },
         "imageRefused": {
-          "description": "On a message with `task`: the model was given a picture with this result that `images` does not hold, because it is not a picture format a transcript draws (\"type\") or is too large (\"size\").",
+          "description": "On a message with `task`: a picture came with this result and is left out, because it is not a picture format a transcript draws (\"type\") or is too large (\"size\").",
           "type": "string",
           "enum": [
             "type",
@@ -1312,7 +1312,7 @@
           "$ref": "#/$defs/StepEdits"
         },
         "views": {
-          "description": "The views this step compiled (`compile_view`, or `ml.view.compile` in its cell), as the worker's run host recorded them: the view id, the template and the handle as compiled, and the call's place within the step (0 for `compile_view`). Only for a template the secret scrub leaves unchanged. A `| view:` embed draws the view only when `view` is the id minted from the run's hash, the step's seq, `n`, the template and the handle. Absent when the step compiled none, and in exports of steps stored before it was recorded (2026-12-19). `name` is the name the compile was given, cleaned to a-z, 0-9, `_` and `-`, which an embed may write in place of the id; the id is not minted from it. Absent without one, and in steps stored before names existed (2026-12-22).",
+          "description": "The views this step compiled (`compile_view`, or `ml.view.compile` in its cell), as the worker's run host recorded them: the view id, the template and the handle as compiled, and the call's place within the step (0 for `compile_view`). Only for a template the secret scrub leaves unchanged. A `| view:` embed draws the view only when `view` is the id minted from the run's hash, the step's seq, `n`, the template and the handle. Absent when the step compiled none, and in exports of steps stored before it was recorded (2026-12-19). `name` is the name the compile was given, cleaned to a-z, 0-9, `_` and `-`, which an embed may write in place of the id; the id is not minted from it. Absent without one, and in steps stored before names existed (2026-12-22). `arrived` is when the record reached the step (epoch ms), only on a view a detached call compiled: it came when the call's task ended (2026-12-27). Volatile.",
           "type": "array",
           "items": {
             "type": "object",
@@ -1331,6 +1331,9 @@
               },
               "name": {
                 "type": "string"
+              },
+              "arrived": {
+                "type": "number"
               }
             },
             "required": [
@@ -1373,7 +1376,7 @@
           "type": "string"
         },
         "approval": {
-          "description": "How a privileged call was approved: auto-approved by the read-only interpreter or sandbox, consented by origin, approved by the user, denied, and so on. Absent when the tool needed no approval.",
+          "description": "How a privileged call was approved: auto-approved by the read-only interpreter or sandbox, consented by origin, approved by the user, denied by a person, refused with no person's Deny (`refused`), and so on. Absent when the tool needed no approval.",
           "type": "string"
         },
         "grants": {
@@ -1440,6 +1443,10 @@
         "cell": {
           "description": "What the cell (exec / python_exec) did, recorded by the worker: where it ran, why it was not inside the dialect, the step meter, the functions it called. Never model-facing. Absent means unknown, never inside nor outside (docs/spec/CELL_FACTS.md).",
           "$ref": "#/$defs/CellFacts"
+        },
+        "names": {
+          "description": "Which names a python_exec cell set or removed, by object identity: `set` and `gone` are names of its source, `ns` which kept namespace it ran in, `order` its place among the cells started there. Approved code can falsify it. Never model-facing. Absent means unknown (docs/spec/CELL_FACTS.md, \"The names a cell set\").",
+          "$ref": "#/$defs/StepNames"
         },
         "elements": {
           "description": "A COUNT of matched DOM elements. Never the nodes: they cannot cross the bus.",
@@ -1985,7 +1992,6 @@
               },
               "required": [
                 "type",
-                "image",
                 "output"
               ],
               "additionalProperties": true
@@ -2784,7 +2790,6 @@
               },
               "required": [
                 "type",
-                "image",
                 "output"
               ],
               "additionalProperties": true
@@ -3047,6 +3052,14 @@
           "description": "What was fed back into the model's context off the back of this step (a crop after a `locate`, say), and why.",
           "$ref": "#/$defs/ToolFeedback"
         },
+        "imageRefused": {
+          "description": "A picture that came with this step is left out, and why: not a format a transcript draws (\"type\"), or too large (\"size\").",
+          "type": "string",
+          "enum": [
+            "type",
+            "size"
+          ]
+        },
         "usage": {
           "description": "Token counts for the model call that produced this step. In practice this sits on the THOUGHT record of a turn, not on the tool call it led to — the tokens were spent deciding, and the tool call is the consequence. Do not expect it per tool. `session.totals.tokensIn` sums these, so it counts the re-sent conversation once per turn. That is what a run COST; it is not the count of distinct tokens.",
           "$ref": "#/$defs/TokenUsage"
@@ -3283,12 +3296,38 @@
           "description": "`outside-dialect` and `auto-approval-off` only: an earlier cell of the run ran with the JavaScript bridges lifted, so this cell's namespace can hold what it took (the card shows `JS_BRIDGE_KEPT_LINE`).",
           "type": "boolean",
           "const": true
+        },
+        "at": {
+          "description": "`outside-dialect` only: where the refused code is, from the refusal itself. Absent when it has no place in the cell or none is known.",
+          "$ref": "#/$defs/RefusedAt"
         }
       },
       "required": [
         "line",
         "detail",
         "cause"
+      ],
+      "additionalProperties": true
+    },
+    "RefusedAt": {
+      "type": "object",
+      "description": "Where a dialect refusal stands in a cell (docs/spec/CELL_FACTS.md, \"Where the refusal is\"), counted as AskSite: lines from 1, columns from 0 in UTF-16 units, the end exclusive, in the cell's own text as the model wrote it. `col`, `endLine` and `endCol` come all three or not at all. Set by the checker or evaluator that refused, never by the cell or a page, and checked by the run's loop in the worker (`whyOfCall`, src/refused-at.ts) and again where it is read (`refusedAtOf`). No decision reads it.",
+      "properties": {
+        "line": {
+          "type": "number"
+        },
+        "col": {
+          "type": "number"
+        },
+        "endLine": {
+          "type": "number"
+        },
+        "endCol": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "line"
       ],
       "additionalProperties": true
     },
@@ -3331,7 +3370,7 @@
           "type": "string"
         },
         "now": {
-          "description": "`policy` only: the UTC instant the policies were judged at, present when a policy read `c.now`.",
+          "description": "`policy` only: the UTC instant the policies were judged at, present when a policy read the time (`c.now`, `Date`).",
           "type": "string"
         }
       },
@@ -3343,7 +3382,7 @@
     },
     "ExportedAsk": {
       "type": "object",
-      "description": "One nested ask as an export records it: a StepAsk without its `site`, which only the sidebar's step card and the chat page draw.",
+      "description": "One nested ask as an export records it: a StepAsk without its `site` and `at`, which only the sidebar's step card and the chat page draw.",
       "properties": {
         "id": {
           "type": "string"
@@ -3573,7 +3612,7 @@
           "type": "string"
         },
         "now": {
-          "description": "The instant the call was judged at, UTC to the second, when a policy read `c.now`.",
+          "description": "The instant the call was judged at, UTC to the second, when a policy read the time (`c.now`, `Date`).",
           "type": "string"
         },
         "argv": {
@@ -3715,7 +3754,7 @@
           "type": "number"
         },
         "now": {
-          "description": "The instant the policy was judged at, UTC to the second, when it or another policy read `c.now`.",
+          "description": "The instant the policy was judged at, UTC to the second, when it or another policy read the time (`c.now`, `Date`).",
           "type": "string"
         },
         "ask": {
@@ -3779,7 +3818,9 @@
                 "budget",
                 "marked",
                 "argument",
-                "routing"
+                "routing",
+                "no-answer",
+                "waited"
               ]
             },
             "name": {
@@ -3895,6 +3936,53 @@
       "required": [
         "member",
         "calls"
+      ],
+      "additionalProperties": true
+    },
+    "StepNames": {
+      "type": "object",
+      "description": "A cell's NameRecord with its place, both stamped by the offscreen document and never by the sandbox. A reader drops a record holding any other key.",
+      "properties": {
+        "set": {
+          "description": "Names that are new, or hold another object than before the cell.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "gone": {
+          "description": "Names the cell removed.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "others": {
+          "description": "How many further names changed that do not occur in the cell's source.",
+          "type": "number"
+        },
+        "cut": {
+          "description": "How many names of the source the size limit left out.",
+          "type": "number"
+        },
+        "unsure": {
+          "description": "The namespace changed between the last cell's end and this one's start, so a change may not be this cell's.",
+          "type": "boolean"
+        },
+        "ns": {
+          "description": "Which namespace the cell ran in: one id per worker and run, new after a reset, a restart or an idle reap.",
+          "type": "string"
+        },
+        "order": {
+          "description": "The cell's place among the cells started in that namespace. May have gaps.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "set",
+        "gone",
+        "ns",
+        "order"
       ],
       "additionalProperties": true
     },
@@ -4653,6 +4741,11 @@
         "python": {
           "description": "What the run's Python namespace kept, as the divider says it (\"Python: kept 12 names\", \"Python: started fresh at <ISO>, because …\"). Absent when the run has no Python, or the resume was recorded before this was.",
           "type": "string"
+        },
+        "tabMoved": {
+          "description": "True when it resumed with no tab because its tab, still open, shows another page. Absent otherwise.",
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [

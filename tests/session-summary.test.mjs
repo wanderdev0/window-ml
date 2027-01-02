@@ -545,3 +545,68 @@ test("the usage chart reads one call: the pointer snaps to the nearest, arrows s
     await tick();
     assert.equal(cursorTip.value, null);
 });
+
+// --- the running token totals: on the Summary tab, and off the calm page's composer line ---
+
+test("the summary tab's Tokens line sums the finished calls and the streaming one, moves with rev, and is absent with nothing reported", async () => {
+    const { JSDOM } = await import("jsdom");
+    const { createRequire } = await import("node:module");
+    const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { pretendToBeVisual: true, url: "https://chat.test/" });
+    for (const k of ["localStorage", "window", "document", "Node", "FileReader", "Event", "HTMLElement"]) {
+        Object.defineProperty(globalThis, k, { value: dom.window[k], configurable: true, writable: true });
+    }
+    const { h, render } = createRequire(import.meta.url)("preact");
+    const { SessionSummaryPage, tokenTotalsWords } = await import("../src/chat/session-summary.tsx");
+    const { sessionMap, rev } = await import("../src/sidebar/store.ts");
+    const host = dom.window.document.getElementById("root");
+    const tick = () => new Promise((r) => setTimeout(r, 30));
+    const line = () => host.querySelector('.sum-line[data-field="tokens"] dd')?.textContent ?? null;
+    const draw = () => render(h(SessionSummaryPage, { s: row(), rt: rt(), title: "t" }), host);
+    const sess = { hash: "local:a1b2c3d4", kind: "agent", model: "m", config: { model: "m" }, turns: [], steps: [] };
+    try {
+        draw(); await tick();
+        assert.equal(line(), null, "a session this page has not read: no line");
+        sessionMap.set("local:a1b2c3d4", sess); rev.value++; await tick();
+        assert.equal(line(), null, "no call has reported: no line, never a zero");
+        sess.liveStream = { step: 1, tokens: 7 }; rev.value++; await tick();
+        assert.equal(line(), "7 out", "the first call streaming: what went in is not known yet");
+        sess.liveStream = null;
+        sess.steps.push({ step: 1, ts: 1000, usage: use(525_000, 6_000) }, { step: 2, ts: 2000, usage: use(735, 190) }); rev.value++; await tick();
+        assert.equal(line(), `${(525735).toLocaleString()} in, ${(6190).toLocaleString()} out`);
+        sess.liveStream = { step: 3, tokens: 10 }; rev.value++; await tick();
+        assert.equal(line(), `${(525735).toLocaleString()} in, ${(6200).toLocaleString()} out`, "it moves while the run goes on");
+        assert.equal(host.querySelectorAll('.sum-line[data-field="tokens"] dt')[0].textContent, "Tokens");
+        assert.equal(tokenTotalsWords(undefined), null);
+    } finally { render(null, host); sessionMap.delete("local:a1b2c3d4"); }
+});
+
+test("the composer's token totals are drawn in the dev view and the panel's focus mode, not on the calm page, where the gauge stays", async () => {
+    const { JSDOM } = await import("jsdom");
+    const { createRequire } = await import("node:module");
+    const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { pretendToBeVisual: true, url: "https://chat.test/" });
+    for (const k of ["localStorage", "window", "document", "Node", "FileReader", "Event", "HTMLElement"]) {
+        Object.defineProperty(globalThis, k, { value: dom.window[k], configurable: true, writable: true });
+    }
+    const { h, render } = createRequire(import.meta.url)("preact");
+    const { RunStatsBar } = await import("../src/sidebar/transcript/agent-detail.tsx");
+    const { UsageBar } = await import("../src/sidebar/transcript/usage.tsx");
+    const { focusMode, rev } = await import("../src/sidebar/store.ts");
+    const host = dom.window.document.getElementById("root");
+    const root = dom.window.document.documentElement;
+    const tick = () => new Promise((r) => setTimeout(r, 30));
+    const s = { hash: "a1b2c3d4", kind: "agent", model: "m", config: { model: "m" }, turns: [], steps: [{ step: 1, ts: 1000, usage: use(1200, 34) }] };
+    const was = focusMode.value;
+    const draw = async (calm, focus) => {
+        root.toggleAttribute("data-calm", calm); focusMode.value = focus; rev.value++;
+        render(h("div", null, h(RunStatsBar, { s }), h(UsageBar, { s })), host);
+        await tick();
+        assert.ok(host.querySelector(".usage-gauge"), "the context gauge is drawn in every view");
+        return host.querySelector(".run-stats")?.textContent ?? "";
+    };
+    try {
+        assert.match(await draw(false, false), /in.*out/, "dev view");
+        assert.match(await draw(false, true), /in.*out/, "the panel's focus mode");
+        assert.doesNotMatch(await draw(true, true), /\bin\b|\bout\b/, "the calm chat page");
+        assert.match(await draw(false, false), /in.*out/, "and back again");
+    } finally { render(null, host); focusMode.value = was; root.removeAttribute("data-calm"); }
+});

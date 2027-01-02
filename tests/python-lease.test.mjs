@@ -456,7 +456,9 @@ test("each why the sandbox reports reaches the model as its own sentence: an int
     const none = pyCancelText({ how: "killed", why: "no-channel" });
     assert.match(none, /no way to interrupt/);
     assert.doesNotMatch(none, /inside a C function|C call held|SIGINT/);
-    for (const t of [unread, swallowed, none]) assert.match(t, /names are lost/, `the cost stays stated: ${t}`);
+    const crashed = pyCancelText({ how: "killed", why: "crashed" });
+    assert.equal(crashed, "the Python interpreter crashed before the cell ended, so the sandbox was terminated; this run's names are lost.");
+    for (const t of [unread, swallowed, none, crashed]) assert.match(t, /names are lost/, `the cost stays stated: ${t}`);
 });
 
 // --- what a stop that is not the model's says of the run's names ---
@@ -929,7 +931,7 @@ async function nextTurn(runId) {
 const taskRecs = async (run, kind) => (await runLog.forRun(run)).filter((e) => e.subsystem === "task" && e.kind === kind);
 
 test("a detached cell is written through as a v1 row with its ref; its end, then its delivery, are written too", T, async () => {
-    const c = await detached({ carry: () => ({ image: "data:image/png;base64,AAAA" }) });
+    const c = await detached({ carry: () => ({ image: "data:image/png;base64,iVBORw0KGgo=" }) });
     let rows = stored(c.runId);
     assert.equal(rows.length, 1);
     assert.deepEqual({ v: rows[0].v, id: rows[0].id, tool: rows[0].tool, status: rows[0].status, delivered: rows[0].delivered, ref: rows[0].ref }, { v: 1, id: c.r.id, tool: "python_exec", status: "running", delivered: false, ref: { kind: "py", cell: c.id, capMs: PY_DETACHED_MAX_MS } }, "the ref carries the cap the sandbox applied (none given: the ceiling)");
@@ -939,7 +941,7 @@ test("a detached cell is written through as a v1 row with its ref; its end, then
     await until(() => stored(c.runId)[0].status === "done");
     rows = stored(c.runId);
     assert.equal(rows[0].text, "out: x");
-    assert.equal(rows[0].image, "data:image/png;base64,AAAA");
+    assert.equal(rows[0].image, "data:image/png;base64,iVBORw0KGgo=");
     assert.equal(typeof rows[0].endedMs, "number");
     assert.equal(rows[0].delivered, false, "queued, not read");
     for (const forbidden of ["exec", "waiter", "ending", "settle"]) assert.equal(forbidden in rows[0], false, `${forbidden} must never be stored`);
@@ -1062,6 +1064,29 @@ test("EVICTION: a stored running row, a new worker and PY_DONE: PY_RESULT is ask
     assert.deepEqual(t2.inbox(), [], "exactly once");
     resultAnswer = { result: null };
     await done(c);
+});
+
+test("EVICTION: which names the cell set are told once, for the step that started it, and stay out of the stored row; a cancelled cell's are not told", T, async () => {
+    const { onTaskNames } = await import("../src/sw/sw-tasks.ts");
+    const told = [], names = { ns: "11111111-2222-3333-4444-555555555555", order: 1, set: ["zebra_total"], gone: [] };
+    onTaskNames((...a) => { told.push(a); });
+    try {
+        const c = await detached({ seq: 4 });
+        runControllers.delete(c.runId); runInboxes.delete(c.runId);
+        evict();
+        resultAnswer = { result: { ok: true, stdout: "", value: 42, names } };
+        await pythonDone({ type: "PY_DONE", cell: c.id, run: c.runId, ok: true, bytes: 9 }, OFFSCREEN);
+        await until(() => stored(c.runId)?.[0]?.status === "done");
+        await pythonDone({ type: "PY_DONE", cell: c.id, run: c.runId, ok: true, bytes: 9 }, OFFSCREEN);
+        assert.deepEqual(told, [[c.runId, 4, names]]);
+        assert.ok(!JSON.stringify(stored(c.runId)).includes("zebra_total"));
+        await done(c);
+        const k = await detached({ seq: 5 });
+        await taskAction(k.runId, { op: "cancel", id: k.r.id });
+        k.resolve({ out: "late", names });
+        await done(k);
+        assert.equal(told.length, 1);
+    } finally { onTaskNames(() => {}); resultAnswer = { result: null }; }
 });
 
 test("EVICTION: a failed cell's result is a failed task with the Python error; a cut stdout uses the tool's output cap", T, async () => {

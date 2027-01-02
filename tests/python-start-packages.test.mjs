@@ -21,9 +21,8 @@ test("the worker loads its start-up packages through startPackages and nowhere e
 });
 
 test("the worker loads its lazy packages at the start one at a time, through loadInOrder", () => {
-    // `complete()` keeps a `loadPackage(PY_LAZY_LOADS)` of its own, for a worker that did not load them at its start.
-    const boot = read("src/python/python-worker.ts").match(/await startPackages\(py, async \(\) => \{[\s\S]*?\n {8}\}\);/)?.[0] ?? "";
-    assert.strictEqual(boot.match(/await loadInOrder\(py, PY_LAZY_LOADS\)/g)?.length, 1);
+    const boot = read("src/python/python-worker.ts").match(/await startPackages\(py, async \(\) => \{[\s\S]*?\n {8}\}, recorded\);/)?.[0] ?? "";
+    assert.strictEqual(boot.match(/await loadInOrder\(py, PY_LAZY_LOADS, recorded\)/g)?.length, 1);
     assert.ok(!/\bpy\.loadPackage\(/.test(boot.replace(/^\s*\/\/.*$/gm, "")));
 });
 

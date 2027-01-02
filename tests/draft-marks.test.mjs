@@ -167,6 +167,19 @@ test("page: another tab's write marks or unmarks the key here (the window's stor
     assert.equal(c.n, 2, "a key that is not a draft's changes nothing");
 });
 
+test("page: another tab clearing all storage (an event with a null key) unmarks every text draft and keeps one held in memory", async () => {
+    const D = await page();
+    D.saveDraft("rt:a", "one");
+    D.saveDraft("rt:b", "two");
+    D.saveDraftImages("rt:pic", [IMG]);
+    assert.deepEqual([...D.draftKeys()].sort(), ["rt:a", "rt:b", "rt:pic"]);
+    const c = counter(D);
+    ls.clear();
+    for (const h of storageHandlers) h({ key: null });
+    assert.deepEqual([...D.draftKeys()], ["rt:pic"], "the image is this page's own, so its mark stays");
+    assert.equal(c.n, 1, "the list is told once");
+});
+
 test("page: the new-session page's draft is the key `start`", async () => {
     const D = await page();
     D.saveDraft("start", "a task");

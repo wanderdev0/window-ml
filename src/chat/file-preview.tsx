@@ -12,6 +12,8 @@ import type { ChatStore } from "./chat-store";
 import { visibleControlsLine } from "../agent/security";
 import { Name } from "../sidebar/visible-text";
 import { OverlayShell } from "./overlay-shell";
+import { ViewerActions } from "./file-viewer-actions";
+import type { DirState } from "./files-tree";
 import { SheetGrid, SheetNames, sheetNotice } from "./sheet-table";
 
 /** Why an open overlay no longer shows its file: the next listing of its folder dropped the file or hid it from the model. */
@@ -36,12 +38,20 @@ export const fileViewers = signal(0);   // state: plumbing (mounted overlays)
 /** The control the open overlay was opened from, focused again when it closes; null where the opener named none. */
 let returnTo: HTMLElement | null = null;   // state: ui (dropped on close)
 
+/** The open path an action of the viewer's menu is changing, and the path it has just become: until a listing shows the new
+ *  one, a listing without either says nothing about the file. */
+let leaving: string | null = null, arriving: string | null = null;   // state: ui (dropped on close and when the action is answered)
+
 /** One file the overlay can step to: its shown path and the name its row shows. */
 export interface PreviewStep { path: string; name: string }
 
 /** The previewable files of the open file's folder, in the order the panel draws them; the panel supplies it. `more`: the
  *  folder's listing has pages not read, so there may be further files. */
 export const previewSteps = signal<{ key: SessionKey; mount?: string; items: readonly PreviewStep[]; more?: boolean } | null>(null);   // state: ui (paths and names the overlay steps through; dropped on close, never file bytes)
+
+/** The folders whoever opened the file, or lists around it, has already read: what the viewer's `⋮` is decided from, so
+ *  opening a file asks the runtime for no listing of its own. The files panel and a sent file's chip supply it. */
+export const previewListing = signal<{ key: SessionKey; mount?: string; dirs: ReadonlyMap<string, DirState> } | null>(null);   // state: ui (listings the opener already holds; dropped on close, never file bytes)
 
 /** Where `path` sits in `items` and what is on either side, or null when there is nothing to step: not listed, or alone. */
 export function stepAround(items: readonly PreviewStep[], path: string): { at: number; total: number; prev?: PreviewStep; next?: PreviewStep } | null {
@@ -66,6 +76,8 @@ export function openFilePreview(key: SessionKey, path: string, name: string, mou
     if (from) returnTo = from;
     const held = previewSteps.value;   // a list without this file is another folder's or session's
     if (held && (held.key !== key || held.mount !== mount || !held.items.some((s) => s.path === path))) previewSteps.value = null;
+    const listed = previewListing.peek();
+    if (listed && (listed.key !== key || listed.mount !== mount)) previewListing.value = null;
     filePreviewOpen.value = { key, path, name, ...(mount ? { mount } : {}) };
 }
 
@@ -73,8 +85,10 @@ export function openFilePreview(key: SessionKey, path: string, name: string, mou
 export function closeFilePreview(): void {
     const to = returnTo;
     returnTo = null;
+    leaving = arriving = null;
     filePreviewOpen.value = null;
     previewSteps.value = null;
+    previewListing.value = null;
     if (to?.isConnected) to.focus();
 }
 
@@ -92,9 +106,35 @@ export function goneAfterListing(entry: FileListEntry | undefined): PreviewGone 
 /** Mark the open overlay as no longer showing its file, once; a listing that agrees with it changes nothing. */
 export function noteListing(key: SessionKey, path: string, entry: FileListEntry | undefined, mount?: string): void {
     const cur = filePreviewOpen.value;
-    if (!cur || cur.key !== key || cur.path !== path || cur.mount !== mount) return;
+    if (!cur || cur.key !== key || cur.path !== path || cur.mount !== mount || path === leaving) return;
+    if (path === arriving) { if (!entry) return; arriving = null; }
     const gone = goneAfterListing(entry);
     if (gone && cur.gone !== gone) filePreviewOpen.value = { ...cur, gone };
+}
+
+/**
+ * The viewer's menu is about to rename, move or delete `from`, a shown path of session `key`: what it returns takes the
+ * answer. A renamed or moved open file stays open under its new path; a deleted one gives way to the next, else the
+ * previous, else the overlay closes. A refusal (`undefined`) changes nothing here.
+ */
+function actingOn(key: SessionKey, from: string): (to: string | null | undefined) => void {
+    const open = filePreviewOpen.peek(), steps = openSteps();
+    const path = open && open.key === key && !open.mount && (open.path === from || open.path.startsWith(`${from}/`)) ? open.path : null;
+    if (path != null) leaving = path;
+    return (to) => {
+        if (path == null) return;
+        leaving = null;
+        const cur = filePreviewOpen.peek();
+        if (to === undefined || !cur || cur.key !== key || cur.path !== path) return;   // refused, or the person moved on
+        if (to === null) {
+            const next = steps?.next ?? steps?.prev;
+            if (next) openFilePreview(key, next.path, next.name); else closeFilePreview();
+            return;
+        }
+        const now = to + path.slice(from.length);
+        openFilePreview(key, now, now.slice(now.lastIndexOf("/") + 1));
+        arriving = now;
+    };
 }
 
 /** What the overlay holds of the file: only while it is open and only in the component. `asked` is the sheet the answer
@@ -142,8 +182,9 @@ function readBody(data: FilePreview, path: string, raw: boolean): { node: preact
 }
 
 /**
- * The file overlay: the open file's name at the left of the bar; previous, position and next (when its folder holds more than one
- * previewable file), then a rendered/raw switch (when a renderer draws the file) and Close at the right; and the body, which is one of loading, the runtime's refusal as plain text, the text (rendered or numbered lines), or
+ * The file overlay: previous, position and next (when its folder holds more than one previewable file) at the left of the bar,
+ * then the open file's name; a rendered/raw switch (when a renderer draws the file), the file's `⋮` (the files panel row's
+ * menu, where that offers anything) and Close at the right; and the body, which is one of loading, the runtime's refusal as plain text, the text (rendered or numbered lines), or
  * "Not a text file" with its size. A read that stopped at the runtime's bound says so in one line under the bar.
  * A workbook draws one sheet's cell values as a grid, under a row of its sheet names when it has more than one, and the
  * line under the bar always says what is not drawn.
@@ -187,7 +228,8 @@ export function FilePreviewOverlay({ store }: { store: ChatStore }) {
             if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
             const around = openSteps();
             const target = e.target as Element | null;
-            if (!around || target?.closest?.(OWN_ARROWS) || scrollsSideways(target)) return;
+            // a menu or a dialog over the overlay has the keys: no file changes under it
+            if (!around || target?.closest?.(OWN_ARROWS) || scrollsSideways(target) || document.querySelector(".chat-overlay-named [role=menu], .chat-dialog")) return;
             e.preventDefault();
             e.stopPropagation();
             const to = e.key === "ArrowLeft" ? around.prev : around.next;
@@ -217,7 +259,10 @@ export function FilePreviewOverlay({ store }: { store: ChatStore }) {
         : shown.s === "refused" ? <p class="chat-preview-note" role="alert">{shown.message}</p>
         : view!.node;
     return (
-        <OverlayShell label={visibleControlsLine(`File ${open.name}`)} name={<Name text={open.name} />} onClose={closeFilePreview} notice={cut}
+        // keyed by what it lists: its tree, rename field and dialogs are one session's
+        <ViewerActions key={`${open.key}\u0000${open.mount ?? ""}`} store={store} sessionKey={open.key} path={open.path} mount={open.mount} gone={!!gone} listed={previewListing}
+            onListing={(path, entry) => noteListing(open.key, path, entry)} onSend={(from) => actingOn(open.key, from)}>{({ menu, field, notes }) => (
+        <OverlayShell label={visibleControlsLine(`File ${open.name}`)} name={field ?? <Name text={open.name} />} onClose={closeFilePreview} notice={cut} below={notes}
             steps={around ? (
                 <div class="chat-preview-steps">
                     <button class="hbtn" aria-label="Previous file" disabled={!around.prev} {...cursorTipOn("Previous file (←)")} onClick={() => stepTo(around.prev)}><IconBack /></button>
@@ -235,6 +280,8 @@ export function FilePreviewOverlay({ store }: { store: ChatStore }) {
                     // the switch's room, held empty so previous and next do not move from one file to another
                     <div class="chat-seg chat-preview-segroom" aria-hidden="true"><span class="chat-seg-opt"><IconRows /></span><span class="chat-seg-opt"><IconCode /></span></div>
                 ) : null}
+                {/* its room is held where the file offers nothing, so the switch beside it does not move */}
+                <span class="chat-overlay-more">{menu}</span>
                 <button class="hbtn" aria-label="Close" {...cursorTipOn("Close (Esc)")} onClick={closeFilePreview}><IconClose /></button>
             </>}>
             {sheets ? (
@@ -245,5 +292,6 @@ export function FilePreviewOverlay({ store }: { store: ChatStore }) {
                 </div>
             ) : content}
         </OverlayShell>
+        )}</ViewerActions>
     );
 }

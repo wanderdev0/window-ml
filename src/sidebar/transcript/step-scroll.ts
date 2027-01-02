@@ -48,6 +48,16 @@ export function visibleAnchor(root: Element, slot: "in" | "out"): Element | null
     return shown ?? null;
 }
 
+/** Where a jump puts what it lands on: in the middle, or at the top when it is taller than the box it scrolls in, whose
+ *  middle would leave its first line (a step's title) above the edge.
+ *  @param el the step or the cell jumped to */
+function landing(el: Element): "center" | "start" {
+    for (let box = el.parentElement; box; box = box.parentElement) {
+        if (box.scrollHeight > box.clientHeight && /^(auto|scroll)$/.test(getComputedStyle(box).overflowY)) return el.getBoundingClientRect().height > box.clientHeight ? "start" : "center";
+    }
+    return "center";
+}
+
 /** Scroll to a cited step — and, when the citation named a SLOT, to the cell inside it that the slot is
  *  actually about. A `python-in` step renders a source block AND the input dataframes; a `python-out` renders
  *  stdout AND the returned value. Landing on the step container means the reader still has to find the part
@@ -109,7 +119,8 @@ export function scrollToStepSeq(seq?: number, hash?: string, slot?: "in" | "out"
         const frames = typeof requestAnimationFrame === "function";
         if (!collapsed || !frames) {
             const cell = slot ? visibleAnchor(row, slot) : null;
-            (cell ?? row).scrollIntoView({ block: "center", behavior: "smooth" });
+            const target = cell ?? row;
+            target.scrollIntoView({ block: landing(target), behavior: "smooth" });
         } else {
             let tries = 0, lastH = -1;
             const settle = (): void => {
@@ -123,7 +134,7 @@ export function scrollToStepSeq(seq?: number, hash?: string, slot?: "in" | "out"
                 lastH = h;
                 if (stable || ++tries >= 24) {
                     const target = (again && slot ? visibleAnchor(again, slot) : null) ?? again ?? row;
-                    target.scrollIntoView({ block: "center", behavior: "smooth" });
+                    target.scrollIntoView({ block: landing(target), behavior: "smooth" });
                     return;
                 }
                 requestAnimationFrame(settle);

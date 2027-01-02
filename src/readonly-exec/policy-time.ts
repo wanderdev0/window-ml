@@ -6,8 +6,7 @@
 // cannot says so. It fails toward "in another way": every form by which the evaluator could answer `now` is one or the other
 // (tests/policy-time.test.mjs pairs the two).
 
-import { Parser, type Node } from "./parser";
-import { tokenize } from "./tokenizer";
+import { readPolicy, type Node } from "./read-script";
 
 const ORDER = new Set(["<", "<=", ">", ">="]);   // state: fixed
 /** `<literal> < c.now` said from `c.now`'s side. */
@@ -62,19 +61,24 @@ function walk(n: unknown, visit: (n: Node) => boolean | void): void {
     for (const v of Object.values(n)) walk(v, visit);
 }
 
+/** Whether a callee is `Date.parse` or `Date.UTC`, written so. */
+const pureDateCall = (f: Node | undefined): boolean => f?.type === "Member" && f.computed !== true && f.optional !== true && (f.prop === "parse" || f.prop === "UTC") && f.obj?.type === "Ident" && f.obj.name === "Date";
+
 /**
  * Read a policy's source for the time (POLICIES.md, "A rule that reads the time", the table of forms). `other` is set by a
  * read written `.now` that is not such a compare, a pattern that takes `now`, the key `"now"`, and a key computed at run
  * time on what may be the call: on the call's own name, or on anything once the call was bound, passed or spread
- * elsewhere, since a name for it can then be any name. A source that does not parse reads nothing.
+ * elsewhere, since a name for it can then be any name. `Date` sets it too, in every form that can give the clock: the name
+ * anywhere but in `Date.parse(…)` and `Date.UTC(…)`, and every `new Date` but one with exactly one written argument. A source that does not parse reads nothing.
  * @param source the policy's source
  */
 export function clockScan(source: string): ClockScan {
     let ast: Node;
-    try { ast = new Parser(tokenize(source)).parseProgram(); } catch { return { atoms: [], other: false }; }
+    try { ast = readPolicy(source); } catch { return { atoms: [], other: false }; }
     const fn = policyFn(ast), name = callName(fn);
-    // A function whose parameter is a pattern of names, or which has none, binds the call to nothing.
-    let escapes = !fn || (name === undefined && fn.params.length > 0 && fn.params[0]?.type !== "ObjectPattern");
+    // A function whose parameter is a pattern of names, or which has none, binds the call to nothing. A pattern's rest is a copy
+    // of the call: it has no `now`, but is followed no better than any other name for it.
+    let escapes = !fn || (name === undefined && fn.params.length > 0 && (fn.params[0]?.type !== "ObjectPattern" || !!fn.params[0].rest));
     // Reading a member of the call keeps it where it is; its name anywhere else may hand it on.
     const mark = (n: Node): boolean | void => {
         if (n.type === "Member" && n.obj?.type === "Ident" && n.obj.name === name) { walk(n.prop, mark); return false; }
@@ -83,9 +87,13 @@ export function clockScan(source: string): ClockScan {
     if (name !== undefined) walk(ast, mark);
     const atoms: ClockAtom[] = [];
     let other = false;
-    walk(ast, (n) => {
+    walk(ast, function read(n): boolean | void {
         const atom = instantCompare(n, name);
         if (atom) { atoms.push(atom); return false; }
+        if (n.type === "Ident" && n.name === "Date") other = true;
+        if (n.type === "New" && n.ctor === "Date" && (n.args.length !== 1 || n.args[0].type === "Spread")) other = true;
+        // `Date.parse(…)` and `Date.UTC(…)` read their arguments and no clock.
+        if (n.type === "Call" && n.optional !== true && pureDateCall(n.callee)) { walk(n.args, read); return false; }
         if (n.type === "ObjectPattern" && n.keys.includes("now")) other = true;
         if (n.type !== "Member") return;
         if (!n.computed) { if (n.prop === "now") other = true; return; }
@@ -117,7 +125,7 @@ export function policyEnds(source: string): string | undefined {
         else if (n.type === "Unary" && n.op === "!") needs(n.arg, !holds);
     };
     try {
-        const fn = policyFn(new Parser(tokenize(source)).parseProgram());
+        const fn = policyFn(readPolicy(source));
         name = callName(fn);
         if (fn?.body.type === "ExprBody") needs(fn.body.expr, true);
     } catch { return undefined; }

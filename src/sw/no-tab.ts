@@ -62,7 +62,7 @@ export interface NoTabExecOffer {
 }
 
 /** What a no-tab survey reads, naming `ml.sh` only for a run offered it. */
-const surveyReach = (sh: boolean): string => (sh ? "the run's own context, its pointers and `ml.sh`" : "the run's own context and its pointers");
+const surveyReach = (sh: boolean): string => (sh ? "the run's own context, its pointers, files (`ml.fs`) and `ml.sh`" : "the run's own context, its pointers and files (`ml.fs`)");
 
 /** What the JS sandbox's `ml` has (docs/spec/JS_SANDBOX.md, "Its `ml`"), naming `ml.sh` only for a run offered it. */
 const sandboxReach = (sh: boolean): string => (sh ? "`ml.sh`, `ml.fetch` and its pointers" : "`ml.fetch` and its pointers");
@@ -88,6 +88,15 @@ export const noTabExecClause = (o: NoTabExecOffer): string => o.ar
  */
 export const noTabExecNoPage = (o: Pick<NoTabExecOffer, "python">): string =>
     `Error: this run has no tab, so a script here has no \`document\` or page, and \`exec\` runs only scripts that use neither.${o.python ? " Use `python_exec` for anything else." : ""} The person can bring this session to a tab.`;
+
+/**
+ * An `exec` of a run with no tab that names `ml.fs` and is outside the dialect, because it writes or uses a construct the
+ * dialect lacks. The JS sandbox has no `ml.fs`, so it runs nowhere and nobody is asked.
+ * @param o what the run was offered (only `python` is read)
+ * @returns the tool result's text
+ */
+export const noTabExecFsReads = (o: Pick<NoTabExecOffer, "python">): string =>
+    `Error: this run has no tab, so \`ml.fs\` only reads, and only in a read-only script. Nothing ran.${o.python ? " To write a file, use `python_exec`." : ""}`;
 
 /**
  * The standard names a page's script has and the JS sandbox lacks (QuickJS has the language and no web platform). Held
@@ -224,11 +233,12 @@ const nsGoneClause = (loss?: { at: number; reason: string }): string =>
  * @param o the page it ran on (its URL, printed by {@link noteUrl}), whether its Python namespace is gone, the stored
  *   loss it was not told of (named in the clause), whether it has `navigate`, and, for a run with `exec`, what its
  *   `exec` reaches ({@link noTabExecClause}); `restarted`, a run live on a tab
- *   when the browser restarted (browser-session.ts), is told that instead of a tab that is not open
+ *   when the browser restarted (browser-session.ts), is told that instead of a tab that is not open; `tabMoved`, its
+ *   tab is open and shows another page, which is never named
  * @returns the note
  */
-export const resumedNoTabNote = (o: { fromUrl?: string; nsGone: boolean; nsLoss?: { at: number; reason: string }; navigate: boolean; exec?: NoTabExecOffer; restarted?: boolean }): string =>
-    `[this session was resumed with no tab: ${o.restarted ? "the browser restarted after it ran on a tab" : "the tab it ran on"}${o.fromUrl ? ` (${noteUrl(o.fromUrl)})` : ""}${o.restarted ? "" : " is not open"}. The tools that need a page answer that they need one; the others work.${o.exec ? noTabExecClause(o.exec) : ""}${o.nsGone ? nsGoneClause(o.nsLoss) : ""}${o.navigate ? NO_TAB_NAV_CLAUSE : ""}]`;
+export const resumedNoTabNote = (o: { fromUrl?: string; nsGone: boolean; nsLoss?: { at: number; reason: string }; navigate: boolean; exec?: NoTabExecOffer; restarted?: boolean; tabMoved?: boolean }): string =>
+    `[this session was resumed with no tab: ${o.restarted ? "the browser restarted after it ran on a tab" : "the tab it ran on"}${o.fromUrl ? ` (${noteUrl(o.fromUrl)})` : ""}${o.restarted ? "" : o.tabMoved ? " is now on another page" : " is not open"}. The tools that need a page answer that they need one; the others work.${o.exec ? noTabExecClause(o.exec) : ""}${o.nsGone ? nsGoneClause(o.nsLoss) : ""}${o.navigate ? NO_TAB_NAV_CLAUSE : ""}]`;
 
 /**
  * A payload without the no-tab note it last gave the model (`StartRunPayload.noTabTold`): what every way onto a tab

@@ -101,6 +101,23 @@ for (const [name, answer] of ENDS) {
     });
 }
 
+// --- a stopped call ---
+
+for (const at of [0, 1, 2]) test(at ? `a cell whose call is stopped during wait ${at} for the offscreen document is not sent, and its client is closed` : "control: a call that is not stopped is sent again once the document is back", async () => {
+    // guards: a call that was stopped starts nothing after its stop.
+    let waits = 0, stopped = false, handle;
+    const sent = [];
+    const deps = {
+        ensure: async () => { if (++waits === at) stopped = true; },
+        send: async (m) => { sent.push(stopped); if (sent.length === 1) throw new Error("Could not establish connection. Receiving end does not exist."); return ok(); },
+        forget() {}, open: (c) => { const w = openWireClient(c); handle = w.handle; return w; },
+    };
+    const r = await runJsCell({ run: "r-stop", script: "x", stopped: () => stopped }, deps);
+    assert.deepEqual(sent, at === 1 ? [] : at === 2 ? [false] : [false, false], "sent only while the call is live");
+    assert.equal(r.ok, at === 0);
+    assert.equal(wireClient(handle), undefined);
+});
+
 // --- the offscreen document gone ---
 
 test("the offscreen document gone once is created again and the cell runs; gone for good, the cell reads the crash and its client is closed", async () => {

@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { serveStatic } from "./static-server.mjs";
 import { runsOf } from "./frame-runs.mjs";
+import { pressOpen } from "./open-answer.mjs";
 
 const ROOT = path.resolve(process.env.E2E_DIST_WEB || "dist-web");
 const DESKTOP = { width: 1280, height: 800 };
@@ -265,6 +266,154 @@ test("7. the composer's placeholder fades between its two sentences instead of c
     expect(f[swap].a, `the words changed while the placeholder was ${f[swap].a} visible\n${dump}`).toBeLessThan(0.15);
     expect(f.some((x) => x.a > 0.1 && x.a < 0.9), `no frame between visible and hidden\n${dump}`).toBe(true);
     expect(f.at(-1).a, dump).toBeGreaterThan(0.95);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- an entrance plays only for what arrives while the chat is open ---
+
+/** Records, from the first frame of the page, every finite animation that starts under the transcript: CSS ones by their
+ *  `animationstart`, script ones (`element.animate`) by sampling each frame. Two are left out, neither an entrance: an answer
+ *  button's hold (its card takes no press yet), and the transcript's own edge fade, which follows the scroll place. Read and cleared as `window.__entered`. */
+const RECORD_ENTRANCES = () => {
+    const seen = window.__entered = [];
+    const note = (name, el) => {
+        if (!el?.closest?.(".chat-transcript") || el.matches(".chat-transcript, .appr-btn.held")) return;
+        const what = `${name} on ${String(el.className?.baseVal ?? el.className)}`;
+        if (!seen.includes(what)) seen.push(what);
+    };
+    const finite = (a) => a.effect?.getTiming().iterations !== Infinity;
+    document.addEventListener("animationstart", (e) => {
+        const a = e.target.getAnimations().find((x) => x.animationName === e.animationName);
+        if (!a || finite(a)) note(e.animationName, e.target);
+    }, true);
+    const tick = () => {
+        for (const a of document.getAnimations()) if (!a.animationName && !a.transitionProperty && finite(a)) note("element.animate", a.effect?.target);
+        requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+};
+/** What entered since the last call, once the transcript has had `ms` to draw. */
+const entered = async (page, ms = 900) => { await page.waitForTimeout(ms); return page.evaluate(() => window.__entered.splice(0)); };
+
+test("opening a chat, switching to one and paging back in play no entrance animation, however recent its stamps", async () => {
+    const page = await browser.newPage({ viewport: DESKTOP });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.addInitScript(RECORD_ENTRANCES);
+    // The demo world's own sessions, each drawn by the page load itself: one waits at a gate, two hold finished steps.
+    for (const key of ["laptop:3f9a0c21", "laptop:5e6f7a80", "laptop:c0ffee12"]) {
+        await page.goto("about:blank");
+        await page.goto(server.url + `#/s/${encodeURIComponent(key)}`);
+        await page.locator(".chat-transcript").locator(".astep.tool, .astreak").first().waitFor();   // a run of like steps is one streak row
+        expect(await entered(page), `opening ${key}`).toEqual([]);
+    }
+    // Three sessions stamped NOW, so only the page's knowing it drew them on opening holds them still: 70 titled steps, each
+    // after its own prose so they stand as rows; one step waiting at a gate; and a second of the same shape to switch to.
+    await page.evaluate(() => {
+        const now = Date.now();
+        const add = (hash, n, last, asked) => {
+            const ev = (over, i) => ({ id: `${hash}-${i}`, ts: now, save: true, session: { hash, turn: 0 }, ...over });
+            const events = [ev({ kind: "agent", task: "read the page", model: "qwen3:32b", maxSteps: 99, config: undefined }, 0)];
+            for (let i = 1; i <= n; i++) events.push(ev({ kind: "agent-step", step: i, seq: i, thought: `Looking at part ${i}.`, tool: "exec", approval: "readonly", arguments: { js: "document.title", title: `Read part ${i}` }, result: "ok", toolMs: 20 }, i));
+            if (last) events.push(ev({ kind: "agent-step", step: n + 1, seq: n + 1, tool: "exec", arguments: { js: "document.title = 'x'", title: "Rename the page" }, ...last }, n + 1));
+            // A detached cell's call, waiting on the deck under the run.
+            if (asked) events.push(ev({ kind: "agent-task-ask", ask: { id: "a000000000000000000000001", kind: "sh", state: "pending", raisedAt: now, expiresAt: now + 300_000,
+                task: { id: "t1", step: 1, localStep: 1, seq: 1, detachedAt: now }, facts: { argv: ["git", "status"], program: { path: "/usr/bin/git", inRoot: false }, cwd: { path: "/w/proj", inRoot: true },
+                    env: { set: [], free: true }, secrets: [], paths: [], repoConfigRunsCode: false, effects: "unknown", described: false, why: [], runner: false, mode: "host", sandboxed: true, placement: "host-sandbox" } } }, n + 2));
+            globalThis.__chatFake.addSession({ id: { runtime: "laptop", hash }, kind: "agent", status: last?.awaitingApproval ? "waiting" : asked ? "running" : "done", createdTs: now, lastTs: now, pendingApprovals: last?.awaitingApproval ? 1 : 0, saved: true, title: hash, task: "read the page", model: "qwen3:32b" }, events);
+        };
+        add("aaaa1111", 70);
+        add("bbbb2222", 3, { pending: true, awaitingApproval: true });
+        add("cccc3333", 72, undefined, true);
+    });
+    const go = (hash) => page.evaluate((h) => { location.hash = `#/s/${encodeURIComponent("laptop:" + h)}`; }, hash);
+    await entered(page);
+    for (const hash of ["aaaa1111", "bbbb2222", "cccc3333", "aaaa1111"]) {
+        await go(hash);
+        await expect(page.locator(".chat-transcript .astep.tool .astep-said").last()).toBeVisible();
+        if (hash === "cccc3333") await expect(page.locator(".task-ask-deck .task-ask-card")).toBeVisible();
+        expect(await entered(page), `switching to ${hash}`).toEqual([]);
+    }
+    // Paging back in: the oldest steps are outside the window until the reader nears the top.
+    await expect(page.locator('[data-astep-seq="1"]')).toHaveCount(0);
+    await expect(async () => {
+        await page.evaluate(() => { const t = document.querySelector(".chat-transcript"); t.dispatchEvent(new WheelEvent("wheel", { bubbles: true })); t.scrollTop = 0; });
+        await expect(page.locator('[data-astep-seq="1"]')).toHaveCount(1, { timeout: 500 });
+    }).toPass();
+    expect(await entered(page), "paging back in").toEqual([]);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("a card already waiting when its chat is opened plays no entrance and still holds its answers: a press inside the hold answers nothing, one after it answers once", async () => {
+    const page = await browser.newPage({ viewport: DESKTOP });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(server.url);
+    await page.locator(".chat").waitFor();
+    await page.evaluate(() => {
+        window.__pressed = [];
+        window.addEventListener("pointerdown", (e) => { const b = e.target.closest?.(".appr-btn"); window.__pressed.push({ yes: !!b?.matches(".yes"), held: !!b?.classList.contains("held") }); }, true);
+    });
+    const answers = (hash) => page.evaluate((h) => globalThis.__chatFake.commands.filter((c) => c.type === "approval.answer" && c.session?.hash === h).map((c) => c.decision), hash);
+    const yes = page.locator(".chat-transcript .astep-approve.drawn .appr-btn.yes");
+    // The hold is short: a press this driver delivered after it proves nothing about it, so another chat is opened then.
+    let met;
+    for (const hash of ["eeee0001", "eeee0002", "eeee0003", "eeee0004"]) {
+        await page.evaluate((hash) => {
+            const now = Date.now(), ev = (o, i) => ({ id: `${hash}-${i}`, ts: now, save: true, session: { hash, turn: 0 }, ...o });
+            globalThis.__chatFake.addSession({ id: { runtime: "laptop", hash }, kind: "agent", status: "waiting", createdTs: now, lastTs: now, pendingApprovals: 1, saved: true, title: hash, task: "rename the page", model: "qwen3:32b" }, [
+                ev({ kind: "agent", task: "rename the page", model: "qwen3:32b", maxSteps: 30, config: undefined }, 0),
+                ev({ kind: "agent-step", step: 1, seq: 1, tool: "exec", arguments: { js: "document.title = 'x'", title: "Rename the page" }, pending: true, awaitingApproval: true }, 1),
+            ]);
+            window.__pressed.length = 0;
+            location.hash = `#/s/${encodeURIComponent("laptop:" + hash)}`;
+        }, hash);
+        const at = await (await page.waitForFunction((h) => {
+            if (!decodeURIComponent(location.hash).endsWith(h)) return null;
+            const b = document.querySelector(".chat-transcript .astep-approve.drawn .appr-btn.yes.held"), r = b?.getBoundingClientRect();
+            const c = r && { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+            return c && document.elementFromPoint(c.x, c.y)?.closest(".appr-btn") === b ? c : null;
+        }, hash)).jsonValue();
+        await page.mouse.click(at.x, at.y);
+        const [press] = await page.evaluate(() => window.__pressed);
+        if (press?.yes && press.held) { met = hash; break; }
+    }
+    expect(met, "a press reached the button inside its hold").toBeTruthy();
+    await expect(yes).not.toHaveClass(/\bheld\b/);
+    expect(await answers(met), "the press inside the hold").toEqual([]);
+    await pressOpen(yes);
+    await expect.poll(() => answers(met)).toEqual(["approve"]);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("a step, its title and its gate that arrive while the chat is open still ease in, and a step opened by hand still eases open", async () => {
+    const page = await browser.newPage({ viewport: DESKTOP });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.addInitScript(RECORD_ENTRANCES);
+    await page.goto(server.url);
+    await page.locator(".chat").waitFor();
+    const emit = (ev) => page.evaluate((ev) => globalThis.__chatFake.emit("laptop:dddd4444", { id: `dddd4444-${ev.seq ?? 0}`, ts: Date.now(), save: true, session: { hash: "dddd4444", turn: 0 }, ...ev }), ev);
+    await page.evaluate(() => {
+        const now = Date.now();
+        globalThis.__chatFake.addSession({ id: { runtime: "laptop", hash: "dddd4444" }, kind: "agent", status: "running", createdTs: now, lastTs: now, pendingApprovals: 0, saved: true, title: "Live", task: "read the page", model: "qwen3:32b" },
+            [{ id: "dddd4444-0", ts: now, save: true, session: { hash: "dddd4444", turn: 0 }, kind: "agent", task: "read the page", model: "qwen3:32b", maxSteps: 30, config: undefined }]);
+        location.hash = `#/s/${encodeURIComponent("laptop:dddd4444")}`;
+    });
+    await page.locator(".chat-transcript .msg.user").waitFor();
+    await entered(page);
+    await emit({ kind: "agent-step", step: 1, seq: 1, tool: "exec", approval: "readonly", arguments: { js: "document.title", title: "Read the title" }, result: "ok", toolMs: 20 });
+    const arrived = (await entered(page)).join("\n");
+    expect(arrived, "the row").toContain("chat-tool-in on astep tool fresh");
+    expect(arrived, "its title").toContain("chat-said-in on astep-said");
+    await page.locator('[data-astep-seq="1"] .astep-head').click();
+    expect((await entered(page)).join("\n"), "opened by hand").toContain("chat-step-open on astep-body");
+    await emit({ kind: "agent-step", step: 2, seq: 2, tool: "exec", arguments: { js: "document.title = 'x'", title: "Rename the page" }, pending: true, awaitingApproval: true });
+    await expect(page.locator(".astep-approve")).toBeVisible();
+    expect((await entered(page)).join("\n"), "the gate").toContain("chat-ask-in on astep-approve");
     expect(errors).toEqual([]);
     await page.close();
 });

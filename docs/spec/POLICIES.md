@@ -72,6 +72,10 @@ function of the call's facts, fail closed (ruling 108 is the last). The whole di
 frozen record needs: it admitted recursion, helper functions and `try`/`catch`, and the last caught the host's stack
 overflow. Not built; small-fixes builds it.
 
+**What a policy's source is.** One function written as an expression, `(c) => …`, or any number of `const` declarations
+and then one function declaration, last, which is the policy's function. A function declaration anywhere else makes the
+policy broken, also where a script may have one.
+
 **Admitted.** `(c) => <expression>`, or a block of leading `const` bindings and `for…of` statements ending in one
 `return <expression>`. An expression is built from literals (string, number, boolean, an array of strings, a regex
 literal), `===`, `!==`, `&&`, `||`, `!`, same-type `<` and `>`, the ternary, strict reads on `c` (its `now`
@@ -702,7 +706,7 @@ of a matched URL, plus loopback and a private address, which stay fixed because 
 zero-stray result is reported as "matched none of the N unrelated sites it was tried on", never as "reaches no other
 site": outside the decidable fragment a measurement is a sample, and the card says so.
 
-**A rule that reads the time** (`c.now`, [`FILE_MANAGE.md`](FILE_MANAGE.md), "The current time is a fact"). There is
+**A rule that reads the time** (`c.now`, or `Date`, below, [`FILE_MANAGE.md`](FILE_MANAGE.md), "The current time is a fact"). There is
 one kind of policy: a rule whose code reads the time is stored, proposed, approved and judged as any other. What such a
 rule admits can grow after the card is answered: it may start later, widen later, or be uncovered when a stored `deny`
 stops holding. So the card never leaves the time out. Which of two things it says is read from the code, by one
@@ -734,6 +738,8 @@ the rule not derived. These are the forms.
 | Any other read by name: `c.now.slice(0, 10)`, `c.now === …`, `const t = c.now`, `c["now"]`, `({ now }) => …` | a read by name, not derived |
 | A compare with a name bound to the instant: `const T = "…"; c.now < T` | a read by name, not derived |
 | `.now` of anything else, `x.now < "2026-01-31T18:00:00Z"` included, since `x` may be the call | not derived |
+| `Date.now()`, `new Date()`, `new Date(...x)`, `new Date(y, m)`, `Date` by any other name or key | not derived |
+| `Date.parse("…")`, `Date.UTC(…)`, `new Date(x)`, whose argument reads no time | no read of the time |
 | A key computed at run time on the call: `c[k]` | not derived, since the key could be `now` |
 | A key computed at run time on any value, where the call was bound to another name or passed on | not derived, for the same reason |
 
@@ -743,6 +749,25 @@ so it covers every later time by itself, and the tree has the compares with a li
 read of the time: an `sh` proposal that reads it otherwise is refused as code outside the fragment, as one that reads any
 other fact outside it is. The known limit: an instant already past at the card is not counted or sampled, so a clock set
 back after the card can make it a later one again.
+
+**Dates in a rule.** A rule may use `Date`. `Date.now()` and `new Date()` are the instant of the judgement, the one
+`c.now` gives, to the second, however often they are read. One principle decides the rest: what JavaScript answers
+rightly is allowed, and where it would quietly answer another instant than the one written, or no instant at all, the
+rule is broken and says why. A wrong time is a call allowed, or a `deny` that never fires.
+
+- **Allowed.** `Date.parse`, `Date.UTC`, `new Date(number | text | date)`; `getTime`, `valueOf`, the UTC getters,
+  `toISOString`, `toJSON`; `<`, `<=`, `>`, `>=` and `-` with another date or a number; unary `+` and `Number()`; `===` and
+  `!==` with `null` or `undefined`; `JSON.stringify`, which gives the ISO text.
+- **A text is `YYYY-MM-DD`, or `YYYY-MM-DDTHH:MM`, then optionally `:SS` and `.s` to `.sss`, then `Z` or `+HH:MM` or
+  `-HH:MM`**, on a day that exists. JavaScript reads a time with no zone in the machine's own, so a rule would mean
+  another hour on another machine; it reads 30 February as 2 March; and a text it cannot read becomes `NaN`, which no
+  compare ever holds for.
+- **`Date.UTC` takes whole numbers in range.** JavaScript reads the year 26 as 1926, drops a fraction and rolls month 12
+  into the next year.
+- **`new Date(year, month, …)` is refused**, naming `Date.UTC`: it is a local time. So are the local getters, the setters
+  and every local-time text (`toString`, `toLocaleString`, a template, `+`).
+- **Two dates are never compared as objects.** `===` between two dates, and a lookup by a date (`includes`, `indexOf`, a
+  Set's `has`, a Map's `get`), answer "no" in JavaScript for two dates of one instant. Both are refused, naming `getTime()`.
 
 **Every allowed call says which policy allowed it**, in the run log and on the call's row, and a run's policies are
 readable by the model without approval, since reading what you may do is not an escalation. Where that lands

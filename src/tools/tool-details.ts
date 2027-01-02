@@ -79,8 +79,8 @@ export const EXEC_SHORT = (cap: number, ceiling: number): string =>
     "Escape hatch: run JS in the page, like one console cell. You get back what it console.logs AND its final " +
     "value (`await` and `return` work). Each is cut to " + cap + " chars, with a note saying how much you got: " +
     "return a compact summary, or `ml.schema(x)` for a big value's shape; `maxChars` (up to " + ceiling + ") with a " +
-    "`maxCharsReason` asks the human for more room. Read-only code (queries plus `.map`/`.filter`/`.reduce`/`for…of`/" +
-    "`ml.range`; no mutation, `.push`, `+=`, `for(;;)` or `for…in`) runs with NO approval prompt; anything " +
+    "`maxCharsReason` asks the human for more room. Read-only code (queries plus `.map`/`.filter`/`.reduce`/loops/" +
+    "`ml.range`; no page mutation or `for…in`) runs with NO approval prompt; anything " +
     "else asks the user first. `@tool:<id>` written in the code is that output as a plain value (no `await`). On " +
     "`ml`: `ml.pipe(text, \"grep x | head\")` filters any string; `ml.queryAll('host >>> inner')` pierces shadow " +
     "roots and same-origin iframes; `ml.a11y(el)` gives a control's role, name and the selector for click/type; " +

@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { misplacedRefusal } from "../src/sw/reply-asks.ts";
 
 const require = createRequire(import.meta.url);
-const { aimAnswer, jsonResponse, loadBackground } = require("./helpers");
+const { aimAnswer, jsonResponse, loadBackground, runIdOf } = require("./helpers");
 /** The canvases of these pages by selector, as the worker finds them, each topmost at its centre. */
 const CANVASES = { "#cv": { x: 100, y: 25 }, "#q": { x: 110, y: 25 } };
 
@@ -49,7 +49,7 @@ const config = (o = {}) => ({ chatUrl: "http://host/api/chat/completions", apiKe
 function blankRaster() {
     let n = 0;
     const ctx = new Proxy({}, { get: (t, p) => (p in t ? t[p] : typeof p === "symbol" ? undefined : p === "getImageData" ? (_x, _y, w, h) => ({ data: new Uint8ClampedArray(Math.max(1, w * h * 4)), width: w, height: h }) : p === "measureText" ? (s) => ({ width: String(s).length * 7 }) : () => {}), set: (t, p, v) => { t[p] = v; return true; } });
-    return { decode: async () => ({ source: {}, width: 1024, height: 768, close() {} }), canvas: (w, h) => ({ width: w, height: h, getContext: () => ctx }), encode: async () => `data:image/png;base64,CROP${++n}` };
+    return { decode: async () => ({ source: {}, width: 1024, height: 768, close() {} }), canvas: (w, h) => ({ width: w, height: h, getContext: () => ctx }), encode: async () => `data:image/png;base64,iVBORw0KGgoAAAANCROP${++n}` };
 }
 
 /** The page's honest answers to the worker's geometry questions: a 1024×768 viewport with a field at (10,10). */
@@ -112,7 +112,7 @@ async function run({ calls, page = () => undefined, model = "vlm-driver", cfg = 
     if (builtBy === "worker") {
         ({ hash } = await bg.context.__mlStartUserRunForTest(SITE.id, { task: "do it", surface: "hud", maxSteps: 40 }, { approvalRouting: "both" }));
     } else {
-        hash = "page-run";
+        hash = runIdOf("page-run");
         const tool = (name) => ({ name, description: name, parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] });
         void bg.send({ type: "START_RUN", payload: { runId: hash, task: "do it", systemPrompt: "sys", tools: kit.map(tool), model, think: null, maxSteps: 40, surface: "off",
             rebuild: { toolNames: kit, model, driverSees: model === "vlm-driver", visionModel: model === "vlm-driver" ? model : "reader-vl", groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: false, ...pageVision } } },

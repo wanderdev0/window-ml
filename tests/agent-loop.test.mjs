@@ -346,21 +346,21 @@ test("a step with usage but NO prose still emits usage (usage-only emit)", async
 
 test("inline vision: a tool that returns an image → pushToolImages injects it after the step", async () => {
     const { deps } = makeDeps({ turns: [toolCall("look"), reply("done")] });
-    deps.runTool = async () => ({ result: "captured", image: "data:img,SHOT", imageLabel: "viewport" });
+    deps.runTool = async () => ({ result: "captured", image: "data:image/png;base64,iVBORw0KGgoAAAANSHOT", imageLabel: "viewport" });
     const pushed = [];
     deps.pushToolImages = (m, imgs) => { pushed.push(imgs); };
     await runAgentLoop("x", { tools: [{ name: "look", capabilities: ["vision"] }] }, deps);
-    assert.deepEqual(pushed, [[{ image: "data:img,SHOT", label: "viewport" }]], "the screenshot is handed to the next turn");
+    assert.deepEqual(pushed, [[{ image: "data:image/png;base64,iVBORw0KGgoAAAANSHOT", label: "viewport" }]], "the screenshot is handed to the next turn");
 });
 
 test("inline vision: a tool returning images[] injects EACH (look's overlay + no-overlay views)", async () => {
     const { deps } = makeDeps({ turns: [toolCall("look"), reply("done")] });
-    deps.runTool = async () => ({ result: "captured", images: [{ image: "MARKED", label: "with box" }, { image: "CLEAN", label: "no box" }] });
+    deps.runTool = async () => ({ result: "captured", images: [{ image: "data:image/png;base64,iVBORw0KGgoAAAANMARK", label: "with box" }, { image: "data:image/png;base64,iVBORw0KGgoAAAANNONE", label: "no box" }] });
     const pushed = [];
     deps.pushToolImages = (m, imgs) => { pushed.push(...imgs); };
     await runAgentLoop("x", { tools: [{ name: "look", capabilities: ["vision"] }] }, deps);
     assert.equal(pushed.length, 2, "both views become separate inline images");
-    assert.deepEqual(pushed.map(p => p.image), ["MARKED", "CLEAN"]);
+    assert.deepEqual(pushed.map(p => p.image), ["data:image/png;base64,iVBORw0KGgoAAAANMARK", "data:image/png;base64,iVBORw0KGgoAAAANNONE"]);
 });
 
 test("no image → pushToolImages is never called (text-only driver / non-vision tool)", async () => {
@@ -449,6 +449,18 @@ test("pythonOutsideWhy: no recorded reason (an edited cell, or one never tried) 
     const { pythonOutsideWhy } = await import("../src/agent/python-dialect.ts");
     assert.deepEqual(pythonOutsideWhy(undefined), { line: "Outside the read-only Python dialect", detail: "This cell asked because it is outside the read-only Python dialect. A cell inside it runs without asking.", cause: "outside-dialect" });
     assert.equal("policy" in pythonOutsideWhy("x"), false, "no policy: the run log does not record it as a lapsed one");
+});
+
+test("the gate reads a refusal's place where it fits the call's own script, and the reason without it where it does not", async () => {
+    const why = { line: "Outside", detail: "", cause: "outside-dialect" }, script = "a = 1\nos.remove(a)";
+    const fits = { line: 2, col: 0, endLine: 2, endCol: 9 };
+    for (const [tool, args] of [["python_exec", { code: script }], ["exec", { js: script }], ["python_exec", { code: script, js: "x" }]]) {
+        for (const [at, kept] of [[fits, fits], [{ line: 2 }, { line: 2 }], [{ line: 3 }, undefined], [{ ...fits, endCol: 40 }, undefined]]) {
+            const { deps, calls } = makeDeps({ turns: [toolCall(tool, args), reply("done")], approve: () => false });
+            await runAgentLoop("x", { tools: [{ name: tool, requiresApproval: true }] }, { ...deps, askWhy: () => ({ ...why, at }) });
+            assert.deepEqual(calls.approve.map((c) => c.askWhy), [kept ? { ...why, at: kept } : why], `${tool} ${JSON.stringify(at)}`);
+        }
+    }
 });
 
 test("SALVAGE: empty content + reasoning → the reasoning becomes the answer (thinking model that never 'said' it)", async () => {
@@ -649,7 +661,7 @@ test("after: a gate an ORCHESTRATOR resolved (the external channel) is not a per
 
 
 // THE MACHINE in chat_metadata: each device with its memory in GiB, the VRAM total, and system RAM — and "not reported"
-// on a server without /api/info, never zeros.
+// when the read of /api/info gave nothing, never zeros.
 test("chat_metadata: capacityLines lists each device, the VRAM total and system RAM in GiB; unknown is said", async () => {
     const { capacityLines } = await import("../src/agent/agent-loop.ts");
     const { parseInfo } = await import("../src/resource/resource-capacity.ts");
@@ -667,7 +679,7 @@ test("chat_metadata: capacityLines lists each device, the VRAM total and system 
         "system RAM: 116.0 GiB in use of 128.0 GiB, 12.00 GiB free",
     ]);
     for (const l of lines) assert.doesNotMatch(l, /  /, "model-facing: no padding");
-    assert.deepEqual(capacityLines(null), ["devices: not reported (the server has no /api/info — a stock Ollama or a cloud backend)"]);
+    assert.deepEqual(capacityLines(null), ["devices: not reported by the server"]);
     assert.deepEqual(capacityLines(undefined), [], "a world that did not look prints nothing");
 });
 

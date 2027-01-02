@@ -16,7 +16,7 @@
 import { DOCK_DEFAULT, readDock, type DockLayout } from "./dock-layout";
 import { signal } from "@preact/signals";
 import { IconBrain, IconMenu } from "../sidebar/icons";
-import { calmEntered, focusMode, groupAllTools, showThinking } from "../sidebar/store";
+import { calmEntered, focusMode, groupAllTools, OUTTS_KEY, showOutTimes, showThinking } from "../sidebar/store";
 import type { PlatformPrefs } from "./platform";
 import { CODE_DEFAULT, CODE_SIZES } from "../native/text-size";
 import { placePins } from "./pin-order";
@@ -195,6 +195,8 @@ export function installViewPrefs(prefs: PlatformPrefs): void {
     groupAllTools.value = ga !== false;
     // OFF unless this device asked: the line shows while the model writes, and the finished conversation is the prose.
     showThinking.value = prefs.get<boolean>(SHOW_THINKING_KEY) === true;
+    // The panel's own setting under its own key: line times on output, on unless turned off.
+    showOutTimes.value = prefs.get<boolean>(OUTTS_KEY) !== false;
     logOpen.value = prefs.get<boolean>(LOG_OPEN_KEY) === true;
     stateOpen.value = prefs.get<boolean>(STATE_OPEN_KEY) === true;
     const pn = prefs.get<string>(PANE_KEY);

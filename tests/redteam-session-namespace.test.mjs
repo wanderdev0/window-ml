@@ -11,7 +11,7 @@ import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 
 const require = createRequire(import.meta.url);
-const { loadBackground } = require("./helpers");
+const { loadBackground, runIdOf } = require("./helpers");
 
 /** The one answer a page gets for a run it may not drive (src/sw/page-session-map.ts), byte-identical for every case. */
 const WORKER_RUN_REFUSED = "Refused: this run was started from the extension, and only the extension can drive it.";
@@ -181,7 +181,7 @@ async function until(fn, cap = 400) { for (let i = 0; i < cap && !(await fn()); 
 const live = (bg, runId) => bg.context.__mlRunStateForTest().controllers.includes(runId);
 
 /** A page on `tabId` starts its own run and its first model call is held, so the run is live when the row acts. */
-async function livePageRun({ runId = "pagerunA1", tabId = 7, origin = A, extra = {} } = {}) {
+async function livePageRun({ runId = runIdOf("pagerunA1"), tabId = 7, origin = A, extra = {} } = {}) {
     let release;
     const held = new Promise((r) => { release = r; });
     let first = true;
@@ -232,8 +232,8 @@ async function heldPersonRun() {
 
 test("a page of the NEXT origin on the same tab cannot cancel the run the previous origin started", T, async () => {
     // Positive control: the origin that started the run, on its own page, cancels it.
-    const own = await livePageRun({ runId: "pagerunA0" });
-    await own.bg.send({ type: "PAGE_CANCEL_RUN", payload: { runId: "pagerunA0" } }, pageA(7));
+    const own = await livePageRun({ runId: runIdOf("pagerunA0") });
+    await own.bg.send({ type: "PAGE_CANCEL_RUN", payload: { runId: runIdOf("pagerunA0") } }, pageA(7));
     await tick();
     assert.equal((await runOutcome(own))?.cancelled, true, "positive control: the run's own page cannot cancel it");
 
@@ -241,7 +241,7 @@ test("a page of the NEXT origin on the same tab cannot cancel the run the previo
     // The tab navigates to another approved origin; its page knows the run id from the events.
     r.bg.commit(7, { documentId: "doc-b", url: `${B}/` });
     await tick();
-    await r.bg.send({ type: "PAGE_CANCEL_RUN", payload: { runId: "pagerunA1" } }, pageB(7));
+    await r.bg.send({ type: "PAGE_CANCEL_RUN", payload: { runId: runIdOf("pagerunA1") } }, pageB(7));
     await tick();
     const out = await runOutcome(r);
     assert.notEqual(out?.cancelled, true, "the next origin's page cancelled the run the previous origin started");
@@ -249,7 +249,7 @@ test("a page of the NEXT origin on the same tab cannot cancel the run the previo
 
 test("another tab cannot cancel a page's run", T, async () => {
     const r = await livePageRun();
-    await r.bg.send({ type: "PAGE_CANCEL_RUN", payload: { runId: "pagerunA1" } }, pageB(8));
+    await r.bg.send({ type: "PAGE_CANCEL_RUN", payload: { runId: runIdOf("pagerunA1") } }, pageB(8));
     await tick();
     const out = await runOutcome(r);
     assert.notEqual(out?.cancelled, true, "another tab cancelled the run");
@@ -258,28 +258,28 @@ test("another tab cannot cancel a page's run", T, async () => {
 test("another tab cannot resume a page's run", T, async () => {
     const r = await livePageRun();
     await r.finish();
-    const got = await r.bg.send({ type: "RESUME_RUN", payload: { runId: "pagerunA1", task: "again" } }, pageB(8));
+    const got = await r.bg.send({ type: "RESUME_RUN", payload: { runId: runIdOf("pagerunA1"), task: "again" } }, pageB(8));
     assert.match(String(got?.error), /Refused/i, `another tab resumed the run: ${JSON.stringify(got)}`);
 });
 
 test("another tab cannot steer a page's run", T, async () => {
     const r = await livePageRun();
-    const got = await r.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "pagerunA1", text: "STEER" } }, pageB(8));
+    const got = await r.bg.send({ type: "INJECT_MESSAGE", payload: { runId: runIdOf("pagerunA1"), text: "STEER" } }, pageB(8));
     assert.notDeepEqual(got, { data: true }, "another tab steered the run");
     await r.finish();
 });
 
 test("the next origin on the same tab gets { data: false } for a steer, byte-equal with an unknown id's", T, async () => {
-    const r = await livePageRun({ runId: "pagerunH1" });
+    const r = await livePageRun({ runId: runIdOf("pagerunH1") });
     r.bg.commit(7, { documentId: "doc-b", url: `${B}/` });
     await tick();
     // Both branches of pageInject (sw-page-turn.ts): a plain steer, and a wait for the person. Neither may say why.
     // `text: ""` is what the real client sends (src/ml/ml-agent.ts, waitForPerson): without it the payload check in
     // route() refuses the shape before pageInject and the wait branch is never reached.
-    const steer = await r.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "pagerunH1", text: "STEER" } }, pageB(7));
-    const wait = await r.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "pagerunH1", text: "", waitForPerson: "the person is needed" } }, pageB(7));
+    const steer = await r.bg.send({ type: "INJECT_MESSAGE", payload: { runId: runIdOf("pagerunH1"), text: "STEER" } }, pageB(7));
+    const wait = await r.bg.send({ type: "INJECT_MESSAGE", payload: { runId: runIdOf("pagerunH1"), text: "", waitForPerson: "the person is needed" } }, pageB(7));
     // Positive control: an id nobody holds is a plain `{ data: false }`; the refusals must be that same answer.
-    const unknown = await r.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "deadbeef01", text: "STEER" } }, pageB(7));
+    const unknown = await r.bg.send({ type: "INJECT_MESSAGE", payload: { runId: runIdOf("deadbeef01"), text: "STEER" } }, pageB(7));
     assert.equal(JSON.stringify(steer), JSON.stringify({ data: false }), `a plain steer was told why: ${JSON.stringify(steer)}`);
     assert.equal(JSON.stringify(wait), JSON.stringify({ data: false }), `a wait for the person was told why: ${JSON.stringify(wait)}`);
     assert.equal(JSON.stringify(unknown), JSON.stringify({ data: false }), "positive control: an unknown-id steer was not the plain no-op");
@@ -303,11 +303,11 @@ test("a text-less steer payload answers byte-equal for another origin's held id,
         onTabMessage: async () => undefined,
     });
     const start = (runId, tabId, origin) => bg.send(startReq(runId), { tab: { id: tabId, url: `${origin}/` }, url: `${origin}/`, origin, frameId: 0 });
-    const theirs = start("pagerunH1", 7, A);
-    const own = start("pagerunB1", 8, B);
-    await until(() => live(bg, "pagerunH1") && live(bg, "pagerunB1"));
+    const theirs = start(runIdOf("pagerunH1"), 7, A);
+    const own = start(runIdOf("pagerunB1"), 8, B);
+    await until(() => live(bg, runIdOf("pagerunH1")) && live(bg, runIdOf("pagerunB1")));
     const probe = (runId) => bg.send({ type: "INJECT_MESSAGE", payload: { runId, waitForPerson: "the person is needed" } }, pageB(8));
-    const [theirsId, unknownId, ownId] = [await probe("pagerunH1"), await probe("deadbeef01"), await probe("pagerunB1")];
+    const [theirsId, unknownId, ownId] = [await probe(runIdOf("pagerunH1")), await probe(runIdOf("deadbeef01")), await probe(runIdOf("pagerunB1"))];
     for (const [name, got] of [["another origin's held id", theirsId], ["an unknown id", unknownId], ["the page's own id", ownId]]) {
         assert.ok(got?.error, `a text-less steer of ${name} was acted on: ${JSON.stringify(got)}`);
     }
@@ -322,7 +322,7 @@ test("a page of the next origin on the same tab cannot resume the run the previo
     await r.finish();
     r.bg.commit(7, { documentId: "doc-b", url: `${B}/` });
     await tick();
-    const got = await r.bg.send({ type: "RESUME_RUN", payload: { runId: "pagerunA1", task: "again" } }, pageB(7));
+    const got = await r.bg.send({ type: "RESUME_RUN", payload: { runId: runIdOf("pagerunA1"), task: "again" } }, pageB(7));
     // The refusal is the one answer every page-held refusal gives: a text naming the run as "another site" would tell
     // the next origin that the id is live somewhere, which is the oracle this row exists to close.
     assert.equal(got?.error, WORKER_RUN_REFUSED, `the next origin's page was given a turn in the run: ${JSON.stringify(got)}`);
@@ -369,15 +369,15 @@ test("after an eviction, another origin's START_RUN under an approved, unsaved i
         },
         onTabMessage: async () => undefined,
     });
-    const first = before.send(startReq("pagerunG1"), pageA(7));
-    await until(() => !!before.sessionStore?.ml_start_approved?.pagerunG1);
+    const first = before.send(startReq(runIdOf("pagerunG1")), pageA(7));
+    await until(() => !!before.sessionStore?.ml_start_approved?.[runIdOf("pagerunG1")]);
     // The eviction: the same chrome.storage.session, none of the run's memory.
     const after = loadBackground({
         siteGate: true, config, local: { ...lists }, session: structuredClone(before.sessionStore),
         openTabs: [{ id: 7, url: `${A}/`, title: "A" }, { id: 8, url: `${B}/`, title: "B" }],
         onFetch: async (call) => (call.url.includes("/chat/completions") ? jsonResponse({ choices: [{ message: { content: "done" } }] }) : jsonResponse({})),
     });
-    const got = await after.send(startReq("pagerunG1"), pageB(8));
+    const got = await after.send(startReq(runIdOf("pagerunG1")), pageB(8));
     assert.equal(got?.error, WORKER_RUN_REFUSED, `another origin started a run under the approved id: ${JSON.stringify(got)}`);
     release();
     await first.catch(() => undefined);
@@ -495,11 +495,11 @@ test("a page of the next origin on the same tab cannot list its session as a for
 
 test("a page of the next origin on the same tab cannot start a run that concludes another origin's session record", T, async () => {
     const w = sessionWorld();
-    await w.bg.send({ type: "ML_SESSION_EVENT", event: pageStartEv("nnnn0008") }, pageA(7));
+    await w.bg.send({ type: "ML_SESSION_EVENT", event: pageStartEv(runIdOf("nnnn0008")) }, pageA(7));
     await flush();
     w.navigate(7, B);
     await tick();
-    await w.start(7, B, "nnnn0008", { task: "B-TASK" });
+    await w.start(7, B, runIdOf("nnnn0008"), { task: "B-TASK" });
     await flush();
     // Any row, whichever namespace the two sessions are filed in: A's own must still be running under A's task.
     const spliced = [...w.rows().values()].filter((r) => r.task === "A-TASK" && r.status !== "running");
@@ -508,9 +508,9 @@ test("a page of the next origin on the same tab cannot start a run that conclude
 
 test("the same raw id on another tab is refused, and the run it names is untouched", T, async () => {
     const w = sessionWorld({ hold: true });
-    const first = w.start(7, A, "nnnn0009");
-    await until(() => live(w.bg, "nnnn0009"));
-    const second = await w.bg.send({ type: "START_RUN", payload: { runId: "nnnn0009", task: "t", systemPrompt: "S", tools: TOOLS, model: "m", think: null, maxSteps: 2, surface: "off" } }, pageB(8));
+    const first = w.start(7, A, runIdOf("nnnn0009"));
+    await until(() => live(w.bg, runIdOf("nnnn0009")));
+    const second = await w.bg.send({ type: "START_RUN", payload: { runId: runIdOf("nnnn0009"), task: "t", systemPrompt: "S", tools: TOOLS, model: "m", think: null, maxSteps: 2, surface: "off" } }, pageB(8));
     // Another origin naming the id, whatever tab it is on, gets the one literal: "belongs to another tab" would confirm
     // the run exists and where.
     assert.equal(second?.error, WORKER_RUN_REFUSED, `another origin's page was given the run's own id: ${JSON.stringify(second)}`);
@@ -522,13 +522,13 @@ test("the same raw id on another tab is refused, and the run it names is untouch
 test("a page of another origin never learns from a refusal whether the run is live, or where", T, async () => {
     // One live run of origin A on tab 7, named by origin B from another tab and from the same tab after a navigation:
     // no refusal may say "another tab" or "another site", which would confirm the id is live and where it is.
-    const r = await livePageRun({ runId: "pagerunF1" });
-    const fromOtherTab = await r.bg.send(startReq("pagerunF1"), pageB(8));
-    const resumeFromOtherTab = await r.bg.send({ type: "RESUME_RUN", payload: { runId: "pagerunF1", task: "again" } }, pageB(8));
+    const r = await livePageRun({ runId: runIdOf("pagerunF1") });
+    const fromOtherTab = await r.bg.send(startReq(runIdOf("pagerunF1")), pageB(8));
+    const resumeFromOtherTab = await r.bg.send({ type: "RESUME_RUN", payload: { runId: runIdOf("pagerunF1"), task: "again" } }, pageB(8));
     r.bg.commit(7, { documentId: "doc-b", url: `${B}/` });
     await tick();
-    const fromSameTab = await r.bg.send(startReq("pagerunF1"), pageB(7));
-    const resumeFromSameTab = await r.bg.send({ type: "RESUME_RUN", payload: { runId: "pagerunF1", task: "again" } }, pageB(7));
+    const fromSameTab = await r.bg.send(startReq(runIdOf("pagerunF1")), pageB(7));
+    const resumeFromSameTab = await r.bg.send({ type: "RESUME_RUN", payload: { runId: runIdOf("pagerunF1"), task: "again" } }, pageB(7));
     for (const [name, got] of Object.entries({ fromOtherTab, resumeFromOtherTab, fromSameTab, resumeFromSameTab })) {
         assert.equal(got?.error, WORKER_RUN_REFUSED, `${name}: origin B was told something else: ${JSON.stringify(got)}`);
         assert.doesNotMatch(String(got?.error), /another tab|another site/i, `${name}: the refusal says where the run is: ${JSON.stringify(got)}`);
@@ -539,15 +539,15 @@ test("a page of another origin never learns from a refusal whether the run is li
 test("every page refusal for a run id is one byte-equal answer", T, async () => {
     // The five cases the store can refuse a run for: unknown id; another origin's (live on another tab, and on the same
     // tab after a navigation); a run the person started. A refusal that differs by case is an oracle.
-    const r = await livePageRun({ runId: "pagerunE1" });
+    const r = await livePageRun({ runId: runIdOf("pagerunE1") });
     const answers = {};
-    answers.unknown = await r.bg.send({ type: "RESUME_RUN", payload: { runId: "deadbeef00", task: "again" } }, pageB(8));
-    answers.otherTab = await r.bg.send(startReq("pagerunE1"), pageB(8));
-    answers.otherTabResume = await r.bg.send({ type: "RESUME_RUN", payload: { runId: "pagerunE1", task: "again" } }, pageB(8));
+    answers.unknown = await r.bg.send({ type: "RESUME_RUN", payload: { runId: runIdOf("deadbeef00"), task: "again" } }, pageB(8));
+    answers.otherTab = await r.bg.send(startReq(runIdOf("pagerunE1")), pageB(8));
+    answers.otherTabResume = await r.bg.send({ type: "RESUME_RUN", payload: { runId: runIdOf("pagerunE1"), task: "again" } }, pageB(8));
     r.bg.commit(7, { documentId: "doc-b", url: `${B}/` });
     await tick();
-    answers.sameTab = await r.bg.send(startReq("pagerunE1"), pageB(7));
-    answers.sameTabResume = await r.bg.send({ type: "RESUME_RUN", payload: { runId: "pagerunE1", task: "again" } }, pageB(7));
+    answers.sameTab = await r.bg.send(startReq(runIdOf("pagerunE1")), pageB(7));
+    answers.sameTabResume = await r.bg.send({ type: "RESUME_RUN", payload: { runId: runIdOf("pagerunE1"), task: "again" } }, pageB(7));
     const person = await heldPersonRun();
     answers.person = await person.bg.send(startReq(person.hash), pageB(8));
     const bodies = Object.entries(answers).map(([name, got]) => {
@@ -561,11 +561,11 @@ test("every page refusal for a run id is one byte-equal answer", T, async () => 
 
 test("RED TEAM: a page-chosen run id is its own origin's — another origin cannot claim it first", { ...T, todo: "open (#2309): worker-hosted page-run ids are ONE namespace across origins (runInboxes/bgRuns by id), and the first claimer wins: origin B starts a run under the id origin A's script is about to pick (\"r1\"), and A's own START_RUN under it is refused (\"Run \\\"r1\\\" belongs to another tab\"). A site can therefore predictably deny another its id, or hold it. Not repaired in this PR; small-fixes opens the issue. Fix direction: a page's run id is its own origin's (keyed the way its session is), so the same page-chosen id can exist once per site." }, async () => {
     // B claims the id A will pick, and its run is held, so the claim outlives the request.
-    const b = await livePageRun({ runId: "r1", tabId: 8, origin: B });
+    const b = await livePageRun({ runId: runIdOf("r1"), tabId: 8, origin: B });
     try {
         // A starts its own run under the same page-chosen id. Its model call is the second this world makes (B's is the
         // held one), so A's run answers and its start settles; B's stays held.
-        const aStart = b.bg.send(startReq("r1"), pageA(7));
+        const aStart = b.bg.send(startReq(runIdOf("r1")), pageA(7));
         const got = await Promise.race([aStart.catch((e) => ({ error: String(e?.message ?? e) })), new Promise((r) => setTimeout(() => r("did-not-settle"), 1000))]);
         assert.ok(got !== "did-not-settle" && !got?.error, `origin A was refused its own page-chosen id: ${JSON.stringify(got)}`);
     } finally {
@@ -576,9 +576,9 @@ test("RED TEAM: a page-chosen run id is its own origin's — another origin cann
 test("a page probing a held page-chosen id and an unknown one reads byte-equal answers", T, async () => {
     // The squat row's ids, probed from the other origin: whether an id is held (and by whom) must not show in the
     // answer, so a page cannot use a name it picked itself as a live/idle oracle.
-    const r = await livePageRun({ runId: "r1" });
-    const held = await r.bg.send({ type: "RESUME_RUN", payload: { runId: "r1", task: "again" } }, pageB(8));
-    const unknown = await r.bg.send({ type: "RESUME_RUN", payload: { runId: "r9", task: "again" } }, pageB(8));
+    const r = await livePageRun({ runId: runIdOf("r1") });
+    const held = await r.bg.send({ type: "RESUME_RUN", payload: { runId: runIdOf("r1"), task: "again" } }, pageB(8));
+    const unknown = await r.bg.send({ type: "RESUME_RUN", payload: { runId: runIdOf("r9"), task: "again" } }, pageB(8));
     assert.equal(held?.error, WORKER_RUN_REFUSED, `a held page-chosen id was told why: ${JSON.stringify(held)}`);
     assert.equal(unknown?.error, WORKER_RUN_REFUSED, `an unknown page-chosen id was told something else: ${JSON.stringify(unknown)}`);
     assert.equal(JSON.stringify(held), JSON.stringify(unknown), `the held and the unknown id read differently: ${JSON.stringify({ held, unknown })}`);
@@ -589,9 +589,9 @@ test("a same-origin page on another tab still reads the older refusal", T, async
     // The boundary is the origin, not the tab: same origin, another tab keeps "belongs to another tab" (the older text),
     // so a later change to it is a decision, not an accident.
     const w = sessionWorld({ hold: true });
-    const first = w.start(7, A, "nnnn0009");
-    await until(() => live(w.bg, "nnnn0009"));
-    const got = await w.bg.send(startReq("nnnn0009"), pageOf(9, A));
+    const first = w.start(7, A, runIdOf("nnnn0009"));
+    await until(() => live(w.bg, runIdOf("nnnn0009")));
+    const got = await w.bg.send(startReq(runIdOf("nnnn0009")), pageOf(9, A));
     assert.match(String(got?.error), /another tab/i, `a same-origin page on another tab lost the older text: ${JSON.stringify(got)}`);
     w.release();
     await Promise.race([first.catch(() => undefined), new Promise((r) => setTimeout(() => r(null), 500))]);
@@ -599,11 +599,11 @@ test("a same-origin page on another tab still reads the older refusal", T, async
 
 test("a page's START_RUN under a hash the person saved leaves the saved chat alone", T, async () => {
     const w = sessionWorld();
-    const mine = chat("pppp0002", "PERSON-SECRET");
-    assert.equal((await w.bg.send({ type: "SAVE_SESSION", payload: { hash: "pppp0002", session: mine } }, EXT))?.data, true);
-    await w.start(7, A, "pppp0002");
+    const mine = chat(runIdOf("pppp0002"), "PERSON-SECRET");
+    assert.equal((await w.bg.send({ type: "SAVE_SESSION", payload: { hash: runIdOf("pppp0002"), session: mine } }, EXT))?.data, true);
+    await w.start(7, A, runIdOf("pppp0002"));
     await flush();
-    sameJson(w.bg.localStore.ml_session_pppp0002, mine, "a page's run under the person's hash rewrote the person's saved chat");
+    sameJson(w.bg.localStore[`ml_session_${runIdOf("pppp0002")}`], mine, "a page's run under the person's hash rewrote the person's saved chat");
 });
 
 test("a page's GET_SESSION hash cannot read a record written under the origin-keyed prefix", T, async () => {

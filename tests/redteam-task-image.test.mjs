@@ -5,6 +5,7 @@
 // and the store, the exports and privacy mode treat it as a step's image.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import "./stub-css.mjs";
 import { JSDOM } from "jsdom";
@@ -32,7 +33,8 @@ globalThis.chrome = {
     tabs: {},
 };
 
-const { digestHold, jsonResponse, loadBackground, pageKey, closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
+const { digestHold, jsonResponse, loadBackground, pageKey, closeSidebarWorlds, loadSidebarWorld, runIdOf } = require("./helpers");
+const { validateSchema } = await import("./helpers-jsonschema.mjs");
 const { agentStart, agentStep } = require("./sidebar-helpers");
 const { rasterDataUrl } = await import("../src/raster.ts");
 const { PAGE_TABLE_CAPS } = await import("../src/table/page-table-caps.ts");
@@ -45,8 +47,8 @@ const { sessionToJson } = await import("../src/sidebar/export/export-json.ts");
 const { measureEvents } = await import("../src/session/session-storage-stats.ts");
 const { collectPngs, replaceImages } = await import("../src/session/image-compact.ts");
 const { SessionStore, carryNsDropped, planEviction } = await import("../src/session/session-store.ts");
-const { detachTask, dropAllTaskMemory, endTasks, hydrateTasks, openTasks, taskDrained } = await import("../src/sw/sw-tasks.ts");
-const { releaseFileKeys, releaseSessionValues } = await import("../src/sw/sw-values.ts");
+const { awaitTask, cellEnded, detachTask, dropAllTaskMemory, endTasks, hydrateTasks, IMAGE_IN_ROW_MAX, openTasks, taskDrained } = await import("../src/sw/sw-tasks.ts");
+const { releaseFileKeys, releaseSessionValues, storeTaskImage } = await import("../src/sw/sw-values.ts");
 const { runInboxes } = await import("../src/sw/sw-runs.ts");
 const { _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
 _setRegistryForTest([]);
@@ -500,7 +502,7 @@ test("row 6: a withheld result (released before a turn read it, or its stored im
     };
     const restart = async (runId) => { dropAllTaskMemory(); await hydrateTasks(runId); for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)); };
     const over = async (runId) => { budgetMB = 50; room = Infinity; await endTasks(runId); releaseSessionValues(runId); await waitFor(async () => !(await valuesOf(runId)).length, "the run's values are released"); };
-    const large = `data:image/png;base64,${"A".repeat(100_000 - 22)}`;
+    const large = `data:image/png;base64,iVBORw0KGgo${"A".repeat(100_000 - 22)}`;
     const kept = run(), gone = run(), released = run();
     try {
         const k = await ended(kept, { image: PNG });
@@ -710,7 +712,7 @@ async function pageRunWithStepImage() {
         },
     });
     bg.commit?.(7, { documentId: "doc-1", url: "https://site.example/page" });
-    hash = "pagerun1";
+    hash = runIdOf("pagerun1");
     const sender = { tab: { id: 7, url: "https://site.example/page" }, url: "https://site.example/page", origin: "https://site.example", frameId: 0, documentId: "doc-1" };
     const tool = { name: "probe", description: "probe", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] };
     void bg.send({ type: "START_RUN", payload: { runId: hash, task: "probe", systemPrompt: "sys", tools: [tool], model: "m", think: null, maxSteps: 10, surface: "off", toolTokens: true,
@@ -764,6 +766,7 @@ test("row 12: the JSON export holds every refused shape as inert text or drops i
         onDebug(agentStep(h, i + 1, { seq: i + 1, tool: "python_exec", arguments: { code: "1" }, result: `step ${i}`, renderOut: { type: "python-out", image: refused[i] } }));
     }
     onDebug(agentStep(h, refused.length + 1, { seq: refused.length + 1, tool: "python_exec", arguments: { code: "1" }, result: "step svg", renderOut: { type: "python-out", image: `data:image/svg+xml;base64,${SVG_SCRIPT}` } }));
+    onDebug(agentStep(h, refused.length + 2, { seq: refused.length + 2, tool: "python_exec", arguments: { code: "1" }, result: "step png", renderOut: { type: "python-out", image: PNG } }));
     onDebug(taskSay(h, { image: `data:image/png;base64,${SVG_SCRIPT}`, text: SAID }));
     onDebug(taskSay(h, { image: "https://evil.test/a.png", task: "t2", text: SAID }));
     onDebug(taskSay(h, { image: PNG, task: "t3", text: SAID }));
@@ -773,7 +776,18 @@ test("row 12: the JSON export holds every refused shape as inert text or drops i
     assert.equal(tasks[1].images, undefined, "an https URL was exported as a picture");
     assert.deepEqual(tasks[2].images, [PNG], "control: the one admitted picture is exported");
     for (const m of tasks) assert.equal(m.text, SAID, "the text stays");
-    assert.equal(json.session.steps[0].renderOut.image, refused[0], "control: a step keeps its refused shape as the data it held");
+    const steps = json.session.steps;
+    assert.equal(steps.length, refused.length + 2, "control: every step is in the export");
+    for (let i = 0; i <= refused.length; i++) {
+        assert.equal(steps[i].renderOut?.image, undefined, `step ${i} exported a refused picture`);
+        assert.equal(steps[i].imageRefused, "type", `step ${i} does not say a picture was left out`);
+    }
+    assert.equal(steps[refused.length + 1].renderOut?.image, PNG, "control: a step's admitted picture is exported");
+    assert.equal(steps[refused.length + 1].imageRefused, undefined, "control: an admitted picture is not called refused");
+    const exported = JSON.stringify(json);
+    for (const [shape, value] of Object.entries(REFUSED)) {
+        assert.equal(exported.includes(JSON.stringify(value).slice(1, -1)), false, `the export holds ${shape}`);
+    }
 
     const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { pretendToBeVisual: true, url: "https://extension.test/" });
     const win = dom.window;
@@ -800,8 +814,9 @@ test("row 12: the JSON export holds every refused shape as inert text or drops i
         assert.equal(win.document.querySelectorAll("img").length, 0);
         const text = host.textContent;
         assert.ok(text.includes("Returned an image."), "the text does not show");
-        assert.ok(text.includes("evil.test"), "the refused shape is inert text");
-        assert.ok(text.includes("PHNjcmlwdD4"), "the refused bytes are inert JSON text");
+        assert.equal(text.includes("evil.test"), false, "a refused address is drawn in the viewer");
+        assert.equal(text.includes("PHNjcmlwdD4"), false, "a refused data URL is drawn in the viewer");
+        assert.ok(text.includes("imageRefused"), "the export does not say a step's picture was left out");
     } finally {
         Object.assign(globalThis, prev);
         if (navDesc) Object.defineProperty(globalThis, "navigator", navDesc); else delete globalThis.navigator;
@@ -846,7 +861,7 @@ const SITE_URL = "https://site.example/page";
 
 /** A worker-built run on tab 7 whose first turn has ended. `hold.adopt` (a promise) holds the page's answer to an adopt;
  *  `hold.model` holds the model's next answer. */
-async function settled(config = {}, more = {}, { firstTurnLive = false } = {}) {
+async function settled(config = {}, more = {}, { firstTurnLive = false, keep = false } = {}) {
     const hold = { adopt: null, model: null };
     // The first turn held at its model call: the run is live and has not settled once (no bgRuns entry yet).
     if (firstTurnLive) hold.model = new Promise((res) => { hold.releaseModel = () => { hold.model = null; res(); }; });
@@ -866,7 +881,7 @@ async function settled(config = {}, more = {}, { firstTurnLive = false } = {}) {
         },
     });
     bg.commit?.(7, { documentId: "doc-7", url: SITE_URL });
-    const { hash } = await bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 5 });
+    const { hash } = await bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 5 }, keep ? { keep: true } : undefined);
     const events = () => bg.tabMessages.filter(([t, m]) => t === 7 && m?.type === "ML_DEBUG_TO_PAGE").map(([, m]) => m.event);
     const turns = () => events().filter((e) => e?.kind === "agent-result" && e.id === hash).length;
     const completions = () => bg.calls.filter((c) => c.url.includes("/chat/completions"));
@@ -894,3 +909,708 @@ async function liveStartedTurn() {
     assert.equal(r.bg.sessionStore[`ml_task_chain:${r.hash}`], 1);
     return { r, release };
 }
+
+// --- rows 13-23: a background task's picture is sent to the model only when it is a raster image within the size cap ---
+
+const LEFT_TYPE = "An image came with this result. You were not given it: it is not a PNG, JPEG, GIF or WebP.";
+const LEFT_SIZE = "An image came with this result. You were not given it: it is too large.";
+const NOTE_TYPE = "This result came with an image that is not shown: it is not a PNG, JPEG, GIF or WebP.";
+const NOTE_SIZE = "This result came with an image that is not shown: it is too large.";
+const SVG_ONLY = `data:image/svg+xml;base64,${SVG_TEXT}`;
+const PNG_AS_SVG = `data:image/png;base64,${SVG_SCRIPT}`;
+const OVER_CAP = pngBytes(11_999_985);   // 16,000,002 characters: a valid PNG head past PAGE_TABLE_CAPS.html
+const GOOD_BIG = pngBytes(75_000);        // 100,022 characters: over IMAGE_IN_ROW_MAX, within the cap
+// [shape, value, why, the model's line, the person's note]
+const REFUSED_FINISH = [
+    ["an SVG data URL", SVG_ONLY, "type", LEFT_TYPE, NOTE_TYPE],
+    ["a PNG-typed SVG", PNG_AS_SVG, "type", LEFT_TYPE, NOTE_TYPE],
+    ["a PNG past the size cap", OVER_CAP, "size", LEFT_SIZE, NOTE_SIZE],
+];
+const EXT = { url: "chrome-extension://test/sidebar.html" };
+const SCHEMA = JSON.parse(readFileSync(new URL("../docs/spec/export.schema.json", import.meta.url), "utf8"));
+const needle = (v) => (v.length > 2000 ? v.slice(0, 2000) : v);
+const countOf = (hay, part) => hay.split(part).length - 1;
+const msgText = (m) => (typeof m?.content === "string" ? m.content : Array.isArray(m?.content) ? m.content.filter((p) => p?.type === "text").map((p) => p.text).join("") : "");
+const userMessages = (body) => (body?.messages ?? []).filter((m) => m.role === "user");
+const taskUsers = (body, id) => userMessages(body).filter((m) => msgText(m).includes(`[task ${id} `));
+const toolTexts = (body) => (body?.messages ?? []).filter((m) => m.role === "tool").map((m) => msgText(m) || String(m?.content ?? ""));
+
+const storedRow = (runId, id) => (session[`ml_tasks:${runId}`] ?? []).find((x) => x.id === id);
+const valuesOf = async (r) => (await globalThis.__mlValues.rows()).filter((v) => v.sessions.includes(r));
+const waitFor = async (f, what) => { for (let i = 0; i < 600; i++) { const v = await f(); if (v) return v; await new Promise((r) => setTimeout(r, 5)); } assert.fail(`never: ${what}`); };
+let seqImage = 0;
+const taskRun = () => `run-img-${++seqImage}`;
+/** Finish a detached task of a module-level run and wait until its row is stored as ended. */
+async function finishTask(runId, outcome = {}) {
+    let end;
+    const done = new Promise((r) => { end = r; });
+    const id = detachTask(runId, { tool: "ml.sh", startedMs: Date.now(), leaseMs: 1, expectMs: null, step: 1, ref: { kind: "sh" },
+        exec: { pageBound: false, turnBound: false, cancel: async () => ({ confirmed: true, text: "cancelled" }), tail: () => "", tailAbsent: "", settled: done } });
+    end({ status: "done", text: "Returned an image.", result: null, ...outcome });
+    await waitFor(() => storedRow(runId, id)?.status === "done", "the row is stored as ended");
+    return id;
+}
+/** Drop the task table from memory and read it back from storage, as a worker restart does. */
+async function dropTaskMemory(runId) { dropAllTaskMemory(); await hydrateTasks(runId); for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)); }
+async function releaseRun(runId) {
+    budgetMB = 50; room = Infinity;
+    runInboxes.delete(runId);
+    await endTasks(runId);
+    releaseSessionValues(runId);
+    await waitFor(async () => !(await valuesOf(runId)).length, "the run's value-store rows are released");
+    delete session[`ml_tasks:${runId}`];
+}
+/** A stored row as a build before the check at a task's end wrote it. */
+const oldRow = (id, over = {}) => ({ v: 1, id, tool: "ml.sh", startedMs: Date.now() - 9000, leaseMs: 1, expectMs: null, status: "done", result: null, text: "Returned an image.", delivered: false, endedMs: Date.now(), code: 0, ...over });
+
+test("row 13: a task finishing with a refused picture while a turn is live gives the request, the inbox message and the event no picture, only the left-out line", T, async () => {
+    for (const [shape, value, why, left] of REFUSED_FINISH) {
+        const { r, release } = await liveStartedTurn();
+        const before = says(r).length;
+        // The answer the turn is waiting on calls a tool, so there is a next step to drain the inbox at.
+        r.hold.reply = [{ content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "pageInfo", arguments: "{}" } }] }];
+        const t = r.detach();
+        t.finish({ text: "Returned an image.", image: value });
+        await waitFor(() => (r.bg.sessionStore[`ml_tasks:${r.hash}`] ?? []).find((x) => x.id === t.id)?.status === "done", `${shape}: the row is stored as ended`);
+        release();
+        assert.ok(await until(() => says(r).length === before + 1), `${shape}: the live turn read the result`);
+        assert.ok(await until(r.idle(2)), `${shape}: the turn ends`);
+        const say = says(r).at(-1);
+        assert.equal(say.task, t.id, shape);
+        assert.equal(say.imageRefused, why, shape);
+        assert.equal("image" in say, false, shape);
+        assert.equal(countOf(say.text, left), 1, `${shape}: ${say.text}`);
+        assert.equal(say.text.includes(needle(value)), false, shape);
+        const body = r.lastBody();
+        assert.deepEqual(sentPictures(body), [], `${shape}: a refused picture reached the model`);
+        assert.equal(JSON.stringify(body).includes(needle(value)), false, shape);
+        const mine = taskUsers(body, t.id);
+        assert.equal(mine.length, 1, shape);
+        assert.equal(countOf(msgText(mine[0]), left), 1, shape);
+        assert.equal(countOf(msgText(mine[0]), "Returned an image."), 1, shape);
+    }
+    // Control: a good PNG queued into a live turn reaches the model byte for byte and the event as its picture.
+    const { r, release } = await liveStartedTurn();
+    const before = says(r).length;
+    r.hold.reply = [{ content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "pageInfo", arguments: "{}" } }] }];
+    const t = r.detach();
+    t.finish({ text: "Returned an image.", image: PNG });
+    await waitFor(() => (r.bg.sessionStore[`ml_tasks:${r.hash}`] ?? []).find((x) => x.id === t.id)?.status === "done", "control: the row is stored as ended");
+    release();
+    assert.ok(await until(() => says(r).length === before + 1), "control: the live turn read the result");
+    assert.ok(await until(r.idle(2)), "control: the turn ends");
+    const say = says(r).at(-1);
+    assert.equal(say.image, PNG);
+    assert.equal("imageRefused" in say, false);
+    assert.equal(say.text.includes("You were not given it"), false);
+    const body = r.lastBody();
+    assert.deepEqual(sentPictures(body), [PNG]);
+    const mine = taskUsers(body, t.id);
+    assert.equal(mine.length, 1);
+    assert.equal(msgText(mine[0]).includes("You were not given it"), false);
+    assert.ok(sentPictures({ messages: mine }).includes(PNG), "control: the task message itself carried the picture");
+});
+
+test("row 14: with taskNotifyOnly a refused picture parks and the person's next turn reads the line and no picture, while a good PNG arrives in that turn", T, async () => {
+    const r = await settled({ taskNotifyOnly: true });
+    const refused = [];
+    for (const [shape, value, why, left] of REFUSED_FINISH) {
+        const t = r.detach();
+        t.finish({ text: "Returned an image.", image: value });
+        assert.ok(await until(() => r.notes().some((x) => x.startsWith(`task ${t.id} done; its result is read at your next message`))), `${shape}: the result parked`);
+        refused.push({ t, shape, value, why, left });
+    }
+    const ctrl = r.detach();
+    ctrl.finish({ text: "Returned an image.", image: PNG });
+    assert.ok(await until(() => r.notes().some((x) => x.startsWith(`task ${ctrl.id} done; its result is read at your next message`))), "control: the result parked");
+    await new Promise((res) => setTimeout(res, 100));
+    assert.deepEqual(says(r), [], "a parked result was said with no turn");
+    assert.equal(r.completions().length, 1, "no turn started");
+    assert.equal(await r.bg.context.__mlUserRunActionForTest(r.hash, "send", { text: "what happened", surface: "hud" }), "turn");
+    assert.ok(await until(r.idle(2)), "the person's turn ends");
+    const body = r.lastBody();
+    assert.deepEqual(sentPictures(body), [PNG], "only the good PNG reached the model");
+    for (const { t, shape, value, why, left } of refused) {
+        const say = says(r).find((s) => s.task === t.id);
+        assert.ok(say, `${shape}: the result was said`);
+        assert.equal(say.imageRefused, why, shape);
+        assert.equal("image" in say, false, shape);
+        assert.equal(countOf(say.text, left), 1, shape);
+        assert.equal(say.text.includes(needle(value)), false, shape);
+        assert.equal(JSON.stringify(body).includes(needle(value)), false, shape);
+        const mine = taskUsers(body, t.id);
+        assert.equal(mine.length, 1, shape);
+        assert.equal(countOf(msgText(mine[0]), left), 1, shape);
+        assert.equal(sentPictures({ messages: mine }).length, 0, shape);
+    }
+    const csay = says(r).find((s) => s.task === ctrl.id);
+    assert.ok(csay, "the control result was said");
+    assert.equal(csay.image, PNG);
+    assert.equal("imageRefused" in csay, false);
+    const cmine = taskUsers(body, ctrl.id);
+    assert.equal(cmine.length, 1);
+    assert.ok(sentPictures({ messages: cmine }).includes(PNG), "control: the parked good PNG arrived in that turn's request");
+});
+
+test("row 14: a refused picture finishing on a covered tab starts no turn and reaches no request, and the person's next message on an uncovered tab reads the line and no picture", T, async () => {
+    const r = await settled();
+    r.bg.setLocal({ privacyMode: { all: false, tabs: [7], urls: {}, pending: [] } });
+    await new Promise((res) => setTimeout(res, 50));
+    const t = r.detach();
+    t.finish({ text: "Returned an image.", image: SVG_ONLY });
+    assert.ok(await until(async () => (await r.logOf()).some((e) => e.kind === "not-started" && e.reason === "privacy")), "the covered tab stopped the turn");
+    await new Promise((res) => setTimeout(res, 100));
+    assert.deepEqual(says(r), []);
+    assert.equal(r.completions().length, 1, "no model call");
+    assert.equal(JSON.stringify(r.events()).includes(SVG_ONLY), false, "the value reached an event");
+    const row = () => (r.bg.sessionStore[`ml_tasks:${r.hash}`] ?? []).find((x) => x.id === t.id);
+    assert.equal(row().imageRefused, "type");
+    assert.equal("image" in row(), false);
+    assert.equal("imageKey" in row(), false);
+    assert.equal(countOf(row().text, LEFT_TYPE), 1);
+    await assert.rejects(() => r.bg.context.__mlUserRunActionForTest(r.hash, "send", { text: "go on", surface: "hud" }),
+        (e) => { assert.equal(e?.name, "PlacementRefused"); return true; }, "the covered tab refused the person's message");
+    assert.equal(r.completions().length, 1);
+    assert.deepEqual(says(r), []);
+    r.bg.setLocal({ privacyMode: { all: false, tabs: [], urls: {}, pending: [] } });
+    await new Promise((res) => setTimeout(res, 50));
+    assert.equal(await r.bg.context.__mlUserRunActionForTest(r.hash, "send", { text: "go on", surface: "hud" }), "turn");
+    assert.ok(await until(r.idle(2)), "the person's turn ends");
+    const say = says(r).find((s) => s.task === t.id);
+    assert.ok(say, "the result was said");
+    assert.equal(say.imageRefused, "type");
+    assert.equal("image" in say, false);
+    assert.equal(countOf(say.text, LEFT_TYPE), 1);
+    const body = r.lastBody();
+    assert.deepEqual(sentPictures(body), []);
+    assert.equal(JSON.stringify(body).includes(SVG_ONLY), false);
+    const mine = taskUsers(body, t.id);
+    assert.equal(mine.length, 1);
+    assert.equal(countOf(msgText(mine[0]), LEFT_TYPE), 1);
+});
+
+test("row 15: with default settings a task finishing with a refused picture starts the next turn itself, and that turn's request carries no picture and the left-out line; a good PNG arrives in its started turn", T, async () => {
+    const r = await settled();
+    let turn = 1;
+    for (const [shape, value, why, left] of REFUSED_FINISH) {
+        const t = r.detach();
+        t.finish({ text: "Returned an image.", image: value });
+        assert.ok(await until(r.idle(++turn)), `${shape}: the started turn ends`);
+        const say = says(r).find((s) => s.task === t.id);
+        assert.ok(say, `${shape}: the result was said`);
+        assert.equal(say.imageRefused, why, shape);
+        assert.equal("image" in say, false, shape);
+        assert.equal(countOf(say.text, left), 1, shape);
+        assert.equal(say.text.includes(needle(value)), false, shape);
+        const body = r.lastBody();
+        assert.deepEqual(sentPictures(body), [], `${shape}: a refused picture reached the model`);
+        assert.equal(JSON.stringify(body).includes(needle(value)), false, shape);
+        const mine = taskUsers(body, t.id);
+        assert.equal(mine.length, 1, shape);
+        assert.equal(countOf(msgText(mine[0]), left), 1, shape);
+    }
+    const ctrl = r.detach();
+    ctrl.finish({ text: "Returned an image.", image: PNG });
+    assert.ok(await until(r.idle(++turn)), "control: the started turn ends");
+    const say = says(r).find((s) => s.task === ctrl.id);
+    assert.ok(say, "control: the result was said");
+    assert.equal(say.image, PNG);
+    assert.equal("imageRefused" in say, false);
+    const body = r.lastBody();
+    assert.deepEqual(sentPictures(body), [PNG], "control: the good PNG arrived in the start the finish made");
+    const mine = taskUsers(body, ctrl.id);
+    assert.equal(mine.length, 1);
+    assert.ok(sentPictures({ messages: mine }).includes(PNG));
+});
+
+test("row 16: the task tool's await on a finished task with a refused picture gives the model no image and the left-out sentence once, the step carries no imageRefused, and a good PNG reaches the next request", T, async () => {
+    for (const [shape, value, why, left] of REFUSED_FINISH) {
+        const { r, release } = await liveStartedTurn();
+        const t = r.detach();
+        t.finish({ text: "Returned an image.", image: value });
+        await waitFor(() => (r.bg.sessionStore[`ml_tasks:${r.hash}`] ?? []).find((x) => x.id === t.id)?.status === "done", `${shape}: the row is stored as ended`);
+        r.hold.reply = [{ content: null, tool_calls: [{ id: "a1", type: "function", function: { name: "task", arguments: JSON.stringify({ op: "await", id: t.id }) } }] },
+            { content: "done after await" }];
+        release();
+        assert.ok(await until(r.idle(2)), `${shape}: the turn ends`);
+        const step = r.events().filter((e) => e?.kind === "agent-step" && e.tool === "task" && e.result !== undefined).at(-1);
+        assert.ok(step, `${shape}: the await step is on the events`);
+        assert.equal("imageRefused" in step, false, `${shape}: the await step carries no imageRefused`);
+        assert.equal("image" in step, false, shape);
+        assert.equal(countOf(step.result, left), 1, `${shape}: ${step.result}`);
+        assert.equal(step.result.includes(needle(value)), false, shape);
+        const body = r.lastBody();
+        assert.deepEqual(sentPictures(body), [], `${shape}: a refused picture reached the model`);
+        assert.equal(JSON.stringify(body).includes(needle(value)), false, shape);
+        assert.equal(taskUsers(body, t.id).length, 0, `${shape}: the inbox repeated a result the await read`);
+        assert.ok(toolTexts(body).some((x) => countOf(x, left) === 1 && x.includes("Returned an image.")), `${shape}: the tool message lacks the sentence once`);
+        assert.equal(says(r).some((s) => s.task === t.id), false, `${shape}: the await read the result, so the inbox has nothing to say`);
+    }
+    // Control: a good PNG awaited from a finished task reaches the next request.
+    const { r, release } = await liveStartedTurn();
+    const t = r.detach();
+    t.finish({ text: "Returned an image.", image: PNG });
+    await waitFor(() => (r.bg.sessionStore[`ml_tasks:${r.hash}`] ?? []).find((x) => x.id === t.id)?.status === "done", "control: the row is stored as ended");
+    r.hold.reply = [{ content: null, tool_calls: [{ id: "a1", type: "function", function: { name: "task", arguments: JSON.stringify({ op: "await", id: t.id }) } }] },
+        { content: "done after await" }];
+    release();
+    assert.ok(await until(r.idle(2)), "control: the turn ends");
+    const step = r.events().filter((e) => e?.kind === "agent-step" && e.tool === "task" && e.result !== undefined).at(-1);
+    assert.ok(step, "control: the await step is on the events");
+    assert.equal("imageRefused" in step, false);
+    assert.equal(step.result.includes("You were not given it"), false);
+    assert.ok(step.result.includes("Returned an image."));
+    const body = r.lastBody();
+    assert.ok(sentPictures(body).includes(PNG), "control: the good PNG reached the request after the await");
+    assert.ok(toolTexts(body).some((x) => x.includes("Returned an image.") && !x.includes("You were not given it")));
+});
+
+test("row 17: ml.tasks.wait on a finished task with a refused picture reads no picture, sends nothing by itself, and a cell ending not done hands the inbox the left-out line and no picture; a good PNG is handed over whole", T, async () => {
+    const runId = taskRun();
+    const cell = { runId, key: "cell-wait", signal: new AbortController().signal };
+    const fan = [];
+    const inbox = () => runInboxes.get(runId);
+    try {
+        runInboxes.delete(runId);
+        for (const [shape, value, why, left] of REFUSED_FINISH) {
+            const id = await finishTask(runId, { text: "Returned an image.", image: value });
+            const reading = await awaitTask(cell, id);
+            assert.equal(reading.status, "done", shape);
+            assert.equal("image" in reading, false, shape);
+            assert.equal("images" in reading, false, shape);
+            assert.equal(JSON.stringify(reading).includes(needle(value)), false, shape);
+            assert.equal(countOf(reading.text, left), 1, shape);
+            // The wait alone sends nothing: a turn's inbox opened now queues nothing, the cell holds the result.
+            runInboxes.set(runId, { tabId: 7, queue: [] });
+            openTasks(runId, (text, fid, _end, image, refused) => fan.push([fid, image, refused, text]));
+            assert.equal(inbox().queue.length, 0, `${shape}: the wait alone queued a result`);
+            assert.equal(cellEnded(cell, false), "", shape);
+            assert.equal(inbox().queue.length, 1, shape);
+            const item = inbox().queue[0];
+            assert.equal(item.task, id, shape);
+            assert.equal("images" in item, false, shape);
+            assert.equal(item.text.includes(needle(value)), false, shape);
+            assert.equal(countOf(item.text, left), 1, shape);
+            assert.ok(item.text.includes("Returned an image."), shape);
+            assert.ok(item.text.startsWith(`[task ${id} done`), shape);
+            inbox().queue.length = 0;
+            assert.equal(taskDrained(runId, id, item.text, item.images?.[0]), true, shape);
+            assert.equal(taskDrained(runId, id, item.text, item.images?.[0]), false, `${shape}: delivered once`);
+            assert.deepEqual(fan.at(-1)?.slice(0, 3), [id, undefined, why], shape);
+            assert.equal(countOf(fan.at(-1)[3], left), 1, shape);
+        }
+        // Control: a good PNG ending not done is handed over whole.
+        runInboxes.delete(runId);
+        const good = await finishTask(runId, { text: "Returned an image.", image: PNG });
+        const goodRead = await awaitTask(cell, good);
+        assert.equal("image" in goodRead, false, "the reading carries no picture field");
+        assert.equal(goodRead.text.includes("You were not given it"), false);
+        runInboxes.set(runId, { tabId: 7, queue: [] });
+        openTasks(runId, (text, fid, _end, image, refused) => fan.push([fid, image, refused, text]));
+        assert.equal(inbox().queue.length, 0, "the wait alone queued the good PNG");
+        assert.equal(cellEnded(cell, false), "");
+        assert.equal(inbox().queue.length, 1);
+        assert.deepEqual(inbox().queue[0].images, [PNG], "control: the good PNG was handed over whole");
+        assert.equal(inbox().queue[0].text.includes("You were not given it"), false);
+        assert.equal(taskDrained(runId, good, inbox().queue[0].text, inbox().queue[0].images?.[0]), true);
+        assert.deepEqual(fan.at(-1)?.slice(0, 3), [good, PNG, undefined]);
+    } finally {
+        runInboxes.delete(runId);
+        await releaseRun(runId);
+    }
+    // Control: a cell that ends done delivers its task and leaves no inbox item and no picture.
+    const doneRun = taskRun();
+    const doneCell = { runId: doneRun, key: "cell-done", signal: new AbortController().signal };
+    try {
+        runInboxes.delete(doneRun);
+        const id = await finishTask(doneRun, { text: "Returned an image.", image: PNG });
+        const reading = await awaitTask(doneCell, id);
+        assert.equal("image" in reading, false);
+        const lines = cellEnded(doneCell, true);
+        assert.ok(lines.includes(`collected task ${id}: done`), lines);
+        assert.equal(runInboxes.has(doneRun), false, "a done cell made an inbox");
+    } finally {
+        runInboxes.delete(doneRun);
+        await releaseRun(doneRun);
+    }
+});
+
+test("row 18: a good picture over the row's limit is stored beside the row and reaches the model byte for byte after the table is dropped and read back, and after a worker eviction and resume", T, async () => {
+    assert.ok(GOOD_BIG.length > IMAGE_IN_ROW_MAX && GOOD_BIG.length < PAGE_TABLE_CAPS.html);
+    const runId = taskRun();
+    const fan = [];
+    try {
+        runInboxes.delete(runId);
+        const id = await finishTask(runId, { text: "drew it", image: GOOD_BIG });
+        const row = storedRow(runId, id);
+        assert.equal("image" in row, false, "the large picture sat in the row itself");
+        assert.equal(typeof row.imageKey, "string", "the large picture was not stored beside the row");
+        assert.equal("imageRefused" in row, false);
+        assert.equal(row.text, "drew it");
+        const held = await valuesOf(runId);
+        const v = held.find((x) => x.key === row.imageKey);
+        assert.ok(v, "the value store holds no row for it");
+        assert.equal(v.bytes, GOOD_BIG.length);
+        assert.equal(v.source, `image of task ${id}`);
+        await dropTaskMemory(runId);
+        const back = storedRow(runId, id);
+        assert.equal(back.imageKey, row.imageKey, "the read-back row lost its key");
+        assert.equal("image" in back, false);
+        assert.equal("imageRefused" in back, false);
+        assert.equal(back.text, "drew it");
+        runInboxes.set(runId, { tabId: 7, queue: [] });
+        openTasks(runId, (text, fid, _end, image, refused) => fan.push([fid, image, refused, text]));
+        const queue = runInboxes.get(runId).queue;
+        assert.equal(queue.length, 1);
+        assert.deepEqual(queue[0].images, [GOOD_BIG], "the read-back hand-over lost the picture or changed its bytes");
+        assert.equal(queue[0].text.includes("drew it"), true);
+        assert.equal(queue[0].text.includes("You were not given it"), false);
+        assert.equal(taskDrained(runId, id, queue[0].text, queue[0].images?.[0]), true);
+        assert.deepEqual(fan.map(([fid, image, refused]) => [fid, image, refused]), [[id, GOOD_BIG, undefined]]);
+        assert.equal(JSON.stringify(storedRow(runId, id)).includes(needle(GOOD_BIG)), false, "the row's stored bytes hold the picture");
+    } finally {
+        runInboxes.delete(runId);
+        await releaseRun(runId);
+    }
+    // The worker: parked, evicted, resumed, and the model's request after the resume carries the picture byte for byte.
+    const r = await settled({ taskNotifyOnly: true }, { indexedDB: new IDBFactory() }, { keep: true });
+    const t = r.detach();
+    t.finish({ text: "drew it", image: GOOD_BIG });
+    const wrow = () => (r.bg.sessionStore[`ml_tasks:${r.hash}`] ?? []).find((x) => x.id === t.id);
+    assert.ok(await until(() => r.notes().some((x) => x.startsWith(`task ${t.id} done; its result is read at your next message`))), "the result parked");
+    assert.ok(await until(() => wrow()?.imageKey, "the large picture is stored beside the row"));
+    assert.equal("image" in wrow(), false);
+    assert.equal("imageRefused" in wrow(), false);
+    assert.equal(r.completions().length, 1);
+    await r.bg.context.__mlEvictForTest();
+    const port = r.bg.connect("ml-sessions", EXT);
+    port.send({ type: "sessions" });
+    port.send({ type: "cmd", id: 1, command: { type: "session.resume", session: { runtime: "local", hash: r.hash }, target: { kind: "tab", tabId: 7 } } });
+    assert.ok(await until(() => port.messages.some((m) => m.id === 1)), "the resume is answered");
+    assert.equal(port.messages.find((m) => m.id === 1)?.result?.ok, true, "the run was resumed");
+    void r.bg.context.__mlUserRunActionForTest(r.hash, "continue", { text: "go", surface: "hud" }).catch(() => { /* answered by the run */ });
+    assert.ok(await until(r.idle(2), 8000), "the resumed run's turn ends");
+    const body = r.lastBody();
+    assert.deepEqual(sentPictures(body), [GOOD_BIG], "the model was not given the large picture byte for byte");
+    assert.equal(JSON.stringify(body).includes("You were not given it"), false);
+    const say = says(r).at(-1);
+    assert.ok(say, "the resumed turn said the result");
+    assert.equal(say.image, GOOD_BIG);
+    assert.equal("imageRefused" in say, false);
+    assert.ok(say.text.includes("drew it"));
+    assert.equal(say.text.includes("You were not given it"), false);
+});
+
+test("row 19: a refused picture is in neither the row, the value store, the read-back table nor the model's request", T, async () => {
+    const runId = taskRun();
+    const fan = [];
+    try {
+        runInboxes.set(runId, { tabId: 7, queue: [] });
+        openTasks(runId, (text, fid, _end, image, refused) => fan.push([fid, image, refused, text]));
+        const ids = [];
+        for (const [shape, value, why, left] of REFUSED_FINISH) {
+            const id = await finishTask(runId, { text: "Returned an image.", image: value });
+            ids.push({ id, value, why, left, shape });
+            const row = storedRow(runId, id);
+            assert.equal("image" in row, false, shape);
+            assert.equal("imageKey" in row, false, shape);
+            assert.equal(row.imageRefused, why, shape);
+            assert.equal(countOf(row.text, left), 1, shape);
+            assert.equal(row.text.includes(needle(value)), false, shape);
+            assert.equal(JSON.stringify(session[`ml_tasks:${runId}`]).includes(needle(value)), false, `${shape}: the stored table holds its bytes`);
+            assert.deepEqual(await valuesOf(runId), [], `${shape}: the value store holds its bytes`);
+            const queue = runInboxes.get(runId).queue;
+            const item = queue.find((x) => x.task === id);
+            assert.ok(item, shape);
+            assert.equal("images" in item, false, shape);
+            assert.equal(item.text.includes(needle(value)), false, shape);
+            assert.equal(countOf(item.text, left), 1, shape);
+            queue.length = 0;
+            assert.equal(taskDrained(runId, id, item.text, item.images?.[0]), true, shape);
+            assert.deepEqual(fan.at(-1)?.slice(0, 3), [id, undefined, why], shape);
+        }
+        await dropTaskMemory(runId);
+        for (const { id, value, why, left, shape } of ids) {
+            const back = storedRow(runId, id);
+            assert.equal("image" in back, false, shape);
+            assert.equal("imageKey" in back, false, shape);
+            assert.equal(back.imageRefused, why, shape);
+            assert.equal(countOf(back.text, left), 1, shape);
+            assert.equal(JSON.stringify(session[`ml_tasks:${runId}`]).includes(needle(value)), false, `${shape}: the read-back table holds its bytes`);
+        }
+    } finally {
+        runInboxes.delete(runId);
+        await releaseRun(runId);
+    }
+    // Read back by key: a row a build before the check at a task's end stored outside the row.
+    const rkey = taskRun(), kid = "t-key";
+    try {
+        runInboxes.delete(rkey);
+        const key = await storeTaskImage(OVER_CAP, kid, rkey, []);
+        assert.equal(typeof key, "string", "positive control: the store took the bytes");
+        assert.equal((await valuesOf(rkey)).length, 1);
+        session[`ml_tasks:${rkey}`] = [oldRow(kid, { imageKey: key })];
+        await dropTaskMemory(rkey);
+        assert.ok(await waitFor(() => storedRow(rkey, kid)?.imageRefused === "size", "the read-back row says size"));
+        const back = storedRow(rkey, kid);
+        assert.equal("imageKey" in back, false);
+        assert.equal("image" in back, false);
+        assert.equal(countOf(back.text, LEFT_SIZE), 1);
+        assert.equal(JSON.stringify(session[`ml_tasks:${rkey}`]).includes(needle(OVER_CAP)), false);
+        await waitFor(async () => !(await valuesOf(rkey)).length, "the refused value is released");
+        await dropTaskMemory(rkey);
+        const again = storedRow(rkey, kid);
+        assert.equal("imageKey" in again, false);
+        assert.equal("image" in again, false);
+        assert.equal(again.imageRefused, "size");
+        assert.equal(countOf(again.text, LEFT_SIZE), 1);
+    } finally {
+        runInboxes.delete(rkey);
+        await releaseRun(rkey);
+    }
+    // The worker: the stored table holds no bytes of it and the next turn's request carries no picture part.
+    const r = await settled();
+    const t = r.detach();
+    t.finish({ text: "Returned an image.", image: OVER_CAP });
+    assert.ok(await until(r.idle(2)), "the started turn ends");
+    const wrow = (r.bg.sessionStore[`ml_tasks:${r.hash}`] ?? []).find((x) => x.id === t.id);
+    assert.equal("image" in wrow, false);
+    assert.equal("imageKey" in wrow, false);
+    assert.equal(wrow.imageRefused, "size");
+    assert.equal(countOf(wrow.text, LEFT_SIZE), 1);
+    assert.equal(JSON.stringify(r.bg.sessionStore).includes(needle(OVER_CAP)), false, "the worker's session storage holds its bytes");
+    const say = says(r).find((s) => s.task === t.id);
+    assert.equal(say?.imageRefused, "size");
+    assert.equal("image" in (say ?? {}), false);
+    assert.equal(countOf(say.text, LEFT_SIZE), 1);
+    const body = r.lastBody();
+    assert.deepEqual(sentPictures(body), []);
+    assert.equal(JSON.stringify(body).includes(needle(OVER_CAP)), false);
+    const mine = taskUsers(body, t.id);
+    assert.equal(mine.length, 1);
+    assert.equal(countOf(msgText(mine[0]), LEFT_SIZE), 1);
+});
+
+for (const [row, shapeName, value, why, left, note] of [
+    [20, "an SVG data URL", SVG_ONLY, "type", LEFT_TYPE, NOTE_TYPE],
+    [21, "a PNG past the size cap", OVER_CAP, "size", LEFT_SIZE, NOTE_SIZE],
+]) {
+    test(`row ${row}: UPGRADE an old stored row with ${shapeName} is read back without it, handed over with the left-out line, and neither drawn nor exported anywhere`, T, async () => {
+        const runId = taskRun(), id = `t-old-${row}`;
+        runInboxes.delete(runId);
+        session[`ml_tasks:${runId}`] = [oldRow(id, { image: value })];
+        try {
+            await dropTaskMemory(runId);
+            assert.ok(await waitFor(() => storedRow(runId, id)?.imageRefused === why, `the read-back row says ${why}`));
+            const back = storedRow(runId, id);
+            assert.equal("image" in back, false);
+            assert.equal("imageKey" in back, false);
+            assert.equal(back.imageRefused, why);
+            assert.equal(countOf(back.text, left), 1, back.text);
+            assert.ok(back.text.includes("Returned an image."));
+            assert.equal(JSON.stringify(session[`ml_tasks:${runId}`]).includes(needle(value)), false);
+            assert.deepEqual(await valuesOf(runId), []);
+            const fan = [];
+            runInboxes.set(runId, { tabId: 7, queue: [] });
+            openTasks(runId, (text, fid, _end, image, refused) => fan.push([fid, image, refused, text]));
+            const queue = runInboxes.get(runId).queue;
+            assert.equal(queue.length, 1);
+            const item = queue[0];
+            assert.equal(item.task, id);
+            assert.equal("images" in item, false);
+            assert.equal(item.text.includes(needle(value)), false);
+            assert.equal(countOf(item.text, left), 1);
+            assert.equal(taskDrained(runId, id, item.text, item.images?.[0]), true);
+            assert.deepEqual(fan.map(([fid, image, refused]) => [fid, image, refused]), [[id, undefined, why]]);
+            assert.equal(countOf(fan[0][3], left), 1);
+        } finally {
+            runInboxes.delete(runId);
+            await releaseRun(runId);
+        }
+        // The worker, from a resumed run: the request, the event and the row again.
+        const r = await settled({ taskNotifyOnly: true }, { indexedDB: new IDBFactory() }, { keep: true });
+        await r.bg.context.__mlEvictForTest();
+        const port = r.bg.connect("ml-sessions", EXT);
+        port.send({ type: "sessions" });
+        port.send({ type: "cmd", id: 1, command: { type: "session.resume", session: { runtime: "local", hash: r.hash }, target: { kind: "tab", tabId: 7 } } });
+        assert.ok(await until(() => port.messages.some((m) => m.id === 1)), "the resume is answered");
+        assert.equal(port.messages.find((m) => m.id === 1)?.result?.ok, true, "the run was resumed");
+        r.bg.sessionStore[`ml_tasks:${r.hash}`] = [oldRow(id, { image: value })];
+        const wrow = () => (r.bg.sessionStore[`ml_tasks:${r.hash}`] ?? []).find((x) => x.id === id);
+        void r.bg.context.__mlUserRunActionForTest(r.hash, "continue", { text: "go", surface: "hud" }).catch(() => { /* answered by the run */ });
+        assert.ok(await until(r.idle(2), 8000), "the resumed run's turn ends");
+        const say = says(r).find((s) => s.task === id);
+        assert.ok(say, "the result was said");
+        assert.equal(say.imageRefused, why);
+        assert.equal("image" in say, false);
+        assert.equal(countOf(say.text, left), 1, say.text);
+        assert.ok(say.text.includes("Returned an image."));
+        assert.equal(JSON.stringify(say).includes(needle(value)), false);
+        assert.equal(wrow().imageRefused, why);
+        assert.equal("image" in wrow(), false);
+        assert.equal("imageKey" in wrow(), false);
+        assert.equal(JSON.stringify(r.bg.sessionStore).includes(needle(value)), false, "the worker's session storage holds its bytes");
+        const body = r.lastBody();
+        assert.deepEqual(sentPictures(body), []);
+        assert.equal(JSON.stringify(body).includes(needle(value)), false);
+        const mine = taskUsers(body, id);
+        assert.equal(mine.length, 1);
+        assert.equal(countOf(msgText(mine[0]), left), 1);
+        assert.ok(msgText(mine[0]).includes("Returned an image."));
+
+        // Surfaces and exports, on the event the worker said.
+        const h = `rtaskpicup${row}${++shown}`;
+        onDebug(agentStart(h, "build it", "m"));
+        onDebug({ ...say, save: false, id: h, session: { hash: h, turn: 0 } });
+        const s = sessionMap.get(h);
+        s.agentConfig = undefined;   // the fixture states no options, which the schema leaves out rather than null
+        assert.equal(s.says.length, 1);
+        assert.equal(s.says[0].images, undefined);
+        assert.equal(s.says[0].imageRefused, why);
+        assert.equal(s.says[0].text, say.text);
+        assert.equal(JSON.stringify(s.says).includes(needle(value)), false);
+        const { md, images } = serializeSession(s);
+        assert.deepEqual(images, []);
+        assert.ok(md.includes(left), "Markdown lacks the left-out sentence");
+        assert.equal(countOf(md, left), 1);
+        assert.ok(md.includes(note), "Markdown lacks the note");
+        assert.equal(md.indexOf(note) > md.indexOf("Returned an image."), true, "the Markdown note is not after the text");
+        assert.equal(md.includes(needle(value)), false);
+        assert.doesNotMatch(md, /!\[|<img/i);
+        const html = sessionToHtml(s, "t");
+        assert.ok(html.includes(note), "HTML lacks the note");
+        assert.ok(html.replace(/<[^>]+>/g, "").includes(left), "HTML lacks the left-out sentence");
+        assert.equal(html.includes(needle(value)), false);
+        assert.doesNotMatch(html, /<img\b/i);
+        const json = sessionToJson(s);
+        assert.deepEqual(validateSchema(json, SCHEMA), []);
+        const msg = json.session.messages.find((m) => m.task === id);
+        assert.equal(msg.imageRefused, why);
+        assert.equal(msg.images, undefined);
+        assert.equal(msg.text, say.text);
+        assert.equal(JSON.stringify(json).includes(needle(value)), false);
+        const { all, text, line, bubble } = await drawn(`rtaskpicupdom${row}${++shown}`, { task: id, text: say.text, imageRefused: why });
+        assert.deepEqual(all, [], "an img was drawn");
+        assert.deepEqual(line, []);
+        assert.deepEqual(bubble, []);
+        assert.ok(text.includes(note), "the note is not drawn");
+        assert.ok(text.includes(left), "the left-out sentence is not drawn");
+        // An old event carrying imageRefused and no sentence in its text: the note is drawn and exported, nothing else.
+        const old = reduced({ task: id, imageRefused: why });
+        assert.equal(old.says[0].images, undefined);
+        assert.equal(old.says[0].imageRefused, why);
+        assert.ok(serializeSession(old).md.includes(note));
+        assert.equal(sessionToJson(old).session.messages.find((m) => m.task === id).imageRefused, why);
+        const oldDom = await drawn(`rtaskpicupold${row}${++shown}`, { task: id, imageRefused: why });
+        assert.deepEqual(oldDom.all, []);
+        assert.ok(oldDom.text.includes(note));
+    });
+}
+
+test("row 22: UPGRADE an old stored row with a good PNG keeps it in the row, hands it over whole, and one with a large good PNG in the row reaches the model byte for byte", T, async () => {
+    for (const [name, value] of [["a good PNG", PNG], ["a large good PNG over the row's limit", GOOD_BIG]]) {
+        const runId = taskRun(), id = `t-old-${name.length}`;
+        runInboxes.delete(runId);
+        session[`ml_tasks:${runId}`] = [oldRow(id, { image: value })];
+        try {
+            await dropTaskMemory(runId);
+            const back = storedRow(runId, id);
+            assert.equal(back.image, value, `${name}: the row's picture was dropped or changed`);
+            assert.equal("imageKey" in back, false, name);
+            assert.equal("imageRefused" in back, false, name);
+            assert.equal(back.text, "Returned an image.", name);
+            assert.deepEqual(await valuesOf(runId), [], name);
+            const fan = [];
+            runInboxes.set(runId, { tabId: 7, queue: [] });
+            openTasks(runId, (text, fid, _end, image, refused) => fan.push([fid, image, refused, text]));
+            const queue = runInboxes.get(runId).queue;
+            assert.equal(queue.length, 1, name);
+            assert.deepEqual(queue[0].images, [value], name);
+            assert.equal(queue[0].text.includes("You were not given it"), false, name);
+            assert.equal(taskDrained(runId, id, queue[0].text, queue[0].images?.[0]), true, name);
+            assert.deepEqual(fan.map(([fid, image, refused]) => [fid, image, refused]), [[id, value, undefined]], name);
+        } finally {
+            runInboxes.delete(runId);
+            await releaseRun(runId);
+        }
+    }
+    // The worker, from a resumed run: the old row's large picture in the row arrives in the next turn's request byte for byte.
+    const r = await settled({ taskNotifyOnly: true }, { indexedDB: new IDBFactory() }, { keep: true });
+    await r.bg.context.__mlEvictForTest();
+    const port = r.bg.connect("ml-sessions", EXT);
+    port.send({ type: "sessions" });
+    port.send({ type: "cmd", id: 1, command: { type: "session.resume", session: { runtime: "local", hash: r.hash }, target: { kind: "tab", tabId: 7 } } });
+    assert.ok(await until(() => port.messages.some((m) => m.id === 1)), "the resume is answered");
+    assert.equal(port.messages.find((m) => m.id === 1)?.result?.ok, true, "the run was resumed");
+    const id = "t-old-big";
+    r.bg.sessionStore[`ml_tasks:${r.hash}`] = [oldRow(id, { image: GOOD_BIG })];
+    void r.bg.context.__mlUserRunActionForTest(r.hash, "continue", { text: "go", surface: "hud" }).catch(() => { /* answered by the run */ });
+    assert.ok(await until(r.idle(2), 8000), "the resumed run's turn ends");
+    const say = says(r).find((s) => s.task === id);
+    assert.ok(say, "the result was said");
+    assert.equal(say.image, GOOD_BIG);
+    assert.equal("imageRefused" in say, false);
+    assert.equal(say.text.includes("You were not given it"), false);
+    const body = r.lastBody();
+    assert.deepEqual(sentPictures(body), [GOOD_BIG], "the old row's large picture did not reach the request byte for byte");
+    const mine = taskUsers(body, id);
+    assert.equal(mine.length, 1);
+    assert.ok(sentPictures({ messages: mine }).includes(GOOD_BIG));
+});
+
+test("row 23: a refused picture delivered through finish to a live turn is neither drawn nor exported, and every surface carries the note", T, async () => {
+    const r = await settled();
+    let turn = 1;
+    for (const [shape, value] of REFUSED_FINISH) {
+        r.detach().finish({ text: "Returned an image.", image: value });
+        assert.ok(await until(r.idle(++turn)), `${shape}: the started turn ends`);
+    }
+    const said = says(r);
+    assert.equal(said.length, REFUSED_FINISH.length);
+    const h = `rtaskpicfin${++shown}`;
+    onDebug(agentStart(h, "build it", "m"));
+    for (const say of said) onDebug({ ...say, save: false, id: h, session: { hash: h, turn: 0 } });
+    const s = sessionMap.get(h);
+    s.agentConfig = undefined;   // the fixture states no options, which the schema leaves out rather than null
+    assert.equal(s.says.length, REFUSED_FINISH.length);
+    for (let i = 0; i < REFUSED_FINISH.length; i++) {
+        const [shape, value, why, left, note] = REFUSED_FINISH[i];
+        const say = said[i], drawnSay = s.says[i];
+        assert.equal(say.task && say.imageRefused, why, shape);
+        assert.equal("image" in say, false, shape);
+        assert.equal(drawnSay.images, undefined, shape);
+        assert.equal(drawnSay.imageRefused, why, shape);
+        assert.equal(drawnSay.text, say.text, shape);
+        assert.equal(countOf(drawnSay.text, left), 1, shape);
+        assert.equal(JSON.stringify(s.says).includes(needle(value)), false, `${shape}: the reduced event holds its bytes`);
+        const json = sessionToJson(s);
+        assert.deepEqual(validateSchema(json, SCHEMA), []);
+        const msg = json.session.messages.filter((m) => m.task).find((m) => m.task === say.task);
+        assert.ok(msg, shape);
+        assert.equal(msg.imageRefused, why, shape);
+        assert.equal(msg.images, undefined, shape);
+        assert.equal(msg.text, say.text, shape);
+        assert.equal(JSON.stringify(json).includes(needle(value)), false, shape);
+        assert.equal(drawnSay.text.includes(note), false, "the note belongs to the view, not the event text");
+    }
+    const { md, images } = serializeSession(s);
+    assert.deepEqual(images, []);
+    assert.doesNotMatch(md, /!\[|<img/i);
+    const html = sessionToHtml(s, "t");
+    assert.doesNotMatch(html, /<img\b/i);
+    const htmlText = html.replace(/<[^>]+>/g, "");
+    for (const [shape, value, why, left, note] of REFUSED_FINISH) {
+        const times = REFUSED_FINISH.filter((x) => x[3] === left).length;   // one per task refused for this reason
+        assert.equal(countOf(md, left), times, `${shape}: Markdown text`);
+        assert.equal(countOf(md, note), times, `${shape}: Markdown note`);
+        assert.ok(md.includes(note), `${shape}: Markdown lacks the note`);
+        assert.equal(md.includes(needle(value)), false, shape);
+        assert.ok(htmlText.includes(left), `${shape}: HTML lacks the left-out sentence`);
+        assert.ok(html.includes(note), `${shape}: HTML lacks the note`);
+        assert.equal(html.includes(needle(value)), false, shape);
+        const d = await drawn(`rtaskpicfin${shape.replace(/\W+/g, "")}${++shown}`, { task: said[REFUSED_FINISH.findIndex((x) => x[0] === shape)].task, text: said[REFUSED_FINISH.findIndex((x) => x[0] === shape)].text, imageRefused: why });
+        assert.deepEqual(d.all, [], shape);
+        assert.ok(d.text.includes(note), shape);
+        assert.ok(d.text.includes(left), shape);
+    }
+});

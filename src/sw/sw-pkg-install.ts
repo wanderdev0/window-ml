@@ -222,7 +222,7 @@ export async function installApproved(check: PkgCheck, runId: string, stop?: Abo
 
 /**
  * Whether an approval of `check`'s card stands: only when the card was installable and the answer carries exactly its
- * rows. Every other answer is a denial: `reason` is the run log's slug (it keeps only slugs), `why` its sentence.
+ * rows. Every other answer is refused: `reason` is the run log's slug (it keeps only slugs), `why` its sentence.
  * @param check the check frozen when the card was raised
  * @param files the answer's rows, as SET_APPROVAL carried them (absent from the chat page, the phone and the hub)
  * @returns approved, or why it is not
@@ -235,6 +235,16 @@ export function judgeAnswer(check: PkgCheck, files: unknown): { ok: true } | { o
     if (!sameRows(check.card.files, rows)) return { ok: false, reason: "files-differ", why: "the answer's rows are not the rows the card showed" };
     return { ok: true };
 }
+
+/** What the model reads when an approval of a package card does not stand, by why it does not ({@link judgeAnswer}'s
+ *  reasons, and `no-check`: the run does not offer the tool, or its card could not be checked). Each text stands alone. */
+export const MISMATCH_TEXT: Record<"refusal" | "files-absent" | "files-malformed" | "files-differ" | "no-check", string> = {
+    "files-differ": "Refused by the extension after the call was approved: what was approved was not what would be installed. Nothing was installed. Ask again.",
+    "files-malformed": "Refused by the extension after the call was approved: what was approved was not what would be installed. Nothing was installed. Ask again.",
+    "files-absent": "Refused by the extension after the call was approved: the approval came from where the package's files cannot be shown. Nothing was installed. The person has to answer this in the browser.",
+    refusal: "Refused by the extension after the call was approved: this package cannot be installed in this run. Nothing was installed. Do not ask again for it.",
+    "no-check": "Refused by the extension after the call was approved: this package cannot be installed in this run. Nothing was installed. Do not ask again for it.",
+};
 
 const outcomes = new Map<string, string | Promise<string>>();   // state: plumbing — one approval's answer, taken by the call it approved
 

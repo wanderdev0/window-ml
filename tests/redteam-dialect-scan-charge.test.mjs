@@ -154,13 +154,13 @@ const REACHED = {
     "operator.methodcaller": ['import operator\noperator.methodcaller("find", "b")("ab")', "attribute 'methodcaller' of module"],
     "operator.attrgetter": ['import operator\noperator.attrgetter("find")', "attribute 'attrgetter' of module"],
     "operator.itemgetter": ['import operator\noperator.itemgetter(0)([1])', "attribute 'itemgetter' of module"],
-    "collections.Counter": ['import collections\ncollections.Counter("ab")', "attribute 'Counter' of module"],
+    "collections.ChainMap": ['import collections\ncollections.ChainMap({"a": 1})', "attribute 'ChainMap' of module"],
     "re.match": ['import re\nre.match("a", "a")', "attribute 'match' of module"],
     "re.compile().search": ['import re\nre.compile("a").search("a")', "attribute 'search' of re.Pattern"],
     "re.split": ['import re\nre.split("a", "ab")', "attribute 'split' of module"],
     "re.finditer": ['import re\nlist(re.finditer("a", "aa"))', "attribute 'finditer' of module"],
     "base64.b64encode": ['import base64\nbase64.b64encode(b"a")', "attribute 'b64encode' of module"],
-    "json.dumps": ['import json\njson.dumps([1])', "attribute 'dumps' of module"],
+    "json.load": ['import json\njson.load("x")', "attribute 'load' of module"],
 };
 
 row("a method reached by its type, a dunder or a module helper asks, naming what it read", async () => {

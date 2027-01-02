@@ -498,7 +498,7 @@ export class SessionStore {
         // instead is the version of this that looks right and is not — every row then reads as "just now", so the
         // oldest session evicted is whichever the worker happened to see first.
         // A worker's note is no activity (the index leaves `lastTs` alone for it too), so its stamp is left out.
-        row.lastTs = Math.max(row.lastTs, summary.lastTs ?? 0, ["agent-note", "agent-spend"].includes((event as { kind: string }).kind) ? 0 : event.ts ?? 0) || now;
+        row.lastTs = Math.max(row.lastTs, summary.lastTs ?? 0, ["agent-note", "agent-spend", "agent-step-names"].includes((event as { kind: string }).kind) ? 0 : event.ts ?? 0) || now;
         this.rows.set(hash, row);
         const queue = this.pending.get(hash) ?? [];
         queue.push(event);

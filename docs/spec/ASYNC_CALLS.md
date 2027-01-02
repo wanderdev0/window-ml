@@ -284,6 +284,9 @@ inbox at the next turn boundary, as a steer does, labelled with the id.
      replaces the mode 1 ruling that `PY_DONE` by cell id is not built. `ml.sh` has no such path: the host sends no end
      message after its port closed, so a live call keeps the worker alive through its open native port, and a worker
      that crashes orphans the call (its row says so).
+   - **Which images.** A background task's image is sent to the model only when it is a raster image within the size cap
+     (`rasterRefusal`, `raster.ts`). One left out is not stored either: the row keeps why (`imageRefused`), and its text ends
+     with a sentence that tells the model.
    - **A large image is stored outside the row.** A task's image whose data URL is longer than 65,536 characters goes to
      the value store, held by the run, and the row keeps its key (`imageKey`) in place of `image`; one of 65,536 or
      fewer stays in the row. Memory keeps the image either way, so a wake, an await and the inbox carry it as before,
@@ -448,13 +451,26 @@ lane's FINDINGS F1 to F6 and M1 to M7, quoted where a rule rests on one). Code: 
   enable keeps the debugger attached until the task ends, so settle drops it at the run's end whether or not it answered
   (M7).
 - **The cancel** refuses the script's further served calls (`ml.sh`, `ml.fs`, a pointer read), then, armed: pause
-  (`EXEC_PAUSE_WAIT_MS` 200 ms); the paused stack's OUTERMOST frame is the task's own (its wrapper's sourceURL
-  `wml-exec-<tag>`, or its CDP world's context) → `Runtime.terminateExecution`, resume, then a fresh evaluate within
-  `EXEC_TERMINATE_MS` confirms it (F3: a paused thread answers the terminate only after it resumes); anyone else's frame
-  → resume, never terminate (M4, M5: 0 of 68 page handlers killed); no pause → our script was idle at an await, and the
-  pending pause is taken back by a disable (M3). A real result that arrives within the verify window wins over the
-  verdict (M5); an error then is the terminate's. Verdicts and their texts: terminated, idle, not-confirmed, orphaned
-  (`execCancelText`).
+  (`EXEC_PAUSE_WAIT_MS` 200 ms), then the step window below. At each pause the stack's OUTERMOST frame is read: a script of
+  the call's own → `Runtime.terminateExecution`, resume (F3: a paused thread answers the terminate only after it resumes);
+  anyone else's → resume, never terminate (M4, M5: 0 of 68 page handlers killed), also when the page's call entered a
+  function of ours. After the window a fresh evaluate within `EXEC_TERMINATE_MS` confirms a terminate. A real result that
+  arrives before the verdict wins over it (M5); an error then is the terminate's. Verdicts and their texts: terminated,
+  idle, not-confirmed, orphaned (`execCancelText`).
+- **The step window** (`EXEC_STEP_WINDOW_MS`, 2 s, provisional). A script that waits at an await runs nothing the pause can
+  land in, so breakpoints are set in the call's own scripts, and in no other, at every possible place from where the
+  script's own code begins (past the wrapper's helpers; at most 10,000), and breakpoints are made active. The window ends after 2 s, or when the call ends by itself. It is kept whole after a terminate, which ends
+  one branch of a script and not the others (measured: a script with two loops needed two terminates in 20 of 20 runs).
+  At its end the breakpoints are gone on every path: the domain is disabled, or, while another exec of the tab is armed,
+  this window's are removed and breakpoints made inactive again; a pause still pending is taken back by a disable (M3). If
+  nothing of ours ran in the window, the verdict is idle. A script that waits longer than the window for its next step is
+  not ended. A callback of `setInterval` that runs inside the window is ended; the interval itself stays and calls again
+  after it.
+- **A Stop or a cancel ends only the call's own script.** A script is the call's own when its URL is the call's
+  `wml-exec-<tag>` (96 random bits a call) AND the browser reports it in the call's world: the CDP world's context id, or, in
+  the userScripts world, whose context the worker is not told, a world the browser reports as isolated
+  (`executionContextAuxData`). A page can write the URL and not the world. Stated limit: on the userScripts route another
+  extension's isolated-world script that names itself with the call's tag is not told apart.
 - **The tail** is a worker ring of the call's console, `EXEC_TAIL_BYTES` (64 KiB, a placeholder), fed from the call's
   live stream ONLY while the run streams tool output; scrubbed on read like every tail. The design note fed it always;
   built narrower because `tests/redteam-isolated.test.mjs` pins that the userScripts world is configured for messaging
@@ -462,8 +478,13 @@ lane's FINDINGS F1 to F6 and M1 to M7, quoted where a rule rests on one). Code: 
   not. With streaming off, `task tail` answers `EXEC_TAIL_ABSENT` and the console arrives with the result (`await`).
 - **A cancel the debugger does not confirm** (not-confirmed, orphaned) leaves the task `orphaned`, through `task cancel`
   as through a page change or the turn's end; `TaskOutcome` gained the status for it.
-- **A Stop while it runs attached** never makes it a task, and refuses its served calls from then on; nothing is sent to
-  the page, which is armed only at a detach (row: "a Stop while an exec runs attached", `tests/exec-lease.test.mjs`).
+- **A Stop while it runs attached** never makes it a task, refuses its served calls from then on, and ends its script as a
+  cancel does: the domain is enabled at the Stop, bounded by `EXEC_ARM_MS`, then the pause and the step window. The turn
+  does not wait for it: the model reads `STOPPED_RUNNING`, and the verdict is a run-log record. The turn's release of the
+  debugger waits on it (`releaseDebuggerAfter`). The Stop records the names the script had set and logs one `cancelled`
+  record; the stopped call adds nothing after it, whenever its script ends. A script that never yields is not ended by a Stop; it runs until its page
+  closes or its own limit. A Stop before the script was sent sends nothing, since the script then never is. On the userScripts route with CDP off or its permission not held, and in the page's own world,
+  nothing is sent to the page.
 - **The release after the turn's end** waits on the cancels, and acts only if nothing used the debugger in the
   meantime (`releaseDebuggerAfter`, sw-cdp.ts): a new turn that started inside the wait keeps its attachment (row: "a
   new turn that uses the debugger inside the release's wait keeps it", `tests/cdp-exec-hold.test.mjs`).
@@ -762,7 +783,7 @@ The build starts after this section and #2082 merge.
 
   | The stopped cell | The clause |
   | --- | --- |
-  | the stop ended the sandbox | `this run's names are lost.` |
+  | the stop ended the sandbox, or Python crashed before the cell ended | `this run's names are lost.` |
   | the interrupt ended it: approved, or it still finished | `this run's names are kept, including those this cell had set.` |
   | the interrupt ended it: run unasked, and it did not finish | `this run's earlier names are kept, not those this cell set.` |
   | the interrupt ended it, and the sandbox did not say which | `this run's earlier names are kept; those this cell set may not be.` |

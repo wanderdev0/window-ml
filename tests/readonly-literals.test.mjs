@@ -1,5 +1,5 @@
 // readonly-literals.test.mjs — a string, template or number literal in the read-only dialect is read as JavaScript reads
-// it, or the script is refused (src/readonly-exec/tokenizer.ts). V8 is the judge of every form below.
+// it, or the script is refused (src/readonly-exec/read-script.ts). V8 is the judge of every form below.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
@@ -64,12 +64,11 @@ test("a property name written with escapes meets the same refusal as the plain n
 
 // --- comments and regex literals ---
 
-test("a comment inside a template's expression, a comment with no end and a line end in a regex are refused, each with its text", async () => {
+test("a comment with no end and a line end in a regex are refused, each with its text", async () => {
     const LINE_ENDS = ["\n", "\r", "\u2028", "\u2029"];
     const rows = [
-        ...['${1/*}*/}', '${1 /* x */}', '${1//}\n}', '${`${1/**/}`}'].map((e) => [`return \`a${e}b\`;`, "a comment inside a template expression"]),
         ...["return 1; /*", "return 1 /* x *", "return 1; /*/"].map((code) => [code, "unterminated comment"]),
-        ...LINE_ENDS.flatMap((nl) => [`/a${nl}b/`, `/a\\${nl}b/`, `/[a${nl}]/`]).map((re) => [`return ${re}.source;`, "unterminated regex"]),
+        ...LINE_ENDS.flatMap((nl) => [`/a${nl}b/`, `/a\\${nl}b/`, `/[a${nl}]/`]).map((re) => [`return ${re}.source;`, "unterminated regular expression"]),
     ];
     for (const [code, text] of rows) {
         await assert.rejects(read(code), (e) => e instanceof NotInDialect && e.message.includes(text), JSON.stringify(code));
@@ -77,11 +76,9 @@ test("a comment inside a template's expression, a comment with no end and a line
     }
 });
 
-test("a line comment ends where JavaScript ends the line, and a division in a template's expression is read", async () => {
-    for (const nl of ["\n", "\r", "\r\n"]) assert.equal(await read(`let a = 1; // x${nl} a = 2; return a;`), 2, JSON.stringify(nl));
-    // The character itself is refused outside a string, so the script asks.
-    for (const nl of ["\u2028", "\u2029"]) await assert.rejects(read(`let a = 1; // x${nl} a = 2; return a;`), NotInDialect);
-    assert.ok(await agrees("`a${8 / 2 / 2}b${'//'}c${'/*'}`"));
+test("a comment ends where JavaScript ends it, in a template's expression too", async () => {
+    for (const e of ['${1/*}*/}', '${1 /* x */}', '${1//}\n}', '${`${1/**/}`}', "${8 / 2 / 2}", "${'//'}", "${'/*'}"]) assert.ok(await agrees(`\`a${e}b\``), e);
+    for (const nl of ["\n", "\r", "\r\n", "\u2028", "\u2029"]) assert.equal(await read(`let a = 1; // x${nl} a = 2; return a;`), 2, JSON.stringify(nl));
 });
 
 // --- numbers ---
@@ -94,7 +91,7 @@ test("a number is read as V8 reads it or refused, never read short", async () =>
         const got = await read(`return ${f};`).catch((e) => { assert.ok(e instanceof NotInDialect, `${f}: ${e}`); return undefined; });
         if (got !== undefined) { ok++; assert.equal(got, want, f); }
     }
-    assert.equal(ok, 9, "the plain decimal forms are read");
+    assert.equal(ok, 17, "every form but a BigInt and a leading zero is read");
 });
 
 // --- policies ---
@@ -105,7 +102,7 @@ test("a policy holding an escape gives JavaScript's answer, and one it cannot re
     assert.equal(at(differs, "..").decision, undefined);
     assert.equal(at(differs, "a").decision, "allow");
     assert.equal(at(String.raw`(c) => c.s === "\x2e\u{2e}"`, "..", "deny").decision, "deny");
-    for (const src of [String.raw`(c) => c.s !== "\1"`, String.raw`(c) => c.s !== "\u00"`, String.raw`(c) => c.s !== "\xg0"`, '(c) => c.s !== "a\nb"', "(c) => c.n >= 1e6", "(c) => c.n >= 0x100"]) {
+    for (const src of [String.raw`(c) => c.s !== "\1"`, String.raw`(c) => c.s !== "\u00"`, String.raw`(c) => c.s !== "\xg0"`, '(c) => c.s !== "a\nb"', "(c) => c.n >= 010", "(c) => c.n >= 5n"]) {
         const r = at(src, "..");
         assert.equal(r.decision, undefined, src);
         assert.match(r.broken, /^not allowed in a policy: /, src);

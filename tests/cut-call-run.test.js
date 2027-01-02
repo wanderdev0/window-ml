@@ -3,7 +3,8 @@
 // and leaves the calls after it out of what the model is sent, and the resumed turn numbers its steps past the cut turn's.
 const { test } = require("node:test");
 const assert = require("node:assert");
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
+const CUT = runIdOf("cut1"), GATE = runIdOf("gate1"), RO = runIdOf("ro1"), CNT = runIdOf("cnt"), NEXT = runIdOf("next1"), SEC = runIdOf("sec1");
 
 const CUT_RESULT = "[no result: this call was in flight when the run stopped and may or may not have taken effect: check before repeating it]";
 const NOOP = { name: "noop", requiresApproval: false, description: "", parameters: {}, capabilities: [] };
@@ -27,16 +28,16 @@ test("the snapshot names the call in flight from its START, under the session's 
     const bg = loadBackground({
         config: config(),
         onFetch: () => {
-            if (++n === 2) atNext = structuredClone(bg.localStore.ml_bgrun_cut1);
+            if (++n === 2) atNext = structuredClone(bg.localStore[`ml_bgrun_${CUT}`]);
             return n === 1 ? jsonResponse({ choices: [{ message: { content: "", tool_calls: [toolCall("c1")] } }], usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 } }) : jsonResponse({ choices: [{ message: { content: "done" } }] });
         },
         onTabMessage: (_t, msg) => {
-            if (pageTool(msg)) { atTool = structuredClone(bg.localStore.ml_bgrun_cut1); return { result: "ok" }; }
+            if (pageTool(msg)) { atTool = structuredClone(bg.localStore[`ml_bgrun_${CUT}`]); return { result: "ok" }; }
             return undefined;
         },
     });
     await bg.send({ type: "START_RUN", payload: {
-        runId: "cut1", task: "go", systemPrompt: "S", tools: [NOOP], model: "m", think: null, maxSteps: 5,
+        runId: CUT, task: "go", systemPrompt: "S", tools: [NOOP], model: "m", think: null, maxSteps: 5,
         autoApprovePython: false, autoApproveReadonly: false, surface: "devtools", stepBase: 10, seqBase: 5,
     } }, { tab: { id: 3 } });
     assert.deepEqual(atTool?.inFlight, { tool: "noop", step: 11, seq: 6 }, "named while the call runs, as the session's events number it");
@@ -62,18 +63,18 @@ test("a call waiting at its approval gate is not in flight: the mark is written 
         config: config(),
         onFetch: () => (++n === 1 ? jsonResponse({ choices: [{ message: { content: "", tool_calls: [toolCall("c1", "poke")] } }] }) : jsonResponse({ choices: [{ message: { content: "done" } }] })),
         onTabMessage: (_t, msg) => {
-            if (pageTool(msg)) { atTool = structuredClone(bg.localStore.ml_bgrun_gate1); return { result: "ok" }; }
+            if (pageTool(msg)) { atTool = structuredClone(bg.localStore[`ml_bgrun_${GATE}`]); return { result: "ok" }; }
             return undefined;
         },
     });
     const done = bg.send({ type: "START_RUN", payload: {
-        runId: "gate1", task: "go", systemPrompt: "S", tools: [GATED], model: "m", think: null, maxSteps: 5,
+        runId: GATE, task: "go", systemPrompt: "S", tools: [GATED], model: "m", think: null, maxSteps: 5,
         autoApprovePython: false, autoApproveReadonly: false, surface: "devtools", approvalRouting: "external",
     } }, { tab: { id: 3 } });
     await settle(() => bg.context.__mlApprovals.list().length > 0, 400);
     const gates = bg.context.__mlApprovals.list();
     assert.equal(gates.length, 1, "the call waits at its gate");
-    const atGate = structuredClone(bg.localStore.ml_bgrun_gate1);
+    const atGate = structuredClone(bg.localStore[`ml_bgrun_${GATE}`]);
     assert.equal(atGate.inFlight, undefined, "no mark while the gate is open");
     // Nothing is written between the step's thought and the call's run, so the snapshot is from before the reply: a
     // resume from it asks the model again, as on main.
@@ -99,9 +100,9 @@ test("a call the read-only try answers is never in flight: no snapshot write nam
             return undefined;
         },
     });
-    const log = countWrites(bg.localStore, "ml_bgrun_ro1");
+    const log = countWrites(bg.localStore, `ml_bgrun_${RO}`);
     await bg.send({ type: "START_RUN", payload: {
-        runId: "ro1", task: "go", systemPrompt: "S", tools: [EXEC], model: "m", think: null, maxSteps: 5,
+        runId: RO, task: "go", systemPrompt: "S", tools: [EXEC], model: "m", think: null, maxSteps: 5,
         autoApprovePython: false, autoApproveReadonly: true, surface: "devtools",
     } }, { tab: { id: 3 } });
     assert.equal(tried, 1, "the read-only try ran");
@@ -117,9 +118,9 @@ test("storage writes of the run's snapshot per step: turn start, the call's STAR
         onFetch: () => (++n === 1 ? jsonResponse({ choices: [{ message: { content: "", tool_calls: [toolCall("c1")] } }] }) : jsonResponse({ choices: [{ message: { content: "done" } }] })),
         onTabMessage: (_t, msg) => (pageTool(msg) ? { result: "ok" } : undefined),
     });
-    log = countWrites(bg.localStore, "ml_bgrun_cnt");
+    log = countWrites(bg.localStore, `ml_bgrun_${CNT}`);
     await bg.send({ type: "START_RUN", payload: {
-        runId: "cnt", task: "go", systemPrompt: "S", tools: [NOOP], model: "m", think: null, maxSteps: 5,
+        runId: CNT, task: "go", systemPrompt: "S", tools: [NOOP], model: "m", think: null, maxSteps: 5,
         autoApprovePython: false, autoApproveReadonly: false, surface: "devtools",
     } }, { tab: { id: 3 } });
     const marks = log.map((s) => (s.inFlight ? "start" : s.messages.at(-1)?.role ?? "none"));
@@ -221,10 +222,10 @@ test("a person's next message after a turn that ended starts the counts again: o
         },
     });
     await bg.send({ type: "START_RUN", payload: {
-        runId: "next1", task: "go", systemPrompt: "S", tools: [META], model: "m", think: null, maxSteps: 5,
+        runId: NEXT, task: "go", systemPrompt: "S", tools: [META], model: "m", think: null, maxSteps: 5,
         autoApprovePython: false, autoApproveReadonly: false, surface: "devtools",
     } }, { tab: { id: 9 } });
-    await bg.send({ type: "RESUME_RUN", payload: { runId: "next1", task: "and now?" } }, { tab: { id: 9 } });
+    await bg.send({ type: "RESUME_RUN", payload: { runId: NEXT, task: "and now?" } }, { tab: { id: 9 } });
     assert.match(said, /generated this turn: 30 tokens over 1 model call /);
     assert.match(said, /cumulative tokens this turn: 150 in \+ 30 out/);
 });
@@ -273,12 +274,12 @@ test("a tool whose name the stored scrub would change: the mark names it as the 
         config: { ...config(), apiKey: NAME },
         onFetch: () => jsonResponse({ choices: [{ message: { content: "", tool_calls: [toolCall("c1", NAME)] } }] }),
         onTabMessage: (_t, msg) => {
-            if (pageTool(msg)) { atTool ??= structuredClone(bg.localStore.ml_bgrun_sec1); return { result: "ok" }; }
+            if (pageTool(msg)) { atTool ??= structuredClone(bg.localStore[`ml_bgrun_${SEC}`]); return { result: "ok" }; }
             return undefined;
         },
     });
     await bg.send({ type: "START_RUN", payload: {
-        runId: "sec1", task: "go", systemPrompt: "S", tools: [tool], model: "m", think: null, maxSteps: 1,
+        runId: SEC, task: "go", systemPrompt: "S", tools: [tool], model: "m", think: null, maxSteps: 1,
         autoApprovePython: false, autoApproveReadonly: false, surface: "devtools",
     } }, { tab: { id: 7 } });
     assert.ok(atTool, "the snapshot at the call's START");

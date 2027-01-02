@@ -193,10 +193,11 @@ export async function prepareSession(input: ArchiveInput): Promise<PreparedSessi
             for (const x of Array.isArray(v) ? v : Object.values(v as Record<string, unknown>)) collect(x, depth + 1);
         };
         // A step's `edits` (the person's diff rows, step-edits.ts) are kept in the body but not indexed: diffs are not
-        // searchable in this slice. Only the event's own top-level key is skipped, and it spends none of TEXT_PER_EVENT.
+        // searchable in this slice. Nor are the `names` a python_exec cell set (step-names.ts), which its code already
+        // holds. Only the event's own top-level keys are skipped, and they spend none of TEXT_PER_EVENT.
         // Written here rather than imported (step-edits.ts `withoutStepEdits`): the phone's build reaches this file and
         // resolves nothing under src/session/.
-        const { edits: _edits, ...indexed } = ev as typeof ev & { edits?: unknown };
+        const { edits: _edits, names: _names, ...indexed } = ev as typeof ev & { edits?: unknown; names?: unknown };
         collect(indexed, 0);
         const shas = new Map<string, string>();
         for (const url of found) {

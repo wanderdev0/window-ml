@@ -150,6 +150,27 @@ export interface MlSh {
     put(file: string, path: string): Promise<{ path: string; root: string; size: number; sha256: string; replaced: boolean }>;
 }
 
+/** `ml.vars`: values this session keeps by name, shared by its JavaScript and its Python (MlApi `vars`). At most 256 names of
+ *  1 to 128 characters and 64 MiB in one session. A call over a limit throws and changes nothing. */
+export interface MlVars {
+    /** The value a name holds, as a new copy. A name that is not set throws. A table comes back
+     *  as a DataFrame in Python and as a table in JavaScript, read with `await t.records()`.
+     * @param name the name
+     * @param opts `pipe`: line commands (`grep`, `head`, …) over a text or JSON value, to answer only the lines that match */
+    get(name: string, opts?: { pipe?: string | string[] }): Promise<unknown>;
+    /** Keep a copy of a value under a name, in place of what the name held. A value is JSON data (at most 8 MiB as text),
+     *  bytes (at most 768 KiB) or, from Python, a pandas DataFrame. JavaScript cannot set a table yet: set
+     *  `await t.records()`, which is kept as a list of rows. Anything else is refused: a function, a DOM node, a class instance, a Series.
+     * @param name the name
+     * @param value the value */
+    set(name: string, value: unknown): Promise<void>;
+    /** Every name that is set, sorted. */
+    keys(): Promise<string[]>;
+    /** Delete a name and its value. A name that is not set is not an error.
+     * @param name the name */
+    delete(name: string): Promise<void>;
+}
+
 /** `ml.tasks`: this run's detached calls, from its own code (MlApi `tasks`). `id` is the task's, from `e.task` of a
  *  `Detached` error or a row of `ml.current.tasks`. */
 export interface MlTasks {
@@ -199,10 +220,11 @@ export interface MlApi {
     readonly sh?: MlSh;
     /** Read and write THIS SESSION's files with Node's `fs/promises` API: `await
      *  ml.fs.readFile("/files/attached/<handle>/<name>", "utf8")`, `await ml.fs.writeFile("/files/agent/out.csv", text)`.
-     *  There only inside an approved `exec` that names `ml.fs`, of a run the extension hosts, which then runs in an
-     *  isolated world; a page's `window.ml` has none. Writes land only under `/files/agent/`, each call whole or not at
-     *  all; anywhere else they reject with `EROFS`. A `*Sync` or callback form throws `ERR_ML_FS_UNSUPPORTED`. Python sees
-     *  the same files at `/files`. */
+     *  There only inside an `exec` that names `ml.fs`, of a run the extension hosts; a page's `window.ml` has none. A
+     *  script that only reads (`readFile` with an encoding, `readdir`, `stat`, `access`, `realpath`, `statfs`) needs no
+     *  approval; one that writes or reads bytes runs in an isolated world once approved. Writes land only under
+     *  `/files/agent/`, each call whole or not at all; anywhere else they reject with `EROFS`. A `*Sync` or callback form
+     *  throws `ERR_ML_FS_UNSUPPORTED`. Python sees the same files at `/files`. */
     readonly fs?: MlFs;
     /** Wait for, cancel or read the output of THIS RUN's detached calls: `const r = await ml.tasks.wait(e.task)`.
      *  Present only inside an `exec` or Python cell of a run the extension hosts, for that run's own tasks; a page's
@@ -210,6 +232,10 @@ export interface MlApi {
      *  `r = ml.tasks.wait(id, timeoutMs=5000)`. In a run with no tab, JavaScript has only
      *  `tail`, in a read-only script; `wait` and `cancel` are Python's or the `task` tool's there. */
     readonly tasks?: MlTasks;
+    /** Pass a value between JavaScript and Python, or to a later call: `await ml.vars.set("rows", rows)` in `exec`, then
+     *  `rows = ml.vars.get("rows")` in Python (not awaited there). The names last for the whole session, across turns and
+     *  pages. Present only inside an `exec` or Python cell of a run the extension hosts; a page's `window.ml` has none. */
+    readonly vars?: MlVars;
     /** Curate the CURRENT run's user-facing answer (what the user sees as the result). A run-bound collection —
      *  valid only WHILE your run is executing; from the console outside a run it throws. Free to call from
      *  `exec` (no approval — curating your own answer is a safe operation). Keep it MINIMAL and matched to the
@@ -394,7 +420,8 @@ export interface MlApi {
      *  instead of navigating there. A relative `url` resolves against the page you are on. Returns a {@link FetchResult}: `.type` classifies the body ({@link ContentKind})
      *  so you can chain (`.json` is pre-parsed; a CSV/TSV comes back parsed as `.table`, with `col`/`records`). Each new URL
      *  requires the user's one-time approval (then it's remembered for the session). GET only — no custom
-     *  headers or body. `credentials: true` fetches AS THE USER (sends cookies; always prompts, never cached).
+     *  headers or body. `credentials: true` fetches AS THE USER (sends cookies; always prompts, never cached);
+     *  `"include"` means `true`, `"omit"` means `false`, and any other value is refused.
      *  `rendered: true` loads the URL in a background tab so its JavaScript runs, then returns the SETTLED DOM
      *  (for SPA / client-rendered pages a raw GET can't see); by default it renders PRIVATELY in incognito (no
      *  session — rememberable like a plain fetch), or in the user's session when combined with `credentials`.
@@ -406,7 +433,7 @@ export interface MlApi {
      *  `.negotiation` records every rung and which one produced the body — the difference between the site's
      *  authored text and our reduction of its markup. `format: "html"` skips all of it for the original markup
      *  in one request. A data body (JSON/CSV/code) never negotiates and costs one request either way. */
-    fetch(url: string, opts?: { fresh?: boolean; credentials?: boolean; rendered?: boolean; format?: FetchFormat }): Promise<FetchResult>;
+    fetch(url: string, opts?: { fresh?: boolean; credentials?: boolean | "include" | "omit"; rendered?: boolean; format?: FetchFormat }): Promise<FetchResult>;
     /** Internal: CACHE-ONLY read of a prior `ml.fetch(url)` result (or undefined on a miss). The read-only
      *  `exec` dialect binds its `ml.fetch` to this, so re-reading an already-fetched URL is free (no egress).
      *  Not part of the stable public API. */

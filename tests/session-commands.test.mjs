@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { SessionIndex } from "../src/session/session-index.ts";
 import { createCommandHandler, imageSize, dataUrlBytes, MAX_PINNED, SIDE_CALL_MAX_TOKENS } from "../src/session/session-commands.ts";
 import { SESSION_CONTRACT_VERSION } from "../src/session/session-host.ts";
+import { PAGE_KEY_PREFIX } from "../src/session/page-session-key.ts";
 
 const TAB = 7;
 const ev = (hash, kind, over = {}) => ({ kind, id: hash, ts: 1, save: false, session: { hash, turn: 0 }, ...over });
@@ -436,7 +437,7 @@ test("tab.screenshot: only a tab in front, stepped down to JPEG under the size c
     assert.deepEqual(w.named("capture").map((c) => [c[1], c[2].format]), [[TAB, "png"], [TAB, "jpeg"]], "the session's tab, by id");
 
     assert.equal(code(await w.run({ type: "tab.screenshot", runtime: "local", target: { tabId: 999 } })), "not-found");
-    const hidden = createCommandHandler({ ...w.deps, getTab: async () => ({ tabId: TAB, url: "", title: "", active: false, windowId: 1 }) });
+    const hidden = createCommandHandler({ ...w.deps, getTab: async () => ({ tabId: TAB, url: "https://a.example/", title: "", active: false, windowId: 1 }) });
     assert.equal(code(await hidden({ type: "tab.screenshot", runtime: "local", target: { tabId: TAB } })), "conflict");
     // In front when asked, but not while the shot was taken (the window switched tabs): refused, never another tab's image.
     const switched = createCommandHandler({ ...w.deps, captureTab: async () => null });
@@ -444,6 +445,19 @@ test("tab.screenshot: only a tab in front, stepped down to JPEG under the size c
     const huge = createCommandHandler({ ...w.deps, captureTab: async () => png(1, 1, 5000) });
     assert.equal(code(await huge({ type: "tab.screenshot", runtime: "local", target: { tabId: TAB }, maxBytes: 100 })), "failed");
     assert.equal(code(await w.run({ type: "tab.screenshot", runtime: "local", target: {} })), "invalid");
+});
+
+test("tab.screenshot of a tab not in front: one capture through the debugger, stepped down as JPEGs of it, or its refusal as `conflict`", async () => {
+    const [first, small] = [png(1280, 720, 3000), jpeg(1280, 720)], calls = [];
+    const w = world({ getTab: async () => ({ tabId: TAB, url: "https://a.example/", title: "", active: false, windowId: 1 }), captureTab: async () => assert.fail("the window shows another tab") });
+    const ask = (over, c = {}) => createCommandHandler({ ...w.deps, ...over })({ type: "tab.screenshot", runtime: "local", target: { tabId: TAB }, ...c });
+    const behind = { captureBehind: async (tabId) => { calls.push(tabId); return { image: first }; }, asJpeg: async (image, q) => { calls.push([image === first, q]); return q > 60 ? png(1280, 720, 3000) : small; } };
+    assert.deepEqual(await ask(behind), { ok: true, data: { image: first, width: 1280, height: 720, ts: 42 } });
+    assert.deepEqual(await ask(behind, { maxBytes: 1000 }), { ok: true, data: { image: small, width: 1280, height: 720, ts: 42 } });
+    assert.deepEqual(calls, [TAB, TAB, [true, 80], [true, 60]], "one capture for each command");
+    assert.equal(code(await ask({ ...behind, asJpeg: async () => png(1, 1, 5000) }, { maxBytes: 100 })), "failed");
+    assert.deepEqual(await ask({ captureBehind: async () => ({ refused: "why" }) }), { ok: false, error: { code: "conflict", message: "why" } });
+    assert.deepEqual(await ask({ captureBehind: async () => { throw new Error("it moved on"); } }), { ok: false, error: { code: "failed", message: "it moved on" } });
 });
 
 test("image headers: PNG and JPEG sizes read from bytes; anything else is not an image", () => {
@@ -1437,4 +1451,116 @@ test("ADVERSARIAL: a reference is put back by its type: a PDF only for applicati
     assert.deepEqual([code(both), both.error.message], ["invalid", "paper.pdf: a file is sent inline or named by its sha256, not both"], "a hash beside inline bytes is neither shape");
     const odd = await w.run({ type: "chat.start", runtime: "local", text: "x", files: [{ ...PDF_REF, sha256: 5 }] });
     assert.equal(code(odd), "invalid");
+});
+
+// --- a session restored from disk whose row still names an open tab ---
+
+/** A row as `restore` leaves it after an eviction: the tab it names is open, and nothing binds the session to it. */
+const restoredOn = (w, hash, over = {}) => w.index.restore([{ count: 1, summary: { id: { runtime: "local", hash }, kind: "agent", status: "done", saved: true, task: "t", lastTs: 1, page: { url: "https://ran.example/a", tabId: TAB }, ...over } }]);
+const ranTab = (url = "https://ran.example/b") => ({ tabId: TAB, url, title: "R", active: true, windowId: 1 });
+
+test("a page's own restored session is relayed to the tab its row names, and never placed there or held with no tab", async () => {
+    const relayed = [];
+    const w = world({
+        getTab: async () => ranTab(), documentOf: async () => "d1",
+        toPage: async (tabId, action, body) => { relayed.push([tabId, action, body.hash]); return "turn"; },
+        adoptSession: async () => { throw new Error("placed"); }, resumeDetached: async () => { throw new Error("held"); },
+    });
+    const hash = `${PAGE_KEY_PREFIX}${"a".repeat(24)}`;
+    assert.equal(restoredOn(w, hash).length, 1, "the row is restored");
+    const r = await w.run({ type: "session.send", session: { runtime: "local", hash }, text: "x" });
+    assert.deepEqual(r, { ok: true, data: { mode: "turn" } });
+    assert.deepEqual(relayed, [[TAB, "send", hash]]);
+});
+
+test("a restored session with no kept history says so, never that its open tab is closed", async () => {
+    const w = world({ getTab: async () => ranTab(), history: async () => null });
+    restoredOn(w, "feed0001");
+    const r = await w.run({ type: "session.send", session: { runtime: "local", hash: "feed0001" }, text: "x" });
+    assert.deepEqual(r.error, { code: "not-found", message: "this browser kept no history for that session" });
+});
+
+test("a screenshot of a restored session's tab is dropped when the tab navigated while it was taken, and given when it did not", async () => {
+    let doc = "d1";
+    const w = world({ getTab: async () => ranTab(), documentOf: async () => doc, captureTab: async () => { if (move) doc = "d2"; return png(10, 10); } });
+    let move = false;
+    restoredOn(w, "feed0002");
+    const shot = () => w.run({ type: "tab.screenshot", runtime: "local", target: { session: { runtime: "local", hash: "feed0002" } } });
+    assert.equal((await shot()).ok, true, "control: the same document");
+    move = true;
+    assert.deepEqual((await shot()).error, { code: "unavailable", message: "the tab this session ran on is now on another page" });
+});
+
+test("a highlight on a restored session's tab goes to the document that was checked", async () => {
+    const sent = [];
+    const w = world({ getTab: async () => ranTab(), documentOf: async () => "d1", highlight: (...a) => { sent.push(a); } });
+    restoredOn(w, "feed0003");
+    assert.equal((await w.run({ type: "page.highlight", session: { runtime: "local", hash: "feed0003" }, ref: { selector: "h1" } })).ok, true);
+    assert.deepEqual(sent, [[TAB, { selector: "h1" }, "d1"]]);
+});
+
+const UNREPORTED = { code: "unavailable", message: "that page did not answer; it may still be loading" };
+
+test("a highlight on a restored session's tab is refused, and nothing is sent, when the browser reports no document for it", async () => {
+    const w = world({ getTab: async () => ranTab(), documentOf: async () => undefined });
+    restoredOn(w, "feed0010");
+    assert.deepEqual((await w.run({ type: "page.highlight", session: { runtime: "local", hash: "feed0010" }, ref: { selector: "h1" } })).error, UNREPORTED);
+    assert.equal(w.named("highlight").length, 0);
+});
+
+test("a screenshot of a restored session's tab is refused, and nothing is captured, when the browser reports no document for it", async () => {
+    const w = world({ getTab: async () => ranTab(), documentOf: async () => undefined });
+    restoredOn(w, "feed0011");
+    assert.deepEqual((await w.run({ type: "tab.screenshot", runtime: "local", target: { session: { runtime: "local", hash: "feed0011" } } })).error, UNREPORTED);
+    assert.equal(w.named("captureTab").length, 0);
+});
+
+test("a restored run goes back on its tab with the site it was last on and the document read before that was compared; on another site its tab is not asked at all", async () => {
+    let url = "https://ran.example/b";
+    const order = [];
+    const w = world({
+        getTab: async () => { order.push("address"); return ranTab(url); }, documentOf: async () => { order.push("document"); return "d1"; },
+        tabRefusal: async () => { order.push("privacy"); return null; }, resumeDetached: async () => "held", leaveTab: () => {},
+    });
+    restoredOn(w, "feed0004");
+    restoredOn(w, "feed0005");
+    const say = (hash) => w.run({ type: "session.send", session: { runtime: "local", hash }, text: "x" });
+    await say("feed0004");
+    const adopts = w.named("adoptSession");
+    assert.equal(adopts.length, 1);
+    assert.deepEqual([adopts[0][1], adopts[0][2], adopts[0][4], adopts[0][5]], [TAB, "feed0004", "https://ran.example", "d1"]);
+    assert.deepEqual(order, ["privacy", "document", "address"]);
+    url = "https://other.example/";
+    await say("feed0005");
+    assert.equal(w.named("adoptSession").length, 1, "nothing is offered to a tab on another site");
+});
+
+test("a restored run that moved to another site goes back on its tab only on the site it moved to", async () => {
+    let url = "https://moved.example/c";
+    const w = world({ getTab: async () => ranTab(url), documentOf: async () => "d1", resumeDetached: async () => "held", leaveTab: () => {} });
+    const moved = { currentPage: { url: "https://moved.example/b" } };
+    restoredOn(w, "feed0006", moved);
+    restoredOn(w, "feed0007", moved);
+    const say = (hash) => w.run({ type: "session.send", session: { runtime: "local", hash }, text: "x" });
+    await say("feed0006");
+    assert.deepEqual(w.named("adoptSession").map((a) => [a[1], a[2], a[4]]), [[TAB, "feed0006", "https://moved.example"]]);
+    url = "https://ran.example/a";
+    await say("feed0007");
+    assert.equal(w.named("adoptSession").length, 1, "the site it began on is another site now");
+});
+
+test("a restored run whose tab is closed is held with no tab and is not said to be on another page; with the tab on another site it is", async () => {
+    let tab = null;
+    const holds = [];
+    const w = world({ getTab: async () => tab, documentOf: async () => undefined, resumeDetached: async (...a) => { holds.push([a[0], a[4]]); return "held"; }, leaveTab: () => {} });
+    restoredOn(w, "feed0008");
+    restoredOn(w, "feed0009");
+    const say = (hash) => w.run({ type: "session.send", session: { runtime: "local", hash }, text: "x" });
+    await say("feed0008");
+    assert.deepEqual(holds, [["feed0008", undefined]]);
+    assert.equal(w.named("noteResumed")[0][3].tabMoved, undefined);
+    tab = ranTab("https://other.example/");
+    await say("feed0009");
+    assert.deepEqual(holds[1], ["feed0009", true]);
+    assert.equal(w.named("noteResumed")[1][3].tabMoved, true, "control: an open tab on another site");
 });

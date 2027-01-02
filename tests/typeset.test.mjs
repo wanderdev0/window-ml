@@ -6,6 +6,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import katex from "katex";
+import { JSDOM } from "jsdom";
 
 const { typeset, typesetter, onlyDrawn, DEFINING, DEFINERS, FORMULA_MAX_CHARS, FORMULA_MAX_TOKENS, FORMULA_HTML_CHARS, FORMULA_DEPTH, MESSAGE_FORMULA_CHARS, MESSAGE_FORMULA_TOKENS, MESSAGE_HTML_CHARS } = await import("../src/sidebar/typeset.ts");
 const { markdown } = await import("../src/sidebar/format.ts");
@@ -301,6 +302,17 @@ test("a formula that shows its source defines nothing", () => {
     }
 });
 
+test("a formula that is drawn, and does not fit in what is left of the text's HTML, defines nothing", () => {
+    const draw = typesetter(), f = cells(200), size = typeset(f, false).length;
+    let left = MESSAGE_HTML_CHARS;
+    for (; left >= size; left -= size) assert.ok(draw(f, false), "control");
+    const tex = `\\def\\a{x}${f}`;
+    assert.ok(typeset(tex, false)?.length > left, "control: drawn by itself, and larger than what is left");
+    assert.equal(draw(tex, false), null);
+    assert.equal(draw("\\a", false), null);
+    assert.ok(draw("x", false), "control: there is room for the command's formula");
+});
+
 test("a text's formulas are typeset while their tokens fit its bound; one that does not fit shows its source, and a plain one after it is drawn", () => {
     const f = writes(FORMULA_MAX_TOKENS), fits = Math.floor(MESSAGE_FORMULA_TOKENS / FORMULA_MAX_TOKENS), draw = typesetter();
     assert.ok(f.length * (fits + 1) < MESSAGE_FORMULA_CHARS, "control: the characters of the source do not bound it");
@@ -331,6 +343,21 @@ test("ENUMERATED: no name the count registers is defined again or given another 
             assert.equal(draw(past, false), null, `after ${tex.slice(0, 60)}`);
             if (tex.includes(past)) assert.equal(typeset(tex, false), null, tex.slice(0, 60));
         }
+    }
+});
+
+// --- a formula inside a sentence that is wider than it ---
+
+test("each unbreakable piece of a formula in a sentence is in a box of its own, and nothing else of it changes; one on its own lines has none", () => {
+    const wide = `\\left(${Array.from({ length: 40 }, (_, i) => `x_{${i}}`).join("+")}\\right)`;
+    for (const tex of ["x", "a+b=c", wide, `f(x)=${wide}+1`, "a\\\\b+c", "\\sqrt{\\frac{a}{b}}+\\widehat{xyz}", "\\begin{pmatrix}a&b\\\\c&d\\end{pmatrix}=\\underbrace{a+b}_{n}", "\\text{if $x>0$}", ""]) {
+        const plain = typeset(tex, false), html = typesetter()(tex, false), n = plain.split('<span class="katex-base">').length - 1;
+        const box = html.split('<span class="tex-piece"><span class="katex-base">').length - 1;
+        assert.equal(box, n, tex);
+        const doc = new JSDOM(html).window.document;
+        for (const el of doc.querySelectorAll(".tex-piece")) { assert.equal(el.children.length, 1, tex); el.replaceWith(el.firstChild); }
+        assert.equal(doc.body.innerHTML, new JSDOM(plain).window.document.body.innerHTML, tex);
+        assert.equal(typesetter()(tex, true), typeset(tex, true), tex);
     }
 });
 

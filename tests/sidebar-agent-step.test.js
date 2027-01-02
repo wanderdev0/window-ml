@@ -28,8 +28,8 @@ test("locate render: grounding is a box substep + a DOM-snap substep, with the p
     await w.dispatch(agentStart("lgr", "find it"));
     await w.dispatch(agentStep("lgr", 1, { tool: "locate", arguments: { description: "star" }, elements: 1, renderOut:
         locateRender("grounding", "qwen2.5vl:7b", [
-            { label: "Grounding · box (250, 250) → (300, 300)", prompt: "Locate \"star\" …", output: "250,250,300,300", rawImage: "data:image/png;base64,GGGraw", image: "data:image/png;base64,GGG" },
-            { label: "DOM snap · +40px search margin", image: "data:image/png;base64,RRR" },
+            { label: "Grounding · box (250, 250) → (300, 300)", prompt: "Locate \"star\" …", output: "250,250,300,300", rawImage: "data:image/png;base64,iVBORw0KGgoAAAANGGGraw", image: "data:image/png;base64,iVBORw0KGgoAAAANGGG" },
+            { label: "DOM snap · +40px search margin", image: "data:image/png;base64,iVBORw0KGgoAAAANRRR" },
         ], { picked: "[button] \"Star\" → #bar > div:nth-of-type(1)", pickedBy: "snap" }) }));
     await w.dispatch(agentResult("lgr", "done", 1));
     w.shadow.querySelector(".row").click();
@@ -46,7 +46,7 @@ test("locate render: grounding is a box substep + a DOM-snap substep, with the p
     assert.match(loc.textContent, /Out:.*250,250,300,300/);   // Out is a collapsible like In
     // Default view is "visualise" → the overlay images.
     const imgs = [...loc.querySelectorAll(".r-loc-stage img")].map(i => i.getAttribute("src"));
-    assert.deepEqual(imgs, ["data:image/png;base64,GGG", "data:image/png;base64,RRR"]);
+    assert.deepEqual(imgs, ["data:image/png;base64,iVBORw0KGgoAAAANGGG", "data:image/png;base64,iVBORw0KGgoAAAANRRR"]);
     assert.match(loc.querySelector(".r-loc-picked").textContent, /Snapped to[\s\S]*Star[\s\S]*nth-of-type\(1\)/);
 });
 
@@ -55,7 +55,7 @@ test("locate render: the raw⇄visualise toggle swaps to the exact image sent to
     await w.dispatch(agentStart("lrv", "find it"));
     await w.dispatch(agentStep("lrv", 1, { tool: "locate", arguments: { description: "x" }, elements: 1, renderOut:
         locateRender("marks", "gemma4:31b", [
-            { label: "Set-of-Marks · 3 candidates · model chose #2", prompt: "which badge…", output: "2", rawImage: "data:image/png;base64,SENT", image: "data:image/png;base64,OVERLAY" },
+            { label: "Set-of-Marks · 3 candidates · model chose #2", prompt: "which badge…", output: "2", rawImage: "data:image/png;base64,iVBORw0KGgoAAAANSENT", image: "data:image/png;base64,iVBORw0KGgoAAAANOVERLAY" },
         ], { picked: "#2 [button] → #b", pickedBy: "model" }) }));
     await w.dispatch(agentResult("lrv", "done", 1));
     w.shadow.querySelector(".row").click();
@@ -63,11 +63,11 @@ test("locate render: the raw⇄visualise toggle swaps to the exact image sent to
     for (const h of w.shadow.querySelectorAll(".astep.tool .astep-head")) h.click();
     await w.tick();
     const loc = w.shadow.querySelector(".r-locate");
-    assert.equal(loc.querySelector(".r-loc-stage img").getAttribute("src"), "data:image/png;base64,OVERLAY", "visualise by default");
+    assert.equal(loc.querySelector(".r-loc-stage img").getAttribute("src"), "data:image/png;base64,iVBORw0KGgoAAAANOVERLAY", "visualise by default");
     const toggle = loc.querySelector(".r-loc-viz");
     [...toggle.querySelectorAll("button")].find(b => b.textContent === "raw").click();
     await w.tick();
-    assert.equal(w.shadow.querySelector(".r-locate .r-loc-stage img").getAttribute("src"), "data:image/png;base64,SENT", "raw = the image sent to the model");
+    assert.equal(w.shadow.querySelector(".r-locate .r-loc-stage img").getAttribute("src"), "data:image/png;base64,iVBORw0KGgoAAAANSENT", "raw = the image sent to the model");
 });
 
 test("locate render: no-box grounding is a single box substep (no snap)", async () => {
@@ -75,7 +75,7 @@ test("locate render: no-box grounding is a single box substep (no snap)", async 
     await w.dispatch(agentStart("lnb", "find it"));
     await w.dispatch(agentStep("lnb", 1, { tool: "locate", arguments: { description: "ghost" }, renderOut:
         locateRender("grounding", "qwen2.5vl:3b", [
-            { label: "Grounding · no box returned", prompt: "Locate …", output: "NONE", image: "data:image/png;base64,PLAIN" },
+            { label: "Grounding · no box returned", prompt: "Locate …", output: "NONE", image: "data:image/png;base64,iVBORw0KGgoAAAANPLAIN" },
         ]) }));
     await w.dispatch(agentResult("lnb", "not found", 1));
     w.shadow.querySelector(".row").click();
@@ -93,7 +93,7 @@ test("locate render: marks is one Set-of-Marks substep with the pick", async () 
     await w.dispatch(agentStart("lmk", "find it"));
     await w.dispatch(agentStep("lmk", 1, { tool: "locate", arguments: { description: "trash" }, elements: 1, renderOut:
         locateRender("marks", "gemma4:31b", [
-            { label: "Set-of-Marks · 4 candidates · model chose #2", prompt: "which badge…", output: "2", rawImage: "data:image/png;base64,RAW", image: "data:image/png;base64,MARKS" },
+            { label: "Set-of-Marks · 4 candidates · model chose #2", prompt: "which badge…", output: "2", rawImage: "data:image/png;base64,iVBORw0KGgoAAAANRAW", image: "data:image/png;base64,iVBORw0KGgoAAAANMARKS" },
         ], { picked: "#2 [button] → #bar > div:nth-of-type(2)", pickedBy: "model" }) }));
     await w.dispatch(agentResult("lmk", "done", 1));
     w.shadow.querySelector(".row").click();
@@ -102,7 +102,7 @@ test("locate render: marks is one Set-of-Marks substep with the pick", async () 
     await w.tick();
     const loc = w.shadow.querySelector(".r-locate");
     assert.match(loc.querySelector(".r-loc-head").textContent, /Set-of-Marks · gemma4:31b/);
-    assert.equal(loc.querySelector(".r-loc-stage img").getAttribute("src"), "data:image/png;base64,MARKS");
+    assert.equal(loc.querySelector(".r-loc-stage img").getAttribute("src"), "data:image/png;base64,iVBORw0KGgoAAAANMARKS");
     assert.match(loc.querySelector(".r-loc-picked").textContent, /Model picked[\s\S]*nth-of-type\(2\)/);
 });
 
@@ -111,8 +111,8 @@ test("locate render: auto-fallback shows the grounding attempt substep above the
     await w.dispatch(agentStart("lfb", "find it"));
     await w.dispatch(agentStep("lfb", 1, { tool: "locate", arguments: { description: "trash" }, elements: 1, renderOut:
         locateRender("marks", "gemma4:31b", [
-            { label: "Grounding · no box returned", prompt: "Locate…", output: "NONE", image: "data:image/png;base64,GROUND" },
-            { label: "Set-of-Marks · 5 candidates · model chose #2", note: "Grounding returned no box — fell back to Set-of-Marks.", prompt: "which badge…", output: "2", rawImage: "data:image/png;base64,RAW", image: "data:image/png;base64,MARKS" },
+            { label: "Grounding · no box returned", prompt: "Locate…", output: "NONE", image: "data:image/png;base64,iVBORw0KGgoAAAANGROUND" },
+            { label: "Set-of-Marks · 5 candidates · model chose #2", note: "Grounding returned no box — fell back to Set-of-Marks.", prompt: "which badge…", output: "2", rawImage: "data:image/png;base64,iVBORw0KGgoAAAANRAW", image: "data:image/png;base64,iVBORw0KGgoAAAANMARKS" },
         ], { picked: "#2 [button] → #bar > div:nth-of-type(2)", pickedBy: "model" }) }));
     await w.dispatch(agentResult("lfb", "done", 1));
     w.shadow.querySelector(".row").click();
@@ -122,7 +122,7 @@ test("locate render: auto-fallback shows the grounding attempt substep above the
     const loc = w.shadow.querySelector(".r-locate");
     assert.match(loc.querySelector(".r-loc-note").textContent, /Grounding returned no box.*fell back to Set-of-Marks/);
     const imgs = [...loc.querySelectorAll(".r-loc-stage img")].map(i => i.getAttribute("src"));
-    assert.deepEqual(imgs, ["data:image/png;base64,GROUND", "data:image/png;base64,MARKS"], "grounding attempt first, then marks");
+    assert.deepEqual(imgs, ["data:image/png;base64,iVBORw0KGgoAAAANGROUND", "data:image/png;base64,iVBORw0KGgoAAAANMARKS"], "grounding attempt first, then marks");
 });
 
 test("locate render: grid single-element — cell-pick substep + DOM snap, 'Snapped to'", async () => {
@@ -131,8 +131,8 @@ test("locate render: grid single-element — cell-pick substep + DOM snap, 'Snap
     await w.dispatch(agentStart("lgs", "find it", "gemma4:31b", 10));
     await w.dispatch(agentStep("lgs", 1, { tool: "locate", arguments: { description: "star", strategy: "grid" }, elements: 1, renderOut:
         locateRender("grid", "gemma4:31b", [
-            { label: "Cell pick · grid 4×4 · model chose cells 2,3", prompt: "This image is divided into a 4×4 …", output: "2,3", rawImage: "data:image/png;base64,GRIDraw", image: "data:image/png;base64,GRID" },
-            { label: "DOM snap · single element in the cell", image: "data:image/png;base64,SNAP" },
+            { label: "Cell pick · grid 4×4 · model chose cells 2,3", prompt: "This image is divided into a 4×4 …", output: "2,3", rawImage: "data:image/png;base64,iVBORw0KGgoAAAANGRIDraw", image: "data:image/png;base64,iVBORw0KGgoAAAANGRID" },
+            { label: "DOM snap · single element in the cell", image: "data:image/png;base64,iVBORw0KGgoAAAANSNAP" },
         ], { picked: "[button] → #bar > div:nth-of-type(3)", pickedBy: "snap" }) }));
     await w.dispatch(agentResult("lgs", "done", 1));
     w.shadow.querySelector(".row").click();
@@ -144,7 +144,7 @@ test("locate render: grid single-element — cell-pick substep + DOM snap, 'Snap
     assert.match(loc.querySelector(".r-loc-delegated").textContent, /standalone sub-call/);
     assert.match([...loc.querySelectorAll(".r-loc-subhead")].map(c => c.textContent).join(" "), /grid 4×4 · model chose cells 2,3/);
     const imgs = [...loc.querySelectorAll(".r-loc-stage img")].map(i => i.getAttribute("src"));
-    assert.deepEqual(imgs, ["data:image/png;base64,GRID", "data:image/png;base64,SNAP"], "grid image then the snap");
+    assert.deepEqual(imgs, ["data:image/png;base64,iVBORw0KGgoAAAANGRID", "data:image/png;base64,iVBORw0KGgoAAAANSNAP"], "grid image then the snap");
     assert.match(loc.querySelector(".r-loc-picked").textContent, /Snapped to[\s\S]*nth-of-type\(3\)/);
     sameNodeLoose(loc.querySelector(".r-loc-note"), null, "no hand-off note when a single element");
 });
@@ -154,8 +154,8 @@ test("locate render: grid hand-off is two substeps (cell pick → Set-of-Marks p
     await w.dispatch(agentStart("lgh", "find it", "gemma4:31b", 10));
     await w.dispatch(agentStep("lgh", 1, { tool: "locate", arguments: { description: "star", strategy: "grid" }, elements: 1, renderOut:
         locateRender("grid", "gemma4:31b", [
-            { label: "Cell pick · grid 5×3 · model chose cell 11", prompt: "grid…", output: "11", rawImage: "data:image/png;base64,GRIDraw", image: "data:image/png;base64,GRID" },
-            { label: "Set-of-Marks · 15 candidates · model chose #12", note: "The cell held 15 elements, so they were re-badged and a second vision call picked one (Set-of-Marks).", prompt: "which badge…", output: "12", rawImage: "data:image/png;base64,RAW", image: "data:image/png;base64,MARKS" },
+            { label: "Cell pick · grid 5×3 · model chose cell 11", prompt: "grid…", output: "11", rawImage: "data:image/png;base64,iVBORw0KGgoAAAANGRIDraw", image: "data:image/png;base64,iVBORw0KGgoAAAANGRID" },
+            { label: "Set-of-Marks · 15 candidates · model chose #12", note: "The cell held 15 elements, so they were re-badged and a second vision call picked one (Set-of-Marks).", prompt: "which badge…", output: "12", rawImage: "data:image/png;base64,iVBORw0KGgoAAAANRAW", image: "data:image/png;base64,iVBORw0KGgoAAAANMARKS" },
         ], { picked: "#12 [div] → #grid > div:nth-of-type(92)", pickedBy: "model" }) }));
     await w.dispatch(agentResult("lgh", "done", 1));
     w.shadow.querySelector(".row").click();
@@ -173,7 +173,7 @@ test("locate render: no delegated note when the sub-call model differs from the 
     const w = await loadSidebarWorld();
     await w.dispatch(agentStart("lgd", "find it", "qwen3:14b", 10));   // driver ≠ reader
     await w.dispatch(agentStep("lgd", 1, { tool: "locate", arguments: { description: "star" }, elements: 1, renderOut:
-        locateRender("marks", "gemma4:31b", [{ label: "Set-of-Marks · 2 candidates", image: "data:image/png;base64,MARKS" }], { picked: "#1 [button] → #b", pickedBy: "model" }) }));
+        locateRender("marks", "gemma4:31b", [{ label: "Set-of-Marks · 2 candidates", image: "data:image/png;base64,iVBORw0KGgoAAAANMARKS" }], { picked: "#1 [button] → #b", pickedBy: "model" }) }));
     await w.dispatch(agentResult("lgd", "done", 1));
     w.shadow.querySelector(".row").click();
     await w.tick();
@@ -223,6 +223,24 @@ test("pointer macro: the underline wraps EXACTLY the expanded call, not the code
     assert.ok(pop, "the mark carries a tooltip");
     assert.match(pop.textContent, /Expanded from/);
     assert.match(pop.textContent, /@tool:a39f599/);
+});
+
+test("an expanded pointer's tip reads the same with line numbers on and off, the pointer in it as code", async () => {
+    const from = "@tool:a39f599", text = `const a = ml.dereference("${from}");\nreturn a`, start = text.indexOf("ml.");
+    const marks = [{ start, end: text.indexOf(";"), from }];
+    for (const numbered of [false, true]) {
+        const w = await loadSidebarWorld({ sync: { ml_debug_codelines: numbered }, local: { ml_debug_codelines: numbered } });
+        await w.dispatch(agentStart("ep2", "expand"));
+        await w.dispatch(agentStep("ep2", 1, { seq: 1, tool: "exec", arguments: { js: text }, result: "1", renderIn: { type: "code", text, lang: "javascript", marks } }));
+        w.shadow.querySelector(".row").click();
+        await w.tick();
+        w.shadow.querySelector('[data-astep-seq="1"] .astep-head').click();
+        await w.tick();
+        const step = w.shadow.querySelector('[data-astep-seq="1"]'), pop = step.querySelector(".expanded .tt-pop");
+        assert.equal(step.querySelectorAll(".lno").length > 0, numbered, "the gutter is drawn when it is on");
+        assert.equal(pop.textContent, `Expanded from ${from}`, `line numbers ${numbered}`);
+        assert.equal(pop.querySelector("code")?.textContent, from, `line numbers ${numbered}`);
+    }
 });
 
 test("fetch_url step: the rendered In shows a clean verb + URL line, NOT a raw JSON dump of the descriptor", async () => {
@@ -613,6 +631,44 @@ test("agent tool steps carry an approval provenance badge (auto/user green, deni
     sameNodeLoose(steps[3].querySelector(".appr.yes, .appr.no"), null, "skipped is neither approved nor denied");
 });
 
+test("a refused step's badge says refused, not by you; a stored `denied` one still says Denied by you", async () => {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart("apr", "run"));
+    await w.dispatch(agentStep("apr", 1, { tool: "exec", arguments: { js: "1" }, result: "Denied by the user.", approval: "denied" }));
+    await w.dispatch(agentStep("apr", 2, { tool: "exec", arguments: { js: "2" }, result: "Refused by the policy.", approval: "refused" }));
+    await w.dispatch(agentResult("apr", "done", 2));
+    w.shadow.querySelector(".row").click();
+    await w.tick();
+
+    const [denied, refused] = [...w.shadow.querySelectorAll(".astep.tool")];
+    assert.equal(denied.querySelector(".appr.no").textContent, "denied");
+    assert.equal(denied.querySelector(".appr-denied .tt-pop").textContent, "Denied by you.");
+    assert.equal(refused.querySelector(".appr.no").textContent, "refused");
+    assert.equal(refused.querySelector(".appr-refused .tt-pop").textContent, "Refused, not by you: the result says by what.");
+    assert.ok(refused.classList.contains("appr-no"), "the row is marked as a denied one is");
+});
+
+test("a refused step's dot is the error one and does not say it succeeded, as a denied one's is", async () => {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart("apd", "run"));
+    const policy = 'Refused by the policy "no way", without asking.';
+    await w.dispatch(agentStep("apd", 1, { tool: "exec", arguments: { js: "1" }, result: "Denied by the user.", approval: "denied" }));
+    await w.dispatch(agentStep("apd", 2, { tool: "exec", arguments: { js: "2" }, result: policy, approval: "refused" }));
+    await w.dispatch(agentStep("apd", 3, { tool: "exec", arguments: { js: "3" }, result: policy, approval: "denied" }));
+    await w.dispatch(agentResult("apd", "done", 3));
+    w.shadow.querySelector(".row").click();
+    await w.tick();
+
+    const steps = [...w.shadow.querySelectorAll(".astep.tool")];
+    assert.equal(steps.length, 3);
+    for (const [i, who] of ["a card's Deny", "a refusal", "a refusal stored as `denied`"].entries()) {
+        const dot = steps[i].querySelector(".astep-head-row .dot, .dot");
+        assert.ok(dot.classList.contains("err"), `${who}: ${dot.className}`);
+        const tip = dot.closest(".tt, .dot-btn").querySelector(".dot-tip-line").textContent;
+        assert.equal(tip, "Failed — see the error in the turn.", who);
+    }
+});
+
 test("agent content is plain prose (no status dot); a failed tool call shows an err dot", async () => {
     const w = await loadSidebarWorld();
     await w.dispatch(agentStart("agd", "thing"));
@@ -633,7 +689,7 @@ test("a delegated look's Out renders the reader's image + which model + its outp
     const w = await loadSidebarWorld();
     await w.dispatch(agentStart("lk", "look at the card"));
     await w.dispatch(agentStep("lk", 1, { tool: "look", arguments: { selector: "#card" }, result: "a sponsored product card",
-        renderOut: { type: "look", image: "data:image/png;base64,SHOT", model: "qwen2.5vl", output: "a sponsored product card", label: 'the element "#card"' } }));
+        renderOut: { type: "look", image: "data:image/png;base64,iVBORw0KGgoAAAANSHOT", model: "qwen2.5vl", output: "a sponsored product card", label: 'the element "#card"' } }));
     await w.dispatch(agentResult("lk", "done", 1));
     w.shadow.querySelector(".row").click();
     await w.tick();
@@ -641,7 +697,7 @@ test("a delegated look's Out renders the reader's image + which model + its outp
     await w.tick();
     const look = w.shadow.querySelector(".r-look");
     assert.ok(look, "the look Out renders");
-    assert.equal(look.querySelector("img").getAttribute("src"), "data:image/png;base64,SHOT", "the exact image the reader saw");
+    assert.equal(look.querySelector("img").getAttribute("src"), "data:image/png;base64,iVBORw0KGgoAAAANSHOT", "the exact image the reader saw");
     assert.match(look.querySelector(".r-image-label").textContent, /viewed by.*qwen2\.5vl/, "names which model read it");
     assert.match(look.querySelector(".r-look-out").textContent, /sponsored product card/, "the model's output");
 });
@@ -649,7 +705,7 @@ test("a delegated look's Out renders the reader's image + which model + its outp
 test("agent tool steps render descriptors (image / elements / table)", async () => {
     const w = await loadSidebarWorld();
     await w.dispatch(agentStart("agr", "look at stuff"));
-    await w.dispatch(agentStep("agr", 1, { tool: "look", arguments: {}, renderOut: { type: "image", src: "data:image/png;base64,AAA", label: "viewport" } }));
+    await w.dispatch(agentStep("agr", 1, { tool: "look", arguments: {}, renderOut: { type: "image", src: "data:image/png;base64,iVBORw0KGgoAAAANAAA", label: "viewport" } }));
     await w.dispatch(agentStep("agr", 2, { tool: "findByText", arguments: { text: "cat" }, elements: 2, renderOut: { type: "elements", items: [{ path: "div.card", text: "Black cat", index: 0 }, { path: "div.card", text: "White cat", index: 1 }] } }));
     await w.dispatch(agentStep("agr", 3, { tool: "stats", arguments: {}, renderIn: { type: "table", columns: ["k", "v"], rows: [["a", 1], ["b", 2]] } }));
     await w.dispatch(agentResult("agr", "done", 3));
@@ -659,7 +715,7 @@ test("agent tool steps render descriptors (image / elements / table)", async () 
     for (const h of w.shadow.querySelectorAll(".astep.tool .astep-head")) h.click();   // expand all
     await w.tick();
 
-    assert.equal(w.shadow.querySelector(".r-image img").getAttribute("src"), "data:image/png;base64,AAA");
+    assert.equal(w.shadow.querySelector(".r-image img").getAttribute("src"), "data:image/png;base64,iVBORw0KGgoAAAANAAA");
     assert.match(w.shadow.querySelector(".r-image-label").textContent, /viewport/);
     assert.equal(w.shadow.querySelectorAll(".r-el").length, 2, "elements list rendered");
     assert.match(w.shadow.querySelector(".r-el-text").textContent, /Black cat/);
@@ -716,7 +772,7 @@ test("clicking a debug image opens the full-window lightbox (posts src to the sh
     let posted = null;
     w.window.addEventListener("message", (e) => { if (e.data && e.data.__mlLightbox) posted = e.data.__mlLightbox; });
     await w.dispatch(agentStart("img", "x"));
-    await w.dispatch(agentStep("img", 1, { tool: "look", renderOut: { type: "image", src: "data:image/png;base64,ZZZ", label: "shot" } }));
+    await w.dispatch(agentStep("img", 1, { tool: "look", renderOut: { type: "image", src: "data:image/png;base64,iVBORw0KGgoAAAANZZZ", label: "shot" } }));
     await w.dispatch(agentResult("img", "done", 1));
     w.shadow.querySelector(".row").click();
     await w.tick();
@@ -727,14 +783,14 @@ test("clicking a debug image opens the full-window lightbox (posts src to the sh
     assert.ok(img, "the descriptor image is a click-to-zoom image");
     img.click();
     await w.tick();
-    assert.equal(posted, "data:image/png;base64,ZZZ", "posts the src up to the shell for a full-window overlay");
+    assert.equal(posted, "data:image/png;base64,iVBORw0KGgoAAAANZZZ", "posts the src up to the shell for a full-window overlay");
 });
 
 test("agent-step: a tool's feedback renders the 'Sent to the model' block", async () => {
     const w = await loadSidebarWorld();
     await w.dispatch(agentStart("f1", "t"));
     await w.dispatch(agentStep("f1", 1, { seq: 1, tool: "locate", arguments: { description: "x" }, result: "ok",
-        feedback: { reason: "point located — fed back automatically", via: "image", image: "data:image/png;base64,AAAA" } }));
+        feedback: { reason: "point located — fed back automatically", via: "image", image: "data:image/png;base64,iVBORw0KGgoAAAANAAAA" } }));
     w.shadow.querySelector(".row").click(); await w.tick();
     w.shadow.querySelector(".astep.tool .astep-head").click(); await w.tick();
     const fb = w.shadow.querySelector(".astep.tool .astep-feedback");

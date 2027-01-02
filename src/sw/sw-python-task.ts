@@ -81,6 +81,7 @@ export function pyCancelText(a: CellCancel | CellCancelAnswer): string {
     if (how !== "killed") return "it had already ended.";
     if (why === "unread") return `it did not stop within ${secs(PY_INTERRUPT_KILL_MS)} of its interrupt (the interpreter never reached it: a C call held the thread), so the sandbox was terminated; ${NAMES_LOST}`;
     if (why === "kept-running") return `it took the interrupt and kept running (the cell caught KeyboardInterrupt, or handles SIGINT itself), so the sandbox was terminated; ${NAMES_LOST}`;
+    if (why === "crashed") return `the Python interpreter crashed before the cell ended, so the sandbox was terminated; ${NAMES_LOST}`;
     if (why === "no-channel") return `the sandbox has no way to interrupt a cell, so it was terminated; ${NAMES_LOST}`;
     return `it did not stop within ${secs(PY_INTERRUPT_KILL_MS)} of its interrupt, so the sandbox was terminated; ${NAMES_LOST}`;
 }

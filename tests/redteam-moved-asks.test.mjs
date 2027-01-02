@@ -21,7 +21,7 @@ import { fakeNativeHost } from "./fake-native-host.mjs";
 import { HANDLE_MAP, PAGE_STARTED_TYPES, PAGE_RELAYED_EXTRA } from "../src/page-relay.ts";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 const { IDBFactory } = require("fake-indexeddb");
 
 const T = { timeout: 60000 };
@@ -348,14 +348,14 @@ async function pageBuilt() {
     });
     const sender = { tab: { id: SITE.id, url: SITE.url }, url: SITE.url, origin: "https://site.example", frameId: 0 };
     const tools = [{ name: "python_exec", description: "python", parameters: { type: "object", properties: { code: { type: "string" }, expect_ms: { type: "number" } } }, requiresApproval: true, capabilities: [] }];
-    void bg.send({ type: "START_RUN", payload: { runId: "page-mv-1", task: "calls", systemPrompt: "sys", tools, model: "m", think: null, maxSteps: 6, surface: "off", autoApprovePython: true,
+    void bg.send({ type: "START_RUN", payload: { runId: runIdOf("page-mv-1"), task: "calls", systemPrompt: "sys", tools, model: "m", think: null, maxSteps: 6, surface: "off", autoApprovePython: true,
         rebuild: { toolNames: ["python_exec"], model: "m", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: false } } }, sender);
     await until(() => pageCalls.length > 0 || events.some((e) => e.kind === "agent-step" && e.tool === "python_exec" && !e.pending), 5000);
     await sleep(120);   // well past the expect_ms the call named
     release();
     await until(() => turns >= 2, 5000);
     await sleep(20);
-    return { bg, events, asked, pageCalls, runId: "page-mv-1" };
+    return { bg, events, asked, pageCalls, runId: runIdOf("page-mv-1") };
 }
 
 test("A5: a page-built run's python_exec outrunning expect_ms runs on the page and never detaches: no task, no task ask, no moved copy; a worker-built run's same call detaches and moves", T, async () => {

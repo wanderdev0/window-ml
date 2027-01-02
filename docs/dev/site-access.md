@@ -751,13 +751,13 @@ sent no answer content at `finish`, and answers none.
 rule is pure, and its tests enumerate every input (`tests/isolated-exec.test.mjs`, `tests/exec-world.test.mjs`):
 
 - A plain script on an approved page: the page's main world, full parity.
-- A script naming `ml.current`, `ml.sh`, `ml.tasks`, `ml.fs`, `ml.view` or a pointer (read lexically by `execNames`; a miss fails
-  closed, since an unnamed read is not sent and the main world has none of `ml.current`, `ml.sh`, `ml.tasks`, `ml.fs` and `ml.view`,
+- A script naming `ml.current`, `ml.sh`, `ml.tasks`, `ml.fs`, `ml.vars`, `ml.view` or a pointer (read lexically by `execNames`; a miss fails
+  closed, since an unnamed read is not sent and the main world has none of `ml.current`, `ml.sh`, `ml.tasks`, `ml.fs`, `ml.vars` and `ml.view`,
   which the isolated world also binds only when it was read off the script), or any script on a page that is
   not approved: an
   isolated world (`runIsolatedExec`, `src/sw/sw-isolated-exec.ts`). That is `chrome.userScripts.execute` in the run's
   world `wml-<runId>` when the person has allowed user scripts, else a CDP isolated world when the CDP setting is on.
-- Neither available: refused on an unapproved page and for `ml.current`, `ml.sh`, `ml.tasks`, `ml.fs` and `ml.view`; a pointer script on an approved
+- Neither available: refused on an unapproved page and for `ml.current`, `ml.sh`, `ml.tasks`, `ml.fs`, `ml.vars` and `ml.view`; a pointer script on an approved
   page runs in the main world with a note (owner's decision), unless it also names `ml.sh`, which outranks the pointer
   (reason `sh`), so a script reaching the process host never runs where the page's scripts could read its output or
   make its calls (docs/spec/SHELL.md, "The routing rule this adds").
@@ -775,6 +775,10 @@ rule is pure, and its tests enumerate every input (`tests/isolated-exec.test.mjs
   run and the waiting cell are the worker's own (`sw-ml-tasks.ts`). An answer crosses faked and an error passes through
   `forPage`. A wait is charged to the exec's lease, so past it the exec detaches and waits on as a task. The call's
   signal (`ExecLeaseCtl.signal`) ends it when the exec ends, when a Stop reaches it attached, and when its task's end begins.
+- `ml.vars` (`docs/spec/ONE_EXECUTOR.md`, section 4) has its own reason, `vars`, and no page-callable surface. Its calls ride
+  the isolated exec's channel (op `vars`, on the pointer reads' budget); the run is the worker's own record of the exec
+  (`varsForExec`, `sw-vars-door.ts`), and no argument names one. The forms are read at each call, so a value registered while
+  the exec runs is faked on its next read. A stored table's columns are served only for a row this exec was itself answered.
 - The call's `world` (owner's decisions, 2026-10-14): `"isolated"` runs isolated or is refused, never downgraded to the
   main world; `"page"` runs in the main world, and is REFUSED wherever the rules above isolate (a pointer, `ml.current`,
   an unapproved page), with a sentence saying why and to omit `world`. A malformed value is refused.
@@ -791,9 +795,9 @@ rule is pure, and its tests enumerate every input (`tests/isolated-exec.test.mjs
   the tab (`withoutWorld`), exec's In is drawn in the worker, and its precheck runs there too (it used to be sent to the
   page, script and all; a `js` that is no string is refused there). A read-only survey whose exec would run isolated
   (asked, or by the default) skips the page's leg: it is answered in the worker or goes to the gate. So does one whose
-  SCRIPT names `ml.sh`, `ml.tasks`, `ml.fs`, `ml.view`, `ml.current` or a pointer, on any setting, or `ml.dynamicTools` with the function surface on (`surveyMayEnterPage`): the page leg is decided on
+  SCRIPT names `ml.sh`, `ml.tasks`, `ml.fs`, `ml.vars`, `ml.view`, `ml.current` or a pointer, on any setting, or `ml.dynamicTools` with the function surface on (`surveyMayEnterPage`): the page leg is decided on
   the script alone, and only a `plain` reason keeps it. Each reason in `EXEC_REASONS` is either read off the script
-  (`sh`, `tasks`, `fs`, `view`, `dynamic-tools`, `current`, `pointer`: no page leg) or derived from the page or the call (`unapproved-page`, `requested`,
+  (`sh`, `tasks`, `fs`, `vars`, `view`, `dynamic-tools`, `current`, `pointer`: no page leg) or derived from the page or the call (`unapproved-page`, `requested`,
   `default`: never the script's, so the person's own run on an unapproved page keeps its survey); a new reason fails
   the classification row in `tests/exec-world.test.mjs` until it is placed. A page-built run
   refuses `"isolated"` in the worker's precheck, at the call, and on the page (`pageWorldRefusal`), and its survey is
@@ -870,6 +874,13 @@ and each handler checks the sender itself. `tests/redteam.test.js` (section "UNG
 - `PAGE_TOOL_STREAM`: only from the run's own tab, frame 0.
 - `VALUE_COLUMNS`: the run's own tab, and for a worker-hosted run only a key sent with its in-flight call (part 1c).
   `DEREF_TOKEN` is gone.
+
+The live resource feed is sent only to the extension's own pages; an approved page reads recent frames through
+`ml.__events()`. An extension page answers a message only from the extension's own worker and pages.
+
+The offscreen document answers a message only from the extension's own worker and pages, never from a content script
+(`tests/offscreen-senders.test.mjs` finds every listener it registers). A page of ours that is open in a tab is not
+answered either; it asks the worker.
 
 ## Read-only surveys of a run the worker hosts
 

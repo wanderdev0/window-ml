@@ -8,7 +8,7 @@
 
 import { ASK_ID } from "../../approval-key";
 import { decidedSteps, askKey } from "../ui-kit";
-import { TASK_ASK_LOST, taskAskLine, taskCardLook, taskRefusedLines, taskSeqOf, type HeldTaskAsk } from "../../task-asks";
+import { TASK_ASK_ELSEWHERE, TASK_ASK_LOST, taskAskLine, taskAskWaitsElsewhere, taskCardLook, taskRefusedLines, taskSeqOf, type HeldTaskAsk } from "../../task-asks";
 
 /** Whether this surface can answer the ask: a seq to answer under, a well-formed id, not external, not answered here. */
 function answerable(a: HeldTaskAsk, hash: string | undefined): hash is string {
@@ -30,19 +30,20 @@ export function taskAskWaiting(asks: readonly HeldTaskAsk[] | undefined, hash: s
 
 /**
  * A step's task asks once they no longer wait: the settled line of each the person was shown (the worker's own state, in
- * the spec's words), a waiting one whose run is not live as lost, and one counted line per cause for the calls refused
- * without a card. On the step that detached the cell, where the Markdown export prints them too.
+ * the spec's words), a waiting one whose run is not live as lost, or as still waiting when its cell does
+ * (`taskAskWaitsElsewhere`), and one counted line per cause for the calls refused without a card. On the step that detached the cell, where the Markdown export prints them too.
  * @gallery settled and refused lines {"asks":[{"id":"a0123456789abcdef01234567","kind":"sh","state":"denied","rest":true,"raisedAt":0,"answeredAt":1,"task":{"id":"t1","step":3,"localStep":2,"seq":7,"detachedAt":0},"facts":{}},{"id":"a1123456789abcdef01234567","kind":"sh","state":"denied","refused":"rest","note":"refused","raisedAt":2,"task":{"id":"t1","step":3,"localStep":2,"seq":7,"detachedAt":0},"facts":{}},{"id":"a2123456789abcdef01234567","kind":"sh","state":"denied","refused":"rest","note":"refused","raisedAt":3,"task":{"id":"t1","step":3,"localStep":2,"seq":7,"detachedAt":0},"facts":{}}],"live":true}
  * @group approval
  * @param asks the run's held task asks at this step
  * @param live whether the run is live on this surface
+ * @param tasksRun whether the runtime reports a running task for the run (`services().tasksRun`)
  */
-export function TaskAskStepLines({ asks, live }: { asks: readonly HeldTaskAsk[]; live: boolean }) {
+export function TaskAskStepLines({ asks, live, tasksRun }: { asks: readonly HeldTaskAsk[]; live: boolean; tasksRun?: boolean }) {
     if (!asks.length) return null;
     const now = Date.now();
     const lines = asks.filter((a) => !a.refused).map((a) => {
         const look = taskCardLook(a, { live, now, expired: false });
-        return { id: a.id, text: look === "waiting" || look === "expired" ? null : look === "lost" ? TASK_ASK_LOST : taskAskLine(a, look) };
+        return { id: a.id, text: look === "waiting" || look === "expired" ? null : look !== "lost" ? taskAskLine(a, look) : taskAskWaitsElsewhere(a, { tasksRun, now }) ? TASK_ASK_ELSEWHERE : TASK_ASK_LOST };
     }).filter((l): l is { id: string; text: string } => !!l.text);
     const refused = taskRefusedLines(asks);
     if (!lines.length && !refused.length) return null;

@@ -20,7 +20,7 @@ import { rev, revealSeq, sessionMap } from "../store";
 import type { AgentTurnGroup } from "../debug-reducer";
 import { stepNeedsPerson } from "../step-needs-person";
 import { fmtDur } from "../timestamps";
-import { toolFailed } from "../format";
+import { callFailed } from "../format";
 import { IconChevron } from "../icons";
 import { FoldRail } from "./fold-rail";
 import { useCloseAnimation } from "../use-close";
@@ -333,7 +333,7 @@ export function streakFacts(s: ToolStreak, taskFailed?: ReadonlySet<number>): { 
         for (const st of t.tools) {
             calls++;
             if (st.stoppedMidCall) stopped++;
-            else if (toolFailed(st.result) || (st.seq != null && taskFailed?.has(st.seq))) failed++;
+            else if (callFailed(st) || (st.seq != null && taskFailed?.has(st.seq))) failed++;
             if (st.pending) pending = true;
             if (typeof st.toolMs === "number") { ms += st.toolMs; timed++; }
         }

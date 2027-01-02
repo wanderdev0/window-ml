@@ -438,8 +438,8 @@ export function composeSystemPrompt(f: PromptFacts): string {
         if (has("agent_api_docs")) systemPrompt += SELF_CLAUSE + LINKS_CLAUSE;
         systemPrompt += MSG_LINKS_CLAUSE;   // a link to its own earlier answer needs no docs (LINKS.md, "Slice 3")
         // A link to a file, only where the run's code can name a `/files/` path (LINKS.md, "Slice 4a"): a Python cell reads
-        // them in every run, an `exec` only through `ml.fs`, which the read-only dialect an unattended run is held to lacks.
-        if (has("python_exec") || (has("exec") && !f.unattended)) systemPrompt += FILE_LINKS_CLAUSE;
+        // them, and an `exec` through `ml.fs`, whose reads the read-only dialect of an unattended run has too.
+        if (has("python_exec") || has("exec")) systemPrompt += FILE_LINKS_CLAUSE;
         // The pipe dialect, ONCE, when anything in this toolset actually takes a `pipe`. Detected
         // from the SCHEMA rather than a list of tool names, so a new tool that grows a `pipe`
         // parameter is covered without anyone remembering this line — and a toolset with none of

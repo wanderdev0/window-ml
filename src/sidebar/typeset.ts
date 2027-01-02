@@ -199,11 +199,35 @@ function draw(tex: string, display: boolean, commands: Commands, left: number): 
 }
 
 /**
+ * An inline formula's HTML with each piece KaTeX does not break across lines in a box of its own (`.tex-piece`, in
+ * sidebar.css), which scrolls sideways where the piece is wider than the text. The line breaks between pieces stay.
+ */
+function pieces(html: string): string {
+    let out = "", at = 0, open = 0, inside = 0;
+    for (const m of html.matchAll(/<(\/?)span\b[^>]*>/g)) {
+        const end = m.index + m[0].length;
+        if (!m[1]) {
+            open++;
+            if (inside || m[0] !== '<span class="katex-base">') continue;
+            inside = open;
+            out += `${html.slice(at, m.index)}<span class="tex-piece">`;
+            at = m.index;
+        } else if (open-- === inside) {
+            inside = 0;
+            out += `${html.slice(at, end)}</span>`;
+            at = end;
+        }
+    }
+    return out + html.slice(at);
+}
+
+/**
  * The typesetter of ONE text, given its formulas in order: {@link typeset} with the commands the earlier ones defined,
  * until they add up to {@link MESSAGE_FORMULA_CHARS}, and null for every one after. One that does not fit in what is left
- * of the text's tokens or HTML is null, and defines nothing.
+ * of the text's tokens or HTML is null, and defines nothing. The boxes of {@link pieces} are not counted.
+ * @param apart the formulas are values from different places: they share the limits, and no command of one holds in another
  */
-export function typesetter(): (tex: string, display: boolean) => string | null {
+export function typesetter(apart = false): (tex: string, display: boolean) => string | null {
     let left = MESSAGE_FORMULA_CHARS, room = MESSAGE_HTML_CHARS, tokens = MESSAGE_FORMULA_TOKENS, commands = NONE;
     return (tex, display) => {
         if (tex.length > FORMULA_MAX_CHARS || (left -= tex.length) < 0) return null;
@@ -211,7 +235,7 @@ export function typesetter(): (tex: string, display: boolean) => string | null {
         tokens -= used;
         if (html === null || html.length > room) return null;
         room -= html.length;
-        commands = after;
-        return html;
+        if (!apart) commands = after;
+        return display ? html : pieces(html);
     };
 }

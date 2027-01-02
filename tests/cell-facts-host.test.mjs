@@ -8,7 +8,8 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
+const PAGE_RUN = runIdOf("pagepy1");
 
 const T = { timeout: 30000 };
 const plain = (x) => JSON.parse(JSON.stringify(x ?? null));
@@ -137,7 +138,7 @@ test("Python routing: a run the PAGE built executes its Python on the page, so t
     });
     const sender = { tab: { id: 7, url: PAGE.url }, url: PAGE.url, origin: new URL(PAGE.url).origin, frameId: 0 };
     const tools = [{ name: "python_exec", description: "python", parameters: { type: "object", properties: { code: { type: "string" } } }, requiresApproval: true, capabilities: [] }];
-    void bg.send({ type: "START_RUN", payload: { runId: "pagepy1", task: "calls", systemPrompt: "sys", tools, model: "m", think: null, maxSteps: 20, surface: "off", autoApprovePython: true,
+    void bg.send({ type: "START_RUN", payload: { runId: PAGE_RUN, task: "calls", systemPrompt: "sys", tools, model: "m", think: null, maxSteps: 20, surface: "off", autoApprovePython: true,
         rebuild: { toolNames: ["python_exec"], model: "m", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: false } } }, sender);
     for (let i = 0; i < 3000 && turns < 2; i++) await tick();
     await new Promise((r) => setTimeout(r, 20));

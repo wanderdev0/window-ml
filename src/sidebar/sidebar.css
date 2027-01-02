@@ -5,6 +5,7 @@
     --fs: 12px;   /* base content font-size; the settings panel overrides it inline for scaling */
     /* THE code font stack, whole. Chromium does not resolve `ui-monospace`, so a shorter one ends at its own default. */
     --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+    --hljs-bg: #282c34;   /* the default code theme's surface (atom-one), for what has to match it */
     --bg: #1e1f24; --panel: #27272a; --panel-2: #3f3f46; --panel-2-hover: #52525b;
     --user-bg: #141519;   /* your messages: SUNKEN below --bg so they stand out (Claude-Code inset look) */
     --border: #3f3f46; --fg: #e4e4e7; --fg-dim: #a1a1aa; --fg-faint: #71717a;
@@ -32,6 +33,7 @@
 }
 :root[data-theme="light"] {
     color-scheme: light;
+    --hljs-bg: #fafafa;
     --bg: #ffffff; --panel: #f4f4f5; --panel-2: #e4e4e7; --panel-2-hover: #d4d4d8;
     --user-bg: #eceef1;   /* your messages: a touch darker than the white canvas so they stand out */
     --border: #d4d4d8; --fg: #18181b; --fg-dim: #52525b; --fg-faint: #a1a1aa;
@@ -61,6 +63,21 @@ html[data-unhosted] body { visibility: hidden !important; }
 .view::-webkit-scrollbar-track { background: transparent; }
 .view::-webkit-scrollbar-thumb { background: var(--panel-2); border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
 .view::-webkit-scrollbar-thumb:hover { background: var(--panel-2-hover); background-clip: padding-box; }
+
+/* EVERY SCROLLING BOX INSIDE A VIEW OR A DIALOG draws the same bar: no track, so the box's own background reaches its
+   edge, and a thin thumb held 2px inside it. `:where()` adds no specificity, so a box that hides its bar or sizes its
+   own still does, and `.view`'s bar is the rule above. Mouse only: a touch screen keeps its overlay bars. */
+@media (hover: hover) and (pointer: fine) {
+    :where(.view, .chat-dialog) ::-webkit-scrollbar { width: 10px; height: 10px; }
+    :where(.view, .chat-dialog) ::-webkit-scrollbar-track, :where(.view, .chat-dialog) ::-webkit-scrollbar-corner { background: transparent; }
+    /* A mix of the faint text colour, which shows on the panel's greys and on a code theme's surface alike. */
+    :where(.view, .chat-dialog) ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--fg-faint) 55%, transparent); background-clip: padding-box; border: 2px solid transparent; border-radius: 6px; }
+    :where(.view, .chat-dialog) ::-webkit-scrollbar-thumb:hover { background: var(--fg-faint); background-clip: padding-box; }
+    /* Chrome ignores the rules above once `scrollbar-width` or `scrollbar-color` is set, so these are for other engines. */
+    @supports not selector(::-webkit-scrollbar) { :where(.view, .chat-dialog) * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--fg-faint) 55%, transparent) transparent; } }
+    /* A capped pane keeps the bar's room whether or not it scrolls yet, so output growing past the cap moves no text. */
+    .r-outscroll, .r-df-scroll, .task-out, .live-scroll, .live-call .astep-body, .task-ask-excerpt .code { scrollbar-gutter: stable; }
+}
 
 /* ------------------------------- app shell ------------------------------ */
 body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -apple-system, sans-serif; }
@@ -1066,6 +1083,7 @@ textarea.cinput { resize: none; overflow-y: auto; line-height: 1.5; font: inheri
 /* Past the per-message cap: the images that do not fit, faded with a warning edge, and the reason above the strip. */
 .cthumb.over { border-color: var(--warn); opacity: 0.45; }
 .cthumbs-why { flex-basis: 100%; color: var(--warn); font-size: 0.85em; }
+.cthumbs-why.waiting { color: var(--fg-dim); }
 /* INSIDE the top-right corner (the thumb clips overflow for its rounded image, so a negative offset was
    cut off) — a translucent backing keeps the × legible over any screenshot. */
 .cthumb-x { position: absolute; top: 2px; right: 2px; width: 15px; height: 15px; line-height: 13px; text-align: center;
@@ -2274,6 +2292,22 @@ html[data-focus] .r-py-sec.focus-fold:not(.touched):not([open]) > summary::after
    stops drawing a second one. */
 .io-raw > .r-outcell { background: var(--code-bg, var(--bg)); border: 1px solid var(--border); border-radius: 5px; }
 .io-raw > .r-outcell > .r-outscroll > .code { background: none; border: none; border-radius: 0; }
+/* The same for a code block or a tree in any capped cell: its scrollbar is drawn by `.r-outscroll`, outside the block, so
+   the block's surface and edge are the cell's and the bar sits inside them. `--hljs-bg` is what the default highlighter
+   theme paints on `code.hljs`; a chosen theme sets `--code-bg`. A filled cell has its pane's surface already. */
+.r-outcell:not(.fill):has(> .r-outscroll > .code) { background: var(--code-bg, var(--hljs-bg)); border: 1px solid var(--border); border-radius: 5px; }
+.r-outcell:not(.fill):has(> .r-outscroll > .jt-value) { background: var(--code-bg, var(--bg)); border: 1px solid var(--border); border-radius: 5px; }
+.r-outcell:not(.fill) > .r-outscroll { border-radius: inherit; }
+.r-outcell:not(.fill) > .r-outscroll > :is(.code, .jt-value) { border: none; border-radius: 0; }
+/* The part of cut output the model never got (`SeenSplit`) is one level deeper: no box of its own either, its label starts
+   where the text does, and its dashed edge stands in from the cell's, with the text still under the text above it. */
+.r-outcell:not(.fill) > .r-outscroll > .r-unseen > .code { border: none; border-radius: 0; }
+.r-outcell:not(.fill) > .r-outscroll > .r-unseen-lbl { padding-inline: 12px; }
+.r-outcell:not(.fill) > .r-outscroll > .r-unseen { margin-left: 4px; padding-left: 0; border-left-color: var(--fg-faint); }
+.r-outcell:not(.fill) > .r-outscroll > .r-unseen > .code > code.hljs:not(.r-timed) { padding-left: calc(1em - 6px); }
+.io-raw > .r-outcell:not(.fill):has(> .r-outscroll > .code) { background: var(--code-bg, var(--hljs-bg)); }
+/* A tall excerpt scrolls the `pre` itself: its surface is the highlighter's, so the bar's column matches the text's. */
+.task-ask-excerpt .code { --code-surface: var(--code-bg, var(--hljs-bg)); }
 /* A cell that takes its height from what CONTAINS it instead of from the cap — the bench's output pane,
    where the divider you dragged already said how much room you wanted, and a capped box would leave dead
    space under it that reads as output having been cut off. */
@@ -2307,11 +2341,12 @@ html[data-focus] .r-py-sec.focus-fold:not(.touched):not([open]) > summary::after
 :root[data-codewrap="off"] .r-outtext { overflow-x: auto; white-space: pre; }
 /* A short CENTRED handle, not a full-width bar: a bar spanning the cell reads as an inert horizontal
    scrollbar track ("why is there a scrollbar with nothing to scroll?"). The hit area stays full-width and
-   9px tall so it is still easy to grab; only the pill is painted. */
+   9px tall so it is still easy to grab; only the pill is painted, in the scrollbar thumb's colour: it lies on a code
+   theme's surface, where the panel greys do not show. */
 .r-outgrip { height: 9px; margin-top: 1px; cursor: ns-resize; display: flex; align-items: center; justify-content: center; }
-.r-outgrip::after { content: ""; width: 34px; height: 3px; border-radius: 2px; background: var(--panel-2);
+.r-outgrip::after { content: ""; width: 34px; height: 3px; border-radius: 2px; background: var(--fg-faint);
                     opacity: .55; transition: width .12s ease, opacity .12s ease; }
-.r-outgrip:hover::after { width: 52px; opacity: 1; background: var(--panel-2-hover); }
+.r-outgrip:hover::after { width: 52px; opacity: 1; }
 
 /* The rendered/raw toggle held OPEN (but inert) while a step is still streaming — reserving its height so the
    block doesn't shift down when the descriptor lands. */
@@ -2796,6 +2831,14 @@ a.out-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px
 /* Display math wider than the column scrolls inside its own box. KaTeX lays an equation out as one unbreakable line, so
    a narrow panel or a phone otherwise cuts it off at the edge with no way to read the rest. */
 .katex-display { overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
+/* One unbreakable piece of a formula inside a sentence: wider than the text, it scrolls inside its own box. An
+   inline-block that scrolls loses its baseline unless `baseline-source` names it; a browser without that gets a flex
+   box, which keeps the baseline and puts line breaks around the piece in copied text. KaTeX draws up to 2px past a
+   piece's side and 5px below it: the padding holds that, so a piece that fits has nothing to scroll, and the margin
+   takes the padding back. */
+.tex-piece { display: inline-flex; max-width: 100%; overflow-x: auto; overflow-y: hidden; padding: 6px 3px; margin: -6px -3px; }
+.tex-piece > .katex-base { flex: none; }
+@supports (baseline-source: first) { .tex-piece { display: inline-block; baseline-source: first; } }
 /* The reply's own markdown body gets breathing room (the header sits tight to the
    edge; the prose shouldn't). Scoped to the direct child so thinking / agent-thought
    / tool-output markdown elsewhere is unaffected. */
@@ -2866,6 +2909,11 @@ span.md-link:hover { text-decoration-style: solid; }
    border, so a number box one visual row tall left a gap in the rule beside every wrapped line. The number
    itself still sits on the first row (block content starts at the top). */
 pre.code.numbered code.hljs { display: block; padding-left: 0; }
+/* The theme's right padding goes into the row, so a tinted row reaches the box's edge, also scrolled sideways. */
+pre.numbered:not(.dlines) code.hljs { padding-right: 0; }
+pre.code.numbered:not(.dlines) .cline .lcode { padding-right: 1em; }
+/* A margin note is no `.cline`, so it keeps the same space itself (its own font is .86em). */
+pre.code.numbered:not(.dlines) .lnote { margin-right: calc(1em / .86); }
 /* ONE LINE OF A NUMBERED CODE BLOCK — its line-number gutter cell, then the code. */
 .cline { display: flex; align-items: stretch; }
 /* WHERE LINES DO NOT WRAP (the file viewer never wraps them), every row is as wide as the longest: a sticky number
@@ -3406,17 +3454,17 @@ html[data-surface="card"] .appr-btn.no:hover {
 .card-work-trace .astep.tool { border-left: none; padding-left: 0; margin: 5px 0; }
 .card-work-trace .astep .tool-name { color: var(--fg); }
 /* Hide the noisy auto-approved/skipped badges; keep the HUMAN decisions as a small round icon
-   (green ✓ approved / red ✕ denied), explained on hover. */
+   (green ✓ approved / red ✕ denied or refused), explained on hover. */
 .card-work-trace .appr-badge { display: none; }
-.card-work-trace .appr-user, .card-work-trace .appr-denied { display: inline-flex; }
-.card-work-trace .appr-user .appr, .card-work-trace .appr-denied .appr {
+.card-work-trace .appr-user, .card-work-trace .appr-denied, .card-work-trace .appr-refused { display: inline-flex; }
+.card-work-trace .appr-user .appr, .card-work-trace .appr-denied .appr, .card-work-trace .appr-refused .appr {
     width: 15px; height: 15px; padding: 0; border-radius: 50%; font-size: 0; line-height: 0;
     background: transparent; border: 1.5px solid;   /* OUTLINED ring — contrasts better than a filled blob */
     display: inline-flex; align-items: center; justify-content: center; }
 .card-work-trace .appr-user .appr { border-color: var(--ok); }
-.card-work-trace .appr-denied .appr { border-color: var(--err); }
+.card-work-trace .appr-denied .appr, .card-work-trace .appr-refused .appr { border-color: var(--err); }
 .card-work-trace .appr-user .appr::before { content: "✓"; font: 800 8px/1 system-ui, sans-serif; color: var(--ok); }
-.card-work-trace .appr-denied .appr::before { content: "✕"; font: 800 7px/1 system-ui, sans-serif; color: var(--err); }
+.card-work-trace .appr-denied .appr::before, .card-work-trace .appr-refused .appr::before { content: "✕"; font: 800 7px/1 system-ui, sans-serif; color: var(--err); }
 /* On-demand "Explain this Python/JS" affordance in the Show-work trace. */
 .step-explain-btn { margin-top: 5px; background: transparent; border: 1px dashed var(--border); border-radius: 6px;
     color: var(--fg-dim); font: inherit; font-size: .88em; padding: 3px 9px; cursor: pointer; }
@@ -3750,6 +3798,9 @@ html[data-focus] .action-verb { font-weight: 500; }
 /* The room under such a form. */
 .pol-add { margin-bottom: 10px; }
 .pol-add select { align-self: flex-start; max-width: 100%; font-size: 0.9em; padding: 2px 4px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--fg); }
+/* The line over the manifest add form's JSON: its name, and the button that swaps tree and source at the right end. */
+.man-json-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.man-json-head .perm-label { margin-top: 0; }
 /* One session's run policies, under its hash. */
 .pol-run { margin-top: 8px; }
 /* The one-time notice that the self-approval list moved from hosts to origins, with its Dismiss. */
@@ -3917,9 +3968,10 @@ html[data-focus] .action-verb { font-weight: 500; }
 .cline.cline-paused { background: color-mix(in srgb, var(--warn) 14%, transparent); }
 .cline.cline-paused .lno { color: var(--warn); font-weight: 600; background: color-mix(in srgb, var(--warn) 14%, var(--code-surface)); }
 /* The arrow in the gutter of the line a paused cell is on (an img with its own label), drawn as a shape rather than a glyph so no
-   font's metrics place it: centred on the row, whose `.lno` is the positioned ancestor. */
-.cline-pause-arrow { position: absolute; left: 2px; top: 50%; width: 5px; height: 7px; transform: translateY(-50%); background: currentColor; clip-path: polygon(0 0, 100% 50%, 0 100%); }
-/* The exact expression a paused cell is on, boxed: drawn as adjacent pieces (the highlighter's tags split it), so only the
+   font's metrics place it: centred on the row, whose `.lno` is the positioned ancestor, in the space after the number, which
+   is there whatever the number's digits. */
+.cline-pause-arrow { position: absolute; right: 1px; top: 50%; width: 5px; height: 7px; transform: translateY(-50%); background: currentColor; clip-path: polygon(0 0, 100% 50%, 0 100%); }
+/* The exact expression a paused cell is on, or the one the read-only dialect refused (`askWhy.at`), boxed: drawn as adjacent pieces (the highlighter's tags split it), so only the
    first and last piece carry a side edge. */
 .site-box { background: color-mix(in srgb, var(--warn) 30%, transparent); box-shadow: inset 0 1px var(--warn), inset 0 -1px var(--warn); }
 /* The first piece of the box on the row the expression starts: its left edge. */
@@ -5743,10 +5795,42 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .task-fields .time { font-size: inherit; color: inherit; }
 /* The "Output" heading of a task's detail. */
 .task-detail-h { margin: 2px 0 0; font-size: .85em; font-weight: 600; color: var(--fg-dim); }
+/* A task's output: the "Output" heading with the box's two controls, the find bar when open, then the framed box. */
+.task-outwrap { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.task-out-head { display: flex; align-items: center; gap: 6px; }
+.task-out-head .task-detail-h { flex: 1 1 auto; margin: 0; }
+/* The icon buttons of the output's head: line times, find, and on a phone the one that opens the pane. */
+.task-out-btn { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--fg-dim); cursor: pointer; }
+.task-out-btn svg { width: 15px; height: 15px; }
+.task-out-btn[aria-expanded="true"], .task-out-btn:focus-visible { background: var(--panel-2); color: var(--fg); }
+/* The find bar takes a line of its own here, so it never stands over the output or the two controls. */
+.task-outwrap > .r-find { position: static; flex-wrap: wrap; justify-content: flex-end; }
+.task-outwrap > .r-find .r-find-q { flex: 1 1 90px; min-width: 0; }
+/* The frame of a task's output box: the sentence about missing earlier output, then the scrolling text. */
+.task-outbox { background: var(--panel-2); border-radius: 6px; overflow: hidden; }
+/* Our own words above an output that does not reach back to its start: not part of the output, so not selected with it. */
+.task-out-earlier { margin: 0; padding: 5px 8px; font-size: .85em; color: var(--fg-dim); user-select: none; -webkit-user-select: none; }
+.task-out-earlier:not(:last-child) { border-bottom: 1px solid var(--border); }
+.task-out-earlier + .task-out:empty { display: none; }
 /* A task's output as typed: preformatted monospace in a scrollable box with a height cap. */
-.task-out { margin: 0; padding: 6px 8px; max-height: 240px; overflow: auto; background: var(--panel-2); border-radius: 6px; font-family: var(--mono); font-size: .85em; white-space: pre; }
+.task-out { margin: 0; padding: 6px 8px; max-height: 240px; overflow: auto; font-family: var(--mono); font-size: .85em; white-space: pre; }
+.task-out:focus-visible { outline: 1px solid var(--fg-faint); outline-offset: -1px; }
+/* The code block the transcript's output is drawn with, inside the box: the box is its frame and its one scroller. */
+.task-out .code, .task-out .code > code.hljs { margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; overflow: visible; font-size: inherit; }
+.task-out .code, .task-out .r-ts-line, :root[data-codewrap] .task-out .code { white-space: pre; word-break: normal; }
+.task-out .code > code.hljs { display: block; min-width: max-content; }
+/* A phone's row shows the output's last lines only, whole lines clipped at the right; the rest is in the pane. */
+.task-out-peek { max-height: none; overflow: hidden; }
 /* The output box when it holds a sentence (reading, absent, could not read) instead of the task's text: wraps, dimmed. */
-.task-out-note { white-space: normal; font-family: inherit; color: var(--fg-dim); max-height: none; }
+.task-out-note { white-space: normal; font-family: inherit; color: var(--fg-dim); max-height: none; background: var(--panel-2); border-radius: 6px; }
+/* A finger: every control of the output is 44px. */
+@media (pointer: coarse) {
+    .task-out-btn { width: 44px; height: 44px; }
+    .task-outwrap > .r-find button { min-width: 44px; min-height: 44px; }
+    /* Two rows: the query across the first, the controls under it. Beside five 44px buttons it has no width. */
+    .task-outwrap > .r-find .r-find-q { min-height: 44px; flex-basis: 100%; }
+    .task-outwrap > .r-find .r-find-n { flex: 1 1 auto; }
+}
 /* The tasks pill in the composer's tools row: the shared pill's look, restated so a surface without chat.css still draws it. */
 .tasks-pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; border: none; border-radius: 999px; background: var(--panel-2); color: var(--fg-dim); font: inherit; font-size: .88em; cursor: pointer; }
 .tasks-pill:hover { color: var(--fg); }

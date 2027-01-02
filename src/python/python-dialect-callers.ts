@@ -1,6 +1,7 @@
 // python-dialect-callers.ts — which callables a cell inside the Python dialect may hand to something that calls them, and the names that ask when it reads them.
 
 import { ML_POINT_TYPES } from "./ml-points";
+import { ZONE_SETUP } from "./python-dialect-zone";
 
 /** Builtins that call an argument, as [name, positional index of the callable or null, keyword or null]. Each is
  *  registered with a check: the callable is None, the cell's own function, in `DIALECT_CALLABLE_ARGS`, or a class in
@@ -54,7 +55,7 @@ export const CALLERS_SETUP = /* python */ `
 # (restricted._ml_known), and what a class says of itself is read with type's own descriptors.
 # The standard library's classes too are read from a copy of each module's names, made here, not from the module.
 import types as _ml_types
-_ml_std = {_n: _ml_types.SimpleNamespace(**vars(__import__(_n))) for _n in ("types", "collections", "datetime", "decimal", "fractions", "pathlib", "re")}
+_ml_std = {_n: _ml_types.SimpleNamespace(**vars(__import__(_n))) for _n in ("types", "collections", "datetime", "decimal", "fractions", "gc", "pathlib", "re")}
 del _ml_types
 
 def _ml_fact(_t, _n):
@@ -88,7 +89,7 @@ def _ml_data_classes(_loaded):
     _all = [type(None), type(...), bool, int, float, complex, str, bytes, range, slice, list, tuple, set, frozenset, dict,
             type({}.keys()), type({}.values()), type({}.items()), collections.deque, collections.OrderedDict,
             collections.Counter, collections.defaultdict, datetime.date, datetime.datetime, datetime.time,
-            datetime.timedelta, datetime.timezone, zoneinfo.ZoneInfo, decimal.Decimal, fractions.Fraction, re.Pattern,
+            datetime.timedelta, datetime.timezone, zoneinfo.ZoneInfo, decimal.Decimal, fractions.Fraction, re.Pattern, re.RegexFlag,
             pathlib.PurePosixPath, pathlib.PosixPath]
     _np = sys.modules.get("numpy")
     if _np is not None:
@@ -117,7 +118,7 @@ def _ml_library(_admitted):
     # A path of exactly pathlib's own type holds only strings (its arguments went through os.fspath).
     _dt, _co = _ml_std["datetime"], _ml_std["collections"]
     _out["scalars"].update(_by_id((type(None), bool, int, float, complex, str, bytes, range, _dt.date, _dt.datetime, _dt.time, _dt.timedelta,
-                                   _dt.timezone, _ml_std["decimal"].Decimal, _ml_std["fractions"].Fraction, pathlib.PurePosixPath, pathlib.PosixPath)))
+                                   _dt.timezone, _ml_std["decimal"].Decimal, _ml_std["fractions"].Fraction, _ml_std["re"].RegexFlag, pathlib.PurePosixPath, pathlib.PosixPath)))
     _out["seqs"] = _by_id((list, tuple, set, frozenset, _co.deque))
     _out["maps"] = _by_id((dict, _co.OrderedDict, _co.Counter))
     if _pd is not None:
@@ -178,6 +179,7 @@ def _ml_stored(_x):
     return _out
 
 ${ML_POINT_TYPES}
+${ZONE_SETUP}
 def _ml_callers_before(_restricted, restricted):
     import builtins
     collections, datetime, decimal, fractions, pathlib, re, types = _ml_std["collections"], _ml_std["datetime"], _ml_std["decimal"], _ml_std["fractions"], _ml_std["pathlib"], _ml_std["re"], _ml_std["types"]
@@ -273,6 +275,38 @@ def _ml_callers_before(_restricted, restricted):
             if _name != "map" or type(_n) is not str or _n != "na_action" or not (_v is None or type(_v) is str and _v == "ignore"):
                 return False
         return True
+    # Every defaultdict the cell now judged can reach, filled by _held. Reading a missing key writes it, in a library too.
+    _defaults = restricted._ml_defaults = []
+    _default = collections.defaultdict
+    def _own_defaults(_name, _args):
+        # A library's method handed a defaultdict the cell does not own, or anything that holds one, asks.
+        _todo, _seen = list(_args), {}
+        while _todo:
+            _x = _todo.pop()
+            if id(_x) in _seen:
+                continue
+            _seen[id(_x)] = _x
+            _t = type(_x)
+            if issubclass(_t, _default) and not _restricted.owned(_x):
+                raise restricted.NotInDialect("not in dialect: " + _name + "() is handed a defaultdict the cell does not own")
+            if callable(_x):
+                continue    # judged on its own, and the cell's own function runs under the gate
+            try:
+                _held = _parts(_x)
+            except LookupError:
+                _held = None
+            if _held is None:
+                if id(_t) in _known and not hasattr(_t, "__iter__") and not hasattr(_t, "__getitem__"):
+                    continue
+                raise restricted.NotInDialect("not in dialect: " + _name + "() is handed a value the dialect cannot look into (" + _ml_fact(_t, "__name__") + ")")
+            _restricted.charge(len(_held))
+            _todo.extend(_held)
+    def _handed(_name, _args):
+        if _defaults and not all(map(_restricted.owned, _defaults)):
+            _own_defaults(_name, _args)
+    restricted._ml_handed = _handed
+    # A zone or a dtype among a call's arguments (python-dialect-zone.ts).
+    restricted._ml_zone, restricted._ml_zone_args, restricted._ml_zone_params = _ml_zone_judge(restricted)
     _own_check = restricted.entry_check
     def entry_check(name, method, arguments=True):
         _inner = _own_check(name, method, arguments)
@@ -280,7 +314,18 @@ def _ml_callers_before(_restricted, restricted):
         import sys
         _lib = sys.modules.get("pandas")
         _on = tuple(getattr(_lib, _k) for _k, _ns in _one_value.items() if name in _ns) if method and _lib is not None else ()
+        _zones = None
+        if method and _lib is not None:
+            _having = (getattr(_c, name, None) for _c in (_lib.DataFrame, _lib.Series, _lib.Index))
+            _zones = restricted._ml_zone_args(name, [_f for _f in _having if callable(_f)], True)
         def check(func, self, args, kwargs):
+            if method:
+                try:
+                    _handed(name, [*(args if self is not None else args[1:]), *(kwargs or {}).values()])
+                except restricted.NotInDialect:
+                    if _zones is not None:
+                        _zones(args if self is not None else args[1:], kwargs)     # a dtype or a zone asks for its own reason
+                    raise
             if _on and _one_value_call(_on, name, args if self is None else (self, *args), kwargs):
                 return
             # Before the fork's own check, which tests its arguments with isinstance, truth and a set's hash.
@@ -290,6 +335,9 @@ def _ml_callers_before(_restricted, restricted):
                     _walk(name, _x)
                 elif callable(_x) and not issubclass(type(_x), type):
                     _judge(name, _x)
+            # After the callables, so a call handed one asks for that; a one-value call above has no dtype or zone.
+            if _zones is not None:
+                _zones(args if self is not None else args[1:], kwargs)
             _inner(func, self, args, kwargs)
         return check
     restricted.entry_check = entry_check
@@ -424,6 +472,7 @@ def _ml_names_check(restricted, _refused):
                 return "a function made into a " + _t.__name__
             if issubclass(_t, dict):
                 if issubclass(_t, collections.defaultdict):
+                    restricted._ml_defaults.append(_x)
                     _stack.append(collections.defaultdict.default_factory.__get__(_x))
                 _stack.extend(dict.keys(_x)); _stack.extend(dict.values(_x))
             elif issubclass(_t, (list, tuple, set, frozenset, collections.deque)):
@@ -524,6 +573,7 @@ def _ml_names_check(restricted, _refused):
         except (SyntaxError, ValueError, RecursionError, restricted.NotInDialect):
             return None
         _scans.clear()
+        restricted._ml_defaults.clear()
         _scans.update(restricted._ml_scan_values(_co))
         _ln = _sort_value(_co)
         if _ln:
@@ -539,7 +589,7 @@ def _ml_names_check(restricted, _refused):
                     # What the value itself is says so after a comma; anything it holds is named as held.
                     _is = _why[_n] if _why[_n].startswith(", ") else ", which holds " + _why[_n]
                     return "not in dialect: the name " + _n + _is + " (line " + str(_pos[0]) + ")"
-        restricted._ml_scan_only(_scans)
+        restricted._ml_scan_only(_scans, restricted._ml_defaults_owned())
         return None
     return _check
 `;

@@ -871,7 +871,11 @@ write anywhere else, the root and the person's files (`attached/`), is refused w
 (item 2); a delete follows `ml.files.remove`'s rule (below), which
 keeps a cited file's frozen version (none under `agent/` is cited today: "Cited under `agent/`", in "Open"). A
 write member in a survey takes the survey out of the dialect, as any other
-effect does. Extending the dialect carries what docs/dev/readonly-exec.md, "The rule for extending the dialect",
+effect does. BUILT for the reads that answer data: `readFile` with a text encoding, `readdir`, `stat`,
+`lstat`, `access`, `realpath` and `statfs` (docs/dev/readonly-exec.md, "ml.fs in a survey"). Not in the dialect, so each
+asks: `readFile` without an encoding (it answers bytes), and `open`, `opendir`, `createReadStream` and so
+`handle.readLines`, which hand out a live handle. The rows below on a handle after `close` and on `readLines` are
+therefore rows that each is not in the dialect. Extending the dialect carries what docs/dev/readonly-exec.md, "The rule for extending the dialect",
 requires: adversarial tests that try to reach a write, a path outside the session, a handle used after `close`, and a
 method smuggled as a value (`ml.fs.readFile` passed as a callback), each `NotInDialect`, `Denied` or inert; halting
 tests (`readLines` over a file growing while it is read, a `readdir` recursion over a deep tree); a `CONVERTS` or
@@ -1574,8 +1578,8 @@ are what the model reads.
    and reads the bytes from the offscreen document's own value store, held rows of that session only.
 2. `ml.fs` read members in the isolated world, the routing, the red-team pass, and the Node parity corpus for the
    read members, landing with every exec that names `ml.fs` asking; the dialect entry with its tests follows the hide
-   rule (ruling 34, "The gate"). Must not break: `ml.current`'s and `ml.sh`'s routing rows. BUILT (#2083), but for
-   the dialect entry.
+   rule (ruling 34, "The gate"). Must not break: `ml.current`'s and `ml.sh`'s routing rows. BUILT (#2083), and the
+   dialect entry for the reads that answer data ("The gate").
 3. `ml.fs` write members, the quota setting, and the parity corpus extended to them. BUILT: the reader's write side,
    the store of run-made files and the quota setting, so Python's writes land. BUILT 2026-12-07, switched on with the
    name changes: the `ml.fs` file writes and their parity rows ("Writes", "Deferred"). BUILT 2026-12-16: the name
@@ -1880,8 +1884,9 @@ gesture on a name in a step that a page sent (no `edits`, stripped at admission)
 - An `.xlsx` file is drawn as a table of its cell values: [XLSX_PREVIEW.md](XLSX_PREVIEW.md).
 
 **The overlay** (Shane, 2026-12-21): the preview is drawn as a full-page overlay in the style of a file viewer, the
-chat page's image lightbox generalised into one shell: the file's name at the left of its top bar, the rendered/raw
-toggle and Close at the right, Esc or a click on the backdrop closes it. Its body is the renderer's `whole text` view
+chat page's image lightbox generalised into one shell: previous and next (when there is another file to step to) and
+then the file's name at the left of its top bar; the rendered/raw toggle, the file's `⋮` and Close at the right. Esc or
+a click on the backdrop closes it. Its body is the renderer's `whole text` view
 when one declares the file's type and parses it, else the text as numbered lines, else "Not a text file" and the
 size; a stopped read adds one line, "Showing the first <read> of <size>", from the reader's figures. A click or Enter
 on a shelf file's row or tile opens it, and so does the edits row's gesture once the panel has gone to the file. When
@@ -1890,7 +1895,14 @@ overlay drops the text and says which.
 
 The name in the bar wraps and is shown whole, with every control character's marker in one piece; one that would fill
 the screen scrolls in the bar. On a phone, when the overlay can step to the previous and next file, the name has its
-own row under the controls. A longer name moves no control.
+own row under the controls, the arrows at the left of the control row. A longer name moves no control.
+
+The `⋮` (2026-12-27) opens the menu of the file's row in the files panel: the same items under the same conditions, the
+same dialogs and commands (FILE_MANAGE.md), Rename's field in the name's place. It is there with the panel closed too (a
+sent file's chip). A file that offers nothing has no button and its room is held. After a rename or move the overlay
+stays on the file under its new name; after a delete it shows the next file, else the previous, else closes; a file
+hidden from the model ends as below, with no `⋮`. Esc closes the menu, then the dialog, then the overlay, and Left and
+Right step no file while a menu or dialog is open.
 
 - "Changed since this cell" is not drawn: the go-to signal carries no `after` size, so that figure is absent rather
   than guessed. It returns when the signal carries the entry's size.

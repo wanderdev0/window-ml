@@ -226,7 +226,7 @@ function aimAnswer(method, params, canvas) {
     return undefined;
 }
 
-function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetch, onCaptureTab, onPyRun, onTabMessage, onDebuggerCommand, onArchiveOp, onPdfRead, commandShortcut = "Alt+Space", manifestPermissions = ["scripting", "activeTab", "storage", "offscreen"], debuggerPermission = true, manifestVersion = "9.9.9", indexedDB, focusedWindow, openTabs = [], allSites = true, siteGate = false, siteAgents = "always", userScripts, onTabsGet, holdRestore, onNative, dialectInside, pyInside, holdPolicies, onPyDelete, extensionTabs = [], onPyInstallTest, onFsCall, playTables = false, openCreated = false, deniedOrigins = [], alarms = false, pyHeld, localFails, sessionFails = {}, onGetFrame, onPyTail, digests }) {
+function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetch, onCaptureTab, onPyRun, onTabMessage, onDebuggerCommand, onArchiveOp, onPdfRead, commandShortcut = "Alt+Space", manifestPermissions = ["scripting", "activeTab", "storage", "offscreen"], debuggerPermission = true, manifestVersion = "9.9.9", indexedDB, focusedWindow, openTabs = [], allSites = true, siteGate = false, siteAgents = "always", userScripts, onTabsGet, holdRestore, onNative, dialectInside, pyInside, holdPolicies, onPyDelete, onPyDrop, extensionTabs = [], onPyInstallTest, onFsCall, playTables = false, openCreated = false, deniedOrigins = [], alarms = false, pyHeld, localFails, sessionFails = {}, onGetFrame, onPyTail, digests }) {
     // chrome.storage.session as the worker finds it. A test that seeds a run's snapshot and no session plays an EVICTION, as
     // such rows always have: the mark that this browser session has run a worker is there, and its token, which every
     // snapshot this browser session wrote is stamped with (browser-session.ts): every seeded snapshot is given it, one copied
@@ -539,7 +539,7 @@ function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetc
                     if (msg?.type === "PY_END_TURN") { pyEnds.push(msg); return { ok: true }; }
                     // Whether a run's namespace is still held (offscreen.ts `PY_HAS_RUN`): `pyHeld(run)` answers (true, or `{ count }` for a held namespace of that many names, with `marked` once a cell outside the dialect ran there); none by default.
                     if (msg?.type === "PY_HAS_RUN") { const h = pyHeld?.(msg.run); return { held: !!h, ...(h && typeof h === "object" && "count" in h ? { count: h.count } : {}), ...(h && h.marked === true ? { marked: true } : {}) }; }
-                    if (msg?.type === "PY_DROP_LIBRARIES") { pyDrops.push(msg); return { ok: true, restarted: 1 }; }
+                    if (msg?.type === "PY_DROP_LIBRARIES") { pyDrops.push(msg); return onPyDrop ? onPyDrop(msg) : { ok: true, restarted: 1 }; }   // `onPyDrop(msg)` answers instead; undefined is no answer
                     if (msg?.type === "PY_PREWARM") { pyRuns.push(msg); return onPyRun ? onPyRun(msg) : { ok: true, prewarm: "started" }; }
                     // The session archive's worker, behind the offscreen document: `onArchiveOp(msg)` answers for it.
                     if (msg?.type === "ARCHIVE_OP" && onArchiveOp) return onArchiveOp(msg);
@@ -958,6 +958,7 @@ function loadPageWorld({ onRuntimeMessage, onStream, config, caps, dialectInside
         Date,
         Intl,
         structuredClone,
+        atob, btoa,   // every page has both: a tool answer's picture is judged by its first bytes
         DOMParser: domParser,   // real HTML parsing for turndown (fetch_url HTML→Markdown); see win.DOMParser above
         AbortController,   // a standard web global injected.js uses (e.g. ml.createAgent's cancel())
         TextEncoder,   // a standard web global: the content script measures an offer's bytes (`offerToolsError`)
@@ -1120,6 +1121,7 @@ function loadDomWorld(html = "", { url, beforeInjected, isolated = false } = {})
         Date,
         Intl,
         structuredClone,
+        atob, btoa,   // every page has both: a tool answer's picture is judged by its first bytes
         window: win,
         document: win.document,
         location: win.location,
@@ -1341,4 +1343,14 @@ function pageKey(origin, hash) {
     return "pg_" + require("node:crypto").createHash("sha256").update(`${origin}\n${hash}`).digest("base64url");
 }
 
-module.exports = { workerCrypto, digestHold, aimAnswer, EVICTION_TOKEN, pageKey, ownRepo, FakeMessageChannel, FakeMessagePort, FakeMessageEvent, jsonResponse, htmlResponse, streamResponse, binaryStreamResponse, loadBackground, loadPageWorld, loadDomWorld, loadSidebarWorld, closeSidebarWorlds, loadDotEnv };
+/**
+ * A run id of the shape window.ml makes, for a test that starts a run from a page and wants to keep a readable name: the
+ * worker refuses a page's NEW run under any other shape (`newRunIdRefusal`, src/sw/sw-sessions.ts).
+ * @param {string} name the test's name for the run
+ * @returns {string} the first 32 hex characters of sha256(name)
+ */
+function runIdOf(name) {
+    return require("node:crypto").createHash("sha256").update(name).digest("hex").slice(0, 32);
+}
+
+module.exports = { runIdOf, workerCrypto, digestHold, aimAnswer, EVICTION_TOKEN, pageKey, ownRepo, FakeMessageChannel, FakeMessagePort, FakeMessageEvent, jsonResponse, htmlResponse, streamResponse, binaryStreamResponse, loadBackground, loadPageWorld, loadDomWorld, loadSidebarWorld, closeSidebarWorlds, loadDotEnv };

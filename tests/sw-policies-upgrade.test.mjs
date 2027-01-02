@@ -182,3 +182,57 @@ test("a stored policy holding a string escape gives JavaScript's answer, and one
     assert.equal((await load([rec("pol-half-deny", "deny", String.raw`(c) => c.host === "\u12"`)], "half-deny"))("https://a.example/"), "ask");
     stored = before;
 });
+
+// --- a stored policy whose source the reader does not read ---
+
+test("a stored policy the reader refuses is broken: an allow frees nothing, a deny asks and its card says why; one it reads judges as JavaScript does", async () => {
+    const before = stored;
+    const rec = (id, effect, source) => ({ id, scope: "global", consumer: "fetch", effect, source, label: `rule ${id}`, origin: "person", created: 1760000000007 });
+    let n = 0;
+    const load = async (record) => {
+        stored = { ml_policies_global: [structuredClone(record)] };
+        resetStateRegistry();
+        const R = await import(`../src/sw/sw-policies.ts?reload=reader-${n++}`);
+        await R.policiesReady;
+        assert.deepEqual(R.globalPolicies(), [record], "the record is read unchanged");
+        return { R, judged: R.judgeCall("h-x", "fetch", R.fetchFacts("https://a.example/")) };
+    };
+    const PARSE = "its source does not parse", VALUE = "it returned something that is not true or false";
+    const refused = [
+        ["return-line", "(c) => { return\n true; }", VALUE],
+        ["return-comment-line", "(c) => { return /*\n*/ true; }", VALUE],
+        ["arrow-line", "(c)\n => true", PARSE],
+        ["two-values", '(c) => { return c.host === "a.example" true; }', PARSE],
+        ["two-statements", "(c) => { let a = 1 let b = 2; return true; }", PARSE],
+        ["let-twice", "(c) => { let a = 1; let a = 2; return true; }", PARSE],
+        ["leading-zero", "(c) => c.host.length > 00", undefined],
+        ["html-comment", "(c) => { const b = 1;\n--> c\n return b === 1; }", undefined],
+        ["block-var", "(c) => { var ok = true; if (c.host === 'a.example') { var ok = false } return ok }", undefined],
+        ["nested-read", "(c) => { const ok = true; { const f = () => ok; const v = f(); const ok = false; return v } }", undefined],
+        ["own-constructor", "(c) => { const Map = (x) => x; return new Map([[1, 2]]).size === 1 }", undefined],
+        ["using", "(c) => { for (using x of [null]) {} return true }", undefined],
+        ["let-then-function", "let a = 1; function when(c) { return a === 1; }", undefined],
+    ];
+    for (const [id, source, phrase] of refused) {
+        const allow = await load(rec(id, "allow", source));
+        assert.equal(allow.judged.decision, undefined, `${id}: a broken allow frees nothing`);
+        assert.ok(allow.R.policyView().broken[id], `${id}: Settings marks the row broken`);
+        const deny = await load(rec(id, "deny", source));
+        assert.equal(deny.judged.decision, "ask", `${id}: a broken deny asks`);
+        const why = deny.R.askWhyOf(deny.judged);
+        assert.equal(why.policyId, id, `${id}: the card opens this policy`);
+        assert.ok(why.line.startsWith(`Asking because the policy "rule ${id}" is broken: `), why.line);
+        if (phrase) assert.ok(why.line.includes(`is broken: ${phrase}.`), `${id}: ${why.line}`);
+    }
+    // Read as JavaScript reads them, so they judge and are not marked.
+    const declared = await load(rec("declared", "allow", 'const hosts = ["a.example"]; function when(c) { return hosts.includes(c.host); }'));
+    assert.equal(declared.judged.decision, "allow");
+    assert.deepEqual(declared.R.policyView().broken, {});
+    const line = await load(rec("step-line", "allow", "(c) => { let a = 1; let b = 2; a\n++b\n return b === 3 && a === 1; }"));
+    assert.equal(line.judged.decision, "allow");
+    assert.deepEqual(line.R.policyView().broken, {});
+    const not = await load(rec("step-line-not", "allow", "(c) => { let a = 1; let b = 2; a\n++b\n return a === 2; }"));
+    assert.equal(not.judged.decision, undefined);
+    assert.deepEqual(not.R.policyView().broken, {});
+    stored = before;
+});

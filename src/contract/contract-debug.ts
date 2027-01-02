@@ -258,7 +258,16 @@ export interface AskWhy {
     /** `outside-dialect` and `auto-approval-off` only: an earlier cell of the run ran with the JavaScript bridges lifted, so this cell's namespace
      *  can hold what it took (the card shows `JS_BRIDGE_KEPT_LINE`). */
     bridged?: true;
+    /** `outside-dialect` only: where the refused code is, from the refusal itself. Absent when it has no place in the cell or none is known. */
+    at?: RefusedAt;
 }
+
+/** Where a dialect refusal stands in a cell (docs/spec/CELL_FACTS.md, "Where the refusal is"), counted as {@link AskSite}: lines
+ *  from 1, columns from 0 in UTF-16 units, the end exclusive, in the cell's own text as the model wrote it. `col`, `endLine`
+ *  and `endCol` come all three or not at all. Set by the checker or evaluator that refused, never by the cell or a page, and
+ *  checked by the run's loop in the worker (`whyOfCall`, src/refused-at.ts) and again where it is read (`refusedAtOf`).
+ *  No decision reads it. */
+export interface RefusedAt { line: number; col?: number; endLine?: number; endCol?: number }
 
 /** The ask a run raises when its tab arrives on a page an `ask` policy asks about (src/sw/nav-arrival.ts): Approve lets
  *  the run act on the page, Deny takes the tab back. */
@@ -335,6 +344,11 @@ export interface StepAsk {
      *  claim: `facts` is what is approved. Never in anything the model reads. Drawn after the call's last line while the
      *  ask waits; the Markdown export labels them "values the code reported at the call, not shown to the model". */
     values?: { name: string; text: string }[];
+    /** Where the cell is stopped now, while the ask waits: the `await` it waits at, or the call itself when it waits in
+     *  place. The newest position the cell's sandbox reported, held by the worker to the code it recorded
+     *  (`stoppedSiteIn`); null when the cell is running or it could not be told, absent from a sandbox that does not say.
+     *  DISPLAY ONLY, like `site`; gone once the ask is answered, and in neither export nor anything a page or the model reads. */
+    at?: AskSite | null;
 }
 
 /** ONE step of an agent run: a thought, or a tool call together with its result. One event, not three -- the
@@ -372,6 +386,9 @@ export interface DebugAgentStep extends DebugBase {
     shRefusedMore?: number;
     /** What the cell did (exec / python_exec), recorded by the worker; never model-facing (docs/spec/CELL_FACTS.md). */
     cell?: CellFacts;
+    /** Which names a python_exec cell set (docs/spec/CELL_FACTS.md, "The names a cell set"), checked by the worker; never
+     *  model-facing. A cell that detached gets them by {@link DebugAgentStepNames} instead. Absent means unknown. */
+    names?: import("../session/step-names").StepNames;
     /** A monotonic id per TOOL-call step in a run, so the sidebar can correlate the in-flight START
      *  (pending: true, no result yet) with the completed DONE and patch the row in place. Thoughts
      *  have no seq. `pending` marks the START (render "running…" until the DONE arrives). */
@@ -446,12 +463,16 @@ export interface DebugAgentStep extends DebugBase {
     /** what this tool fed into the model's context (locate's snap-inject) — the sidebar + export show a
      *  "sent to the model" section (the crop / description + why) */
     feedback?: ToolFeedback;
+    /** A picture that came with this step is left out, and why: not a format a transcript draws ("type"), or too large ("size"). */
+    imageRefused?: "type" | "size";
     /** JSON-Schema mismatches between the args and the tool's parameters */
     argIssues?: string[];
     /** How an approval-gated tool call was decided (undefined for tools that don't
      *  require approval). The sidebar renders it as a green/red provenance badge —
-     *  and it's the slot a future interactive-approval control resolves into. */
-    approval?: "readonly" | "sandbox" | "same-origin" | "consented" | "self-source" | "user" | "denied" | "skipped" | "cancelled";
+     *  and it's the slot a future interactive-approval control resolves into.
+     *  `refused`: the call did not run and no person's Deny decided it. `denied`: a person's or the approvals
+     *  channel's answer. */
+    approval?: "readonly" | "sandbox" | "same-origin" | "consented" | "self-source" | "user" | "denied" | "refused" | "skipped" | "cancelled";
     /** button #3: the persistable egress grants this call would establish (its `ml.fetch` literal URLs),
      *  extracted background-side. Present on a pending approval step when there's ≥1 — the surface showing it then
      *  offer an "Approve + remember" control and unfurl exactly this list (what's shown IS what persists). */
@@ -573,6 +594,8 @@ export interface DebugSessionResumed extends DebugBase {
     /** What the run's Python namespace kept (TABLESS_RUN.md, "As built, part 6"). Absent when the run does not offer
      *  `python_exec` or never called it, or the event was written by older code: never "nothing kept". */
     python?: SessionResumedPython;
+    /** Resumed with no tab because the tab it ran on, still open, shows another page. That page is never named. */
+    tabMoved?: true;
 }
 
 /**
@@ -584,6 +607,14 @@ export type SessionResumedPython =
     | { kept: { count?: number } }
     | { reset: { at: number; reason: string; names?: string[]; total?: number } }
     | { gone: true };
+
+/**
+ * What the divider and the exports say of a resume with NO tab, and why when it was not that the tab closed.
+ * @param r the resume
+ * @returns the line, naming no page
+ */
+export const noTabResumeText = (r: { tabMoved?: boolean }): string =>
+    r.tabMoved ? "resumed with no tab: its tab is now on another page" : "resumed with no tab";
 
 /** The event stream injected.js emits over window.postMessage for the sidebar.
  *
@@ -621,8 +652,8 @@ export interface DebugAgentTaskSay extends DebugBase {
     /** The picture the model was given with `text`, as it was given: a raster `data:image` URL (`rasterDataUrl`,
      *  raster.ts). Absent when the model was given none, or one that is not a raster data URL. Set by the worker only. */
     image?: string;
-    /** The model was given a picture with `text` that `image` does not carry, and why the check refused it
-     *  (`rasterRefusal`, raster.ts): not a picture format it draws, or too large. Never beside `image`. Set by the worker only. */
+    /** A picture came with the result and is left out, and why the check refused it (`rasterRefusal`, raster.ts): not a
+     *  picture format a transcript draws, or too large. Never beside `image`. Set by the worker only. */
     imageRefused?: "type" | "size";
 }
 
@@ -679,15 +710,24 @@ export interface DebugAgentTaskAsk extends DebugBase { kind: "agent-task-ask"; a
  *  exports. Sent again from the summary on each feed's init, since it is not kept. */
 export interface DebugAgentCrashed extends DebugBase { kind: "agent-crashed"; crashed: boolean; tabId?: number; }
 
+/** Which names a detached python_exec cell set, for the finished step with this `seq` and once: its result comes after the
+ *  step is final. Worker-only, as a step's own `names` are. It adds no step and changes nothing else of one. */
+export interface DebugAgentStepNames extends DebugBase { kind: "agent-step-names"; step: number; names: import("../session/step-names").StepNames; }
+
 /** One quiet line in a run's step list, written by the worker: a start a page this run opened asked for (Q17). */
 export interface DebugAgentNote extends DebugBase { kind: "agent-note"; text: string; site?: string; }
+
+/** The views a DETACHED call compiled, for the step it was made in (`seq`), sent once when its task ends: that step was
+ *  answered at the detach, so its own event could not carry them. Added to the step, never a step of its own. Worker-only: a
+ *  page that could write one could have its own text drawn with the copied-value mark. */
+export interface DebugAgentStepViews extends DebugBase { kind: "agent-step-views"; seq: number; views: import("./contract-view").ViewRecord[]; }
 
 /** The events only the worker writes about a run: a site's agent (its start card, outcome, mark, turns, wait and notes)
  *  a detached call's result, a detached task's ask, a line the worker said to the model and a late sub-call total. Kept out of `MlDebugEvent`,
  *  since a page may never write one (event-admission.ts). The session index keeps `agent-site`, `agent-site-say`,
- *  `agent-task-say` and `agent-notice-say`, and the exports carry the three says; the rest are live notices for the
+ *  `agent-task-say`, `agent-notice-say` and `agent-step-views`, and the exports carry the three says and the views; the rest are live notices for the
  *  surfaces that show the run. */
-export type SiteRunEvent = DebugAgentSpend | DebugStartAsk | DebugStartDecided | DebugAgentSite | DebugAgentPerson | DebugAgentWait | DebugAgentSiteSay | DebugAgentTaskSay | DebugAgentNoticeSay | DebugAgentTasks | DebugAgentTaskAsk | DebugAgentNote | DebugAgentCrashed;
+export type SiteRunEvent = DebugAgentSpend | DebugStartAsk | DebugStartDecided | DebugAgentSite | DebugAgentPerson | DebugAgentWait | DebugAgentSiteSay | DebugAgentTaskSay | DebugAgentNoticeSay | DebugAgentTasks | DebugAgentTaskAsk | DebugAgentStepNames | DebugAgentNote | DebugAgentCrashed | DebugAgentStepViews;
 
 /** Window-bus envelopes between the core (main world) and the sidebar. */
 export interface MlDebugMessage { __mlDebug: MlDebugEvent; }

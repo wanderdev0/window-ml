@@ -63,14 +63,28 @@ const AGENT_TAB = { type: "agent.start", runtime: "local", task: "go", target: {
 const AGENT_DETACHED = { type: "agent.start", runtime: "local", task: "go", target: { kind: "detached" } };
 const CHAT = { type: "chat.start", runtime: "local", text: "hi" };
 
+/** A run restored from disk (an eviction): its row names an open tab, and the worker does not hold it. */
+const SEND_STORED = { ...SEND, session: { runtime: "local", hash: "eeee0005" } };
+const STORED = {
+    history: async () => ({ kind: "agent", payload: { task: "t", pageUrl: "https://ran.example/" }, messages: [] }),
+    getTab: async () => ({ id: TAB, url: "https://ran.example/" }),
+};
+const storedOnTab = (w) => w.index.restore([{ count: 1, summary: { id: { runtime: "local", hash: "eeee0005" }, kind: "agent", status: "done", saved: true, task: "t", lastTs: 1, page: { url: "https://ran.example/", tabId: TAB } } }]);
+
 /**
  * Every `unavailable` a deduped command (session.send, agent.start, chat.start) can be answered with, each driven to,
  * and whether it was given after the command was handed on. `src` is the second argument of its `fail("unavailable",
  * …)` in session-commands.ts, so a new one that is not classed here fails the census row below.
  */
 const DEDUPED_UNAVAILABLE = [
-    { name: "session.send: the tab it ran on is closed", handedOn: false, src: `"the tab this session ran on is closed"`,
+    { name: "session.send: the tab it ran on is closed", handedOn: false, src: "TAB_CLOSED",
       command: SEND, setup: (w) => w.index.pageGone(TAB, { closed: true }) },
+    { name: "session.send: the open tab its restored row names is on another site, on a runtime that holds no run without a tab", handedOn: false, src: "TAB_MOVED",
+      command: SEND_STORED, setup: storedOnTab, over: { ...STORED, getTab: async () => ({ id: TAB, url: "https://moved.example/" }), resumeDetached: undefined } },
+    { name: "session.send: the open tab its restored row names did not answer", handedOn: false, src: `"that page did not answer; it may still be loading"`,
+      command: SEND_STORED, setup: storedOnTab, over: { ...STORED, adoptSession: async () => "no-answer" } },
+    { name: "session.send: the open tab its restored row names is not reachable", handedOn: false, src: `"that page is not reachable; the extension may not run there"`,
+      command: SEND_STORED, setup: storedOnTab, over: { ...STORED, adoptSession: async () => { throw new Error("no receiver"); } } },
     { name: "session.send: the page did not answer", handedOn: true, src: `"the page this session runs on did not answer; it may still be loading"`,
       command: SEND, over: { toPage: async () => "no-answer" } },
     { name: "session.send: handing it to the page threw", handedOn: true, src: `"the page this session ran on is not reachable (reloaded, or the extension cannot run there)"`,
@@ -99,8 +113,6 @@ const DEDUPED_UNAVAILABLE = [
  */
 const NOT_DEDUPED_UNAVAILABLE = [
     `"this session's run has no tab"`,                                         // page.highlight, tab.screenshot
-    `"that page is not reachable; the extension may not run there"`,           // session.resume
-    `"that page did not answer; it may still be loading"`,                     // session.resume
     `"the session's files could not be read"`, `"the session's files could not be read"`,   // files.list
     "THUMB_SENTENCE.unavailable", "THUMB_SENTENCE.unavailable",               // files.thumb
     "PREVIEW_SENTENCE.unavailable", "PREVIEW_SENTENCE.unavailable",           // files.preview of a shelf file

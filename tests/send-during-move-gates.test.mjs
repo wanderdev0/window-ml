@@ -8,6 +8,7 @@ import {
     T, TEXT, UNREADABLE, PDF, ticks, until, held, hudOn, pageOn, sessionOf, world, settled, move, chatSend, userCount, judge, pageBuilt,
     holdModel, queuedOnLiveTurn, queuedUnderSend, queuedTab, movedNotes, reader, answered, STEP, holdMove, pagePayload, rebuild,
 } from "./send-during-move-world.mjs";
+const { runIdOf } = (await import("node:module")).createRequire(import.meta.url)("./helpers");
 
 const SALT = "0123456789abcdef0123456789abcdef0123";
 const PRIVATE = { local: { privacyModeSalt: SALT }, session: { privacyModeSession: true } };
@@ -506,7 +507,7 @@ test("a person's move of a session a page built onto a site they denied is made,
     const before = w.turns().length, calls = w.bg.calls.length;
     const answers = [];
     for (const [type, payload] of [
-        ["START_RUN", pagePayload("fromdenied1", { rebuild })],
+        ["START_RUN", pagePayload(runIdOf("fromdenied1"), { rebuild })],
         ["RESUME_RUN", { runId: hash, task: PAGE_WORDS }],
         ["INJECT_MESSAGE", { runId: hash, text: PAGE_WORDS }],
         ["LIST_MODELS", {}],

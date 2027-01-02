@@ -1789,7 +1789,7 @@ test("restart: a saved run, no tab holds its id: interrupted with no tab; the fi
     assert.equal(notes.length, 1, JSON.stringify(notes));
     // Byte for byte: the restart sentence in the closed tab's place, then the clauses a resume with no tab gives (its
     // read-only exec, navigate). It never called python_exec, so no word of Python names.
-    assert.equal(notes[0], `${RESTART_HEAD} \`exec\` runs with no \`document\`: a read-only script that reads the run's own context and its pointers runs without asking; anything else that needs no page runs once the person approves, in a sandbox whose \`ml\` has \`ml.fetch\` and its pointers. \`navigate\` to an absolute http(s) URL opens a tab there once the person approves, and the run goes on there.]`);
+    assert.equal(notes[0], `${RESTART_HEAD} \`exec\` runs with no \`document\`: a read-only script that reads the run's own context, its pointers and files (\`ml.fs\`) runs without asking; anything else that needs no page runs once the person approves, in a sandbox whose \`ml\` has \`ml.fetch\` and its pointers. \`navigate\` to an absolute http(s) URL opens a tab there once the person approves, and the run goes on there.]`);
     assert.deepEqual(r.bg.tabMessages.slice(since).filter(([, m]) => m?.type === "RUN_TOOL_IN_PAGE" || m?.type === "ADOPT_RUN_NOW"), [], "no tab reached");
     const again = await send(r, "and again", 2);
     assert.equal(again.ok, true, JSON.stringify(again));
@@ -2121,6 +2121,24 @@ test("privacy: moved off a covered tab to tab 8, the moved note names no page it
     }
 });
 
+test("privacy: the run's tab is not covered, and the page it is recorded at is held under another tab: the moved and the detach note name no page; another page held, both name it", T, async () => {
+    for (const [held, url] of [[true, SITE_URL], [false, UNRELATED_URL]]) for (const how of ["moved", "detached"]) {
+        const r = await run({ first: [] });
+        assert.ok(await until(() => r.turns() >= 1 && !r.live()));
+        await r.bg.context.chrome.storage.local.set({ privacyModeSalt: SALT, privacyMode: { all: false, tabs: [99], urls: { 99: hashOf(url) }, pending: [] } });
+        const from = r.bodies().length;
+        if (how === "moved") {
+            assert.deepEqual(await r.bg.send({ type: "MOVE_RUN", payload: { runId: r.hash } }, hudOn(8)), { data: true });
+            await r.bg.context.__mlUserRunActionForTest(r.hash, "send", { text: "go on", surface: "hud" });
+            assert.ok(await until(() => r.bodies().length > from && !r.live()));
+        } else { await detach(r); await send(r, "go on"); }
+        const note = (r.bodies().at(-1)?.messages ?? []).filter((m) => m.role === "system" && /moved this run|the person detached this run/.test(String(m.content)));
+        assert.equal(note.length, 1, `${how}, ${held}: ${JSON.stringify(note)}`);
+        assert.equal(note[0].content.includes("site.example"), !held, `${how}, ${held}: ${note[0].content}`);
+        if (held) assert.deepEqual(namesSite(r, from), [], how);
+    }
+});
+
 test("privacy: detached from a covered tab, then moved to tab 8, the moved note names no page it left; on but not covering it, it names it", T, async () => {
     for (const covered of [true, false]) {
         const r = await run({ first: [] });
@@ -2130,7 +2148,7 @@ test("privacy: detached from a covered tab, then moved to tab 8, the moved note 
         else await r.bg.context.chrome.storage.local.set({ privacyModeSalt: SALT, privacyMode: { all: false, tabs: [], urls: {}, pending: [hashOf(UNRELATED_URL)] } });
         assert.deepEqual(await detach(r), { data: true });
         const from = r.bodies().length;
-        // From no tab, the page it left is its stored URL, judged by its hash (move-run.ts `storedUrlCheck`, `storedUrlShown`).
+        // From no tab, the page it left is its stored URL, judged by its hash (move-run.ts `warmRunCover`, `shownUrl`).
         assert.deepEqual(await r.bg.send({ type: "MOVE_RUN", payload: { runId: r.hash } }, hudOn(8)), { data: true });
         await r.bg.context.__mlUserRunActionForTest(r.hash, "send", { text: "go on", surface: "hud" });
         assert.ok(await until(() => r.bodies().length > from && !r.live()));

@@ -36,11 +36,13 @@ export const ASK_FACTS_WAITING = { withheld: "the ask is waiting for the person;
  */
 export function exportedAsks(asks: readonly StepAsk[]): ExportedAsk[] {
     // `site` is for the step card alone (AskSite): in neither export, whatever the ask's state.
-    return asks.map(({ site: _site, ...a }) => (a.state === "pending" ? { ...a, facts: { ...ASK_FACTS_WAITING } } : a));
+    return asks.map(({ site: _site, at: _at, ...a }) => (a.state === "pending" ? { ...a, facts: { ...ASK_FACTS_WAITING } } : a));
 }
 import { eventsFrom } from "../resource/model-stats";
 import type { ResourceEvent } from "../../resource/resource-timeline";
 import { isTurn } from "../../session/deleted-slot";
+import { count, subTallies } from "../../session/sub-tallies";
+import { refusedAtOf, whyWithPlace } from "../../refused-at";
 
 /** Epoch ms → ISO 8601. Invalid/absent stamps are dropped rather than exported as an
  *  epoch-zero date, which would read as a real 1970 timestamp to a consumer. */
@@ -108,7 +110,7 @@ function stepToJson(st: AgentStep): ExportStep {
 
         approval: st.approval,
         grants: st.grants?.length ? st.grants : undefined,
-        askWhy: st.askWhy,
+        askWhy: st.askWhy ? whyWithPlace(st.askWhy, refusedAtOf) : undefined,
         usesNames: st.usesNames,
         reused: st.reused?.length ? st.reused : undefined,
         resumeResult: st.resumeResult ? true : undefined,
@@ -118,11 +120,13 @@ function stepToJson(st: AgentStep): ExportStep {
         shRefused: st.shRefused?.length ? st.shRefused : undefined,
         shRefusedMore: st.shRefusedMore || undefined,
         cell: st.cell,
+        names: st.names,
 
         elements: st.elements,
         renderIn: st.renderIn,
         renderOut: st.renderOut,
         feedback: st.feedback,
+        imageRefused: st.imageRefused,
 
         usage: st.usage ?? undefined,
         subUsage: st.subUsage,
@@ -275,37 +279,6 @@ function agentMessages(s: Session): ExportMessage[] {
     return msgs;
 }
 
-/** A count read from stored data: a finite number >= 0, capped at MAX_SAFE_INTEGER, and 0 for anything else (never a string
- *  concatenated in). */
-const count = (x: unknown): number => (typeof x === "number" && Number.isFinite(x) && x > 0 ? Math.min(x, Number.MAX_SAFE_INTEGER) : 0);
-
-type SubTally = NonNullable<ExportStep["subUsage"]>;
-
-/** Whether `b` is the tally `a` gone on, and not one that started again: no count fell, and both list the same first call. */
-function goesOn(a: SubTally, b: SubTally): boolean {
-    if (count(b.prompt) < count(a.prompt) || count(b.completion) < count(a.completion) || count(b.calls) < count(a.calls)) return false;
-    const first = (u: SubTally): unknown => (Array.isArray(u.calls_) ? u.calls_[0]?.ts : undefined);
-    const x = first(a), y = first(b);
-    return x == null || y == null || x === y;
-}
-
-/**
- * The delegated spend a session's steps record, as the tallies to add up. Each step carries the run's tally SO FAR, so
- * the latest one is the total and adding the steps counts a call once for every step after it. The tally goes on across
- * turns, resumes and worker restarts; where it did start again (the stored run had none), the last tally of each stretch
- * is one entry. Latest is by time: of two calls that overlapped, the row with the lower number can be the later record.
- */
-function subTallies(steps: ExportStep[]): SubTally[] {
-    const at = (st: ExportStep): number => { const t = Date.parse(st.at ?? ""); return Number.isFinite(t) ? t : 0; };
-    const out: SubTally[] = [];
-    const had = steps.filter((st) => st.subUsage && (count(st.subUsage.calls) || count(st.subUsage.prompt) || count(st.subUsage.completion)));
-    for (const { subUsage } of had.sort((a, b) => at(a) - at(b) || count(a.subUsage!.calls) - count(b.subUsage!.calls))) {
-        if (out.length && goesOn(out[out.length - 1], subUsage!)) out[out.length - 1] = subUsage!;
-        else out.push(subUsage!);
-    }
-    return out;
-}
-
 /** Sum a run's own model calls and its delegated sub-calls, keeping a per-model breakdown of both so a sweep can
  *  attribute cost when a run used several (a driver plus a utility reader). */
 function totals(s: Session, steps: ExportStep[], msgs: ExportMessage[]): ExportTotals {
@@ -354,7 +327,8 @@ function totals(s: Session, steps: ExportStep[], msgs: ExportMessage[]): ExportT
     };
 
     for (const st of steps) add(s.model ?? undefined, st.usage);
-    for (const sub of subTallies(steps)) addSub(sub);
+    const at = (st: ExportStep): number => { const t = Date.parse(st.at ?? ""); return Number.isFinite(t) ? t : 0; };
+    for (const sub of subTallies(steps, at)) addSub(sub);
     // A chat session has no steps; its usage rides the assistant messages.
     if (!steps.length) for (const m of msgs) if (m.role === "assistant") add(m.model, m.usage);
 
@@ -490,6 +464,7 @@ export function sessionToJson(s: Session, prov?: ExportProvenance | string, dele
                 at: iso(r.ts) || new Date(0).toISOString(), afterMs: r.afterMs, dropped: [...r.dropped],
                 kept: r.kept?.length ? [...r.kept] : undefined,
                 python: r.python ? pythonResumeText(r.python) : undefined,
+                tabMoved: r.tabMoved || undefined,
             }))
             : undefined,
         notes: s.notes?.length

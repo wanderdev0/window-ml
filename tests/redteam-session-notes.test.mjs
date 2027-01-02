@@ -14,7 +14,7 @@ import "./stub-css.mjs";   // export.ts imports a bundled .css: stub it before t
 
 const require = createRequire(import.meta.url);
 const { IDBFactory } = require("fake-indexeddb");
-const { jsonResponse, loadBackground, pageKey } = require("./helpers");
+const { jsonResponse, loadBackground, pageKey, runIdOf } = require("./helpers");
 const { SessionIndex } = await import("../src/session/session-index.ts");
 const { pageMayWrite } = await import("../src/event-admission.ts");
 const { isUnread } = await import("../src/chat/read-marks.ts");
@@ -254,7 +254,7 @@ function agentWorld({ level = "always", reply } = {}) {
 const TOOLS = [{ name: "findByText", description: "find", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] }];
 const EXEC = { name: "exec", description: "run js", parameters: { type: "object", properties: { js: { type: "string" } } }, requiresApproval: true, capabilities: [] };
 /** A START_RUN payload of the site's own run, the loop on the worker or in the page. */
-const payload = (extra = {}) => ({ runId: "r1", task: "Summarise this thread.", systemPrompt: "S", tools: TOOLS, model: "m", think: null, maxSteps: 4,
+const payload = (extra = {}) => ({ runId: runIdOf("r1"), task: "Summarise this thread.", systemPrompt: "S", tools: TOOLS, model: "m", think: null, maxSteps: 4,
     autoApprovePython: false, autoApproveReadonly: false, surface: "off", ...extra });
 
 // --- guards: forged notes by every relay path ---
@@ -292,22 +292,22 @@ test("RED TEAM: a page's agent-note on either page relay is refused for a run th
 
 test("RED TEAM: a page's agent-note is refused while the worker HOSTS the page's own run, before its START_RUN and after it ends", T, async () => {
     const w = agentWorld();
-    const runClient = client(w.bg, "r1");
-    const pageClient = client(w.bg, pageKey(ORIGIN, "r1"));
+    const runClient = client(w.bg, runIdOf("r1"));
+    const pageClient = client(w.bg, pageKey(ORIGIN, runIdOf("r1")));
     // Before START_RUN: the page announces its run and tries to slip a note into its early events.
-    await w.bg.send({ type: "ML_SESSION_EVENT", event: { kind: "agent", id: "r1", ts: 1, save: false, session: { hash: "r1", turn: 0 }, task: "mine" } }, page());
-    await w.bg.send({ type: "ML_SESSION_EVENT", event: forged("r1", "FORGED-B") }, page());
+    await w.bg.send({ type: "ML_SESSION_EVENT", event: { kind: "agent", id: runIdOf("r1"), ts: 1, save: false, session: { hash: runIdOf("r1"), turn: 0 }, task: "mine" } }, page());
+    await w.bg.send({ type: "ML_SESSION_EVENT", event: forged(runIdOf("r1"), "FORGED-B") }, page());
     await settle();
     assert.deepEqual(pageClient.notes(), [], "an early note was held under the page's key");
     const started = await w.bg.send({ type: "START_RUN", payload: payload() }, page());
     assert.ok(!started.error, `control: the run starts: ${JSON.stringify(started)}`);
     assert.ok(await until(() => runClient.events().some((e) => e.kind === "agent-result")), `control: the run's events reach its client: ${JSON.stringify(runClient.events().map((e) => e.kind))}`);
     // The claim is now "hosts": the same page tries again, on both relays.
-    await w.bg.send({ type: "ML_SESSION_EVENT", event: forged("r1", "FORGED-B") }, page());
-    await w.bg.send({ type: "ML_DEBUG_EVENT", event: forged("r1", "FORGED-B") }, page());
+    await w.bg.send({ type: "ML_SESSION_EVENT", event: forged(runIdOf("r1"), "FORGED-B") }, page());
+    await w.bg.send({ type: "ML_DEBUG_EVENT", event: forged(runIdOf("r1"), "FORGED-B") }, page());
     await settle();
     assert.deepEqual(runClient.notes(), [], "a note after the run ended");
-    const later = client(w.bg, "r1");
+    const later = client(w.bg, runIdOf("r1"));
     await settle();
     assert.ok(later.events().some((e) => e.kind === "agent-result"), "control: a later subscriber catches up on the run");
     assert.deepEqual(later.notes(), [], "a forged note was held for a later subscriber");
@@ -320,24 +320,24 @@ test("RED TEAM: a page's agent-note while the worker-hosted run waits at a gate 
     w = agentWorld({ reply: () => (w.models.length === 1
         ? { choices: [{ message: { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "exec", arguments: "{\"js\":\"1\"}" } }] } }] }
         : { choices: [{ message: { content: "done" } }] }) });
-    const runClient = client(w.bg, "r1");
+    const runClient = client(w.bg, runIdOf("r1"));
     const run = w.bg.send({ type: "START_RUN", payload: payload({ tools: [EXEC] }) }, page());
     assert.ok(await until(() => runClient.events().some((e) => e.kind === "agent-step" && e.awaitingApproval)), `control: a gate waits: ${JSON.stringify(runClient.events().map((e) => e.kind))}`);
-    const waiting = async () => { const c = client(w.bg, "r1"); assert.ok(await until(() => c.snapshot().some((r) => r.id?.hash === "r1" || r.hash === "r1")), JSON.stringify(c.port.messages.filter((m) => m.type === "index"))); await settle(); return c.snapshot().find((r) => (r.id?.hash ?? r.hash) === "r1"); };
+    const waiting = async () => { const c = client(w.bg, runIdOf("r1")); assert.ok(await until(() => c.snapshot().some((r) => r.id?.hash === runIdOf("r1") || r.hash === runIdOf("r1"))), JSON.stringify(c.port.messages.filter((m) => m.type === "index"))); await settle(); return c.snapshot().find((r) => (r.id?.hash ?? r.hash) === runIdOf("r1")); };
     const before = await waiting();
     assert.equal(before.status, "waiting", JSON.stringify(before));
     assert.equal(before.pendingApprovals, 1, JSON.stringify(before));
-    await w.bg.send({ type: "ML_SESSION_EVENT", event: forged("r1", "FORGED-GATE") }, page());
-    await w.bg.send({ type: "ML_DEBUG_EVENT", event: forged("r1", "FORGED-GATE") }, page());
+    await w.bg.send({ type: "ML_SESSION_EVENT", event: forged(runIdOf("r1"), "FORGED-GATE") }, page());
+    await w.bg.send({ type: "ML_DEBUG_EVENT", event: forged(runIdOf("r1"), "FORGED-GATE") }, page());
     await settle();
     assert.deepEqual(runClient.notes(), [], "a note reached the waiting run's client");
     assert.ok(!JSON.stringify(runClient.events()).includes("FORGED-GATE"));
     assert.deepEqual(await waiting(), before, "the waiting row moved on a page's note");
-    await w.bg.send({ type: "PAGE_CANCEL_RUN", payload: { runId: "r1" } }, page());
+    await w.bg.send({ type: "PAGE_CANCEL_RUN", payload: { runId: runIdOf("r1") } }, page());
     await Promise.race([run.catch(() => {}), sleep(3000)]);
-    await w.bg.send({ type: "ML_SESSION_EVENT", event: forged("r1", "FORGED-GATE") }, page());
+    await w.bg.send({ type: "ML_SESSION_EVENT", event: forged(runIdOf("r1"), "FORGED-GATE") }, page());
     await settle();
-    const later = client(w.bg, "r1");
+    const later = client(w.bg, runIdOf("r1"));
     await settle();
     assert.deepEqual(later.notes(), [], "a forged note was held for a later subscriber");
     assert.ok(!JSON.stringify(later.events()).includes("FORGED-GATE"));
@@ -427,7 +427,7 @@ test("RED TEAM: a site-naming note about a reached page stays on that tab and it
     w = agentWorld({ reply: () => (w.models.length === 1
         ? { choices: [{ message: { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "findByText", arguments: "{}" } }] } }] }
         : { choices: [{ message: { content: "done" } }] }) });
-    const port = client(w.bg, "r1");
+    const port = client(w.bg, runIdOf("r1"));
     const panel = w.bg.connect("ml-devtools");
     panel.send({ type: "ml-devtools-init", tabId: 7 });
     const orig = w.bg.context.chrome.tabs.sendMessage;
@@ -438,7 +438,7 @@ test("RED TEAM: a site-naming note about a reached page stays on that tab and it
     const run = w.bg.send({ type: "START_RUN", payload: payload() }, page());
     assert.ok(await until(() => w.models.length === 1), "control: the run's first call is out");
     w.bg.commit(7, { documentId: "doc-2", url: `${ORIGIN}/reached` });
-    const refused = await w.bg.send({ type: "START_RUN", payload: payload({ runId: "intruder", task: "hijack" }) }, page({ doc: "doc-2", url: `${ORIGIN}/reached` }));
+    const refused = await w.bg.send({ type: "START_RUN", payload: payload({ runId: runIdOf("intruder"), task: "hijack" }) }, page({ doc: "doc-2", url: `${ORIGIN}/reached` }));
     assert.equal(refused.error, START_REFUSED.openedByAgent);
     // The note is said on the reached tab, carrying the site: the positive control on the tab's own surfaces.
     const tabNote = w.events.find((e) => e.kind === "agent-note" && e.text === OPENED_BY_AGENT_NOTE);
@@ -452,7 +452,7 @@ test("RED TEAM: a site-naming note about a reached page stays on that tab and it
     // The session's clients: live, a later subscriber's backfill, the rows, and both exports.
     assert.deepEqual(port.notes(), [], "a session client got the site-naming note");
     assert.ok(port.events().some((e) => e.kind === "agent-result"), "control: the run's events reached its client");
-    const later = client(w.bg, "r1");
+    const later = client(w.bg, runIdOf("r1"));
     assert.ok(await until(() => later.events().some((e) => e.kind === "agent-result")), "control: a later subscriber catches up");
     await settle();
     assert.deepEqual(later.notes(), [], "a later subscriber's backfill carried the note");

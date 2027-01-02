@@ -49,7 +49,7 @@ export function ShowWork({ run }: { run: Session }) {
             // A task's result is no one's prompt: the HUD card is a calm surface, so it gets the quiet line (task-line.tsx).
             ? <TaskResultLine key={`say${i}`} task={s.task} text={s.text} end={s.taskEnd} image={s.images?.[0]} imageRefused={s.imageRefused} omitted={s.omitted} />
             : <CardTraceMsg key={`say${i}`} label="you asked" text={s.text} cls="acard-you" images={s.images} steer={s.id ? { seen: s.seen } : undefined} display={s.display} session={run.hash} /> })),
-        ...pastAnswers.map((a, i) => ({ pos: a.atStep + 0.5, ts: a.ts, el: <CardTraceMsg key={`ans${i}`} label={a.cancelled ? "cancelled" : a.hitCap ? "stopped early" : "answered"} text={a.text || "(no reply)"} cls="acard-ans" run={run} atStep={a.atStep} /> })),
+        ...pastAnswers.map((a, i) => ({ pos: a.atStep + 0.5, ts: a.ts, el: <CardTraceMsg key={`ans${i}`} label={a.cancelled ? "cancelled" : a.hitCap ? "stopped early" : "answered"} text={a.text || "(no reply)"} cls="acard-ans" run={run} atStep={a.atStep} atTs={a.ts} /> })),
         ...turns.map(t => ({ pos: t.step, ts: 0, el: <AgentTurn key={`t${t.step}`} turn={t} max={run.maxSteps} hash={run.hash} /> })),
     ].sort((a, b) => a.pos - b.pos || a.ts - b.ts);
     // Right-click the toggle → export THIS run (Markdown / PDF), reusing the debug bar's export logic. The
@@ -106,7 +106,7 @@ export function ShowWork({ run }: { run: Session }) {
 // → ask → …). Collapsed with a one-line preview; expand for the full text. This is how a multi-turn HUD run
 // stays legible: you can tell which steps belonged to which of your prompts. A prompt with a `display` (context
 // folded into `text`) shows what was typed and the attachment, with the same rendered/raw switch as the transcript.
-export function CardTraceMsg({ label, text: modelText, cls, images, steer, run, atStep, display, session, turn }: { label: string; text: string; cls: string; images?: string[]; steer?: { seen?: boolean }; run?: Session; atStep?: number; display?: PromptDisplay; /** a prompt's session, by which a deleted file is known */ session?: string; /** 1 for the run's task; a later prompt's is not known here */ turn?: number }) {
+export function CardTraceMsg({ label, text: modelText, cls, images, steer, run, atStep, atTs, display, session, turn }: { label: string; text: string; cls: string; images?: string[]; steer?: { seen?: boolean }; run?: Session; atStep?: number; atTs?: number; display?: PromptDisplay; /** a prompt's session, by which a deleted file is known */ session?: string; /** 1 for the run's task; a later prompt's is not known here */ turn?: number }) {
     const [open, setOpen] = useState(false);
     const [raw, setRaw] = useState(false);
     const text = display && !raw ? display.typed : modelText;
@@ -126,7 +126,7 @@ export function CardTraceMsg({ label, text: modelText, cls, images, steer, run, 
                 (no `run`) is plain text. AnswerBody handles the no-token case, so passing `run` is always safe. */}
             {open && text
                 ? (run
-                    ? <AnswerBody text={text} run={run} cls="astep-body" atStep={atStep} />
+                    ? <AnswerBody text={text} run={run} cls="astep-body" atStep={atStep} atTs={atTs} />
                     : <div class="md astep-body" dangerouslySetInnerHTML={{ __html: markdown(text || "", { math: true }) }} />)
                 : null}
         </div>
@@ -176,7 +176,7 @@ export function RunTaskBlockView({ run, block, index, last }: { run: Session; bl
                         ...block.turns.map(t => ({ pos: t.step, el: <AgentTurn key={`t${t.step}`} turn={t} max={run.maxSteps} hash={run.hash} /> })),
                         ...block.steers.map((s, k) => ({ pos: s.atStep + 0.5, el: <CardTraceMsg key={`st${k}`} label="you asked" text={s.text} cls="acard-you" images={s.images} steer={s.id ? { seen: s.seen } : undefined} display={s.display} session={run.hash} /> })),
                     ].sort((a, b) => a.pos - b.pos).map(x => x.el)}
-                    {block.answer && !last ? <CardTraceMsg label={block.answer.cancelled ? "cancelled" : block.answer.hitCap ? "stopped early" : "answered"} text={block.answer.text || "(no reply)"} cls="acard-ans" run={run} atStep={block.answer.atStep} /> : null}
+                    {block.answer && !last ? <CardTraceMsg label={block.answer.cancelled ? "cancelled" : block.answer.hitCap ? "stopped early" : "answered"} text={block.answer.text || "(no reply)"} cls="acard-ans" run={run} atStep={block.answer.atStep} atTs={block.answer.ts} /> : null}
                 </div>
             ) : null}
         </div>

@@ -12,6 +12,7 @@ import { madeByEvent } from "../src/input-made.js";
 import { activeRuns } from "../src/sw/sw-runs.ts";
 import { runLog } from "../src/sw/sw-run-log.ts";
 import { wireRun, SITE } from "./ml-wire-harness.mjs";
+const { runIdOf } = (await import("node:module")).createRequire(import.meta.url)("./helpers");
 
 createRequire(import.meta.url)("./helpers");
 const T = { timeout: 30000 };
@@ -539,7 +540,7 @@ test("a start card the tab refuses: the same page in a new tab holds no remember
     const { bg, asked } = await typed({ onEvent: (e) => { if (e.kind === "agent-start-ask") asks.push(plain(e.ask)); }, local: { ml_site_schema: 2, ml_site_always: [origin], ml_site_agents: { [origin]: "ask" } } });
     const start = async (id, runId) => {
         const n = asks.length;
-        const run = bg.send({ type: "START_RUN", payload: { runId, task: `task of ${runId}`, systemPrompt: "S", tools: [], model: "default-model", think: null, maxSteps: 2, autoApprovePython: false, autoApproveReadonly: false, surface: "off" } }, page(id));
+        const run = bg.send({ type: "START_RUN", payload: { runId: runIdOf(runId), task: `task of ${runId}`, systemPrompt: "S", tools: [], model: "default-model", think: null, maxSteps: 2, autoApprovePython: false, autoApproveReadonly: false, surface: "off" } }, page(id));
         assert.ok(await until(() => asks.length > n), `control: tab ${id} shows its start card`);
         return { run, answer: { type: "SET_START_APPROVAL", payload: { requestId: asks.at(-1).requestId, decision: "allow" }, made: null } };
     };

@@ -62,7 +62,7 @@ charge) are [`docs/spec/ML_TABLE.md`](../spec/ML_TABLE.md); this is where they l
 **A returned DataFrame larger than its 200-row preview becomes a stored table** (slice 6):
 
 - The wrapper adds the frame's real `rowCount` to `_json_table`, and writes the whole frame as Arrow IPC to `_ipc_result`
-  (`pa.Table.from_pandas(preserve_index=False)`, dropping the index as the preview does). A frame Arrow cannot hold,
+  (`pa.Table.from_pandas(preserve_index=False)`; an index that holds data is already a column). A frame Arrow cannot hold,
   such as mixed object cells, is not stored, and its preview still says how big it is.
 - The worker copies the bytes out (`takeIpc`, python-runtime.ts) and transfers them to the offscreen document. Bench
   runs never store.
@@ -77,13 +77,18 @@ charge) are [`docs/spec/ML_TABLE.md`](../spec/ML_TABLE.md); this is where they l
   and a cut is a `python`/`table-capped` record in the run's execution log. A run a page built has no execution log;
   there a cut shows only as a `rowCount` above the rows, and its table also passes the page's own limits on the way back.
 
+**An index that holds data is kept as columns** before the others, a column per level, in the preview and the stored whole
+alike (`table_frame`, `py-result.ts`). Only the default index is left out, and its TYPE decides that: an unnamed
+`RangeIndex` from 0 by 1. The same numbers held as a plain integer index are kept. A column has its level's name; an
+unnamed index is `index`, and unnamed levels are `level_0`, `level_1`. When the name is already a column's, the unnamed
+form is used instead (a level `k` beside a column `k` becomes `index`), and when that is taken too it gets a number (an
+unnamed index beside a column `index` becomes `index_1`). Labels of more than one kind in one level (numbers and
+a last `Total`) are written as text, since Arrow holds one kind a column; a missing label stays missing.
+
 **A returned Series is a table too.** The model reads its printed text, as for a frame. Its table is one column of values
-(named by the Series, else `value`), after a column per index level when the index holds data (anything but the default
-0, 1, 2, …): named by the level, else `index`, or `level_0`, `level_1` for several, and renamed `index`, `index_1` when it
-would repeat a name. Past 200 rows the whole is stored as a frame's is. A numpy array, an Index or a Series INSIDE a result
+(named by the Series, else `value`), after its index. Past 200 rows the whole is stored as a frame's is. A numpy array, an Index or a Series INSIDE a result
 is a JSON list of its values, and a Series whose index holds data a list of `[label, value]` pairs. The Python for
-this is in `py-result.ts` and runs in the points module, so a name the cell binds does not reach it. A frame's own index
-is still dropped, from the preview and the stored whole alike.
+this is in `py-result.ts` and runs in the points module, so a name the cell binds does not reach it.
 
 **A Google Sheets URL** or **`'current'`** (the sheet you're on) is fetched as CSV. Numeric columns are **auto-cast**
 (`castTableColumns`: a column ≥90%-numeric after stripping currency/commas/%/accounting-parens → `number|null`, else
@@ -309,6 +314,8 @@ worker drives with `autoApprovePython` on:
    argument that can write is not listed at all (`UNLISTED` in make-corpus-count.py): `ndarray.any`, `max`, `sum` and
    `mean` are out of the listed kinds, as `round` is, because a checker on a C method does not survive a `*` or `**`
    call, which reaches the gate as the bound builtin rather than the descriptor its tables key on. These calls ask. `tests/python-dialect-out-args.test.mjs` enumerates both.
+   A dtype text may name a zone as a fixed offset or an `Area/Name` text, with a further `/Name` only where the zone data has one; any other asks (`python-dialect-zone.ts`).
+   `EST` and `Japan` ask; write `America/New_York` or `+09:00`.
    **A builtin that calls its argument takes only the cell's own functions and a fixed list; a refused builtin asks at
    the name** (`python-dialect-callers.ts`). It covers `map`, `filter`, `sorted`, `min`, `max`
    and `list.sort` (`DIALECT_CALLERS`), the pandas methods that call an argument (`DIALECT_PANDAS_CALLERS`, classes
@@ -340,6 +347,49 @@ worker drives with `autoApprovePython` on:
    after the call. Time per item for `extend`, `set.update` and `join` on the shipped core (Node, 200,000 items, the best
    of 3 runs, the slowest of the three): numbers and dates in an array up to 180 ns, texts in one up to 316 ns, a `Series`
    up to 1,311 ns, an `Index` up to 1,430 ns. One step is 18.1 ns.
+   **The standard library's names a cell may use** are two tables in code: `STDLIB_MEMBERS` (`python-dialect-stdlib.ts`:
+   a name, what it does, what it is charged by) and `COLLECTION_MEMBERS` (`python-dialect-collections.ts`: the methods of
+   the four container classes). A public name of a covered module that is in neither, nor in `manifest-stdlib.json`, stands
+   in `STDLIB_LEFT_OUT` with its reason; `tests/python-dialect-stdlib.test.mjs` fails until each has a place. A name in no
+   table asks. Each call is checked before it runs: its argument is of a built-in, standard-library, numpy or pandas
+   class, and its cost is charged by `STDLIB_STEPS` and `COLLECTION_STEPS`, the slowest input measured. What the tables
+   admit now (the same test holds this list to the code):
+
+<!-- stdlib-members -->
+   - `math`: `e`, `inf`, `nan`, `pi`, `tau`, `acos`, `acosh`, `asin`, `asinh`, `atan`, `atan2`, `atanh`, `cbrt`, `ceil`, `copysign`, `cos`, `cosh`, `degrees`, `erf`, `erfc`, `exp`, `exp2`, `expm1`, `fabs`, `floor`, `fma`, `fmod`, `frexp`, `gamma`, `isclose`, `isfinite`, `isinf`, `isnan`, `ldexp`, `lgamma`, `log`, `log10`, `log1p`, `log2`, `modf`, `nextafter`, `pow`, `radians`, `remainder`, `sin`, `sinh`, `sqrt`, `tan`, `tanh`, `trunc`, `ulp`, `dist`, `fsum`, `hypot`, `comb`, `factorial`, `gcd`, `isqrt`, `lcm`, `perm`, `prod`, `sumprod`.
+   - `collections`: `Counter`, `OrderedDict`, `defaultdict`, `deque`.
+   - `json`: `loads`, `dumps`.
+   - `re`: `A`, `ASCII`, `DOTALL`, `I`, `IGNORECASE`, `M`, `MULTILINE`, `NOFLAG`, `S`, `U`, `UNICODE`, `VERBOSE`, `X`.
+   - of a `Counter`: `copy`, `get`, `items`, `keys`, `most_common`, `subtract`, `total`, `update`, `values`, `x[k]`, `x[k] = v`.
+   - of a `defaultdict`: `clear`, `copy`, `get`, `items`, `keys`, `pop`, `popitem`, `setdefault`, `update`, `values`, `x[k]`, `x[k] = v`.
+   - of a `deque`: `append`, `appendleft`, `clear`, `copy`, `count`, `extend`, `extendleft`, `index`, `insert`, `maxlen`, `pop`, `popleft`, `remove`, `reverse`, `rotate`, `x[k]`, `x[k] = v`.
+   - of an `OrderedDict`: `clear`, `copy`, `get`, `items`, `keys`, `move_to_end`, `pop`, `popitem`, `setdefault`, `update`, `values`, `x[k]`, `x[k] = v`.
+<!-- /stdlib-members -->
+
+   - **`json`.** `json.loads` and `json.dumps` raise `RecursionError` past 1,000 levels of nesting, before the call. Plain
+     CPython 3.14 parses 100,000 levels and raises RecursionError when its stack runs out; here the stack is smaller and
+     ends the interpreter instead, so an inside cell gets the RecursionError at 1,000. The words "maximum recursion depth
+     exceeded" are ours, since 3.14 says "Stack overflow". An approved cell has no such bound ("how deep a value may nest",
+     below). Hooks (`object_hook=`, `default=`, `cls=`, `parse_*=`) ask. What `json.loads` makes is the
+     cell's own. It takes a `str` or `bytes`, and `bytes` are charged by their length in bytes, before they are decoded.
+   - **A generator expression** handed to `Counter`, `deque`, `OrderedDict`, `math.fsum` or `math.prod` is made into a list
+     first, as for `sum` and `list`: under the function's own name, through its module, or under an alias this cell's own
+     imports give either. An alias an earlier cell imported asks, and a function of the cell's own that is named `Counter`
+     is handed the list too. Any other iterator (`map`, `zip`, `filter`, `enumerate`, `reversed`, a generator held in a
+     name) asks, with "wrap it in list(...)".
+   - **`defaultdict`.** Its factory is `bool`, `dict`, `float`, `int`, `list`, `set`, `str`, `tuple`, `Decimal` or None; a
+     function of the cell's own asks. Reading a missing key writes it, so a cell that can reach a defaultdict it does not
+     own asks at an item read of any, and a refused cell's added keys are taken out again. A library method handed a
+     defaultdict the cell does not own, or a container holding one, asks. So does a numpy function given one as its
+     dtype.
+   - **Counter** compares, adds and subtracts as Python code under the gate, so the result is the cell's own.
+     `Counter.elements()` and `del c[k]` ask, and so does `c -= d` where it would drop a key; `c = c - d` runs.
+   - **What `+`, `*` and `|` make of a `deque`, a `defaultdict` or an `OrderedDict` is read and not written**: a write to the
+     result asks, and `|` with an `OrderedDict` asks at once. `copy()`, then `extend` or `update`, gives one the cell may write.
+   - **Not charged:** reading an item in the middle of a long deque, hashing a key whose hash is not kept (a long whole
+     number, a tuple of many items), comparing keys that share a hash, and the operators, as on the built-in types. The
+     memory cap and the 15 s watchdog are their bound.
+
    **The fork's `load_manifests` admits reading each standard-library name but registers no call**, so `decimal.Decimal`,
    `io.StringIO` or `csv.reader` was refused inside although `manifest-stdlib.json` lists it. `_ml_stdlib` registers
    each listed callable from its row (lifted; fresh when the row returns fresh), its kind's listed methods, and a listed
@@ -408,6 +458,12 @@ worker drives with `autoApprovePython` on:
    function under a new name), at any depth, makes the try a refusal: `it leaves 'f' holding …`. Nothing passes by
    identity: a value the namespace already held, under a NEW name (`a = ml`, `h = helper`), would hide from the card
    what it is (#896). The try writes nothing to the live stdout stream; its print reaches the call only when it finished.
+   The collector does not run during an inside cell: it is off for the run, then as it was, so a cell's own reference
+   cycles are freed after the cell and count toward its memory cap until then. An inside cell is not refused for the
+   clean-up of an earlier cell's leftovers. Jupyter leaves the collector on during a cell; ours differs because an
+   inside cell runs under a gate and a cap. `tests/python-inside-collector.test.mjs`
+   The cap counts what goes through Python's own allocators. A pandas table of 488 MB, by calculation, was not stopped
+   by it in one measurement: [MEMORY_LIMITS.md](../spec/MEMORY_LIMITS.md#the-byte-cap-and-arrays).
 5. If it is refused (`NotInDialect`, including the step budget and the memory cap, or a `SystemError` from an undo
    log that did not replay), the namespace is left as it was and the output and value are discarded. The worker
    answers `notInDialect`, with the fork's own line for a check-time refusal and the cell's frame's for a run-time one
@@ -448,7 +504,8 @@ retries PY_RUN once if the offscreen doc was torn down (SW slept → "Receiving 
 exist"). The sandbox's third-party packages are a **single source of truth** in
 `python-env.ts` (`PY_PACKAGES`) — the offscreen `loadPackage`, the prelude imports, and the
 tool description's "in scope" list all derive from it, so adding a package (e.g. pandas) is
-one edit. When `python_exec` is in an `ml.agent` toolset, `PYTHON_CLAUSE` is appended to the
+one edit. `tzdata` is loaded at start and not named to the model: the sandbox has no system zone
+files, so a zone by name (`ZoneInfo("US/Pacific")`, pandas' `tz=`) reads it or fails. When `python_exec` is in an `ml.agent` toolset, `PYTHON_CLAUSE` is appended to the
 system prompt telling the model to **delegate** arithmetic/matrix/probability/precise
 computation to it (it predicts tokens, it doesn't calculate) instead of guessing; when
 `python_exec` is absent but `exec` is present, `EXEC_COMPUTE_CLAUSE` is the fallback
@@ -516,6 +573,15 @@ a Stop; before, it queued behind a runaway run on the worker's chain.
 - **Clear before every run.** A stop written while C code ran, after the script's last bytecode, stays PENDING and fires
   on the next bytecode the worker runs: the next script's (measured). `clearInterrupt` runs before a run touches the
   interpreter and again when it ends (`tests/python-bench-stop.test.mjs`, red without it).
+- **A Stop sent while a cell runs is not erased by the interpreter's own check.** Pyodide's check reads the slot and then
+  stores 0 whatever it read, so a Stop written between the two would be lost: the cell would run on, and the grace would
+  end its sandbox and its names. The build changes that one statement (`scripts/stop-glue.mjs`) to store 0 only over a
+  signal it read (`tests/python-stop-glue.test.mjs` puts a Stop in that gap). Writing the Stop again until the cell ends
+  loses none either, but it cuts off every `finally` or `except KeyboardInterrupt` block of 10 ms and more.
+  Three things can still go wrong: a Stop Python reads where it cannot raise (a finalizer, a callback) goes to
+  `sys.unraisablehook` and the cell runs on; a Stop during an `ml.table` wait can end the Python worker; and so can a
+  later cell, after many Stops in waits of `asyncio.run`. The next cell then starts a new worker and says its
+  names are gone. A Stop whose interpreter dies is answered as one that lost the run's names (`crashed`, py-lease.ts).
 - **Who may stop what.** `PYTHON_INTERRUPT` is answered for extension pages only (`isExtensionSender`), is not in
   `HANDLE_MAP`, and names no request: the offscreen document interrupts only the started bench run (`persist`) of the
   `own` principal (`interruptBench`). No message can reach another namespace, a model's `python_exec` cell included.
@@ -530,7 +596,9 @@ deadline. `asyncio.sleep` is untouched: it yields already. In Chromium, a bench 
 - **A Stop that arrives while a sleep hands its wait to the browser** ends the cell as a Stop. Pyodide raises it as a
   `ConversionError`, mostly with no trace of the interrupt in its chain, so the wrapper turns every `ConversionError` of
   Pyodide's own sleep into `KeyboardInterrupt`: that conversion failing for another reason would read as a Stop too (none
-  seen in 12,000 sleeps with no Stop). Only the sleep is covered: another wait that goes through Pyodide's `run_sync` is not.
+  seen in 12,000 sleeps with no Stop). `run_until_complete`, which `asyncio.run` calls too, has the same catch
+  (`LOOP_WAIT_INSTALL`), used only while what is awaited is unfinished: a ConversionError it ended with stays one. This
+  makes the fault rarer and does not repair its cause, and another wait through Pyodide's `run_sync` is not covered.
 - **What ends a sleeping cell** is the cap that ends any cell, since a sleep costs no steps: `PY_TIMEOUT_MS` (15 s), or, for a
   worker-hosted run's leased cell, the person's `detachedTaskMaxMin` (it detaches at its lease first). A cell run
   unasked has no other bound on sleeping; today `import time` asks, so none sleeps.
@@ -538,6 +606,14 @@ deadline. `asyncio.sleep` is untouched: it yields already. In Chromium, a bench 
   the cap or a Stop, where CPython raises `OverflowError`.
 - **Which names are left** is said wherever a stop is reported (docs/spec/ASYNC_CALLS.md, ruling (b)). This build never
   produces the sentence for a cell the sandbox says nothing of; it is the fallback.
+- **A Stop read before the cell's first statement is delivered at it.** The worker says `started` before the cell's
+  own `try` opens. In between a handler of ours notes the Stop (`src/python/launch-hold.ts`); the first thing inside
+  the `try` puts the earlier handler back and sends the Stop again, so a handler an approved cell set gets it, with
+  our frame as its `frame`; at an inside cell's start it runs as the approved code it is, in mid-cell under the
+  dialect. A cell that fails to launch puts the handler back too. Only our launch code and what an approved cell left
+  run in between: an approved cell can change what a later cell's launch runs, the hold included, and a Stop it
+  swallows ends the sandbox after the grace. An inside cell reaches none of it. It costs about 0.3 ms a cell, measured
+  2027-01-01 on one laptop (`tests/python-launch-hold.test.mjs`).
 - **What still loses the names** is a C call that runs past the grace, and a cell that catches `KeyboardInterrupt` and goes on.
 
 **The bench editor's COMPLETION is Jedi, in the sandbox (`COMPLETE_HELPER`/`completeIn`, python-runtime.ts).**
@@ -787,6 +863,12 @@ library lands in memory then differs from start to start; a saved image needs th
 wheel that fails is reported by Pyodide and the rest still load, as before; a missing dependency is tried again by each
 package that needs it.
 
+The worker keeps the list of what it loaded, in order (`loadRecord`, load-record.ts): the start-up and lazy packages, each
+installed wheel and each approved tier 3 library, with their hashes. A saved image will be bound to it
+(docs/spec/PYTHON_SNAPSHOT.md, Conditions 2). A load added anywhere goes through it: `loadInOrder(py, names, recorded)` for a
+package, `loads.track` or `loadLibraries` for the rest. A name or a hash in it comes from the lock file or from what the
+worker was handed, never from the interpreter's answer, which an approved cell can choose.
+
 `PyPackage.prepare` runs once, before the lockdown, right after the start-up packages load (`PY_STARTUP_PREPARE`, in
 `getPyodide`, then `lockdownReadonly`). pyarrow needs it: its `unix_timezones` dependency does `import js` at import time, and a locked-down
 run has no `js` — while its prelude's `import pandas` imports pyarrow. Importing it first, where `js` exists, puts
@@ -900,6 +982,35 @@ after an approved one. The product never posts one: the wrapped `postMessage` ma
   worker, as everything a cell leaves in memory does. An approved cell can also break its own sandbox, so that every later
   cell fails with an error; a new worker is whole again. `tests/e2e/python-outside-leftover.spec.mjs` holds both.
 
+## Where an import looks (`python-import-path.ts`)
+
+**An inside cell imports from the library folders only, and so does the worker's start-up.** The library folders are the
+standard library's and `/shared/packages`. `sys.path` holds no entry for the working directory from the moment the
+interpreter exists. The worker notes the list once its packages are in place, and adds the working directory's entry
+(`""`, first, as Python has it) right before it runs the script of a cell OUTSIDE the dialect, after its own setup. So a
+person's approved cell imports a module it wrote in `/files/agent/`, and that module runs with what the cell has.
+
+- **Plain Python and Jupyter look in the script's or the notebook's folder first, for every cell.** An approved cell here
+  does the same. An inside cell gets the library's module whatever files the folder holds, because nobody is asked about
+  it: a name it imports means the one module the dialect was written for.
+- **What the worker imports for itself comes from the library folders**, around an outside cell too: a module the
+  wrapper needs once the working directory is on the path is loaded at the start (`IMPORT_PATH`).
+- **The next cell sets the path, nothing puts it back.** Each cell's start sets what that cell needs, so a cell that is
+  stopped, times out or takes the worker with it leaves nothing half done.
+- **An inside cell asks when the path is not the noted list**: the same list object, with exactly the noted texts
+  (`ODD_PATH`). The outside mark ("The outside mark", above) already keeps inside cells out of a worker an outside cell
+  ran in. This check covers the list alone. What else an outside cell can change (a finder, a package's own path, a
+  library's function) is the outside mark's.
+- **The working directory is entered at the first cell, not at the start** (`remount(false)`, files-mount.ts). Until then
+  it is `/home/pyodide`, in the worker's own memory, where nothing has written.
+- **A settings file read by a relative name.** Of the shipped packages only matplotlib reads one when it is imported
+  (`matplotlibrc`), and importing matplotlib asks, as it does for every cell.
+- Cost: about 2 microseconds a cell for the check and the change together (2027-01-01, one build on one machine, the
+  shipped core in Node, median of 2,000).
+
+`tests/python-import-folders.test.mjs` boots the real worker for each rule, with a file of every loaded module's name in
+the folder; `tests/e2e/python-import-folders.spec.mjs` does it in the built extension.
+
 ## Installing a package (`python_install`, slices 2 to 4b of docs/plan/repl/PACKAGES_INSTALL.md)
 
 Offered to a run the worker builds (`OFFER_PYTHON_INSTALL`, `sw-run-start.ts`). An install belongs to that run: its
@@ -916,7 +1027,8 @@ readonly cells can import it, and nothing else can.
   redirects, the body cut at the card's size and stored only when its size and sha256 are the card's.
 - **The card's rows are frozen when the card is raised** (`sw-run-host.ts`, the gate's closure) and the answer must
   carry them back (`SET_APPROVAL.files`). `judgeAnswer` compares them field by field; absent, malformed or different
-  rows turn the approval into a denial and log `python/pkg-card-mismatch`. So a surface that cannot carry the rows
+  rows make the worker refuse the call (`source: "mismatch"`, so the step reads `refused`; the model's text is
+  `MISMATCH_TEXT`'s) and log `python/pkg-card-mismatch`. So a surface that cannot carry the rows
   (`approval.answer`: the chat page, the phone, the hub) can only deny a package card.
 - **Index text is hostile.** Every string on the card goes through `shownText` (`pkg-card.ts`): text nodes only, with
   control, bidi and invisible characters replaced and listed beside their field. The export does the same.
@@ -1017,7 +1129,7 @@ disposes it when the worker dies, which aborts every write still open.
   first `open` drops the directory's listing, so the next lookup asks the reader, which has no such file: no phantom is
   left in the mount.
 - **The working directory is `/files/agent`**, the reader's `home`, posted with the channel's memory and entered at
-  every mount, so a relative `open()` lands where the run writes; `../attached/` reads, and never writes.
+  every cell's mount, so a relative `open()` lands where the run writes; `../attached/` reads, and never writes.
 - **A hidden file is refused in the reader's words**, since the model acts on the text and an errno carries none (the
   reader's hide rule is the resolved hide list since #2088: the offscreen document builds its `RangedReader` with
   `makeHideRule`, `src/session/files-hide-rule.ts`). The mount keeps this cell's EACCES messages by path; `open`,
@@ -1057,8 +1169,8 @@ alone.
   `mode`: a cell outside the dialect asks, whatever it does.
 - **After a cell runs outside the dialect in a worker, no later cell there is tried inside** (the outside mark): each
   asks until the worker is replaced. A new message to a Python worker marks unless `WORKER_POSTS` says it runs no cell code.
-- **The lock is not what ships.** `pyodide-lock.json` names 354 packages; the extension ships the 25 of the start-up
-  set's closure (`pkg-shipped.gen.ts`). Anything that treats a lock entry as present on disk is wrong for the other 329.
+- **The lock is not what ships.** `pyodide-lock.json` names 354 packages; the extension ships the 26 of the start-up
+  set's closure (`pkg-shipped.gen.ts`). Anything that treats a lock entry as present on disk is wrong for the other 328.
 - **A Python callable a cell gave JavaScript is REVOKED at the cell's cancel, never destroyed** (`cell-gate.ts`): a
   destroyed proxy throws when a timer fires it, and the throw kills the worker. Revoke after the spend, never before.
 - **The wheels (`pyodide-wheels/`) are gitignored, and a missing set fails only at run time**, as

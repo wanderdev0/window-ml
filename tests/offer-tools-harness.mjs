@@ -9,7 +9,7 @@ import { randomBytes } from "node:crypto";
 import assert from "node:assert/strict";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground, loadPageWorld } = require("./helpers");
+const { jsonResponse, loadBackground, loadPageWorld, runIdOf } = require("./helpers");
 // The CommonJS build, matching the IDBKeyRange helpers.js hands the background (a factory whose IDBKeyRange comes from the other build rejects bound-range writes).
 const { IDBFactory } = require("fake-indexeddb");
 
@@ -435,7 +435,7 @@ export function world({ local = {}, script = [], servers = false, read = null, o
         return hash;
     };
     /** A run the PAGE started (surface "off"), pinned to its tab's document so the worker's sends reach the wired page. */
-    const pageRun = async (extra = {}, { tabId = 7, id = `run_${gen(12)}` } = {}) => {
+    const pageRun = async (extra = {}, { tabId = 7, id = runIdOf(`run_${gen(12)}`) } = {}) => {
         const docOrigin = tabId === 7 ? SITE_ORIGIN : OTHER_ORIGIN;
         const sent = bg.send({ type: "START_RUN", payload: {
             runId: id, task: "do it", systemPrompt: "sys", tools: [], model: "default-model", think: null, maxSteps: 4,

@@ -34,7 +34,7 @@ const ok = (value = SANDBOX_VALUE) => ({ ok: true, value, logs: [], droppedLogCh
 
 const INSIDE = "JSON.stringify([1, 2, 3].map((x) => x * 2))";
 const NEEDS_PAGE = "document.title";
-const OUTSIDE = "let n = 0; for (let i = 0; i < 3; i++) { n += i; } return n";
+const OUTSIDE = "let n = 0; for (var i = 0; i < 3; i++) { n += i; } return n";
 const OUTSIDE_B = "JSON.parse = null; return 1";
 
 let wireSeq = 0;
@@ -170,8 +170,8 @@ const ALWAYS = () => true;
 
 // --- condition 1: the script that runs is the script the card showed and the survey classified ---
 
-// Odd but valid and OUTSIDE the dialect (`let n; for` and `eval`-free): unicode, a // comment, trailing spaces, a template literal.
-const ODD = "// héllo → ✓ 日本語 \u{1F600}\nconst s = `a${1 + 1}b\n  line2`;   \nlet n = 0; for (let i = 0; i < 2; i++) { n += i; } // trailing  \nreturn s + n;   \t ";
+// Odd but valid and OUTSIDE the dialect (a `var` in the loop's head, `eval`-free): unicode, a // comment, trailing spaces, a template literal.
+const ODD = "// héllo → ✓ 日本語 \u{1F600}\nconst s = `a${1 + 1}b\n  line2`;   \nlet n = 0; for (var i = 0; i < 2; i++) { n += i; } // trailing  \nreturn s + n;   \t ";
 
 test("condition 1: the script that runs is the string the card showed, byte for byte, once per approved call", T, () => withBoot({ gates: ALWAYS }, async (env) => {
     const r = await env.start("probe", [exec(ODD)]);

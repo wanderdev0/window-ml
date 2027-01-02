@@ -31,7 +31,7 @@ contract, halting, and how to extend it. The paragraphs below are the older summ
 but the config flag `autoApproveReadonly` (ON by default) lets a **read-only DOM
 survey** (`querySelectorAll → filter → map`, no mutation) run with **no prompt**
 via a mediated mini-interpreter — `readonly-exec.ts` (`evalReadonly`), a
-dependency-free tokenizer + Pratt parser + tree-walker bundled into
+reader (acorn, then a table of allowed node kinds) + tree-walker bundled into
 `injected.js`. It (1) *is* the whitelist — only the modeled dialect runs; (2)
 never compiles a string, so it clears **Trusted Types** (Gmail); (3) is safe by
 **mediation** — reads are denylisted (`constructor`/`ownerDocument`/`window`/…)
@@ -451,6 +451,8 @@ An ask ends in one of these ways, and the consumer gets an outcome carrying `wai
 - the turn ends (`hostAsks`' undo, in the run's `settle`);
 - the step has already asked `MAX_ASKS_PER_STEP` (64) times.
 
+A call that was stopped puts up no approval card.
+
 The session index counts each pending ask as a gate, so the waiting status and the phone's badge include them. Both
 exports record every ask with its facts and its outcome.
 
@@ -486,7 +488,8 @@ validated as NOTHING AT ALL, which is how `python_exec`'s `tables` — declared
 null in silence. A built-in shipping a complex schema is no longer hypothetical,
 so reach for ajv only if one ships something this can't express.
 An approval-gated call also carries `approval` (`"readonly"` = auto-approved via
-the read-only interpreter · `"user"` = you approved · `"denied"` = you rejected),
+the read-only interpreter · `"user"` = you approved · `"denied"` = you or the approvals channel rejected · `"refused"` = the call did not run and
+no person's Deny decided it),
 shown as a green/red **provenance badge** + a matching left-border outline on the
 step. That badge is the slot a future interactive-approval control resolves into.
 
@@ -671,7 +674,8 @@ always coarse; the background-hosted loop calls `focusLineFor` directly. Both re
   earlier CDP op answered "failed" at ~20 s and kept running (`tests/e2e/cdp-exec-hold.spec.mjs`). The hold is
   bounded: the main-world fallback (`cdpEval`) is awaited at most `CDP_EXEC_CAP_MS` (120 s), and says the call is no
   longer awaited, never that it stopped; the hold of an isolated world (`runInCdpWorld`) ends with the run, a Stop, a
-  navigation or the tab's closing, which all detach. The run's Stop sends nothing to the page for an attached exec, so its
-  script may run on: the model reads that the result was not waited for and that the call may not have stopped
-  (`STOPPED_RUNNING`, agent-loop.ts). Each hold is a TOKEN in the tab's set, never a count: `releaseDebugger` drops
+  navigation or the tab's closing, which all detach. The run's Stop ends an attached isolated exec's
+  script where the debugger allows it (ASYNC_CALLS.md, mode 1 on `exec`); a main-world one runs on. The model reads the
+  same in both cases, because the Stop does not wait for the ending: the result was not waited for and the call may not
+  have stopped (`STOPPED_RUNNING`, agent-loop.ts). Each hold is a TOKEN in the tab's set, never a count: `releaseDebugger` drops
   the set, so an exec on the old attachment that settles late cannot release a hold taken on the next one.

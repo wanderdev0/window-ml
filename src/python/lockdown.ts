@@ -455,13 +455,19 @@ def _ml_make_cancel(revoke, spending, queue, proxy, loop_globals, schedule, loop
 # The cell's script and its cancel as ONE coroutine: the host awaits this instead of runPythonAsync, so nothing the
 # cell queued on the JavaScript side (a microtask, a promise's then, a call_soon) runs between the two.
 def _ml_make_run(eval_code_async, cancel, format_exception, BaseException_, take, dumps):
-    async def run(source, ns):
+    async def run(source, ns, held=None):
         err = ""
         take()
         try:
             await eval_code_async(source, ns, return_mode="none")
         except BaseException_ as e:
             err = "".join(format_exception(e))
+        # A script that failed before its first statement still holds the Stop handler (launch-hold.ts): put back before
+        # the cancel runs any task.
+        if held is not None:
+            num, get, put, _again, hold, back, _seen = held
+            if get(num) is hold:
+                put(num, back)
         # The pieces of the cell's own traceback, kept by the formatter the script called (py-traceback.ts).
         pieces = take()
         out, refusal = await cancel()

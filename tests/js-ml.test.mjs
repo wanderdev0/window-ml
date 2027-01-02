@@ -31,6 +31,12 @@ test("a member call sends its dotted name and its arguments, and the value comes
     assert.equal(r.broken, false);
 });
 
+test("an answer of 8 MiB, the most ml.vars keeps under a name, arrives whole", async () => {
+    const t = transport(value("x".repeat(8 * 1024 * 1024 - 2)));
+    const r = await runCell(mod, `return (await ml.vars.get("rows")).length`, { ml: t.ml });
+    assert.equal(r.value, 8 * 1024 * 1024 - 2, r.message);
+});
+
 test("an error answer is a thrown MlError with its code: caught by the script, or ending the cell with its words", async () => {
     const t = transport((req) => ({ seq: req.seq, error: { code: "Denied", message: "no" } }));
     const caught = await runCell(mod, "try { await ml.sh.run('rm') } catch (e) { return [e instanceof MlError, e.code, e.message] }", { ml: t.ml });
@@ -172,4 +178,30 @@ test("the realm cannot post a mark: no worker scope reaches it, and a cell that 
         return names.filter((n) => typeof globalThis[n] !== "undefined")`, { ml: transport(value(1)).ml, onEngine: (s) => marks.push(s) });
     assert.deepEqual(r.value, [], "nothing of the worker's scope is in the realm");
     assert.deepEqual(marks, [], "the marks are the host's alone: a cell with no wait has none");
+});
+
+// --- ml.vars.set: what a value may be ---
+
+test("ml.vars.set sends plain data, bytes and a pointer's token, and data shaped like a tag wrapped", async () => {
+    const t = transport((req) => req.call === "big" ? { seq: req.seq, pointer: { token: "@tool:ab12", label: "rows", size: 9 } } : { seq: req.seq, value: null });
+    const r = await runCell(mod, `const p = await ml.big(), shared = [1];
+        await ml.vars.set("a", { rows: [shared, shared, null, "x", -1.5], p });
+        await ml.vars.set("b", new Uint8Array([1, 2]));
+        await ml.vars.set("c", { $bytes: "text" });
+        await ml.vars.set("d", JSON.parse('{"__proto__": 1}'))`, { ml: t.ml });
+    assert.equal(r.message, undefined);
+    assert.deepEqual(t.sent.slice(1).map((s) => s.args), [["a", { rows: [[1], [1], null, "x", -1.5], p: "@tool:ab12" }], ["b", { $bytes: "AQI=" }], ["c", { $: { $bytes: "text" } }], ["d", JSON.parse('{"__proto__": 1}')]]);
+});
+
+test("ml.vars.set refuses by name and place what JSON would change without a word, runs no getter, and sends nothing", async () => {
+    const t = transport(value(null));
+    const said = async (v, before = "") => { const r = await runCell(mod, `${before}; try { await ml.vars.set("a", ${v}) } catch (e) { return e.name + ": " + e.message } return "sent"`, { ml: t.ml }); return r.value ?? r.message; };
+    for (const [v, what] of [["undefined", "is undefined"], ["NaN", "is NaN"], ["[1, Infinity]", "Infinity at [1]"], ["{ a: { b: () => 1 } }", "a function at .a.b"], ["new Date(0)", "is a class instance"], ["new Map()", "is a class instance"],
+        ["[1, , 2]", "a hole at [1]"], ["{ get a() { globalThis.ran = 1; return 1 } }", "a getter at .a"], ["10n", "is a bigint"]])
+        assert.match(await said(v), new RegExp(`^TypeError: .*${what.replace(/[.[\]()]/g, "\\$&")}.*Nothing was set\\.$`), v);
+    assert.match(await said("x", "const x = {}; x.x = x"), /a cycle at \.x/);
+    assert.match(await said("x", "let x = []; for (let i = 0; i < 66; i++) x = [x]"), /more than 64 levels/);
+    assert.match(await said("x", "let x = []; for (let i = 0; i < 200; i++) x = [x]"), /levels|call stack/, "far deeper may end at the engine's stack first");
+    assert.match(await said("x", "let x = ['x'.repeat(1e4)]; for (let i = 0; i < 40; i++) x = [x, x]"), /RangeError.*past the/, "shared parts are counted as they are copied");
+    assert.deepEqual(t.sent, []);
 });

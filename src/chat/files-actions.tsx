@@ -22,7 +22,8 @@ import { VisibleText } from "../sidebar/visible-text";
 import type { ChatStore } from "./chat-store";
 import { downloadName } from "./file-download";
 import { FILE_DIALOG_SAYS, FilesDeleteDialog, FilesMoveDialog, type DeleteRow } from "./files-dialogs";
-import type { DirState, FilesTree } from "./files-panel";
+import { FileRowMenu, fileAction } from "./files-menu";
+import type { DirState, FilesTree } from "./files-tree";
 import { join, rowLabel, rowOf } from "./files-rows";
 
 /** The open folders of the panel, by shown path. */
@@ -86,6 +87,23 @@ export function offerAt(dirs: Dirs, key: string, can: { manage: boolean; read: b
     const { rename, move, remove } = offerOf(row);
     const its = offerOf(drawn);
     return { rename, move, remove: remove || (its.remove && isAttachedFilePath(drawn.path)), ...(its.download ? { download: true } : {}) };
+}
+
+/** A row as its menu is asked for: what it draws, its stored path (null when not known), whether its page carried `detail`,
+ *  and its selection key. */
+export interface MenuRow { entry: FileListEntry; stored: string | null; detail: boolean; key: string }
+
+/**
+ * A row's `⋮`, or null where it offers nothing: the ONE place the files panel and the file viewer take their items from.
+ * @param of the panel's or the viewer's tree and actions; `asTree` is whether open folders are drawn as folders
+ */
+export function rowMenu(of: { store: ChatStore; sessionKey: SessionKey; tree: FilesTree; mount?: string; acts: FileActs; asTree: boolean; tip?: boolean }, { entry, stored, detail, key }: MenuRow) {
+    const { store, sessionKey, tree, mount, acts, asTree, tip } = of;
+    const action = mount ? null : fileAction(entry, stored, detail);   // a hiding rule names a path under /files/
+    const offer = offerAt(tree.dirs.value, key, acts, mount, asTree);
+    return action || offer.remove || offer.download ? <FileRowMenu store={store} sessionKey={sessionKey} entry={entry} label={rowLabel(entry)} action={action} tip={tip}
+        onRename={offer.rename ? () => acts.startRename(key) : undefined} onMove={offer.move ? () => acts.move([key]) : undefined} onDelete={offer.remove ? () => acts.remove([key]) : undefined}
+        onDownload={offer.download ? () => acts.download(key, asTree) : undefined} /> : null;
 }
 
 /** The row a command for this key is sent for: the key's own, or the attached file its handle folder is drawn as. */
@@ -295,6 +313,10 @@ export function SavedNotes({ notes, onDismiss }: { notes: readonly MaskedSave[];
     </div>;
 }
 
+/** Told before a rename, move or delete of `from` is sent; what it returns is told the answer: the new path, null for a
+ *  delete, undefined for a refusal. */
+export type OnSend = (from: string) => (to: string | null | undefined) => void;
+
 type SendRename = (from: string, to: string) => Promise<{ ok: true } | { ok: false; message: string }>;
 type SendDelete = (path: string) => Promise<{ ok: true } | { ok: false; message: string }>;
 
@@ -398,7 +420,7 @@ interface Drag { rows: ActRow[]; type: string }
  * only when a drag of this panel is under way AND the event carries that drag's own one-off data type, so a link, text, a
  * desktop file, a transcript element or another panel's row sends nothing.
  */
-export function useFileActions({ store, sessionKey, tree, mount }: { store: ChatStore; sessionKey: SessionKey; tree: FilesTree; mount?: string }): { acts: FileActs; dialogs: ComponentChildren } {
+export function useFileActions({ store, sessionKey, tree, mount, onSend }: { store: ChatStore; sessionKey: SessionKey; tree: FilesTree; mount?: string; onSend?: OnSend }): { acts: FileActs; dialogs: ComponentChildren } {
     const [renaming, setRenaming] = useState<string | null>(null);   // state: ui (the row being renamed)
     const [renameBusy, setRenameBusy] = useState(false);   // state: ui (a rename is being sent)
     const [renameRefusal, setRenameRefusal] = useState<string | null>(null);   // state: ui (why the last rename was refused)
@@ -435,8 +457,18 @@ export function useFileActions({ store, sessionKey, tree, mount }: { store: Chat
         return keys.map((k) => commandRow(dirs, k));
     };
     const answer = (r: { ok: boolean; error?: { message: string } }) => (r.ok ? { ok: true as const } : { ok: false as const, message: r.error!.message });
-    const sendRename: SendRename = async (from, to) => answer(await store.send({ type: "files.rename", session: id!, from, to }, { quiet: true }));
-    const sendDelete: SendDelete = async (path) => answer(await store.send({ type: "files.delete", session: id!, path }, { quiet: true }));
+    const sendRename: SendRename = async (from, to) => {
+        const done = onSend?.(from);
+        const r = answer(await store.send({ type: "files.rename", session: id!, from, to }, { quiet: true }));
+        done?.(r.ok ? to : undefined);
+        return r;
+    };
+    const sendDelete: SendDelete = async (path) => {
+        const done = onSend?.(path);
+        const r = answer(await store.send({ type: "files.delete", session: id!, path }, { quiet: true }));
+        done?.(r.ok ? null : undefined);
+        return r;
+    };
 
     const cancelRename = () => { setRenaming(null); setRenameRefusal(null); setRenameBusy(false); naming.current = null; };
     const startRename = (key: string) => {

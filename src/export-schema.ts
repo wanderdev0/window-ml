@@ -41,6 +41,7 @@ import type { PersistGrant, ReusedGrant, ShCallSpan, ShPolicyRefusal } from "./c
 import type { RenderDescriptor, ToolFeedback } from "./contract/contract-render";
 import type { SubcallUsage, DebugAgentConfig, DebugSessionConfig, DebugPageTools, StepAsk, AskWhy, UsedName } from "./contract/contract-debug";
 import type { CellFacts } from "./agent/cell-facts";
+import type { StepNames } from "./session/step-names";
 import type { StepEdits } from "./session/step-edits";
 import type { PromptDisplay } from "./contract/contract-run";
 
@@ -236,6 +237,8 @@ export interface ExportResume {
     /** What the run's Python namespace kept, as the divider says it ("Python: kept 12 names", "Python: started fresh at
      *  <ISO>, because …"). Absent when the run has no Python, or the resume was recorded before this was. */
     python?: string;
+    /** True when it resumed with no tab because its tab, still open, shows another page. Absent otherwise. */
+    tabMoved?: true;
 }
 
 /** One line the runtime said about a session, with registered secrets masked. */
@@ -342,8 +345,8 @@ export interface ExportMessage {
     /** User role only: this message is a detached call's result (its task id, docs/spec/ASYNC_CALLS.md), which the run
      *  inbox carried to the model. No person typed it. */
     task?: string;
-    /** On a message with `task`: the model was given a picture with this result that `images` does not hold, because it
-     *  is not a picture format a transcript draws ("type") or is too large ("size"). */
+    /** On a message with `task`: a picture came with this result and is left out, because it is not a picture format a
+     *  transcript draws ("type") or is too large ("size"). */
     imageRefused?: "type" | "size";
     /** User role only: this message is a line the worker said to the model (`agent-notice-say`), and which: "files" for
      *  files the run was writing that were discarded unsaved; a reader may meet a source it does not know. No person typed it. */
@@ -367,8 +370,8 @@ export interface ExportMessage {
 
 /* ------------------------------- steps ------------------------------- */
 
-/** One nested ask as an export records it: a {@link StepAsk} without its `site`, which only the sidebar's step card and the chat page draw. */
-export interface ExportedAsk extends Omit<StepAsk, "site"> {}
+/** One nested ask as an export records it: a {@link StepAsk} without its `site` and `at`, which only the sidebar's step card and the chat page draw. */
+export interface ExportedAsk extends Omit<StepAsk, "site" | "at"> {}
 
 /**
  * One agent step: either a thought, or a tool call with its arguments and result.
@@ -452,8 +455,10 @@ export interface ExportStep {
      *  `view` is the id minted from the run's hash, the step's seq, `n`, the template and the handle. Absent when the step
      *  compiled none, and in exports of steps stored before it was recorded (2026-12-19). `name` is the name the compile
      *  was given, cleaned to a-z, 0-9, `_` and `-`, which an embed may write in place of the id; the id is not minted from
-     *  it. Absent without one, and in steps stored before names existed (2026-12-22). */
-    views?: { view: string; template: string; handle: string; n: number; name?: string }[];
+     *  it. Absent without one, and in steps stored before names existed (2026-12-22). `arrived` is when the record reached
+     *  the step (epoch ms), only on a view a detached call compiled: it came when the call's task ended (2026-12-27).
+     *  Volatile. */
+    views?: { view: string; template: string; handle: string; n: number; name?: string; arrived?: number }[];
     /** Output the tool streamed as it worked, when it streamed. */
     streamOutput?: string;
     /** `[offsetInStreamOutput, epochMs]` per line, stamped by whatever produced the
@@ -469,8 +474,8 @@ export interface ExportStep {
     token?: string;
 
     /** How a privileged call was approved: auto-approved by the read-only interpreter or
-     *  sandbox, consented by origin, approved by the user, denied, and so on. Absent
-     *  when the tool needed no approval. */
+     *  sandbox, consented by origin, approved by the user, denied by a person, refused with
+     *  no person's Deny (`refused`), and so on. Absent when the tool needed no approval. */
     approval?: string;
     /** Grants this step created / reused, for privileged fetches. */
     grants?: PersistGrant[];
@@ -497,6 +502,10 @@ export interface ExportStep {
      *  the step meter, the functions it called. Never model-facing. Absent means unknown, never inside nor outside
      *  (docs/spec/CELL_FACTS.md). */
     cell?: CellFacts;
+    /** Which names a python_exec cell set or removed, by object identity: `set` and `gone` are names of its source, `ns`
+     *  which kept namespace it ran in, `order` its place among the cells started there. Approved code can falsify it.
+     *  Never model-facing. Absent means unknown (docs/spec/CELL_FACTS.md, "The names a cell set"). */
+    names?: StepNames;
 
     /** A COUNT of matched DOM elements. Never the nodes: they cannot cross the bus. */
     elements?: number;
@@ -507,6 +516,8 @@ export interface ExportStep {
     /** What was fed back into the model's context off the back of this step (a crop
      *  after a `locate`, say), and why. */
     feedback?: ToolFeedback;
+    /** A picture that came with this step is left out, and why: not a format a transcript draws ("type"), or too large ("size"). */
+    imageRefused?: "type" | "size";
 
     /**
      * Token counts for the model call that produced this step. In practice this sits on
@@ -716,7 +727,9 @@ export const VOLATILE_FIELDS: readonly string[] = [
     "session.steps[].at",
     "session.steps[].durationMs",
     "session.steps[].streamMarks",
+    "session.steps[].names.ns",
     "session.steps[].token",
+    "session.steps[].views[].arrived",
     "session.steps[].usage.genMs",
     "session.steps[].usage.evalMs",
     "session.steps[].usage.loadMs",

@@ -10,6 +10,9 @@ import { createRequire } from "node:module";
 import { oneShotRequest } from "../src/ml/ml-chat.ts";
 import { hintSession } from "../src/contract/contract-run.ts";
 import { NOT_SHOWING } from "../src/sw/sw-capture.ts";
+import { TURN_STOPPED } from "../src/sw/sw-call-dispatch.ts";
+import { SHOT_ASK_AGAIN_MS, SHOT_ASKS_MAX } from "../src/sw/sw-cdp.ts";
+import { CDP_SHOT_MS } from "../src/sw/worker-vision.ts";
 import { PRIVACY_REFUSAL } from "../src/sw/sw-privacy.ts";
 
 const require = createRequire(import.meta.url);
@@ -97,6 +100,93 @@ test("with the debugger off, the run's tab is shot only while it shows: refused 
 test("a capture that is not a readable image is refused rather than returned without its size", async () => {
     const { wv } = world({ cdp: false, onCaptureTab: async () => "data:image/png;base64,SHOT" });
     await assert.rejects(wv.captureRunTab(3), /not an image/);
+});
+
+// --- a debugger shot is asked for again while none of its asks has answered ---
+
+/** A hidden tab 3 whose captures answer as `answers[n]` says (a value, a promise, a function called for it, or undefined for never), the wait between two asks being `gap` ms. */
+function askedAgain(answers, { gap = 10, ...o } = {}) {
+    let asks = 0;
+    const w = world({ cdp: true, showing: 4, ...o, onDebuggerCommand: async (m) => {
+        if (m !== "Page.captureScreenshot") return undefined;
+        const a = answers[asks++] ?? new Promise(() => {});
+        return typeof a === "function" ? a() : a;
+    } });
+    const wait = w.bg.context.setTimeout;
+    w.bg.context.setTimeout = (f, ms, ...x) => wait(f, ms === SHOT_ASK_AGAIN_MS ? gap : ms, ...x);
+    return { ...w, asks: () => cdpShots(w.bg).length };
+}
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Wait until world `w` was asked `n` times; fails when it is not. */
+async function until(w, n) {
+    for (let i = 0; i < 1000 && w.asks() < n; i++) await pause(1);
+    assert.ok(w.asks() >= n, `asked ${w.asks()} times, not ${n}`);
+}
+/** An answer given by hand: `give()` sends the picture tagged `tag`. */
+function byHand(tag) {
+    let give;
+    const p = new Promise((r) => { give = () => r({ data: png(1600, 1200, tag) }); });
+    return Object.assign(p, { give });
+}
+
+test("a shot whose first ask gets no answer is asked for again, and the first answer is the shot's", async () => {
+    const w = askedAgain([undefined, { data: png(1600, 1200, "second") }]);
+    assert.equal((await w.wv.captureRunTab(3)).dataUrl, dataUrl(png(1600, 1200, "second")));
+    assert.equal(w.asks(), 2);
+    await pause(50);
+    assert.equal(w.asks(), 2, "nothing is asked once one has answered");
+    const quick = askedAgain([{ data: CDP_PNG }]);
+    await quick.wv.captureRunTab(3);
+    await pause(50);
+    assert.equal(quick.asks(), 1, "a shot answered at once is asked for once");
+});
+
+test("an answer that comes after its shot has ended is never a later shot's picture", async () => {
+    const late = byHand("A, late"), b = byHand("B");
+    const w = askedAgain([late, { data: png(1600, 1200, "A") }, b]);
+    assert.equal((await w.wv.captureRunTab(3)).dataUrl, dataUrl(png(1600, 1200, "A")));
+    const second = w.wv.captureRunTab(3);
+    await until(w, 3);
+    late.give();
+    await pause(0);
+    b.give();
+    assert.equal((await second).dataUrl, dataUrl(png(1600, 1200, "B")));
+});
+
+test("a shot is asked for at most once for each wait in its bound", async () => {
+    assert.equal(SHOT_ASKS_MAX, Math.ceil(CDP_SHOT_MS / SHOT_ASK_AGAIN_MS));
+    const w = askedAgain([], { gap: 1 });
+    await assert.rejects(w.wv.captureRunTab(3, { cdpTimeoutMs: 300 }), /did not finish in time/);
+    assert.equal(w.asks(), SHOT_ASKS_MAX);
+});
+
+test("a shot is not asked for again once its turn is stopped, its tab is covered, its bound has passed, or the browser refused", async () => {
+    let stop = false;
+    const stopped = askedAgain([]);
+    const shot = stopped.wv.captureRunTab(3, { stopped: () => stop });
+    await until(stopped, 2);
+    stop = true;
+    await assert.rejects(shot, (e) => e.message === TURN_STOPPED);
+
+    const covered = askedAgain([]);
+    const hidden = covered.wv.workerShot(3);
+    await until(covered, 2);
+    await covered.bg.context.chrome.storage.local.set({ privacyModeSalt: "a".repeat(64), privacyMode: { all: true, tabs: [], urls: {}, pending: [] } });
+    await pause(0);
+    const atCover = covered.asks();
+    await assert.rejects(hidden, (e) => e.message === PRIVACY_REFUSAL);
+    assert.equal(covered.asks(), atCover, "no ask once the tab is covered");
+
+    const bound = askedAgain([], { gap: 40 });
+    await assert.rejects(bound.wv.captureRunTab(3, { cdpTimeoutMs: 60 }), /did not finish in time/);
+
+    const refused = askedAgain([undefined, () => { throw new Error("the target closed"); }]);
+    await assert.rejects(refused.wv.captureRunTab(3), /the target closed/);
+
+    const all = [stopped, covered, bound, refused], then = all.map((w) => w.asks());
+    await pause(120);
+    assert.deepEqual(all.map((w) => w.asks()), then, "no ask after the end");
+    assert.deepEqual([then[2], then[3]], [2, 2]);
 });
 
 // --- workerShot: the extension's UI masked out, nothing on the page changed ---

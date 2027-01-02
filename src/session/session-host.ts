@@ -443,9 +443,9 @@ export type SessionStreamMessage =
         /**
          * Where the contiguous run of events this subscription ended with begins in the session's history: a client
          * asks `session.backfill { before: from }` for what precedes it. 0 when the stream starts at the session's
-         * first event. Events at lower positions may have been sent as well: a runtime keeps a session's START in a
-         * short ring, because without it a reducer has nothing to hang the rest on, so a client drops by `pos` what a
-         * page repeats. Absent when the runtime cannot say, or on a resume (the client keeps what it had), and then a
+         * first event. A session's START may be held apart from the run, at a lower position (a client asks for it alone
+         * where the stream brought none, since a reducer has nothing to hang the rest on without it), so a client drops
+         * by `pos` what a page repeats. Absent when the runtime cannot say, or on a resume (the client keeps what it had), and then a
          * client offers no paging from this subscription.
          */
         from?: number;

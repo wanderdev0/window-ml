@@ -62,6 +62,8 @@ runtime) and hash, and what the page offers for a session follows what its runti
   In Calm view a finished thinking block is not drawn unless this device turns on "Show thinking in finished replies"
   (off by default). It shows while it is being written, it stays when it is all a turn has, and the session and the
   exports keep it.
+  Calm view draws no running token totals under the composer (2026-12-27): the session Summary's first tab has them
+  (`SESSION_SUMMARY.md`), and the context gauge stays on the composer's line.
 - **The session list pane hides**, Gemini-style, on a wide layout only.
 - **Approvals are reused exactly.** Inline approval decisions are already accepted only from extension-origin senders,
   and this page is one. Nothing new to build.
@@ -564,7 +566,7 @@ over 12 sessions).
 
 ### The tasks pill and a task's detail (DECIDED 2026-12-20, built)
 
-**Status: built** (the pill, `TASK_TAIL`, `services().taskTail`, the detail on both lists; the extension's e2e over a real `ml.sh` task is not written, the web build's spec drives the same service from the fixture feed). Decided: Shane's idea and approval, ruled by the coordinator: a pill in the composer that says
+**Status: built** (the pill, `TASK_TAIL`, `services().taskTail`, the detail on both lists, its output box with line times, the "not shown" sentence, a find, a phone's output pane and the reader's place kept across reads (`task-output.tsx`, `keep-place.ts`); the extension's e2e over a real `ml.sh` task is not written, the web build's spec drives the same service from the fixture feed). Decided: Shane's idea and approval, ruled by the coordinator: a pill in the composer that says
 how many background tasks this session has, opening the session's information overlay on its Tasks tab, where a click
 on a task shows its state and its output as it streams. The async lane builds it; e4 writes the red-team rows for the
 new message, live before the build PR merges. No model-read text changes.
@@ -590,9 +592,16 @@ yet", the exit code once ended; then the output:
   arrive, the next ask waits ten times as long as it took, at most 5 s;
 - ended: the result as stored;
 - no output to show: the executor's own sentence for that (`tailAbsent`, `sw-tasks.ts`), never an empty box.
-Output is text, drawn as typed (the page's "What it must not do"). The 1 s ask runs only while the detail is open AND the
+Output is text, drawn as typed (the page's "What it must not do"), with two exceptions the transcript's output has too: an http(s) address is a link, its whole address visible as printed (an address whose host is not written in ASCII stays text), and a control, direction or invisible character shows as its marker. The 1 s ask runs only while the detail is open AND the
 document is visible; it stops when the detail closes, when the document is hidden, and when the task ends (one last
 read gives the stored result). Only one detail is open, which bounds it. A push feed replaces the poll later.
+
+**The box's controls, by layout** (narrow.ts `useLayout`). Wide and compact: the box stands in the detail, and its head has
+two icon buttons of one size, line times (a clock, struck through when they are off; only where the output has times) and
+find. Phone: the detail shows the output's last 4 lines, without times, and one button, "Open output", which opens the box in
+a pane over the page (the file viewer's overlay), titled with the task's summary. The find and the times switch are there
+only. Esc, Back and Close leave the pane and focus returns to the button; the pane follows the newest line and keeps the
+reader's place as the box does, and stays open if the screen is turned to a wide layout.
 
 **The data: `TASK_TAIL`.** A new extension-page message beside `TASK_LIST` (`src/sw/sw-task-feed.ts`), as
 `services().taskTail(session, run, id, rev?)`, absent where `tasks` is: `{ session, run, id, rev? }` answers

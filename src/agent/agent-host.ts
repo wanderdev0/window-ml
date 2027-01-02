@@ -25,6 +25,7 @@ import { externalSheetIds } from "../dom/dom";
 import { isSelfSourceUrl } from "./self-source";
 import { policyRefusal } from "../policy-refusal";
 import { BUILD_INFO } from "../build-info.gen";
+import { asPerson } from "../fetch-credentials";
 
 /** The run's resolved setup, sent from ml.agent's START_RUN shim. The system prompt is built PAGE-SIDE
  *  (it needs page context + the vision/answer/compute clauses + the toolset), so the background receives
@@ -78,6 +79,8 @@ export interface RunAgentHostDeps {
     keepOutput?: AgentLoopDeps["keepOutput"];
     /** What an exec or python_exec cell did, once its step is final (agent-loop.ts `cellFacts`). */
     cellFacts?: AgentLoopDeps["cellFacts"];
+    /** Which names a python_exec cell set (agent-loop.ts `cellNames`). */
+    cellNames?: AgentLoopDeps["cellNames"];
     /** Whether a page call of this turn met a crashed renderer (agent-loop.ts `pageCrashed`). */
     pageCrashed?: AgentLoopDeps["pageCrashed"];
     // Self-introspection (chat_metadata): the run's model + its context window + capability list, from the
@@ -250,6 +253,7 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
         scrubStored: deps.scrubStored,
         keepOutput: deps.keepOutput,
         cellFacts: deps.cellFacts,
+        cellNames: deps.cellNames,
         pageCrashed: deps.pageCrashed,
         renderFor: deps.renderFor,
         precheck: deps.precheck,
@@ -260,7 +264,7 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
         // (friction, never less safety — see auto-approve.ts).
         autoApprove: (name, args) => {
             const held = deps.arrivalRefused?.();
-            if (held) return { approval: "denied", refused: held };
+            if (held) return { approval: "refused", refused: held };
             if (name === "python_exec") {
                 const isApproved = deps.isSheetApproved || (() => false);
                 const prov = autoApprovePython(args, { autoApprovePython: !!cfg.autoApprovePython }, isApproved);
@@ -273,14 +277,14 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
             // click and type: the `act` consumer. An `allow` row (or the self-approval list) skips the card; anything else asks as before.
             if (name === "click" || name === "type") {
                 return (deps.actPolicy?.(name, args) ?? Promise.resolve(undefined)).then((pol) => {
-                    if (pol?.decision === "deny") return { approval: "denied" as const, refused: pol.text ?? policyRefusal(pol.label, `the ${name}`) };
+                    if (pol?.decision === "deny") return { approval: "refused" as const, refused: pol.text ?? policyRefusal(pol.label, `the ${name}`) };
                     return pol?.decision === "allow" ? { approval: "consented" as const, reused: [policyGrant(pol.label, pol.now)] } : null;
                 });
             }
             // change_setting: the `setting` consumer. Refused without a card, freed by an `allow` (ordinary keys only), or asked.
             if (name === "change_setting") {
                 return (deps.settingPolicy?.(args) ?? Promise.resolve(undefined)).then((v) => {
-                    if (v && "refused" in v) return { approval: "denied" as const, refused: v.refused };
+                    if (v && "refused" in v) return { approval: "refused" as const, refused: v.refused };
                     return v ? { approval: "consented" as const, reused: [policyGrant(v.allow, v.now)] } : null;
                 });
             }
@@ -291,7 +295,7 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
                 const url = String((args as { url?: unknown }).url ?? "");
                 const pol = deps.navPolicy?.(url);
                 if (pol === "unknown") return null;
-                if (pol?.decision === "deny") return { approval: "denied", refused: `Refused by the policy "${pol.label}", without asking. Do not navigate there; the person set this rule.` };
+                if (pol?.decision === "deny") return { approval: "refused", refused: `Refused by the policy "${pol.label}", without asking. Do not navigate there; the person set this rule.` };
                 if (pol?.decision === "ask") return null;
                 if (!deps.navNeedsConsent?.(url)) return "same-origin";
                 if (pol?.decision === "allow") return { approval: "consented", reused: [policyGrant(pol.label, pol.now)] };
@@ -304,18 +308,19 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
             // Each branch here that lets a call run is named in the fetch default row's words (`DEFAULT_ROWS`, sw-policies.ts): add one, name it there.
             if (name === "fetch_url") {
                 const url = String((args as { url?: unknown }).url ?? "");
+                const given = (args as { credentials?: unknown }).credentials;
                 // A POLICY first: a `deny` wins over every free tier below, as it wins over any `allow`.
-                const pol = deps.fetchPolicy?.(url, { credentials: !!(args as { credentials?: unknown }).credentials, rendered: !!(args as { rendered?: unknown }).rendered });
+                const pol = deps.fetchPolicy?.(url, { credentials: asPerson(given), rendered: !!(args as { rendered?: unknown }).rendered });
                 // The saved policies are not read yet (a worker that just woke): a `deny` may exist, so nothing below
                 // may answer for the person, and the call asks.
                 if (pol === "unknown") return null;
-                if (pol?.decision === "deny") return { approval: "denied", refused: `Refused by the policy "${pol.label}", without asking. Do not retry this fetch; the person set this rule.` };
+                if (pol?.decision === "deny") return { approval: "refused", refused: `Refused by the policy "${pol.label}", without asking. Do not retry this fetch; the person set this rule.` };
                 // An `ask` policy matched: the person is asked, and nothing below answers for them (the page you are on, a
                 // same-origin fetch, the self-source setting, a URL approved earlier, an `allow` policy).
                 if (pol?.decision === "ask") return null;
                 if (deps.fetchIsCurrentPage?.(url)) return "same-origin";   // the page you are on: any mode, no prompt
                 const sameOrigin = !!deps.fetchSameOrigin?.(url);
-                if ((args as { credentials?: unknown }).credentials) {
+                if (asPerson(given)) {
                     // CREDENTIALED (as-you): free on the origin of the page the run is on, as navigating there is, and on an
                     // origin the person approved a navigate to this run (an origin grant). Anything else asks.
                     if (deps.fetchOnPageOrigin?.(url)) return "same-origin";

@@ -43,6 +43,9 @@ const hex = (c) => c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0");
 const bad = (tag) => `${tag}${HIDDEN.join("x")}z`;
 const shownBad = (tag) => `${tag}${HIDDEN.map((c) => `⟨U+${hex(c)}⟩`).join("x")}z`;
 
+/** The same text as JavaScript a person approves: a line separator ends a line, so what follows it is drawn on the next. */
+const shownBadJs = (tag) => shownBad(tag).replace("⟨U+2028⟩", "⟨U+2028⟩\n");
+
 /** Draws one node and gives the root to `body`. */
 function drawn(node, body) {
     const root = doc.getElementById("root");
@@ -56,9 +59,10 @@ async function drawnLater(node, body) {
 /** A redraw a click asked for has happened. */
 const settled = () => new Promise((r) => setTimeout(r, 20));
 /** Every tag's text is drawn with markers that are elements, and no text of the surface holds a hidden character. */
-function shows(root, ...tags) {
+function shows(root, ...tags) { showsAs(shownBad, root, tags); }
+function showsAs(form, root, tags) {
     const text = root.textContent;
-    for (const t of tags) assert.ok(text.includes(shownBad(t)), `${t} is drawn with its markers: ${JSON.stringify(text.slice(0, 400))}`);
+    for (const t of tags) assert.ok(text.includes(form(t)), `${t} is drawn with its markers: ${JSON.stringify(text.slice(0, 400))}`);
     assert.deepEqual(HIDDEN.filter((c) => text.includes(c)).map(hex), [], "nothing hidden is left in the drawn text");
     assert.ok(root.querySelectorAll(".ctl-mark").length >= tags.length * HIDDEN.length, "each marker is an element of its own");
 }
@@ -142,7 +146,7 @@ test("a rule card marks the model's own text of the rule itself, with no approva
         await settled();
         root.querySelector(".rulec-which .tt:last-child button").click();
         await settled();
-        shows(root.querySelector(".rulec-written"), "own");
+        showsAs(shownBadJs, root.querySelector(".rulec-written"), ["own"]);
     });
 });
 

@@ -19,7 +19,7 @@ import vm from "node:vm";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground, loadPageWorld } = require("./helpers");
+const { jsonResponse, loadBackground, loadPageWorld, runIdOf } = require("./helpers");
 
 const T = { timeout: 20000 };
 const flush = async (n = 8) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
@@ -60,7 +60,7 @@ async function siteStarted() {
     });
     const sender = { tab: { id: 7, url: SITE.url }, url: SITE.url, origin: ORIGIN, frameId: 0, documentId: "doc-7" };
     const tools = [{ name: "exec", description: "exec", parameters: { type: "object", properties: { js: { type: "string" } } }, requiresApproval: true, capabilities: [] }];
-    const done = bg.send({ type: "START_RUN", payload: { runId: "pagerun1", task: "summarise this page", systemPrompt: "S", tools, model: "m", think: null, maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "off" } }, sender);
+    const done = bg.send({ type: "START_RUN", payload: { runId: runIdOf("pagerun1"), task: "summarise this page", systemPrompt: "S", tools, model: "m", think: null, maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "off" } }, sender);
     const asks = () => events.filter((e) => e.kind === "agent-start-ask").map((e) => e.ask);
     for (let i = 0; i < 400 && !asks().length; i++) await new Promise((r) => setTimeout(r, 2));
     assert.ok(asks().length > 0, "positive control: the site's start card was raised");

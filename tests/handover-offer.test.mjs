@@ -7,7 +7,8 @@ import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
+const OFFER_RUN = runIdOf("offer-run"), GOLDEN_RUN = runIdOf("golden-page");
 const { builtinTools } = await import("../src/tools/tool-registry.ts");
 const GOLDEN = JSON.parse(readFileSync(new URL("./fixtures/handover-offer-golden.json", import.meta.url), "utf8"));
 
@@ -43,7 +44,7 @@ const rebuildFor = (tools, driverSees = true) => ({
  * `(body) => call | null`, or null for the final answer. `navigate` commits at its URL and the destination re-adopts the
  * run, as nav-handover.test.mjs plays it. Every approval card is answered yes.
  */
-function browser({ calls, local = {}, url = BUILDER, runId = "offer-run", via = "navigate", sees = true, ocrModel = "", onPage = () => undefined }) {
+function browser({ calls, local = {}, url = BUILDER, runId = OFFER_RUN, via = "navigate", sees = true, ocrModel = "", onPage = () => undefined }) {
     const bodies = [];
     const tab = { id: 7, documentId: "doc-1", windowId: 3, active: true, url, title: "Tab" };
     let bg;
@@ -111,7 +112,7 @@ async function untilCalls(b, n, cap = 2000) {
 }
 
 /** Start a page-built run on tab 7 (the approved BUILDER) with the given site tools. */
-function startPageRun(b, tools, { runId = "offer-run", surface = "off", driverSees = true } = {}) {
+function startPageRun(b, tools, { runId = OFFER_RUN, surface = "off", driverSees = true } = {}) {
     return b.bg.send({ type: "START_RUN", payload: {
         runId, task: "t", systemPrompt: "S", tools, model: "default-model", think: null, maxSteps: 20,
         surface, crossOrigin: true, approvalRouting: "both", toolTokens: true, autoApproveReadonly: true, rebuild: rebuildFor(tools, driverSees),
@@ -329,7 +330,7 @@ const goldenSend = (loadBackground, jsonResponse, first) => {
 /** A page-built run, no hand-over, two requests. */
 async function goldenPageBuilt(loadBackground, jsonResponse) {
     const { bg, bodies } = goldenSend(loadBackground, jsonResponse, { name: "site_ping", args: { q: "x" } });
-    void bg.send({ type: "START_RUN", payload: { runId: "golden-page", task: "t", systemPrompt: "S", tools: GOLDEN_TOOLS, model: "default-model", think: null, maxSteps: 20, surface: "off", crossOrigin: true, approvalRouting: "both",
+    void bg.send({ type: "START_RUN", payload: { runId: GOLDEN_RUN, task: "t", systemPrompt: "S", tools: GOLDEN_TOOLS, model: "default-model", think: null, maxSteps: 20, surface: "off", crossOrigin: true, approvalRouting: "both",
         rebuild: { toolNames: GOLDEN_TOOLS.map((t) => t.name), model: "default-model", driverSees: false, visionModel: "reader-vl", groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: true } } }, GOLDEN_SENDER);
     for (let i = 0; i < 2000 && bodies.length < 2; i++) await new Promise((r) => setTimeout(r, 2));
     for (let i = 0; i < 40; i++) await new Promise((r) => setTimeout(r, 0));

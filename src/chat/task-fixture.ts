@@ -36,8 +36,20 @@ export function demoTaskRows(now: number, keys: { waiting: string; chat: string;
  */
 export const DEMO_TASK_OUTPUTS: Record<string, Omit<TaskTailText, "status">> = {
     t1: { text: "stdout (125 B so far):\n> vite build --watch\nwatching for file changes...\n✓ 214 modules transformed.\ndist/assets/index.js  412.07 kB\nbuilt in 4.9s\nstderr: empty" },
-    t2: { text: "stdout (3 lines so far):\nloaded 40000 rows, 18 features\nfold 1/5: rmse 41.8\nfold 2/5: rmse 40.9" },
+    t2: { text: "stdout (5 lines so far):\nloaded 40000 rows, 18 features\nfold 1/5: rmse 41.8\nfold 2/5: rmse 40.9\nfold 3/5: rmse 41.2\nmetrics: https://mlflow.example/runs/8c2f41" },
 };
+
+/**
+ * {@link DEMO_TASK_OUTPUTS} as the web demo answers them: the cell's lines with when each was printed (a shell call has
+ * no times).
+ * @param now the demo's clock
+ */
+export function demoTaskOutputs(now: number): Record<string, Omit<TaskTailText, "status">> {
+    const marks: [number, number][] = [];
+    let at = 0;
+    DEMO_TASK_OUTPUTS.t2.text!.split("\n").forEach((line, i) => { if (i) marks.push([at, now - 4 * 60_000 + i * 21_400]); at += line.length + 1; });
+    return { ...DEMO_TASK_OUTPUTS, t2: { ...DEMO_TASK_OUTPUTS.t2, marks } };
+}
 
 /** What a running task with no line to show answers, by kind, as the worker does: a cell says so in its text, the rest say
  *  why there is none. */
@@ -78,10 +90,10 @@ export interface FixtureTaskService {
     /** every cancel, in order */
     calls: { session: string; run: string; id: string; ifQueued?: boolean }[];
     /** One task's output, as the worker's TASK_TAIL answers it: the answer in `outputs` for its id, else its row's status with
-     *  no output. Rejects while `failTail` is set. */
-    tail(session: string, run: string, id: string): Promise<TaskTailAnswer>;
+     *  no output; `same` when the asker's `rev` is that answer's. Rejects while `failTail` is set. */
+    tail(session: string, run: string, id: string, rev?: string): Promise<TaskTailAnswer>;
     /** every tail asked, in order */
-    tailCalls: { session: string; run: string; id: string }[];
+    tailCalls: { session: string; run: string; id: string; rev?: string }[];
     /** what each task's tail answers, by id; a running task with none answers as the worker does for its kind with nothing to show */
     outputs: Record<string, Omit<TaskTailText, "status">>;
     /** while true, each tail read fails */
@@ -109,10 +121,11 @@ export function fixtureTaskService(runtime: string, rows: TaskRow[], clock: () =
     const svc: FixtureTaskService = {
         runtime, rows, calls: [], tailCalls: [], outputs: {}, failTail: false, unconfirmed: new Set(), listed: 0, skewMs: 0, hold: null,
         list: async () => { svc.listed++; if (svc.hold) await svc.hold; return { rows: svc.rows.map((r) => ({ ...r, owner: { ...r.owner } })), at: clock() + svc.skewMs }; },
-        tail: async (session, run, id) => {
-            svc.tailCalls.push({ session, run, id });
+        tail: async (session, run, id, rev) => {
+            svc.tailCalls.push({ session, run, id, ...(rev !== undefined ? { rev } : {}) });
             const r = svc.rows.find((x) => x.owner.session === session && x.owner.run === run && x.id === id);
             if (!r || svc.failTail) throw new Error("UnknownTask");
+            if (rev !== undefined && svc.outputs[id]?.rev === rev) return { status: r.status, same: true };
             return { status: r.status, ...(svc.outputs[id] ?? (r.status === "running" ? NO_OUTPUT[r.kind] : { text: null })) };
         },
         cancel: async (session, run, id, o) => {
