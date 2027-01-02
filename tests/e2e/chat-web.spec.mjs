@@ -1534,6 +1534,124 @@ test("desktop: a run whose tab is still open gets its composer, not a resume", a
     await page.close();
 });
 
+// --- the session's ⋮ floats over the messages, and the column keeps out from under it ---
+
+const WORDS = "a longer cell of words that wraps";
+const WIDE_TABLE = "The figures.\n\n| Region | What happened in it | What is planned next | Who owns it |\n|---|---|---|---|\n" +
+    ["North", "South", "East", "West"].map((r) => `| ${r} | ${WORDS} | ${WORDS} | Team ${r} |`).join("\n") + "\n\n" +
+    Array.from({ length: 14 }, (_, i) => `Paragraph ${i + 1} after the table, long enough to fill the line and wrap in the column.`).join("\n\n");
+/** A session whose reply is a table as wide as the column, with enough under it to scroll its header row up to the ⋮. */
+async function openWideTable(width) {
+    const { page, errors } = await open({ width, height: 800 });
+    await page.evaluate((summary) => {
+        const f = globalThis.__chatFake, h = "f0110416";
+        f.addSession({ id: { runtime: "laptop", hash: h }, kind: "agent", status: "done", createdTs: Date.now(), lastTs: Date.now(), pendingApprovals: 0, saved: true, task: "Quarterly figures" });
+        const emit = (e) => f.emit("laptop:" + h, { id: h, ts: Date.now(), save: true, session: { hash: h, turn: 0 }, ...e });
+        emit({ kind: "agent", task: "Quarterly figures", model: "fake", maxSteps: 10 });
+        emit({ kind: "agent-result", steps: 1, hitCap: false, summary });
+    }, WIDE_TABLE);
+    await page.goto(server.url + "#/s/laptop%3Af0110416");
+    await page.locator(".md-table").waitFor();
+    return { page, errors };
+}
+/** Scroll the table's header row to 14px under the transcript's top, which is level with the ⋮. */
+async function headerToTheTop(page) {
+    await expect.poll(() => page.evaluate(() => {
+        const s = document.querySelector(".chat-transcript");
+        const off = () => document.querySelector(".md-table tr").getBoundingClientRect().top - s.getBoundingClientRect().top - 14;
+        s.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+        s.scrollTop += off();
+        return Math.abs(off()) <= 1;
+    })).toBe(true);
+}
+/** The boxes that share the pane's top and foot. `barred` is the transcript's scrollbar, which the foot does not have. */
+const cornerBoxes = (page) => page.evaluate(() => {
+    const box = (sel) => document.querySelector(sel)?.getBoundingClientRect().toJSON() ?? null;
+    const t = document.querySelector(".chat-transcript");
+    return { main: box(".chat-main"), btn: box(".chat-more-corner .hbtn"), col: box(".chat-transcript > div"), wrap: box(".md-table-wrap"), head: box(".md-table tr"),
+        foot: box(".composer-row") ?? box(".chat-resume") ?? box(".chat-notab") ?? box(".chat-readonly"), barred: t.offsetWidth - t.clientWidth };
+});
+/** The same boxes with the class the room hangs on taken off and put back: what the pane draws with no room kept. */
+async function withoutTheRoom(page) {
+    await page.evaluate(() => document.querySelector(".chat-main").classList.remove("has-corner"));
+    const boxes = await cornerBoxes(page);
+    await page.evaluate(() => document.querySelector(".chat-main").classList.add("has-corner"));
+    return boxes;
+}
+/** In a pane that makes room, what stands at the foot has the column's edges (the scrollbar apart). A wide pane draws it
+ *  narrower than the column, and the control below holds that unchanged. */
+function expectFootInLine(b, what = "the box") {
+    expect(Math.abs(b.foot.left - b.col.left), `${what} starts where the column does`).toBeLessThanOrEqual(1);
+    expect(Math.abs(b.foot.right - b.barred - b.col.right), `${what} ends where it does`).toBeLessThanOrEqual(1);
+}
+/** The ⋮ lies on neither the column nor the table, and a press at the header row's right end reaches the table. */
+async function expectClearOfTheCorner(page) {
+    const b = await cornerBoxes(page);
+    const shown = Math.min(b.head.right, b.wrap.right);
+    expect(b.head.top, "the header row is level with the button").toBeLessThan(b.btn.bottom);
+    expect(b.col.right, "the column ends before the button").toBeLessThan(b.btn.left);
+    expect(shown, "so does what shows of the table").toBeLessThan(b.btn.left);
+    expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest(".md-table-wrap"), [shown - 2, b.head.top + b.head.height / 2])).toBe(true);
+    return b;
+}
+
+test("the ⋮ lies on no part of a wide table or its column at 1280 with the files panel open, nor in the narrowest pane", async () => {
+    const { page, errors } = await openWideTable(1280);
+    await openFilesPanel(page);
+    await page.locator(".fp").waitFor();
+    await headerToTheTop(page);
+    const open1280 = await expectClearOfTheCorner(page);
+    expectFootInLine(open1280);
+    expect(Math.abs((open1280.col.left - open1280.main.left) - (open1280.main.right - open1280.col.right - open1280.barred)), "the column stays centred").toBeLessThanOrEqual(1);
+
+    const edge = await page.locator(".chat-dock-right > .dock-edge").boundingBox();
+    await page.mouse.move(edge.x + edge.width / 2, edge.y + 300);
+    await page.mouse.down();
+    await page.mouse.move(10, edge.y + 300, { steps: 5 });
+    await page.mouse.up();
+    await headerToTheTop(page);
+    const narrowest = await expectClearOfTheCorner(page);
+    expectFootInLine(narrowest);
+    expect(narrowest.main.width, "the panel took all it may").toBeLessThan(open1280.main.width / 2);
+    const bare = await withoutTheRoom(page);
+    expect(Math.abs(narrowest.col.left - bare.col.left), "nothing is on the left to avoid, so the column gives none of it up").toBeLessThanOrEqual(1);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("a pane with room for the ⋮ already draws the column and the box where they were: 1280 closed, 1600 with the files panel open", async () => {
+    for (const [width, panel] of [[1280, false], [1600, true]]) {
+        const { page, errors } = await openWideTable(width);
+        if (panel) { await openFilesPanel(page); await page.locator(".fp").waitFor(); }
+        await headerToTheTop(page);
+        const kept = await expectClearOfTheCorner(page), bare = await withoutTheRoom(page);
+        for (const name of ["col", "wrap", "head", "foot"]) expect(kept[name], `${name} at ${width}`).toEqual(bare[name]);
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
+test("what stands where the composer does keeps the column's edges in a pane that makes room for the ⋮", async () => {
+    const noTab = (page) => setBackground(page, CAPPED, { running: 1, waiting: 0, noTab: true });
+    for (const [key, bar, arrange] of [[WATCHED, ".chat-readonly"], [CAPPED, ".chat-notab", noTab], [CAPPED, ".chat-resume", beforeDetachedResume]]) {
+        const { page, errors } = await open({ width: 1000, height: 800 }, `#/s/${encodeURIComponent(key)}`);
+        await arrange?.(page);
+        await page.locator(`.chat-main > ${bar}`).waitFor();
+        // The second pane is under the width where the two insets differ, so the bar is shifted to stay in line.
+        for (const pane of [null, 300]) {
+            if (pane) await page.evaluate((w) => { Object.assign(document.querySelector(".chat-main").style, { flex: "none", width: `${w}px` }); }, pane);
+            // `.chat-notab` stands beside the composer, so the bar is measured by its own name.
+            const b = { ...await cornerBoxes(page), foot: await page.evaluate((sel) => document.querySelector(sel).getBoundingClientRect().toJSON(), `.chat-main > ${bar}`) };
+            const at = `${bar} in ${pane ? `a ${pane}px pane` : "the whole pane"}`;
+            if (pane) expect(b.main.width, `${at}: the pane took its width`).toBe(pane);
+            expect(b.col.right, `${at}: the column ends before the button`).toBeLessThan(b.btn.left);
+            expectFootInLine(b, at);
+        }
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
 // --- pinned sessions: the Pinned section's order, and a row's menu ---
 
 test("desktop: pinned rows are put in order by dragging them or with Alt+arrows, and keep it across a reload", async () => {

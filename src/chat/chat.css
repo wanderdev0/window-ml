@@ -1644,6 +1644,15 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
    strip with two controls rather than two things fighting for a corner. */
 .chat-main.has-waiting > .chat-more-corner { top: 2px; }
 .chat-main.has-corner > .chat-waiting { padding-right: 52px; }
+/* The messages scroll UNDER the ⋮ too, so the column keeps out from beneath it: 52px is the button's 10px offset, its 36px
+   and a 6px gap. Both sides, so the column stays centred, and on whatever stands where the composer does, so their edges
+   stay in line with it. The column and the box have a max width, so a pane with that much margin already is not moved.
+   Under 424px of pane the left inset, which has nothing to avoid, gives way down to the 18px it replaces. */
+.chat-main.has-corner { --corner-l: clamp(18px, calc((100% - 320px) / 2), 52px); --corner-r: 52px; }
+.chat-main.has-corner > .chat-transcript, .chat-main.has-corner > .composer { padding-left: var(--corner-l); padding-right: var(--corner-r); }
+.chat-main.has-corner > :is(.chat-resume, .chat-notab, .chat-readonly) {
+    width: calc(100% - var(--corner-l) - var(--corner-r)); position: relative; left: calc((var(--corner-l) - var(--corner-r)) / 2);
+}
 .chat-more-corner { position: absolute; top: 8px; right: 10px; z-index: 3; }
 .chat-more-corner .hbtn { min-width: 36px; min-height: 36px; border-radius: 50%; }
 .chat-more-float { transition: opacity .12s linear; }
