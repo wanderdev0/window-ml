@@ -9,6 +9,7 @@ import os from "node:os";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { wheel } from "./fixtures/wheel-zip.mjs";
+import { unpackWheel } from "../src/python/pkg-archive.ts";
 import { sameLoads } from "../src/python/snapshot-worker.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -114,6 +115,60 @@ test("an image cut short ends the worker: no cell runs in half a memory", { skip
     for (const a of [r, x]) { assert.equal(a.ok, false, JSON.stringify(a).slice(0, 400)); assert.equal(a.fatal, true); }
 });
 
+test("a handle on a library this worker did not load is refused with nothing written", { skip, timeout: 400_000 }, async () => {
+    await made();
+    const other = path.join(tmp, "handle.img"), image = JSON.parse(fs.readFileSync(img + ".json", "utf8"));
+    assert.ok(image.state.handles.length, "control: the image has handles");
+    image.state.handles.push([image.state.handles.at(-1)[0] + 16, "/shared/packages/gone.so"]);
+    fs.copyFileSync(img, other);
+    fs.writeFileSync(other + ".json", JSON.stringify(image));
+    const [r, x] = await worker([restore(other, { wheels: [tiny], libraries: [lib] }), cell("try:\n    x\n    r = 'kept'\nexcept NameError: r = 'fresh'\nr")]);
+    assert.equal(r.restore.refused, "layout", JSON.stringify(r).slice(0, 300));
+    assert.equal(value(x), "fresh");
+});
+
+// --- values a restore must carry whole ---------------------------------------------------------------------------------
+
+// Freeing a list nested about 4,000 deep ends the interpreter in Node, in a worker that never was restored as well, so the
+// row frees the depths any worker can.
+test("lists nested up to 100,000 deep come back whole, and a later cell frees and makes them as in any worker", { skip, timeout: 400_000 }, async () => {
+    const to = path.join(tmp, "deep.img"), depths = [1000, 5000, 10000, 100000];
+    const [a, s] = await worker([cell(`def nest(n):\n    v = []\n    for _ in range(n): v = [v]\n    return v\nkept = {n: nest(n) for n in ${JSON.stringify(depths)}}\nlen(kept)`), save(to)]);
+    assert.equal(value(a), 4);
+    assert.ok(s.saved?.bytes, JSON.stringify(s).slice(0, 300));
+    const [r, depth, freed, after] = await worker([
+        restore(to),
+        cell("def depth(v):\n    n = 0\n    while v: v = v[0]; n += 1\n    return n\n[depth(v) for v in kept.values()]"),
+        cell("import gc\ndel kept[1000]\nkept[2000] = nest(2000)\ndel kept[2000]\ngc.collect()\nlen(kept)"),
+        cell("[depth(v) for v in kept.values()]"),
+    ]);
+    assert.deepEqual(r.restore, { restored: true });
+    assert.deepEqual(value(depth), depths);
+    assert.equal(value(freed), 3);
+    assert.deepEqual(value(after), depths.slice(1), "the worker goes on");
+});
+
+test("time zones after a restore: one looked up before, one never looked up, a changed search path, and a bad name still asks", { skip, timeout: 400_000 }, async () => {
+    const to = path.join(tmp, "zone.img");
+    const at = (z) => inside(`import pandas as pd\nstr(pd.DataFrame({"t": ["2027-01-02 12:00:00+00:00"]}).astype({"t": "datetime64[ns, ${z}]"}))`);
+    const PATH = "import zoneinfo\nlist(zoneinfo.TZPATH)", BAD = "../../tmp/zone";
+    const [a, bad, asks, set, s] = await worker([
+        at("Europe/Paris"), at(BAD), inside("import zoneinfo\nzoneinfo.reset_tzpath(to=['/tmp/zones'])"),
+        cell("import zoneinfo\nzoneinfo.reset_tzpath(to=['/tmp/zones'])\nlist(zoneinfo.TZPATH)"), save(to),
+    ]);
+    assert.match(value(a), /2027-01-02 13:00:00\+01:00$/);
+    assert.ok(bad.notInDialect);
+    assert.ok(asks.notInDialect, "only a cell outside the dialect changes the path, and its worker is marked");
+    assert.deepEqual(value(set), ["/tmp/zones"]);
+    assert.ok(s.saved?.bytes);
+    const [r, again, held, other, path2] = await worker([restore(to), at(BAD), at("Europe/Paris"), at("Asia/Tokyo"), cell(PATH)]);
+    assert.deepEqual(r.restore, { restored: true });
+    assert.equal(again.notInDialect, bad.notInDialect, "the first cell after the restore");
+    assert.equal(value(held), value(a));
+    assert.match(value(other), /2027-01-02 21:00:00\+09:00$/, "its file is the start's own, in place again");
+    assert.deepEqual(value(path2), ["/tmp/zones"]);
+});
+
 // --- no image --------------------------------------------------------------------------------------------------------
 
 test("no image over a limit, nor when a cell is posted meanwhile, which then runs", { skip, timeout: 400_000 }, async () => {
@@ -123,6 +178,19 @@ test("no image over a limit, nor when a cell is posted meanwhile, which then run
     ]);
     assert.deepEqual([size, memory, stopped].map((a) => a.saved.notSaved), ["size", "memory", "stopped"]);
     assert.equal(value(next), 2);
+});
+
+test("a wheel's compiled part, imported after the start, leaves the worker unsaved; installed and not imported, it does not", { skip, timeout: 400_000 }, async () => {
+    // The core's own kiwisolver binary under another package's name: a library the start did not load.
+    const dir = path.join(ROOT, "dist/pyodide"), { files } = await unpackWheel(new Uint8Array(fs.readFileSync(path.join(dir, fs.readdirSync(dir).find((f) => f.startsWith("kiwisolver-"))))));
+    const [name, so] = files.find(([f]) => f.endsWith(".so"));
+    const b = wheel([["latepkg/__init__.py", ""], [`latepkg/${name.split("/").at(-1)}`, Buffer.from(so)]], { dist: "latepkg-1.0.dist-info" });
+    const late = { filename: "latepkg-1.0-py3-none-any.whl", sha256: sha(b), bytes: Buffer.from(b).toString("base64") };
+    const to = path.join(tmp, "late.img");
+    const [, before, imported, after] = await worker([cell("import numpy, kiwisolver", { wheels: [late] }), save(to), cell("from latepkg import _cext\n_cext.__name__", { wheels: [late] }), save(to)]);
+    assert.ok(before.saved?.bytes, JSON.stringify(before).slice(0, 300));
+    assert.equal(imported.ok, true, JSON.stringify(imported).slice(0, 300));
+    assert.equal(after.saved.notSaved, "loads-late", JSON.stringify(after).slice(0, 300));
 });
 
 test("two lists are the same loads only in the same order, a library's names in any", () => {

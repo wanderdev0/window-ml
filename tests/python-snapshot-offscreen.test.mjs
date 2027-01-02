@@ -129,6 +129,27 @@ test("a content script's message restores nothing", async () => {
     assert.ok(!kinds(workers.at(-1)).includes("restore"));
 });
 
+// --- the last good image ---
+
+test("a worker that dies leaves the image before it: the next one is given that, and the line says it is older", async () => {
+    await savedRun("g");
+    const c = await cell("g", { code: "y = 1" });
+    c.w.reply({ id: last(c.w).id, ok: true, stdout: "", restore: { restored: true } });
+    await settle();
+    await finish(c);
+    const d = await cell("g", { code: "x = 2" });
+    d.w.reply({ id: last(d.w).id, ok: false, error: "died", fatal: true });   // the interpreter dies in the middle of the cell
+    await d.answer; await settle();
+    assert.ok(d.w.terminated);
+    const e = await cell("g");
+    assert.notEqual(e.w, d.w);
+    assert.equal(Buffer.from(last(e.w).restore?.packed ?? "").toString(), "heap", "the image taken before both cells");
+    e.w.reply({ id: last(e.w).id, ok: true, stdout: "", restore: { restored: true } });
+    await settle();
+    assert.match((await finish(e)).stdout, /^Python names restored as of \S+Z, before your last 2 cells: names they bound or changed are missing or have their old values\. Files outside /);
+    assert.deepEqual(notes("g"), []);
+});
+
 // --- a cell or an end that crosses a save ---
 
 test("a cell that comes while the state is being taken keeps the worker, and nothing is written", async () => {
@@ -167,4 +188,20 @@ test("a session deleted during its restore: the names it brought back go too, an
     assert.equal((await gone).ok, true);
     assert.equal((await c.answer).ok, false);
     assert.equal((await send({ type: "PY_HAS_RUN", run: "e" })).held, false);
+});
+
+// --- the key ---
+
+test("no message to any worker of this file carries a key", () => {
+    const keys = [];
+    const walk = (v, at, seen = new Set()) => {
+        if (!v || typeof v !== "object" || seen.has(v)) return;
+        seen.add(v);
+        if (v instanceof CryptoKey) keys.push(at);
+        for (const [k, x] of Object.entries(v)) walk(x, `${at}.${k}`, seen);
+    };
+    const posts = workers.flatMap((w) => w.posts);
+    assert.ok(posts.some((m) => m.restore) && posts.some((m) => m.takeImage), "control: saves and restores are among them");
+    for (const m of posts) walk(m, "post");
+    assert.deepEqual(keys, []);
 });
