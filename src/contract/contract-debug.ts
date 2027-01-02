@@ -601,12 +601,13 @@ export interface DebugSessionResumed extends DebugBase {
 /**
  * A resumed run's Python namespace, as the resume divider says it: `kept`, held in the offscreen document (`count` of
  * names, absent when not reported); `reset`, not held, with the session's stored drop record (its names scrubbed, at
- * most 50, `total` counting all); `gone`, not held, with no record of why, for a run that called `python_exec`.
+ * most 50, `total` counting all); `gone`, not held, with no record of why, for a run that called `python_exec`
+ * (`at`, of a session archived with no record: what tells the loss as told, never a time to show).
  */
 export type SessionResumedPython =
     | { kept: { count?: number } }
     | { reset: { at: number; reason: string; names?: string[]; total?: number } }
-    | { gone: true };
+    | { gone: true; at?: number };
 
 /**
  * What the divider and the exports say of a resume with NO tab, and why when it was not that the tab closed.
