@@ -4,7 +4,8 @@
 // Run: node --import tsx tests/fixtures/snapshot-worker-driver.mjs <steps.json>
 //
 // A step is a worker message without its id, or one of: `{ save: <path>, ... }` beside `takeImage`, which writes the image
-// there, and `{ load: <path>, change? }` beside `restore`, which reads it. `noWait` posts the next step at once. The
+// there, and `{ load: <path>, change? }` beside `restore`, which reads it. `noWait` posts the next step at once. `stop`
+// sends a Stop in the worker's own `started` post. The
 // answers are printed as one JSON line.
 
 import path from "node:path";
@@ -23,11 +24,13 @@ fs.writeFileSync(path.join(shim, "pyodide", "pyodide.mjs"),
     `import { loadPyodide as real } from ${JSON.stringify(pathToFileURL(path.join(DIST, "pyodide", "pyodide.mjs")).href)};\n` +
     `export const loadPyodide = (o) => real({ ...o, indexURL: ${dir}, packageBaseUrl: ${dir} });\n`);
 const steps = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
-const answers = new Map(), waiting = new Map();
+const answers = new Map(), waiting = new Map(), stops = new Set();
+const flag = new Int32Array(new SharedArrayBuffer(8));
 globalThis.self = Object.assign(Object.create(globalThis), {
     name: "readonly",
     location: { href: pathToFileURL(shim + "/").href },
     postMessage: (m) => {
+        if (m.started && stops.delete(m.id)) Atomics.store(flag, 0, 2);
         if (!m.id || m.partial || m.started || m.spending || m.mlCall || m.mlStopped) return;
         answers.set(m.id, m);
         waiting.get(m.id)?.();
@@ -40,8 +43,10 @@ await import("../../src/python/python-worker.ts");
 const whole = (b64) => { const b = Buffer.from(b64, "base64"); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
 const said = [];
 let id = 0;
-for (const { save, load, change, noWait, ...msg } of steps) {
+on.message({ data: { interruptBuffer: flag } });
+for (const { save, load, change, noWait, stop, ...msg } of steps) {
     const mine = ++id;
+    if (stop) stops.add(mine);
     for (const w of [...(msg.wheels ?? []), ...(msg.restore?.wheels ?? [])]) w.bytes = whole(w.bytes);
     if (load) {
         const image = JSON.parse(fs.readFileSync(load + ".json", "utf8")), b = fs.readFileSync(load);

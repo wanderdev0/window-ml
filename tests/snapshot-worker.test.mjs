@@ -85,6 +85,22 @@ test("the run's names, its wheel, its library and its gate come back, and the sa
     assert.ok(again.saved?.bytes > 1e6, "a restored worker can be saved again");
 });
 
+test("a Stop sent as a cell is launched ends it in a restored worker as in any, a handler the run set before the save included", { skip, timeout: 400_000 }, async () => {
+    const to = path.join(tmp, "stop.img"), set = path.join(tmp, "handler.img"), loop = "for _ in range(2_000_000): pass\n'ran on'";
+    const last = (r) => String(r.error ?? "none").trim().split("\n").at(-1);
+    const [, s, , s2] = await worker([cell("x = 1"), save(to), cell("import signal\nhits = []\ndef mine(*a): hits.append(1)\nold = signal.signal(2, mine)"), save(set)]);
+    assert.ok(s.saved?.bytes && s2.saved?.bytes, JSON.stringify([s, s2]).slice(0, 300));
+    const [[r, cut, next], [r2, on, hits]] = await Promise.all([
+        worker([restore(to), cell(loop, { stop: true }), cell("x")]),
+        worker([restore(set), cell(loop, { stop: true }), cell("len(hits)")]),
+    ]);
+    assert.deepEqual([r.restore, r2.restore], [{ restored: true }, { restored: true }]);
+    assert.deepEqual([cut.ok, last(cut)], [false, "KeyboardInterrupt"]);
+    assert.equal(value(next), 1, "the names stay");
+    assert.equal(value(on), "ran on");
+    assert.equal(value(hits), 1);
+});
+
 // --- refused, with a fresh worker left -------------------------------------------------------------------------------
 
 for (const [what, given, why] of [
