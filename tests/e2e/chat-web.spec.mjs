@@ -5355,6 +5355,40 @@ test("an open chat session's footer usage figure follows a new usage sample with
     await page.close();
 });
 
+// --- the running token totals: off the calm page's composer line, on the session's Summary ---
+
+test("the calm page draws no token totals under the composer and keeps the gauge in its place; the dev view and the Summary tab give the same figures", async () => {
+    for (const viewport of [{ width: 1100, height: 800 }, PHONE]) {
+        const at = `#s=${encodeURIComponent(CHAT)}`;
+        const foot = async (page) => {
+            await expect(page.locator(".composer-foot .usage-gauge")).toBeVisible();
+            return page.locator(".composer-foot").evaluate((f) => {
+                const g = f.querySelector(".usage-gauge").getBoundingClientRect(), box = f.parentElement.querySelector(".composer-row").getBoundingClientRect();
+                // What the line is taller than the tallest thing still on it (14 px is its min-height): empty height.
+                const tallest = Math.max(14, ...[...f.children].map((c) => c.getBoundingClientRect().height));
+                return { spare: Math.round(f.getBoundingClientRect().height - tallest), gap: Math.round(box.right - g.right) };
+            });
+        };
+        const dev = await open(viewport, at, { "view.calm": false });
+        const stats = dev.page.locator(".composer-foot .run-stats");
+        await expect(stats).toContainText(/[\d,]+ in\s*[\d,]+ out/);
+        const [, inn, out] = (await stats.locator(".rstat").allTextContents()).join(" ").match(/([\d,]+) in ([\d,]+) out/).map(String);
+        const before = await foot(dev.page);
+        await dev.page.close();
+
+        const { page, errors } = await open(viewport, at);
+        await expect(page.locator(".composer-foot .run-stats")).toHaveCount(0);
+        // Polled: the calm page's gauge slides in from the right (`chat-foot-from-right`), and each read takes both edges at once.
+        await expect.poll(async () => (await foot(page)).gap, { message: "the gauge ends where it did against the message box" }).toBe(before.gap);
+        expect((await foot(page)).spare, "the line holds no empty height").toBe(0);
+        await page.getByRole("button", { name: "Session options" }).click();
+        await page.getByRole("menuitem", { name: /^Summary/ }).click();
+        await expect(page.locator('.sum-line[data-field="tokens"] dd')).toHaveText(`${inn} in, ${out} out`);
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
 // --- a task's output box: a new read leaves the reader where they are ---
 
 /** `line 000 …` to `line 0nn …`, as a cell prints them, one of them per `[from, to)`. */
@@ -10062,10 +10096,10 @@ test("a runtime restart that lost the person's answer brings the answers of the 
 
 // --- the line under the composer at a narrow width ---
 
-/** A chat whose counts are long, open under a mouse at `vp`: the page, its errors and the line under its composer. */
+/** A chat whose counts are long, open under a mouse at `vp` in the dev view, which draws them: the page, its errors and the line under its composer. */
 async function longCounts(vp) {
     const hash = "f0110413", key = `laptop:${hash}`;
-    const { page, errors } = await open(vp);
+    const { page, errors } = await open(vp, undefined, { "view.calm": false });
     await page.evaluate(([k, h]) => globalThis.__chatFake.addSession({ id: { runtime: "laptop", hash: h }, kind: "chat", status: "done", createdTs: Date.now(), lastTs: Date.now(), pendingApprovals: 0, saved: true, task: "Long count" }), [key, hash]);
     const emit = (e) => page.evaluate(([k, h, ev]) => globalThis.__chatFake.emit(k, { id: `${h}-0`, ts: Date.now(), save: true, session: { hash: h, turn: 0 }, ...ev }), [key, hash, e]);
     await emit({ kind: "chat", streaming: false, request: { model: "a-cloud-model", extend: null, messages: [{ role: "user", content: "hello" }], images: null, toolIds: null, schema: false, think: null, maxTokens: null }, config: { system: null, model: "a-cloud-model", think: null, schema: false, toolIds: null, maxTokens: null, save: true } });

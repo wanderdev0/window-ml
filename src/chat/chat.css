@@ -1110,7 +1110,7 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 /* A call WRITTEN IN FULL sends its "writing… 155 chars" readout away, to the left and out: there is no more arriving to count. */
 .chat.calm .live-call .astep-preview { transition: opacity calc(var(--calm-flow-ms) * 1ms) cubic-bezier(.4, 0, .2, 1), transform calc(var(--calm-flow-ms) * 1ms) cubic-bezier(.4, 0, .2, 1); }
 .chat.calm .live-call .astep-preview.written { opacity: 0; transform: translateX(-14px); pointer-events: none; }
-/* THE RUN'S FIGURES UNDER THE COMPOSER arrive instead of appearing: the token counts from the left, the context gauge and spend from the right. */
+/* THE RUN'S FIGURES UNDER THE COMPOSER arrive instead of appearing: the rate from the left (the calm page draws no token counts), the context gauge and spend from the right. */
 .chat.calm .run-stats { animation: chat-foot-from-left calc(var(--calm-flow-ms) * 1ms) cubic-bezier(.2, .8, .2, 1) backwards; }
 .chat.calm .usage-gauge, .chat.calm .usage-spend, .chat.calm .usage-sub { animation: chat-foot-from-right calc(var(--calm-flow-ms) * 1ms) cubic-bezier(.2, .8, .2, 1) backwards; }
 @keyframes chat-foot-from-left { from { opacity: 0; transform: translateX(-14px); } to { opacity: 1; transform: none; } }
