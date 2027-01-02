@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 const { START_REFUSED, pageTurnText } = await import("../src/agent-start.ts");
 const { WORKER_ONLY_KINDS } = await import("../src/event-admission.ts");
 const { AGENT_SYSTEM } = await import("../src/agent/prompts.ts");
@@ -33,7 +33,7 @@ const TOOLS = [tool("findByText", "find"), tool("scroll", "scroll")];
 const EXEC = { ...tool("exec", "run js"), requiresApproval: true };
 const NAV = { ...tool("navigate", "go"), requiresApproval: true };
 /** A START_RUN payload of the site's own run. */
-const payload = (extra = {}) => ({ runId: "r1", task: "Summarise this thread.", systemPrompt: "S", tools: TOOLS, model: "m", think: null, maxSteps: 4,
+const payload = (extra = {}) => ({ runId: runIdOf("r1"), task: "Summarise this thread.", systemPrompt: "S", tools: TOOLS, model: "m", think: null, maxSteps: 4,
     autoApprovePython: false, autoApproveReadonly: false, surface: "off", ...extra });
 /** A model reply that calls a read-only tool, so a turn runs to its step cap. */
 const toolCall = (n) => ({ choices: [{ message: { content: null, tool_calls: [{ id: `c${n}`, type: "function", function: { name: "findByText", arguments: "{}" } }] } }] });
@@ -112,7 +112,7 @@ test("a later page turn cannot raise the per-turn step budget the card showed wi
     // A RESUME_RUN naming its own budget: the same.
     before = w.bodies.length;
     const asksBefore = w.asks().length;
-    await send(w.bg, { type: "RESUME_RUN", payload: { runId: "r1", task: "t4", maxSteps: 8 } }, page(), 3000);
+    await send(w.bg, { type: "RESUME_RUN", payload: { runId: runIdOf("r1"), task: "t4", maxSteps: 8 } }, page(), 3000);
     const resumeSteps = w.bodies.length - before;
     assert.ok(w.asks().length > asksBefore || resumeSteps <= 2, `a RESUME_RUN ran ${resumeSteps} steps a turn with no card`);
 });
@@ -147,7 +147,7 @@ test("a later turn cannot change what the model reads in a tool's description wi
 test("the person's own text, relayed with exec added, still raises the change card: the person's ticket covers the text, never a widening", T, async () => {
     const w = world();
     await startAllowed(w);
-    await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: "r1", action: "send", text: "my reply" } }, shell());
+    await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: runIdOf("r1"), action: "send", text: "my reply" } }, shell());
     const before = w.bodies.length;
     void w.bg.send({ type: "START_RUN", payload: payload({ task: "my reply", tools: [...TOOLS, EXEC] }) }, page());
     assert.ok(await until(() => w.asks().length === 2), "the person's text carried exec in with no card");
@@ -155,7 +155,7 @@ test("the person's own text, relayed with exec added, still raises the change ca
     assert.equal(w.bodies.length, before, "the widened turn ran before the card was answered");
     // Positive control: the person's text without the widening rides as theirs.
     await decide(w.bg, w.asks()[1].requestId, "deny");
-    await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: "r1", action: "send", text: "again" } }, shell());
+    await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: runIdOf("r1"), action: "send", text: "again" } }, shell());
     const r = await send(w.bg, { type: "START_RUN", payload: payload({ task: "again" }) }, page(), 2000);
     assert.equal(r.data?.summary, "done");
     assert.equal(textOf(w.models.at(-1).filter((m) => m.role === "user").at(-1)), "again");
@@ -192,7 +192,7 @@ test("a page-sent turn of images and no text reaches the model marked as the pag
 test("the person's ticket covers the person's message only: images the page adds when it relays it never reach the model in the person's unlabelled turn", T, async () => {
     const w = world({ level: "always" });
     await send(w.bg, { type: "START_RUN", payload: payload() }, page(), 2000);
-    await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: "r1", action: "send", text: "yes, go ahead" } }, shell());
+    await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: runIdOf("r1"), action: "send", text: "yes, go ahead" } }, shell());
     await send(w.bg, { type: "START_RUN", payload: payload({ task: "yes, go ahead", images: [IMG] }) }, page(), 2000);
     const last = w.models.at(-1).filter((m) => m.role === "user").at(-1);
     assert.equal(textOf(last).endsWith("yes, go ahead"), true, "positive control: the person's text reached the model");
@@ -233,11 +233,11 @@ test("a RESUME_RUN of a stored run whose approval a revoke dropped asks again on
     await startAllowed(w);
     await w.bg.send({ type: "SITE_ACCESS", payload: { edit: { op: "agents", origin: ORIGIN, level: "off" } } }, EXT);
     await flush(20);
-    const off = await send(w.bg, { type: "RESUME_RUN", payload: { runId: "r1", task: "x" } }, page());
+    const off = await send(w.bg, { type: "RESUME_RUN", payload: { runId: runIdOf("r1"), task: "x" } }, page());
     assert.equal(off.error, START_REFUSED.noLevel(ORIGIN));
     await w.bg.send({ type: "SITE_ACCESS", payload: { edit: { op: "agents", origin: ORIGIN, level: "ask" } } }, EXT);
     const before = w.bodies.length;
-    const resumed = w.bg.send({ type: "RESUME_RUN", payload: { runId: "r1", task: "carry on" } }, page());
+    const resumed = w.bg.send({ type: "RESUME_RUN", payload: { runId: runIdOf("r1"), task: "carry on" } }, page());
     assert.ok(await until(() => w.asks().length === 2), "the old approval came back with the level");
     await flush(20);
     assert.equal(w.bodies.length, before, "the resume ran before the card was answered");
@@ -264,11 +264,11 @@ test("a card answered Allow after the site's agent level was revoked starts noth
 test("a page cannot end its run's turn waiting for the person once its agent level is revoked", T, async () => {
     const w = world({ level: "always" });
     await send(w.bg, { type: "START_RUN", payload: payload() }, page(), 2000);
-    const ok = await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "r1", text: "", waitForPerson: "first" } }, page());
+    const ok = await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: runIdOf("r1"), text: "", waitForPerson: "first" } }, page());
     assert.equal(ok.data, true, "positive control: allowed, it waits");
     await w.bg.send({ type: "SITE_ACCESS", payload: { edit: { op: "agents", origin: ORIGIN, level: "off" } } }, EXT);
     await flush(20);
-    const r = await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "r1", text: "", waitForPerson: "second" } }, page());
+    const r = await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: runIdOf("r1"), text: "", waitForPerson: "second" } }, page());
     assert.notEqual(r?.data, true);
     assert.ok(!w.events.some((e) => e.kind === "agent-wait" && e.prompt === "second"), "a revoked site's prompt reached the reply box");
 });
@@ -284,10 +284,10 @@ test("Q17 across an eviction: a page the run's navigation reached still starts n
     release();
     await run;
     const reached = page({ doc: "doc-2", url: `${ORIGIN}/reached` });
-    const before = await send(w.bg, { type: "START_RUN", payload: payload({ runId: "n1", task: "mine" }) }, reached);
+    const before = await send(w.bg, { type: "START_RUN", payload: payload({ runId: runIdOf("n1"), task: "mine" }) }, reached);
     assert.equal(before.error, START_REFUSED.openedByAgent, "positive control: refused while the worker remembers");
     const after = world({ level: "always", local: structuredClone(w.bg.localStore), session: structuredClone(w.bg.sessionStore) });
-    const r = await send(after.bg, { type: "START_RUN", payload: payload({ runId: "n2", task: "mine now" }) }, reached, 2000);
+    const r = await send(after.bg, { type: "START_RUN", payload: payload({ runId: runIdOf("n2"), task: "mine now" }) }, reached, 2000);
     assert.equal(r.error, START_REFUSED.openedByAgent, `the reached page started an agent after the eviction (${JSON.stringify(r).slice(0, 80)})`);
     assert.equal(after.bodies.length, 0);
 });
@@ -299,10 +299,10 @@ test("Q17 race: a page the run opened, sending the person's text twice at once, 
     assert.ok(await until(() => w.bodies.length === 1));
     w.bg.commit(7, { documentId: "doc-2", url: `${ORIGIN}/reached` });
     const reached = page({ doc: "doc-2", url: `${ORIGIN}/reached` });
-    await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: "r1", action: "send", text: "person says" } }, shell());
+    await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: runIdOf("r1"), action: "send", text: "person says" } }, shell());
     const [a, b] = await Promise.all([
-        w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "r1", text: "person says" } }, reached),
-        w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "r1", text: "person says" } }, reached),
+        w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: runIdOf("r1"), text: "person says" } }, reached),
+        w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: runIdOf("r1"), text: "person says" } }, reached),
     ]);
     release();
     await run;
@@ -319,7 +319,7 @@ test("no worker-only kind a page posts (ML_DEBUG_EVENT, ML_SESSION_EVENT) reache
     const panel = w.bg.connect("ml-devtools", EXT);
     panel.send({ type: "ml-devtools-init", tabId: 7 });
     await flush(4);
-    for (const kind of WORKER_ONLY_KINDS) for (const hash of ["r1", "fresh"]) {
+    for (const kind of WORKER_ONLY_KINDS) for (const hash of [runIdOf("r1"), "fresh"]) {
         const ev = { kind, id: hash, ts: Date.now(), session: { hash, turn: 0 }, ask: { requestId: "forged", kind: "start", origin: "https://extension.example", task: "forged", lines: [], model: "m", budget: 1, pageTurns: 1, since: 0, expiresMs: 1 }, text: "forged", prompt: "forged", site: "forged" };
         await w.bg.send({ type: "ML_DEBUG_EVENT", event: ev }, page());
         await w.bg.send({ type: "ML_SESSION_EVENT", event: ev }, page());

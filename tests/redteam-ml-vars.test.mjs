@@ -20,7 +20,7 @@ import { CellVars } from "../src/python/cell-vars.ts";
 import { runOn } from "./isolated-harness.mjs";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 
 // The wire door reads `chrome` and `indexedDB`: one mock for this file (the same as tests/ml-vars-wire.test.mjs). The
 // direct rows build their own store, and runOn's vm contexts pass their own `indexedDB`.
@@ -434,7 +434,7 @@ async function pageBuiltRun(calls, { autoRO = false } = {}) {
     });
     const panel = bg.connect("ml-devtools");
     panel.send({ type: "ml-devtools-init", tabId: 7 });
-    const hash = "pagerun-vars-1";
+    const hash = runIdOf("pagerun-vars-1");
     const sender = { tab: { id: 7, url: SITE.url }, url: SITE.url, origin: new URL(SITE.url).origin, frameId: 0 };
     const tools = [{ name: "exec", description: "exec", parameters: { type: "object", properties: { js: { type: "string" } } }, requiresApproval: true, capabilities: [] }];
     void bg.send({ type: "START_RUN", payload: { runId: hash, task: "calls", systemPrompt: "sys", tools, model: "m", think: null, maxSteps: 20, surface: "off", autoApproveReadonly: autoRO,

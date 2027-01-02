@@ -783,7 +783,7 @@ The build starts after this section and #2082 merge.
 
   | The stopped cell | The clause |
   | --- | --- |
-  | the stop ended the sandbox | `this run's names are lost.` |
+  | the stop ended the sandbox, or Python crashed before the cell ended | `this run's names are lost.` |
   | the interrupt ended it: approved, or it still finished | `this run's names are kept, including those this cell had set.` |
   | the interrupt ended it: run unasked, and it did not finish | `this run's earlier names are kept, not those this cell set.` |
   | the interrupt ended it, and the sandbox did not say which | `this run's earlier names are kept; those this cell set may not be.` |

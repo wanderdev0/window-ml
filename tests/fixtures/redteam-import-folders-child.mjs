@@ -15,7 +15,17 @@ import { allocFilesShared } from "../../src/python/files-wire.ts";
 // back what it wrote). stdout's last line: { answers, opens: [{ phase, path, cwd }], reads }.
 const input = JSON.parse(fs.readFileSync(0, "utf8"));
 let phase = "boot";
-setTimeout(() => { process.stderr.write(`no answer in phase ${phase}\n`, () => process.exit(3)); }, 90000);
+// The exit timer is on a thread of its own: an endless cell holds this one, and a timer here would never fire. From
+// there only a signal ends the process. `at` is the phase as that thread can read it, -1 while booting.
+const at = new Int32Array(new SharedArrayBuffer(4)).fill(-1);
+new Worker(`const { at, ms } = require("node:worker_threads").workerData;
+setTimeout(() => {
+    const phase = Atomics.load(at, 0);
+    try { require("node:fs").writeSync(2, "no answer in phase " + (phase < 0 ? "boot" : phase) + "\\n"); }
+    finally { process.kill(process.pid, "SIGKILL"); }
+}, ms);`, { eval: true, workerData: { at, ms: 90000 } }).unref();
+/** Name the step the child is at, for the opens it records and for the exit timer. */
+function setPhase(i) { phase = String(i); Atomics.store(at, 0, i); }
 const say = process.stdout.write.bind(process.stdout);
 console.log = console.warn = console.info = () => {};
 
@@ -61,7 +71,7 @@ globalThis.self = Object.assign(Object.create(globalThis), {
     location: { href: pathToFileURL(shim + "/").href },
     postMessage: (m, transfer) => {
         if (m?.filesReq || typeof m?.filesAbandon === "number") server.postMessage(m, transfer ?? []);
-        else { if (m?.booted) phase = "0"; posted.push(m); }
+        else { if (m?.booted) setPhase(0); posted.push(m); }
     },
     addEventListener: (type, fn) => { if (type === "message") handler = fn; },
 });
@@ -79,7 +89,7 @@ async function answer(id) {
 }
 const answers = [];
 for (const [i, step] of input.steps.entries()) {
-    phase = String(i);
+    setPhase(i);
     const id = i + 1;
     if (step.ctl) {
         try { answers.push({ ctl: step.ctl.op, value: await ctl(step.ctl.op, ...(step.ctl.args ?? [])) }); }

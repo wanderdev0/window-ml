@@ -9,7 +9,7 @@ import { test, after } from "node:test";
 import assert from "node:assert";
 import { Worker } from "node:worker_threads";
 import { JSDOM } from "jsdom";
-import { evalReadonly, NotInDialect, Denied, ResourceStop, STEP_BUDGET } from "../src/readonly-exec.ts";
+import { evalReadonly, NotInDialect, Denied, NeedsPage, ResourceStop, STEP_BUDGET } from "../src/readonly-exec.ts";
 import { AnswerSet, makeAnswerFacade } from "../src/pointers/answer-set.ts";
 import { vectors } from "./dialect-vectors.mjs";
 import { watchdogMs, assertNotHung } from "./fixtures/hang-watchdog.mjs";
@@ -296,6 +296,33 @@ test("a page-realm survey runs the page's own code when it reads a page value: t
     assert.equal(ran, 1, "the getter ran once, as a read in the page's world does");
     // The page leg's refusal of pointer reads is tests/delegation.test.mjs; ml.current is a refusal on the page realm.
     await assert.rejects(evalReadonly("ml.current", doc, { getModel: async () => "m" }), NotInDialect, "the page leg has no ml.current");
+});
+
+test("a page-realm survey runs a page object's own `then` when it waits for it, and the worker realm names no page value", async () => {
+    for (const js of ["await p.t", "return p.t", "await Promise.all([p.t])", "return p.t.then((x) => x)"]) {
+        let ran = 0;
+        const doc = new JSDOM("<!doctype html><body></body>").window.document;
+        doc.p = { t: { then(done) { ran++; done(5); } } };
+        await evalReadonly(`const p = document.p; ${js}`, doc, {});
+        assert.equal(ran, 1, js);
+        await assert.rejects(evalReadonly(`const p = document.p; ${js}`, null, {}, undefined, { realm: "worker" }), NeedsPage, js);
+    }
+});
+
+test("a page-realm survey runs the `toJSON` of a page's function inside a page array or object, and none of one it read by name", async () => {
+    const counted = async (js) => {
+        let ran = 0;
+        const doc = new JSDOM("<!doctype html><body></body>").window.document, f = () => 1;
+        f.toJSON = () => { ran++; return 2; };
+        doc.p = { f, list: [f], object: { a: f } };
+        const { value } = await evalReadonly(`const p = document.p; return JSON.stringify(${js})`, doc, {});
+        await assert.rejects(evalReadonly(`const p = document.p; return JSON.stringify(${js})`, null, {}, undefined, { realm: "worker" }), NeedsPage, js);
+        return [value, ran];
+    };
+    assert.deepEqual(await counted("p.list"), ["[2]", 1]);
+    assert.deepEqual(await counted("p.object"), ['{"a":2}', 1]);
+    assert.deepEqual(await counted("{ a: p.f }"), ["{}", 0]);
+    assert.deepEqual(await counted("[p.f]"), ["[null]", 0]);
 });
 
 test("the argument walk reads an object's members as data and a page ARRAY's elements directly: an index getter runs", async () => {

@@ -2,6 +2,7 @@
 // outlives the worker, with eviction inferred from a heartbeat and page reports kept from crowding it out.
 import { test } from "node:test";
 import assert from "node:assert";
+import { StorageRing } from "../src/log/storage-ring.ts";
 import { HousekeepingLog, sanitizeReport, trimRing, eventsForReader, LOG_KEY, SEEN_KEY, LOG_CAP, PAGE_CAP, IDLE_EVICT_MS } from "../src/log/housekeeping.ts";
 
 function area(seed = {}) {
@@ -158,4 +159,50 @@ test("a read racing the worker's start still sees the start's events", async () 
     const log = new HousekeepingLog(a, () => 60_000);
     void log.start();
     assert.deepEqual((await log.all()).map((e) => e.kind), ["evicted-inferred", "start"]);
+});
+
+// --- what a ring's flush() answers ---
+
+/** A ring over a fake area whose reads and writes fail while `fail.get` / `fail.set` is on. */
+function ring() {
+    const a = area();
+    const fail = { get: false, set: false };
+    const r = new (class extends StorageRing { add(x) { this.push(x); } })(
+        { get: async (k) => { if (fail.get) throw new Error("read"); return a.get(k); }, set: async (o) => { if (fail.set) throw new Error("quota"); return a.set(o); } },
+        "k", (records) => records);
+    return { r, a, fail };
+}
+
+test("flush() answers true when the buffered records are written, and when there is nothing to write", async () => {
+    const { r, a, fail } = ring();
+    assert.equal(await r.flush(), true, "nothing buffered");
+    r.add(1);
+    assert.equal(await r.flush(), true);
+    assert.deepEqual(a.store.k, [1]);
+    fail.set = true;
+    assert.equal(await r.flush(), true, "nothing buffered, so nothing was lost");
+});
+
+test("flush() answers false, without rejecting, when the write or the read before it fails", async () => {
+    for (const which of ["set", "get"]) {
+        const { r, fail } = ring();
+        fail[which] = true;
+        r.add(1);
+        assert.equal(await r.flush(), false, which);
+    }
+});
+
+test("one failed batch leaves a later good one answering true, asked after it or while it is still being written", async () => {
+    const { r, a, fail } = ring();
+    const set = a.set;
+    let failures = 1;
+    a.set = async (items) => { if (failures-- > 0) throw new Error("quota"); return set(items); };
+    r.add("lost");
+    const first = r.flush();
+    r.add("kept");
+    const second = r.flush();
+    assert.deepEqual(await Promise.all([first, second]), [false, true]);
+    r.add("after");
+    assert.equal(await r.flush(), true);
+    assert.deepEqual(a.store.k, ["kept", "after"]);
 });

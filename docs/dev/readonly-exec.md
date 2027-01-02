@@ -144,14 +144,20 @@ incomplete and stay safe. Where a string, a comment, a regex or a statement ends
   environment's or an earlier exec's by the evaluator, when the read is reached. Two arrows may name each other.
 - A `var` is read directly in a function's body or the script's. In a block, a branch or a loop it is refused, and
   `using` is refused everywhere.
+- A function declaration is read directly in a function's body or the script's. It exists before the first statement
+  there, and the last of one name is the one that exists. In a block, a branch or a loop it is refused: JavaScript
+  also gives its name to the function around the block. Known difference, in the asking direction: a declared function
+  can be called before a name it reads from outside has been declared; JavaScript may answer, the dialect asks when
+  that read is reached, and it never reads the environment's or an earlier exec's name of that spelling.
 - `arguments` is refused wherever it is read.
 - `new X` builds the builtin X, so it is refused where the script or an earlier exec declares a name X.
 - Known difference: a member read of `null` or `undefined` (`const a = null; return a.b`) is `undefined` in a survey,
   where JavaScript throws. A policy is strict: it breaks.
+- Known difference: a caught error gives a script its name and its message, so its `stack` reads as `name: message`.
+  `JSON.stringify` with `stack` in a list of names, or with an object or a function in it, asks.
 - A refusal of a text that is not JavaScript quotes at most one character of it, and gives the line.
 - `readPolicy` also reads zero or more `const` declarations followed by exactly one function declaration, the last
-  statement, as a policy whose function that is. Any other source, and every script, is read as JavaScript reads it: a
-  function declaration there is refused.
+  statement, as a policy whose function that is. In any other policy a function declaration is refused.
 
 What each statement JavaScript ends at a line break, and each statement keyword the dialect lacks, gets:
 
@@ -159,31 +165,47 @@ What each statement JavaScript ends at a line break, and each statement keyword 
 | --- | --- |
 | `return` and a line break | `return` of `undefined`, as in JavaScript |
 | `a` and a line break, then `++b` or `--b` | two statements, as in JavaScript |
-| `break`, `continue`, with or without a line break after | one statement that asks when it is reached |
+| `break`, `continue`, with or without a line break after | one statement, as in JavaScript |
 | `throw <expression>` | one statement that asks when it is reached; its expression is never evaluated |
 | `throw` and a line break | refused, a syntax error in JavaScript |
 | `do … while (…)` without a `;` | as in JavaScript |
-| `switch`, `with`, `debugger`, `class`, `function*`, `yield`, a label (`break` with one too) | refused before anything runs |
+| `with`, `debugger`, `class`, `function*`, `yield`, a label (`break` with one too) | refused before anything runs |
 
 - Expressions: literals, identifiers, member access (`.x`, `?.x`, `[e]`,
   `?.[e]`), calls (`f(a)`, `?.(a)`, spread arguments), arrows and function expressions, array and object literals
   (with spread and shorthand; a key is a name, a string or a decimal number, which becomes the string JS makes of it,
   `{ 1.50: x }` is `{ "1.5": x }`; a `__proto__` key is refused in every spelling, since it would set the new object's
-  prototype to a value the script did not build), `new Ctor(…)` for a bare name, unary `! - + typeof`, binary arithmetic and comparison,
+  prototype to a value the script did not build), `new Ctor(…)` for a bare name, unary `! - + ~ typeof`, binary arithmetic, comparison and the bit operators `& | ^ << >> >>>`,
   `**` (tighter than `*`, right-associative; an unparenthesised unary operand on its left — `-2 ** 2`, `await x ** 2`
   — is refused, as JavaScript refuses it; a BigInt operand is refused because its cost grows with the exponent inside
-  one operation), `&& || ??`, the ternary, `await`, assignment (`=` and `+= -= *= /= %=`) and `++`/`--`, prefix or
+  one operation), `&& || ??`, the ternary, `await`, assignment (`=`, `+= -= *= /= %=` and `&= |= ^= <<= >>= >>>=`) and `++`/`--`, prefix or
   postfix, whose target is either a member of a container the script built or a bare name the script declared. A compound
   assignment runs in JavaScript's order: the object and the key once, then the old value, then the right side, then the write.
-- Statements: `const`/`let`/`var` with one declarator (or a shorthand array or object destructuring pattern),
-  `if`/`else`, `for (const x of …)` (the loop variable a name or the same shorthand pattern, `for (const [k, v] of
+- A bit operator takes each operand through the same conversion check as `-`, so a page object is refused before its `valueOf` runs. A BigInt
+  operand asks, except with `>>>`, which is JavaScript's TypeError. `&= |= ^= <<= >>= >>>=` follow the rule of `+=`.
+- Statements: function declarations, `const`/`let`/`var` of one or several names, each with a value (`const a = 1, b = a`), or with none after `let` (`let x;` is `undefined`; `var x;` asks;
+  a name may be a shorthand array or object destructuring pattern; `declarators` makes one node of each), `if`/`else`, `for (const x of …)` (the loop variable a name or the same shorthand pattern, `for (const [k, v] of
   Object.entries(o))`, bound per iteration through `bindPattern` like a `const`), `try`/`catch`/`finally`, `return`, blocks, expression statements. The value of
   a program is its last expression statement or its `return`.
-- `while (test) body` and `do body while (test)` (ruling 104, "Halting"), in the EXEC realm only: a policy that contains one is refused when it is parsed (`policy-realm.ts`), and so will be `break`, `continue` and the classic `for` when they join. Every turn spends steps like any node, so the step budget bounds them; the one refusal made at parse time is a loop that cannot end (`while (true) {}`, below). `return` is the only way out of a loop: a loop that reaches a `break`, `continue` or `throw` asks (`tests/readonly-while.test.mjs` pins it).
-- Deliberately absent: C-style `for(;;)`, `for…in` (a prototype-chain read), the short-circuiting
+- `while (test) body`, `do body while (test)` and `for (init; test; update) body` (ruling 104, "Halting"), in the EXEC realm only: a policy that contains one is refused when it is parsed (`policy-realm.ts`), and so are `break` and `continue`. Every turn spends steps like any node, so the step budget bounds them; the one refusal made at parse time is a loop that cannot end (`while (true) {}`, below). `break` and `continue`, unlabelled, go to the nearest loop; a label is refused where it is read, and a loop that reaches a `throw` asks.
+- `switch (x) { case a: … default: … }`, in the EXEC realm only. The cases are tried in the order written, each test compared with `===` and
+  charged as one; `default` may stand anywhere and is taken only when no case matches; a case without a `break` goes on into the next. A `break`
+  leaves the `switch`, and a `continue` goes to the loop around it. A `const`, `let`, `var` or `function` directly in a case asks: a `switch` is one
+  scope, where a skipped case leaves its name unset (a `var` reads `undefined` there, the others throw), and the evaluator would read an outer name.
+  In braces a `const` or `let` is read.
+- `{ a, ...rest }`: `rest` is a new object of the script's own, holding the source's own enumerable properties that the pattern does not name, each
+  read through the member-read guard and charged a step, as `{ ...o }` copies them (`copyFields`): a source with an own `__proto__` key asks in both.
+  Both take the source's names once and ask for each again at its turn: a key an earlier getter deleted is not in the copy, nor is one it added.
+  With a rest, `null` and `undefined` throw a TypeError, as in JavaScript.
+- `Object.groupBy(items, f)`: the items are judged as `Array.from`'s are, `f`'s answer as a key of an object is, and the result and its groups are the
+  script's own; a group named `__proto__` is an own key of an object that has no prototype. `toSorted(f)` is judged and charged as `sort` is, and builds
+  a new array, so it may be called on an array the script did not build.
+- In a `for (init; test; update)` each part may be left out; a missing test is a test that is always true. What its `let` declares is copied into a new frame
+  before each turn's test, so a function made in one turn keeps that turn's value, as in JavaScript; a copied name spends a step. A `var` there asks, and so does the comma operator.
+- Deliberately absent: `for…in` (a prototype-chain read), the short-circuiting
   compound forms `||= &&= ??=` (whether the write happens at all depends on the value, and a form whose effect you
   have to evaluate the operand to predict is the wrong one for a dialect that exists to be predictable), classes,
-  generators, getters, labels, `break`, `continue`, `throw`, `switch`, `this`, `delete` of anything but a name an earlier exec left.
+  generators, getters, labels, `throw`, `this`, `delete` of anything but a name an earlier exec left.
 
 #### Assignment to a bare name
 
@@ -225,11 +247,12 @@ are enforced.
 page's view, and `ml` (a facade, below). Nothing else is reachable by name: an unknown identifier is `Denied`.
 
 **Reads.** Every property read goes through `guardKey`: `DENIED_PROPS` (`constructor`, `__proto__`, `prototype`,
-`ownerDocument`, `defaultView`, `contentWindow`, `location`, `cookie`, `window`, the CSS-object hops back to a
-document, …) throws, whether the key is static or computed at run time. A method read as a value becomes
-`METHOD_REF`, an inert stand-in that is truthy and typed `function`, so `el.closest && el.closest('x')` works, but
-calling it throws, so a method can never be carried past the call gate. A live DOM collection read as a property
-becomes a real array; a DOMTokenList (`classList`) does not (below, "A token list keeps its kind").
+`ownerDocument`, `defaultView`, `contentWindow`, `location`, `cookie`, `window`, the CSS-object hops back to a document,
+…) throws, whether the key is static or computed at run time. A symbol as a computed key asks, in a read, a write and a
+change alike. A method read as a value becomes `METHOD_REF`, an inert stand-in that is truthy and typed `function`, so
+`el.closest && el.closest('x')` works, but calling it throws, so a method can never be carried past the call gate. A
+live DOM collection read as a property becomes a real array; a DOMTokenList (`classList`) does not (below, "A token list
+keeps its kind").
 
 **Calls.** A call runs only if one of these holds:
 
@@ -281,7 +304,7 @@ Three rules make it a mechanism rather than a lookup table:
   `Map` are identified by borrowing their prototype's own `size` getter, which throws on anything that is not
   one — a brand no shape-copying can fake. So are `Date` (`Date.prototype.getTime`), a String object
   (`String.prototype.valueOf`), a RegExp (the `global` accessor) and an Array/Set/Map iterator (the intrinsic
-  `next`, `drainIterator`). **Never by `Object.prototype.toString`**: a page answers that tag through a
+  `next`, `iteratorPlace`). **Never by `Object.prototype.toString`**: a page answers that tag through a
   `Symbol.toStringTag` getter, which both picks the kind and RUNS (the red team's pin, #1381,
   `tests/readonly-exec.test.mjs` "a kind is decided by a BRAND").
 
@@ -355,11 +378,19 @@ did. Nor is one that hands back an argument: `new Object(o)` is `o` itself when 
 admitted method, `ml` member, constructor and bare root and fails for one in neither table or in both; at run time a
 name in neither is not marked, so a write to its result asks (`tests/readonly-owned-result.test.mjs`). The limit: a page
 that replaced a listed method on its own object (`list.slice = () => other`, or a regex's own `Symbol.matchAll`) chooses
-what the call returns, and that object is marked. `Object.assign` is the one allowed static that WRITES an argument, so
-its target meets the same rule as `o[k] = v` (owned, a plain object or array, not being iterated). Until 2026-10-15 it
-did not: the method gate is scoped by RECEIVER (`Object`), never looked at the target, and an auto-approved survey could
-assign into `document.body` (`innerHTML`) or into the host's own `Math`, `JSON` and `Array`, which outlive the survey
-and which every later guard calls. Found by the red-team pass on the policy realm.
+what the call returns, and that object is marked. A page array whose `constructor[Symbol.species]` is the page's does
+the same in `concat`, `filter`, `flat`, `flatMap`, `map` and `slice`: each runs that constructor, and the array it
+answers with is marked. `Object.assign` is the one allowed static that WRITES an argument, so its target meets the same
+rule as `o[k] = v` (owned, a plain object or array, not being iterated). Until 2026-10-15 it did not: the method gate is
+scoped by RECEIVER (`Object`), never looked at the target, and an auto-approved survey could assign into `document.body`
+(`innerHTML`) or into the host's own `Math`, `JSON` and `Array`, which outlive the survey and which every later guard
+calls. Found by the red-team pass on the policy realm.
+
+**What a name on the script's own object holds.** A written field and `Object.assign` follow one rule: a key the dialect
+withholds asks, and a page's function arrives as a reference the script cannot call. A call that builds an object from
+data gives it each name as a plain field: the prototype is not changed, a symbol name asks, and a page's function arrives
+as a reference the script cannot call. A call that builds a list keeps its items as they are, and the script reads a
+page's function among them as that same reference (`tests/readonly-fields.test.mjs`).
 
 **What a call writes besides a container.** Two values change by being USED, so the same rule covers them: a script that
 was not asked about uses only its own. A regex with the `g` or `y` flag keeps its place in `lastIndex`: as the receiver
@@ -368,13 +399,20 @@ pattern of `matchAll`, `split` or `search` it is free, because the first two wor
 back. A literal and `new RegExp(re)` are the script's, and a regex with neither flag writes nothing and is free. The
 flags are read by the intrinsic accessors, never the object's own. An iterator is used up by walking it: a spread,
 `for…of`, destructuring, `Object.fromEntries`, `Promise.all` and `Promise.allSettled` ask for one the script did not make
-(`Array.from` and the collection constructors take none at all), and a call that hands back an iterator it did not build
-returns it as it is, never walked. An array, a Set, a Map, a string or a DOM list starts an iterator of its own at each
-walk and stays free. The remaining admitted methods write nothing but an `owned` receiver, and `Object.assign` its
-target: a test calls each admitted method on and with a page's array, Map, Set, Date, regex, iterator and object and
-compares them after (`tests/readonly-owned-result.test.mjs`). Two limits. Any regex use, the script's own included,
-updates the legacy statics (`RegExp.$1`, `RegExp.lastMatch`) of the realm the interpreter runs in. Awaiting a page's
-promise, or calling `then` on it, marks it handled, so a later rejection of it raises no `unhandledrejection` event.
+(`Array.from`, `Object.groupBy` and the collection constructors take neither that nor a `matchAll` iterator), and a call
+that hands back an iterator it did not build returns it as it is, never walked. An iterator the script made is walked
+once, as in JavaScript: a loop left by `break` or `return` leaves the rest for the next walk, and `it.next()` answers.
+Its other methods ask (`it.map`, `it.toArray`). Every walk of it goes by the intrinsic `next`, never the object's own
+(`taken`, `nextOf`). Printed, returned or given to an `ml` member it is the list of what it has left, at any depth of
+what the script built (`listed`). A later use goes on with that list, and asks once the script has written to the
+collection (`writesTo`); a change the page itself makes to its own collection in between is not seen. Its place lives
+as long as the script does: a script that runs again makes its iterators anew, and no name keeps one
+for the next `exec`. An array, a Set, a Map, a string or a DOM list starts an iterator of its own at each walk and stays
+free. The remaining admitted methods write nothing but an `owned` receiver, and `Object.assign` its target: a test calls
+each admitted method on and with a page's array, Map, Set, Date, regex, iterator and object and compares them after
+(`tests/readonly-owned-result.test.mjs`). Two limits. Any regex use, the script's own included, updates the legacy
+statics (`RegExp.$1`, `RegExp.lastMatch`) of the realm the interpreter runs in. Awaiting a page's promise, or calling
+`then` on it, marks it handled, so a later rejection of it raises no `unhandledrejection` event.
 
 **A list handed to `ml.table` is read unasked only when it is the script's own all through.** `ownRecords` asks it of
 the list, of each record and of each object held in a record, before the preflight walks the arguments and before
@@ -414,12 +452,20 @@ Two properties, kept apart on purpose. The bounds below, and the comment stating
 
 **A. Every script halts within the budget.** This is a property of the language, and it is a proof for every program:
 the step count is a natural number that every evaluated node and every iterated element spends, no script can read or
-reset it, and the run ends when it is spent (ruling 104). It needs no restriction on loop forms, so `while` is in.
+reset it, and the run ends when it is spent (ruling 104). It needs no restriction on loop forms, so `while` and `for (;;)` are in.
 
-- Loops: `for…of`, `while`, `do…while`, and the callbacks host methods run over a collection. A `while` holds nothing:
+- Loops: `for…of`, `while`, `do…while`, `for (;;)`, and the callbacks host methods run over a collection. A `while` or a `for (;;)` holds nothing:
   its body may change what its test reads, which is what a counter is. `for…of` still holds its iterable for the
   loop's whole life, and a host call that is handed a callback holds its receiver (and `Array.from`'s source); a
   mutator or a property write on a held collection is `Denied`, so a `while` inside such a loop cannot grow it either.
+- A `for (init; test; update)` in full. The head runs once, and each node in it spends a step. A turn is then: copy each name the
+  head's `let` declares (one step a name), one step for the turn, the test, the body, the update. A turn therefore spends at least
+  one step when every part is empty, whatever the test answers and however the body ends: a `continue` goes on to the copy and
+  the update of the next turn, which spends its own. The number of turns is at most the steps left. Nothing the loop reads is
+  fixed when it starts, so nothing else bounds it, and the names, the test and the update may all be written by the body. A
+  turn's copy is a new frame that the next turn replaces, so a loop keeps at most the frames its own functions hold.
+- A `switch` runs its cases forward once, so it adds no loop. A bit operator is one operation on two 32-bit numbers and spends a step like any
+  node: nothing about halting changes.
 - Calls nest at most `MAX_CALL_DEPTH` (256) deep. Recursion with two self-calls is a tree of 2^256 calls, so depth is no
   bound on cost: the step budget is.
 - **A loop that cannot end is stopped before it runs** (`loopWithoutExit`, `read-script.ts`), as a `ResourceStop` of kind
@@ -427,9 +473,10 @@ reset it, and the run ends when it is spent (ruling 104). It needs no restrictio
   exit. Constant-true is the whole definition: a literal that is truthy (`true`, a non-zero number, a non-empty string)
   or `!` of a falsy literal (`false`, `0`, `""`, `null`, `undefined`). Nothing cleverer is recognised (`-1`, `!!1`,
   `1 < 2`, a variable holding `true`): those loops are bounded by the budget instead. An exit is a `return` anywhere in
-  the body, including inside a nested loop, but not inside a function or arrow, where it leaves that function. The exits
-  are one set (`EXIT_KINDS`) and one completion signal the loops check (`completed`, `evaluator.ts`); today the set
-  holds `return` alone, and an unlabelled `break` or `continue` would join it there. The check is about what the
+  the body, including inside a nested loop, but not inside a function or arrow, where it leaves that function; or a `break`
+  that stands in this loop and not in one nested in it, whose own it would be. A `continue` is no exit: it goes on to the
+  next turn. A `break` inside a `switch` leaves the `switch` and is no exit of the loop around it: `while (true) { switch (x) { case 1: break; } }` is
+  stopped before it runs. The check is about what the
   source says: a `return` that can never be reached counts, and the budget bounds that loop.
 - **A resource stop is an error the model reads, not an approval.** When the budget is spent, or a value passes a size
   cap, or calls nest too deep, the evaluator throws `ResourceStop` (`limits.ts`), which is NOT a `NotInDialect`: the
@@ -446,11 +493,23 @@ reset it, and the run ends when it is spent (ruling 104). It needs no restrictio
   loop discards its sink), nothing is stored (a pointer read only reads, and the stored-cell count lives on the
   evaluator). What it cannot take back is what left the interpreter through a member judged on its own, a program
   `ml.sh` started or an `ml.embed` request; both are bounded and judged as always.
+- **Waiting has a limit of its own** (`wait-clock.ts`). A waiting `await` spends no steps, so a survey waits at most
+  `SURVEY_WAIT_MS` (two minutes) in all for values of its own, and then the call asks the person: `WaitedOut`, a
+  `NotInDialect`, ends it as a Stop does ("Stopped by the run"). The time an `ml` call takes is not counted; a call that
+  never answers holds the survey until the run's Stop. On a page the limit runs on the page's timers, which the page can
+  slow or stop, so the bound there is the worker's: it waits for a survey it sent to the page no longer than
+  `PAGE_SILENCE_CAP_MS` (four minutes, an `ml` call's time included), then the call asks the person and the page's
+  interpreter is told to stop, which a page that blocks its thread does not hear. The content script between them waits ten
+  seconds longer than that for a survey, on the worker's word that the call is one, and 120 s for any other call. A page-built run's own survey has the
+  page's timers only: a page that stalls them holds the run it built itself, until Stop. The timer is the one the page
+  script found as it loaded, which is before the page's own scripts unless it was put into a page already open.
+  `tests/readonly-wait-limit.test.mjs`, `tests/readonly-wait-legs.test.mjs`.
 - **Every resource refusal, and whether it asks.** An error is for a bound the script can work within by being smaller;
   an ask is for a decision that is not the script's to make.
 
 | Bound | Limit | Outcome | Why |
 | --- | --- | --- | --- |
+| time waited for the script's own values (`WaitClock`) | `SURVEY_WAIT_MS` 120 s | asks | what it waits for may still come |
 | steps spent (`tick`) | `STEP_BUDGET` 3,000,000 | error, `steps` | the work does not end; a person cannot make it end |
 | a regex search priced over what is left (`regexCharge`) | what is left of the budget | error, `steps-left` | the same fuel, decided before the search runs |
 | a walk over what is left (`expanded`) | `fuel * EXPANDED_PARTS_PER_STEP`, under `MAX_EXPANDED` | error, `steps-left` | the same fuel |
@@ -469,6 +528,11 @@ reset it, and the run ends when it is spent (ruling 104). It needs no restrictio
   `steps-left` under a small one, because the walk stops at whichever cap is lower.
 - A MUTABLE BINDING does not change any of that. A counter cannot buy call depth, which is fixed by the source, and it
   cannot buy steps, which are spent by every turn.
+
+A waiting `await` spends no steps: a promise that never settles, a page's among them, holds the survey until the run's
+Stop (`tests/readonly-stop.test.mjs`). The worker waits for a survey it sent to the page no longer than
+`PAGE_SILENCE_CAP_MS` (four minutes, `tests/page-reachable.test.mjs`), and then the call asks the person; the page's
+interpreter is not told. A page-built run's own survey and the worker realm have no such cap.
 
 On the page realm a replaced built-in can still loop outside the count (`docs/plan/repl/README.md`, ruling 102); that
 is unchanged.
@@ -560,8 +624,10 @@ Two parts, either of which alone would leave the other half of the bug:
   any other call "may not have stopped", since an approved exec is the page's own JavaScript and nothing can halt it),
   the rest of that message's calls answer `cancelled` without running, and the run ends. No pointer is minted for a
   stopped call, and its stream fan is closed, so a line or a discard arriving after the step's DONE changes nothing.
+  A call the Stop reached before it was answered neither runs nor asks for approval.
 - **The interpreter halts** (`runAsync`'s `stop`, `evalReadonly`'s `signal`). Once the signal aborts, the driver never
-  resumes the generator again, and an await in progress rejects at once. It throws `Stopped`, a `NotInDialect`, so
+  resumes the generator again, and an await in progress rejects at once. A value a script returns is waited for under
+  Stop as an awaited one is (`tests/stopped-call-return.test.mjs`). It throws `Stopped`, a `NotInDialect`, so
   the checkpoint is restored and every caller reads it as a refusal. It is not thrown INTO the script: the `Try` case
   runs a finalizer after a guard error and a finalizer can await and print, so a stop delivered as a throw would let
   `finally { … }` carry on. Checking at awaits is enough: a cancel message can only arrive between tasks, and a
@@ -569,7 +635,8 @@ Two parts, either of which alone would leave the other half of the bug:
 
 Each realm gets the signal its own way: a page-built run passes its own; the worker realm gets the run's controller; a
 survey the worker sent to the page is told by `CANCEL_TOOL_IN_PAGE` → content.ts → the `PAGE_TOOL_CANCEL` window
-message → `stopSurvey(runId)` (run-delegation.ts). That last message is one the PAGE can post too. All a forged one does
+message → `stopSurvey(runId)` (run-delegation.ts). Past the silence cap the same message names one survey (`survey`, an id
+the worker gives each) and ends that one alone: nobody stopped the run, whose next calls and approved exec go on. That last message is one the PAGE can post too. All a forged one does
 is refuse the page's own survey, which on a run that was not stopped reaches the approval gate: a gap that asks the
 person, never one that runs. Tests: `tests/readonly-stop.test.mjs` (the escapes through `try`, `finally`, an async
 IIFE and `.then`; the checkpoint; each realm; the loop) and `tests/e2e/cancel-states.spec.mjs` (Stop in each state a
@@ -727,7 +794,7 @@ Tests: the `stored table` block in `tests/readonly-exec.test.mjs`.
   survey whose exec would run isolated, by its `world` or the default world, or `script-isolated` for one whose
   SCRIPT names `ml.current`, `ml.tasks`, `ml.vars`, `ml.dynamicTools` (function surface on) or a pointer, or names `ml.sh` and reaches past the worker's dialect before any call (`surveyMayEnterPage`);
   neither ever goes to the page's leg) or
-  `readonly-page` (`reads-page` or `refused-in-page`). The step's In is drawn in the worker too (`execIn`), so a survey the
+  `readonly-page` (`reads-page`, `refused-in-page`, or `page-silent` when the page did not answer in time). The step's In is drawn in the worker too (`execIn`), so a survey the
   worker answers never sends its script to the page.
 - **With no tab** (TABLESS_RUN.md, "As built, part 7"; JS_SANDBOX.md), nothing goes to the page's leg. A script that
   reaches for the page, names a world or throws reads C2 before any gate (`noTabExecNoPage`, no-tab.ts). One outside the
@@ -787,7 +854,7 @@ survey AUTO-APPROVES, so a prompt-injected one would hand it over with no human 
 | --- | --- | --- |
 | `page` (default) | `document`, `getComputedStyle`, `ml.queryAll`/`a11y`/`fetch` (cached)/`answer` | the run's context: `ml.current` is a REFUSAL, not `undefined` |
 | `worker` (`sw-readonly.ts`) | `ml.current`, and whatever read-only `ml` the host hands in, `fetch` included (cache-only, over the run's own `fetch_url` reads) | the page: every route to it raises `NeedsPage` |
-| `policy` (`evalPolicy`) | `c`, the call's facts, and the pure builtins | `ml`, the DOM, `console`, the clock (`Date`, `new Date()`), `Promise`; `==` and `!=`; a field `c` does not have. See [The policy realm](#the-policy-realm) |
+| `policy` (`evalPolicy`) | `c`, the call's facts, and the pure builtins | `ml`, the DOM, `console`, the host's clock (its `Date` is its own: the judgement's instant, UTC only), `Promise`; `==` and `!=`; a field `c` does not have. See [The policy realm](#the-policy-realm) |
 
 Three realms are built (the table above). Two more are PROPOSED, neither built: the artifact realm, for an artifact's
 scripts (`docs/spec/ARTIFACTS.md`), and the view realm (2026-12-03), for a provenance template's expressions, modelled
@@ -863,8 +930,9 @@ harmless, `npm test` or `git commit` is not). So:
   `ml.sh` call (`run` or `read`, whatever its outcome: ok, error, denied, aborted), the script never runs again on any leg. Every exit
   that would fall through (`needs-page`, a refusal, a thrown `NotInDialect`, any other throw) is the step's FINAL result instead: an
   error to the model naming each call by program and outcome (no output: it has not been through the bounds a result goes through),
-  saying the script was stopped there and NOT run again, and that the page work belongs in its own exec. A run-log record
-  (`routing` / `readonly-sh-stopped`) says which exit it was.
+  saying the script was stopped there and NOT run again, and that the page work belongs in its own exec. A survey that spent its
+  waiting time says that instead, with the limit's figure, and nothing about page work. A run-log record (`routing` /
+  `readonly-sh-stopped`) says which exit it was.
 - **Started means counted before the judge**, not after the answer: a call waiting on a nested ask already blocks the re-run.
 - **No static pre-scan.** A script that names `ml.sh` and, say, `ml.queryAll` is not refused up front: it loses valid scripts that
   never reach the page branch. The cost is the stop above, which only happens to a script that actually did both, in that order.
@@ -1039,8 +1107,15 @@ which tests an absence, does fire (the policy-sh interview's S4, 2026-10-22). `h
 `uses` throw on an operation or kind outside the algebra (`has("wirte")`), so a misspelt name is a broken policy and not
 a `deny` that never fires.
 
-What the realm leaves out: `ml`, `document`, `getComputedStyle`, `console`, `Date` and `new Date()` (the clock is not a
-fact of the call: a policy is a function of the call alone), and `Promise` (a policy is evaluated synchronously, by
+`Date` in this realm is not the host's. `src/readonly-exec/policy-date.ts` makes a frozen, strict object with `now`,
+`parse` and `UTC`, and `new Date(…)` answers a frozen, strict date: both are in the evaluator's `strict` set, so a member
+they lack is a refusal, never `undefined`. The time is the instant `evalPolicy` is given (`Evaluator.clock`, which notes
+the read as `c.now` does). A date is known by a WeakMap of the ones made there, and the evaluator asks it before its
+own rules in four places: an operator (`dateOperator`), a conversion (`converts`, which lets `Number` and unary `+` have
+the number and refuses the rest), a lookup by identity (an array's `includes`, a Set's `has`), and the walk before a
+serialisation (which counts its ISO text). What is allowed and refused: `docs/spec/POLICIES.md`, "Dates in a rule".
+
+What the realm leaves out: `ml`, `document`, `getComputedStyle`, `console`, and `Promise` (a policy is evaluated synchronously, by
 `runSync`, so an `await` is a refusal). The rest of the contract is the dialect's unchanged: no string compiled, the
 denied properties, the method gate by receiver kind, ownership (`c` is not the script's, so no write reaches it, and the
 caller's facts are copied, never frozen in place), `riskyRegex`, and halting by construction.
@@ -1153,20 +1228,31 @@ all fixed with HALTING cases in the same file;
 over deep nesting (5,000 levels, 755 ms). Polynomial regex backtracking, open when this was written, is priced since 2026-10-22 (the `REGEX_UNITS_PER_STEP`
 row). Open: DOM query cost on the page realm (Known gaps).
 
-**5. Reads that run page code, or make the browser fetch.** On the page realm, yes, every one of the listed hooks runs the
-page's code: a getter, a `Proxy` trap, `valueOf`/`toString`/`Symbol.toPrimitive` in any coercion (the dialect checks no
-type before coercing, beyond the expansion walk), `toJSON` in `JSON.stringify` (a `toJSON` is also something a SCRIPT
-can write, in either realm, on an object or array it built: the expansion walk refuses an array or a plain object
-carrying one, whoever wrote it, since what it returns would be serialised unwalked), `Symbol.iterator` in a spread or
-`for…of` over a page iterable, and a redefined prototype method, which is every built-in call. Accepted, as above: it is the page's
-world and the page leg holds nothing of the run's. `tests/readonly-soundness.test.mjs` pins that a getter runs and that
-the page realm has no `ml.current`. The worker realm reads only copies of data (`ml.current`, deep-copied; pointer values,
-strings and tables), and the expansion walk added here reads members as data, never running a getter. Network: none.
-In Chromium 151 a survey that reads computed style (background images, fonts, a `::before` URL), geometry (`offsetHeight`,
-`getBoundingClientRect`, `innerText`) and attributes of elements in a `display:none` subtree, on a `display:none` element
-and of a lazy image below the fold starts no request (`tests/e2e/readonly-loads.spec.mjs`, the dialect bundled into a real
-page). Settled by measurement, not by the specification, which does not say. A read that forces layout costs time, which
-is the page realm's DOM gap above.
+**5. Reads that run page code, or make the browser fetch.** On the page realm, yes for a read: a getter, a `Proxy` trap,
+a page object's own `then`, run by `await`, `return`, `Promise.all` and `.then()`, `toJSON` in `JSON.stringify` (a
+`toJSON` is also something a SCRIPT can write, in either realm, on an object or array it built: the expansion walk
+refuses an array or a plain object that carries one as its own field, whoever wrote it, since what it returns would be
+serialised unwalked. It does not refuse a FUNCTION that carries one: a page's function inside a page array or a page
+object has its `toJSON` run. `JSON.stringify({ a: f })` and `JSON.stringify([f])` with `f` read from the page by name
+run none, since such a read gives the inert reference. The `then` and the `toJSON` entries hold for a page's function as
+for any page object, also when it is an item of a list the script built or what a callback answered; the function itself
+is never called), `Symbol.iterator` in a spread, `for…of`, destructuring,
+`Promise.all` or `Promise.allSettled` over a page iterable, and a redefined prototype method, which is every built-in
+call. Accepted, as above: it is the page's world and the page leg holds nothing of the run's. A conversion is not among
+them: what a host call or an operator would convert is judged first, so a page object's `valueOf`, `toString` and
+`Symbol.toPrimitive` do not run (`converts`, below). The same judging covers a String or Number object written as JSON,
+each own field of an options object or array, and a String object that is walked. A method the script calls by name on a
+page's value (`o.toString()`, `o.join(',')`) is a call, not a conversion, and is the page's if the page redefined it. So
+is what a search calls on a page's regex: its `exec`, its `Symbol.match` and the like. The collection constructors,
+`Array.from` and `Object.fromEntries` take no iterator from a page. `tests/readonly-soundness.test.mjs` pins that a
+getter, a page object's `then` and a page function's `toJSON` run, and that the page realm has no `ml.current`. The
+worker realm reads only copies of data (`ml.current`, deep-copied; pointer values, strings and tables), and the
+expansion walk added here reads members as data, never running a getter. Network: none. In Chromium 151 a survey that
+reads computed style (background images, fonts, a `::before` URL), geometry (`offsetHeight`, `getBoundingClientRect`,
+`innerText`) and attributes of elements in a `display:none` subtree, on a `display:none` element and of a lazy image
+below the fold starts no request (`tests/e2e/readonly-loads.spec.mjs`, the dialect bundled into a real page). Settled by
+measurement, not by the specification, which does not say. A read that forces layout costs time, which is the page
+realm's DOM gap above.
 
 **6. The fallback.**
 
@@ -1293,20 +1379,23 @@ unsafely" — new tests prove the new surface keeps that.
   internal slot (`policy.ts`: `isStringObject`, `isRegExpObject`, `drainIterator`); the internal slots are realm-agnostic, so a foreign realm's real value still passes.
 - **`join` turns only data into text.** The host's `join` coerces each element by running its own `toString`/`valueOf`, so an
   array reaching `join`, `toString`, `+`, a template or a `sort` with no comparator (its default order is by `ToString`, and `sort(undefined)` is that sort) is checked first (`evaluator.ts` `joinsData`, before `expands`): a primitive or an
-  array of them passes; any other element (a page object, a script-built one with a `toString` arrow, a Date, a function) is
+  array of them passes, where each array at every level, but for the receiver of a method called by name, finds this realm's own `toString`, `join` and `valueOf` and no
+  `Symbol.toPrimitive` (`arrayConvertsByIntrinsics`, by descriptors up the prototypes), so an array or a class with a conversion of its own, and another realm's array, ask when they are converted; any other element (a page object, a script-built one with a `toString` arrow, a Date, a function) is
   `NotInDialect`, as is an object or function SEPARATOR (judged by `typeof`, before anything stringifies it), a getter or an inherited index (own data descriptors are read, never run). A Proxy array's traps are page
-  code by design and are not made worse.
+  code by design and are not made worse, here and in `Object.fromEntries`, which reads its pairs the same way.
 - **Whatever a host call or an operator CONVERTS is judged once, by provenance** (`evaluator.ts` `converts`). A host method converts an
   object argument with ToString or ToNumber, which runs the object's own `toString`/`valueOf`, so each converting position
   (`CONVERTS` in `policy.ts`, by receiver kind and method: the string, array-index, number, Math, `Number.parse*`, `Date.parse`/`UTC`,
-  `JSON.parse`, DOM finder, `getAttribute`/`matches`/`closest`, `getPropertyValue`/`item` and locale-options positions), the converting
-  bare roots (`String`, `Number`, `parseInt`, `parseFloat`, `isNaN`, `isFinite`, `getComputedStyle`'s pseudo-element), the converting constructors (`CTOR_CONVERTS`: `new Date`, `new String`, `new Number`, `new RegExp`, `new Error`; a collection constructor's iterable is judged by `iterates`: only a string, an array, a Set or a Map with no `Symbol.iterator` of its own, since the host would call a page's iterator, and `Array.from`'s first argument by the same rule plus a DOM collection or a script-built array-like; `JSON.stringify`'s space is `CONVERTS` position 2; `NO_CTOR_CONVERSION` holds the rest, and a test enumerates `SAFE_CONSTRUCTORS`), and every operand
+  `JSON.parse`, DOM finder, `getAttribute`/`matches`/`closest`, `getPropertyValue`/`item`, regex-search and locale-options positions, the last by each field too: `READS_FIELDS`, the host being handed a copy of the judged fields), the converting
+  bare roots (`String`, `Number`, `parseInt`, `parseFloat`, `isNaN`, `isFinite`, `getComputedStyle`'s pseudo-element), the converting constructors (`CTOR_CONVERTS`: `new Date`, `new String`, `new Number`, `new RegExp`, `new Error`; a collection constructor's iterable is judged by `iterates`: only a string, an array, a Set or a Map with no `Symbol.iterator` of its own, since the host would call a page's iterator (one whose class or realm answers another iterator is given as a list of its contents, read by the intrinsic `forEach` or as own data), and `Array.from`'s first argument by the same rule plus a DOM collection or a script-built array-like; `Object.fromEntries`'s argument by the collection rule or as the script's own `matchAll`, each pair an array read as own data and each key judged as converted; `JSON.stringify`'s space is `CONVERTS` position 2; `NO_CTOR_CONVERSION` holds the rest, and a test enumerates `SAFE_CONSTRUCTORS`), and every operand
   of an operator, a template and a computed key goes through it. It answers the value to USE: a primitive is itself; a String object is
   its primitive, read by the intrinsic's slot, so its own `toString`/`valueOf`/`split` and a Proxy around it are never looked up (a
   String object receiver is called as its primitive); an array passes `joinsData`; a RegExp passes where a pattern is taken; an object the
   SCRIPT built (`owned`) passes only if its own `toString`/`valueOf`/`Symbol.toPrimitive` are arrows the script wrote and it has no own
   `Symbol.toStringTag` and only intrinsic prototypes (`convertsByIntrinsics`); anything else, a page's object included, is
-  `NotInDialect` naming the method or operator and never the value (the survey asks). Never decided by inspecting a page's object, since
+  `NotInDialect` naming the method or operator and never the value (the survey asks). Every value judged for a host call or an operator is held
+  until it ends (`judged`, `letGo`), so a script's arrow that the conversion runs and that writes into one of them is refused. The answer of a comparator or a grouping function is converted as JavaScript converts it; a conversion method that answers with a page object asks. `++` and `--`, a `sort` comparator's and a replacer's answer, a regex's `lastIndex` and the members of
+  `ml` that convert an argument (`ML_CONVERTS`) go through the same predicate. A String or Number object that is written as JSON (`JSON.stringify`, a replacer's answer included, a printed value and the returned one) must find this realm's own conversions, as an array must (`boxWritesByIntrinsics`), or the survey asks. A String object that is walked (`for…of`, a spread, destructuring, `Promise.all`, `allSettled`) is walked as its primitive (`walked`), since the String iterator converts it. The keys of one `Object.fromEntries` are charged as they are read and share one `MAX_EXPANDED`. Never decided by inspecting a page's object, since
   inspection can itself run its traps. A function converts through its own `toString` too, so only an arrow the script wrote (or the inert method reference) passes; any other function is `NotInDialect` (a callback position is also `onlyOurFunctions`'s). **Every admitted method is in
   `CONVERTS` or `NO_CONVERSION`** (with a reason); `tests/readonly-convert.test.mjs` walks `METHODS_BY_KIND` and fails for a method in
   neither, so a method added to the whitelist is decided. An operand String object is still charged its length (`expands` runs on the original before it is unboxed). A page's `Date` or element used as an operand now asks (a `new Date` the script made

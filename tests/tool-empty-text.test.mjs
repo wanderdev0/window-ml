@@ -11,7 +11,8 @@ import { executeTool } from "../src/tools/tool-exec.ts";
 import { TokenStore, derefPipe } from "../src/pointers/token-pipe.ts";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground, loadDomWorld, loadPageWorld } = require("./helpers");
+const { jsonResponse, loadBackground, loadDomWorld, loadPageWorld, runIdOf } = require("./helpers");
+const PAGE_RUN = runIdOf("rt");
 
 const T = { timeout: 15000 };
 const SITE_URL = "https://site.example/page";
@@ -194,7 +195,7 @@ async function workerOnce(tool, envelope, then) {
     });
     const { args: _args, ...def } = tool;
     void bg.send({ type: "START_RUN", payload: {
-        runId: "rt", task: "x", systemPrompt: "S", tools: [def, { name: "dereference" }].map((t) => ({ requiresApproval: false, description: "", capabilities: [], parameters: PARAMS, ...t })), toolTokens: true,
+        runId: PAGE_RUN, task: "x", systemPrompt: "S", tools: [def, { name: "dereference" }].map((t) => ({ requiresApproval: false, description: "", capabilities: [], parameters: PARAMS, ...t })), toolTokens: true,
         model: "m", think: null, maxSteps: 12, autoApprovePython: false, autoApproveReadonly: false, surface: "devtools",
     } }, { tab: { id: 8 } });
     for (let i = 0; i < 500 && read === undefined; i++) await tick();

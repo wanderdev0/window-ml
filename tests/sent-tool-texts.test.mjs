@@ -11,7 +11,8 @@ import { readFileSync } from "node:fs";
 import { fakeNativeHost } from "./fake-native-host.mjs";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
+const PAGE_RUN = runIdOf("pagerun1");
 const { modelFacing } = await import("../src/agent/run-assembly.ts");
 const { WORKER_TOOL_NAMES } = await import("../src/sw/worker-tools.ts");
 
@@ -205,7 +206,7 @@ test("UPGRADE: a session the old code stored, with python_exec's page-hosted tex
 test("a page's own ml.agent run (START_RUN) reads python_exec's page-hosted text: its cells are stateless and it has no /files", T, async () => {
     const w = world();
     const tools = [{ name: "python_exec", description: "the page's words", parameters: { type: "object", properties: { code: { type: "string" } } }, requiresApproval: true, capabilities: [] }];
-    void w.bg.send({ type: "START_RUN", payload: { runId: "pagerun1", task: "t", systemPrompt: "sys", tools, model: "m", think: null, maxSteps: 5, surface: "off",
+    void w.bg.send({ type: "START_RUN", payload: { runId: PAGE_RUN, task: "t", systemPrompt: "sys", tools, model: "m", think: null, maxSteps: 5, surface: "off",
         rebuild: { toolNames: ["python_exec"], model: "m", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: false } } }, fromTab);
     assert.ok(await until(() => w.bodies().length >= 1), "the page's run reached the model");
     const py = w.sent(0).find((t) => t.name === "python_exec");

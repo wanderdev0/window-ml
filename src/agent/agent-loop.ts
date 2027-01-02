@@ -612,14 +612,14 @@ const STOPPED_RUNNING = "Error: the user cancelled the run while this call was r
 /** {@link orStopped}'s answer when the run's signal aborted first. */
 const STOPPED: unique symbol = Symbol("stopped");
 
-const normalize = (d: ApprovalDecision, orig: Record<string, unknown>): { approved: boolean; feedback: string | null; arguments: Record<string, unknown>; source: "user" | "external" | "policy" | "worker"; cancelled: boolean } => {
+const normalize = (d: ApprovalDecision, orig: Record<string, unknown>): { approved: boolean; feedback: string | null; arguments: Record<string, unknown>; source: "user" | "external" | "policy" | "worker" | "mismatch"; cancelled: boolean } => {
     if (d && typeof d === "object") return {
         approved: !!d.approved,
         feedback: typeof d.feedback === "string" && d.feedback.trim() ? d.feedback.trim() : null,
         arguments: d.approved && d.arguments && typeof d.arguments === "object" ? d.arguments : orig,
-        source: d.source === "external" || d.source === "policy" || d.source === "worker" ? d.source : "user",
-        // The worker only ever closes a card as a denial.
-        ...(d.source === "worker" ? { approved: false } : {}),
+        source: d.source === "external" || d.source === "policy" || d.source === "worker" || d.source === "mismatch" ? d.source : "user",
+        // The worker only ever closes a card, or turns an answer down, as a denial.
+        ...(d.source === "worker" || d.source === "mismatch" ? { approved: false } : {}),
         cancelled: !!d.cancelled,
     };
     return { approved: !!d, feedback: null, arguments: orig, source: "user", cancelled: false };
@@ -1273,7 +1273,8 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                     const r = deps.tryReadonly ? await orStopped(deps.tryReadonly(call.name, args, fan ?? undefined, { seq: s, step })) : null;
                     // Stopped mid-try: its lines so far stay (they ran). An exec survey's host stops its interpreter
                     // (readonly-exec.md); a Python cell's sandbox is not told, so it is not said to have stopped.
-                    if (r === STOPPED) { stoppedMidCall = true; ro = { result: call.name === "exec" ? STOPPED_SURVEY : STOPPED_RUNNING }; }
+                    // A try that ended unanswered under the Stop is the same: a page's own survey refuses in that turn.
+                    if (r === STOPPED || (!r && signal?.aborted)) { stoppedMidCall = true; ro = { result: call.name === "exec" ? STOPPED_SURVEY : STOPPED_RUNNING }; }
                     else ro = r ? withText(r) : null;
                 }
                 catch (e) { threw(call.name, "readonly", e); ro = null; }
@@ -1288,6 +1289,10 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                 if (ro) {
                     approval = call.name === "python_exec" ? "sandbox" : "readonly";   // a Python cell ran inside the dialect, in the sandbox
                     tr = ro; result = ro.result;   // the interpreter already produced the result
+                } else if (signal?.aborted) {
+                    // Stopped while the loop was deciding: a stopped call neither runs nor asks.
+                    approval = "cancelled";
+                    result = CANCELLED_RESULT;
                 } else if (auto?.refused) {
                     // A POLICY refused it (sw-policies.ts): no card, and runTool is never called. The model is told which
                     // policy, so it can stop trying rather than rephrase.
@@ -1303,6 +1308,9 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                     // WITHOUT gating — approving something that will just fail is pointless friction. It
                     // never ran; the "skipped" provenance tells the UI why there was no prompt. `result` set above.
                     approval = "skipped";
+                } else if (signal?.aborted) {   // stopped during the precheck
+                    approval = "cancelled";
+                    result = CANCELLED_RESULT;
                 } else if (opts.unattended) {
                     // Unattended run: nothing auto-approved it and there's no human to ask, so REFUSE (never
                     // prompt) and steer to read-only. Mirrors the page loop; same clean message on both paths.
@@ -1349,8 +1357,8 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                                 // Attribute the denial accurately: a human in a browser surface, or an external
                                 // approver (the __mlApprovals IPC channel — an orchestrator / policy driver).
                                 const who = d.source === "external" ? "an external approver" : d.source === "policy" ? "a policy the person set while the card was showing" : d.source === "worker" ? "the extension, before the person answered" : "the user";
-                                result = d.feedback
-                                    ? `Denied by ${who}: ${d.feedback}\nDo not retry this exact call unchanged; address the feedback or try another approach.`
+                                result = d.source === "mismatch" ? d.feedback ?? "Refused by the extension after the call was approved. It did not run."
+                                    : d.feedback ? `Denied by ${who}: ${d.feedback}\nDo not retry this exact call unchanged; address the feedback or try another approach.`
                                     : `Denied by ${who}. Do not retry this exact call; try another approach.`;
                                 // NB: runTool is NOT called — the security invariant.
                             } else {

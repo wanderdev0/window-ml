@@ -9,6 +9,7 @@ import { JSDOM } from "jsdom";
 import "./stub-css.mjs";
 
 const require = createRequire(import.meta.url);
+const { runIdOf } = require("./helpers");
 const { jsonResponse, loadBackground } = require("./helpers");
 const { IDBFactory } = require("fake-indexeddb");
 
@@ -181,7 +182,7 @@ export const pagePayload = (runId, more) => ({ runId, task: TEXT, systemPrompt: 
 /** A run page 7 built, its first turn settled. */
 export async function pageBuilt() {
     const w = world();
-    const hash = "pagebuilt1";
+    const hash = runIdOf("pagebuilt1");
     const r = await w.bg.send({ type: "START_RUN", payload: pagePayload(hash, { task: "first", rebuild }) }, pageOn(7));
     assert.ok(!r.error, JSON.stringify(r));
     assert.ok(await until(() => w.turns().length === 1 && w.idle(hash)() && w.state().bgRuns.includes(hash)), "the first turn settles");

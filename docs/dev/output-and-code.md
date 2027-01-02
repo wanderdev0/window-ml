@@ -181,6 +181,11 @@ the original. Two invariants make that safe rather than a second source of truth
 changed** (only whitespace and newlines between tokens that were already there, so the displayed code always
 runs the same as the code that ran — the test compares the whole token stream), and **it reports what it
 did** via a line MAP, because reflowing moves line numbers and a traceback's entire content is a line number.
+The Python drawn for a cell has the cell's own tokens, or the cell is drawn as written (`drawnOrSource`).
+The tokens are read by the formatter's own tokenizer on both sides, not by CPython.
+A cell with a control character other than a tab and a line break, with a backslash outside its strings and comments, or with an f-string or t-string the formatter cannot close, is drawn as written.
+A lone carriage return is drawn as the line break Python reads,
+with its mark before the break, and a cell that holds one is drawn as written.
 When it cannot account for the source it returns it untouched: a formatter that is WRONG is worse than one
 that declines, since the reader would be looking at code that is not what ran with no way to tell. It
 declines on an unterminated string, an unbalanced bracket (which otherwise JOINED the following line onto
@@ -318,6 +323,24 @@ composition question that raises is whether the JSON tree inside can hide text f
 `RawArgs` passes `allOpen`, which makes `JsonNode` non-collapsible at EVERY depth, so nothing can be folded
 away from a search. That is load-bearing rather than incidental — a find reporting "No results" over data
 that is visibly right there reads as the find being broken — so it has its own test.
+
+**Code a person approves is drawn with a line break wherever its language ends a line, and with a mark on every character that is not drawn.**
+A line that holds such a character is never folded into a run of unchanged lines.
+The marks are `markedParts`' (src/agent/security.ts), the breaks `lineEndBreaks`' (src/sidebar/code/line-ends.ts). They are
+in the text the block draws, so the gutter's numbers and every mark keyed to a line count the same lines. JavaScript ends
+a line at a carriage return, U+2028 and U+2029, except U+2028 and U+2029 inside a quoted string; CRLF is one line end.
+Python ends one at a carriage return. A shell command has neither: its marks stand in the line.
+
+**The JavaScript drawn for a script has the script's own tokens, or the script is drawn as written** (`sameScript`, src/sidebar/code/js-tokens.ts).
+Both sides are read in the ways `exec` reads a script (as a script, as the one expression or the body of an async
+function): a reflow is drawn when its tokens, its comments, the places where a statement ends with no semicolon and its
+marked characters are the script's in each way that accepts it. Drawn as written: a script none of them accepts (a syntax
+error, JSX, TypeScript), a script that names a pointer, and one with a carriage return outside CRLF, a U+2028 or a U+2029.
+A script that cannot be read is drawn with a line break at every character that can end a line. The check is in
+`beautifyJs`, so the Markdown export's In block follows the same rule.
+
+**The line a failure is marked on is the line the engine names, counted the way the engine counts lines.** An engine counts
+a line at every line end, one inside a quoted string too; `shownLineMap` (line-ends.ts) gives the drawn line.
 
 **An http(s) address in output is a link (`src/sidebar/output-links.ts`, `LinkedLine`/`PlainOutput` in render-panel.tsx).**
 RENDERING ONLY: the text the model read, the raw text the copy button copies and both exports are the bytes they

@@ -19,7 +19,8 @@ import { GEOMETRY_OPS, GEOMETRY_REFUSED, GEOMETRY_MOVED, GEOMETRY_SLOW, GEOMETRY
 import { PY_IMAGE_NO_DOCUMENT, PY_IMAGE_NO_TAB, PY_MINT_NO_TAB } from "../src/sw/worker-media.ts";
 
 const require = createRequire(import.meta.url);
-const { loadBackground, jsonResponse } = require("./helpers");
+const { loadBackground, jsonResponse, runIdOf } = require("./helpers");
+const PAGE_RUN = runIdOf("pagemint1");
 
 const T = { timeout: 20000 };
 const SAVE = { left: 300, top: 200, width: 120, height: 40 };
@@ -543,7 +544,7 @@ test("a page-built run, whose mint is the page's own: a refusal's text reaches t
         },
     });
     const tools = [{ name: "python_exec", description: "python", parameters: { type: "object", properties: { code: { type: "string" } } }, requiresApproval: true, capabilities: [] }];
-    void bg.send({ type: "START_RUN", payload: { runId: "pagemint1", task: "t", systemPrompt: "s", tools, model: "default-model", think: null, maxSteps: 5, surface: "off", autoApprovePython: true,
+    void bg.send({ type: "START_RUN", payload: { runId: PAGE_RUN, task: "t", systemPrompt: "s", tools, model: "default-model", think: null, maxSteps: 5, surface: "off", autoApprovePython: true,
         rebuild: { toolNames: ["python_exec"], model: "default-model", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: false } } },
     { tab: { id: 7, url }, url, origin: "https://site.example", frameId: 0 });
     for (let i = 0; i < 3000 && turns < 2; i++) await new Promise((r) => setTimeout(r, 0));

@@ -130,7 +130,7 @@ const BY_KIND: Record<MethodKind | "*", readonly string[]> = {
     // plain data, never the realm. The `owned` gate below is what keeps them off the page's arrays.
     array: ["map", "filter", "forEach", "reduce", "reduceRight", "find", "findIndex", "findLast", "findLastIndex",
         "some", "every", "includes", "indexOf", "lastIndexOf", "slice", "concat", "join",
-        "flat", "flatMap", "sort", "reverse", "at", "fill", "push", "pop", "shift", "unshift", "splice",
+        "flat", "flatMap", "sort", "toSorted", "reverse", "at", "fill", "push", "pop", "shift", "unshift", "splice",
         "keys", "values", "entries"],
     // String, plus the string side of RegExp matching. All side-effect-free; `match`/`matchAll` return match
     // arrays, not the realm.
@@ -165,7 +165,7 @@ const BY_KIND: Record<MethodKind | "*", readonly string[]> = {
     // the element's attribute and stay out, so on a token list they are refused as withheld, not missing (so is `supports`,
     // a pure read no survey has asked for, and which throws on every list but `rel`'s); `value` is a
     // property (a write to it is refused as any write to a page object is). `keys`/`values`/`entries`/`forEach` are
-    // Array.prototype's own on this interface, and an iterator they return is drained (`drainIterator`).
+    // Array.prototype's own on this interface, and an iterator they return is the script's (`iteratorPlace`).
     tokenlist: ["contains", "item", "forEach", "keys", "values", "entries"],
     // CSSStyleDeclaration (getComputedStyle) — pure readers. Named property reads (`.color`) go through
     // readMember. No setProperty/removeProperty: mutation, and they throw on a computed style anyway.
@@ -183,7 +183,7 @@ const BY_KIND: Record<MethodKind | "*", readonly string[]> = {
     fsnode: [...FS_NODE_METHODS],
     Math: ["max", "min", "floor", "ceil", "round", "abs", "pow", "sqrt", "sign", "trunc"],
     JSON: ["stringify", "parse"],
-    ObjectCtor: ["keys", "values", "entries", "fromEntries", "assign"],
+    ObjectCtor: ["keys", "values", "entries", "fromEntries", "assign", "groupBy"],
     ArrayCtor: ["from", "isArray", "of"],
     // Promise combinators. `Promise` itself is never callable (not a CALLABLE_ROOT, and `new` isn't in the
     // dialect), so this cannot mint a promise around anything the gates did not already allow.
@@ -214,7 +214,9 @@ export const CONVERTS: Readonly<Record<string, Readonly<Record<string, Positions
         substring: "all", substr: "all", slice: "all", at: "all", charAt: "all", charCodeAt: "all", codePointAt: "all",
         repeat: "all", padStart: "all", padEnd: "all", normalize: "all", includes: "all", indexOf: "all", lastIndexOf: "all",
         startsWith: "all", endsWith: "all", concat: "all", localeCompare: "all", split: "all", replace: "all", replaceAll: "all",
+        match: [0], matchAll: [0], search: [0],
     },
+    regexp: { test: [0], exec: [0] },
     array: { flat: [0], slice: [0, 1], at: [0], splice: [0, 1], fill: [1, 2], includes: [1], indexOf: [1], lastIndexOf: [1] },
     number: pos(all("toFixed", "toPrecision", "toLocaleString"), { toString: [0] }),
     date: pos(all("toLocaleString", "toLocaleDateString", "toLocaleTimeString")),
@@ -232,6 +234,17 @@ export const CONVERTS: Readonly<Record<string, Readonly<Record<string, Positions
     table: { col: "all", select: "all", records: "all", head: "all" },
 };
 
+/** The same for the members of `ml` itself, which is no receiver kind: a count, a pointer, a URL, a model's name, a selector. */
+export const ML_CONVERTS: Readonly<Record<string, Positions>> = { range: "all", dereference: [0], fetch: [0], capabilities: [0], queryAll: [0] };
+
+/** The arguments of an admitted method that the host reads as OPTIONS or as a list of locales: it converts the FIELDS of an object there, so each
+ *  field must hold a value `converts` accepts too. */
+export const READS_FIELDS: Readonly<Record<string, Readonly<Record<string, readonly number[]>>>> = {
+    string: { localeCompare: [1, 2] },
+    number: { toLocaleString: [0, 1] },
+    date: { toLocaleString: [0, 1], toLocaleDateString: [0, 1], toLocaleTimeString: [0, 1] },
+};
+
 const NONE = "takes no argument";
 const DATA = "its arguments are values compared or stored as data, never converted";
 /** The admitted methods that convert NO argument, each with the reason. A method here that gains a converting position is a bug the
@@ -240,15 +253,13 @@ export const NO_CONVERSION: Readonly<Record<string, Readonly<Record<string, stri
     "*": { then: "takes a callback, judged by onlyOurFunctions", toString: NONE + " (a number's radix is under `number`)" },
     array: { map: "callback", filter: "callback", forEach: "callback", reduce: "callback", reduceRight: "callback", find: "callback",
         findIndex: "callback", findLast: "callback", findLastIndex: "callback", some: "callback", every: "callback", flatMap: "callback",
-        sort: "callback or none", join: "its separator is judged by joinsData and the string-separator check",
+        sort: "callback or none", toSorted: "as sort", join: "its separator is judged by joinsData and the string-separator check",
         concat: DATA, reverse: NONE, push: DATA, pop: NONE, shift: NONE, unshift: DATA, keys: NONE, values: NONE, entries: NONE },
-    string: { toLowerCase: NONE, toUpperCase: NONE, trim: NONE, trimStart: NONE, trimEnd: NONE,
-        match: "a non-string non-regex pattern already refuses (redteam-coercion)", matchAll: "as match", search: "as match" },
+    string: { toLowerCase: NONE, toUpperCase: NONE, trim: NONE, trimStart: NONE, trimEnd: NONE },
     date: { getTime: NONE, getTimezoneOffset: NONE, valueOf: NONE, toISOString: NONE, toJSON: NONE, toString: NONE, toDateString: NONE,
         toTimeString: NONE, toUTCString: NONE, getFullYear: NONE, getMonth: NONE, getDate: NONE, getDay: NONE, getHours: NONE,
         getMinutes: NONE, getSeconds: NONE, getMilliseconds: NONE, getUTCFullYear: NONE, getUTCMonth: NONE, getUTCDate: NONE,
         getUTCDay: NONE, getUTCHours: NONE, getUTCMinutes: NONE, getUTCSeconds: NONE, getUTCMilliseconds: NONE },
-    regexp: { test: "a non-string argument already refuses (redteam-coercion)", exec: "as test" },
     set: { has: DATA, add: DATA, delete: DATA, clear: NONE, forEach: "callback", keys: NONE, values: NONE, entries: NONE },
     map: { has: DATA, get: DATA, set: DATA, delete: DATA, clear: NONE, forEach: "callback", keys: NONE, values: NONE, entries: NONE },
     promise: {},
@@ -260,7 +271,8 @@ export const NO_CONVERSION: Readonly<Record<string, Readonly<Record<string, stri
     embedding: { dot: "arguments are validated as embeddings by preflight", rank: "as dot" },
     fsnode: { isFile: NONE, isDirectory: NONE, isSymbolicLink: NONE, isBlockDevice: NONE, isCharacterDevice: NONE, isFIFO: NONE, isSocket: NONE },
     table: { copy: NONE },
-    ObjectCtor: { keys: "property reads, not conversion", values: "as keys", entries: "as keys", fromEntries: "as keys", assign: "as keys" },
+    ObjectCtor: { keys: "property reads, not conversion", values: "as keys", entries: "as keys", fromEntries: "each pair's key is converted, judged by the evaluator's `pairs`", assign: "as keys",
+        groupBy: "its items are an iterable judged by `iterates`; what its callback answers is a key, judged by `converts`" },
     ArrayCtor: { from: "its first argument is an iterable judged by `iterates` (an array-like included), its mapper by onlyOurFunctions", isArray: DATA, of: DATA },
     PromiseCtor: { all: DATA, allSettled: DATA },
     DateCtor: { now: NONE },
@@ -270,7 +282,8 @@ export const NO_CONVERSION: Readonly<Record<string, Readonly<Record<string, stri
 /** The argument indexes of `args` that `kind`'s method `key` converts to a primitive, or none. */
 export function convertingArgs(kind: string | null, key: string, count: number): number[] {
     if (kind === null) return [];
-    const at = CONVERTS[kind] !== undefined && Object.hasOwn(CONVERTS[kind], key) ? CONVERTS[kind][key] : undefined;
+    const table = kind === "ml" ? ML_CONVERTS : CONVERTS[kind];
+    const at = table !== undefined && Object.hasOwn(table, key) ? table[key] : undefined;
     if (at === undefined) return [];
     return at === "all" ? Array.from({ length: count }, (_, i) => i) : at.filter((i) => i < count);
 }
@@ -432,6 +445,13 @@ function brandOf(o: unknown): Brand | null {
     return null;
 }
 
+/** A real Error, of any realm. An engine without `Error.isError` has only the tag and this realm's class to tell one by. */
+export function isError(o: unknown): o is Error {
+    if (o === null || typeof o !== "object") return false;
+    const told = (Error as unknown as { isError?: (v: unknown) => boolean }).isError;
+    return typeof told === "function" ? told(o) : o instanceof Error || Object.prototype.toString.call(o) === "[object Error]";
+}
+
 /** A real Set, of any realm. */
 export const isSet = (o: unknown): boolean => brandOf(o) === "set";
 
@@ -456,12 +476,76 @@ const regexpSticky = Object.getOwnPropertyDescriptor(RegExp.prototype, "sticky")
  *  so a flag the object claims for itself changes nothing. */
 export const regexKeepsPlace = (re: RegExp): boolean => regexpGlobal?.call(re) === true || regexpSticky?.call(re) === true;
 
-const ITERATOR_NEXTS = [[], new Set(), new Map()].map((c) => Object.getPrototypeOf((c as Iterable<unknown>)[Symbol.iterator]()).next as (this: unknown) => IteratorResult<unknown>);
+const ARRAY_WALK = Array.prototype[Symbol.iterator], SET_WALK = Set.prototype[Symbol.iterator], MAP_WALK = Map.prototype[Symbol.iterator];
+
+/** Does a walk of this array, Set or Map use this realm's own iterator for its kind? Found by descriptors up the prototypes, so
+ *  a getter a class puts there is not run. A subclass with an iterator of its own, and another realm's collection, answer no. */
+export function walksByIntrinsic(o: object): boolean {
+    for (let at: object | null = o; at !== null; at = Object.getPrototypeOf(at)) {
+        const d = Object.getOwnPropertyDescriptor(at, Symbol.iterator);
+        if (d !== undefined) return d.value === (Array.isArray(o) ? ARRAY_WALK : isMap(o) ? MAP_WALK : SET_WALK);
+    }
+    return false;
+}
+
+/** What the host looks up on an array to convert it to a primitive, with this realm's own answer for each. */
+type Conversion = readonly (readonly [PropertyKey, unknown])[];
+const ARRAY_CONVERSION: Conversion = [["toString", Array.prototype.toString], ["join", Array.prototype.join], ["valueOf", Object.prototype.valueOf], [Symbol.toPrimitive, undefined]];
+const STRING_CONVERSION: Conversion = [["toString", String.prototype.toString], ["valueOf", String.prototype.valueOf], [Symbol.toPrimitive, undefined]];
+const NUMBER_CONVERSION: Conversion = [["toString", Number.prototype.toString], ["valueOf", Number.prototype.valueOf], [Symbol.toPrimitive, undefined]];
+
+/** Does converting `a` call only the functions `table` names? Found by descriptors up the prototypes, so no getter is run. `protos`
+ *  remembers the answer for each prototype, for a caller that asks about many values at once. */
+function convertsAs(table: Conversion, a: object, protos: Map<object | null, boolean>): boolean {
+    const proto = Object.getPrototypeOf(a) as object | null;
+    const from = (start: object | null): boolean => table.every(([k, want]) => {
+        for (let at = start; at !== null; at = Object.getPrototypeOf(at)) {
+            const d = Object.getOwnPropertyDescriptor(at, k);
+            if (d !== undefined) return "value" in d && d.value === want;
+        }
+        return want === undefined;
+    });
+    if (table.some(([k]) => Object.hasOwn(a, k))) return from(a);
+    let known = protos.get(proto);
+    if (known === undefined) protos.set(proto, known = from(proto));
+    return known;
+}
+
+/** Does converting this array to text or a number call only this realm's own functions? An array or a class with a conversion of its
+ *  own, and another realm's array, answer no. */
+export function arrayConvertsByIntrinsics(a: object, protos: Map<object | null, boolean>): boolean { return convertsAs(ARRAY_CONVERSION, a, protos); }
+
+/** Does writing this String or Number object as JSON call only this realm's own functions? `JSON.stringify` converts either to its primitive;
+ *  a Boolean or a BigInt object it reads by its slot, so those, and anything that is no such object, answer yes. */
+export function boxWritesByIntrinsics(o: object, protos: { string: Map<object | null, boolean>; number: Map<object | null, boolean> }): boolean {
+    if (isStringObject(o)) return convertsAs(STRING_CONVERSION, o, protos.string);
+    if (!isBoxedPrimitive(o)) return true;
+    try { Number.prototype.valueOf.call(o); } catch { return true; }
+    return convertsAs(NUMBER_CONVERSION, o, protos.number);
+}
+
+type IteratorNext = (this: unknown) => IteratorResult<unknown>;
+const ITERATOR_PROTOS = [[].values(), new Set().values(), new Map().entries(), "".matchAll(/x/g)].map((it) => Object.getPrototypeOf(it) as object);
+const ITERATOR_NEXTS = ITERATOR_PROTOS.map((p) => (p as { next: IteratorNext }).next);
+
+/** Where a script's walk of an iterator stands: the iterator read, and the intrinsic `next` that reads it. `of`: the collection it
+ *  walks, or a string. `shown`: how often the script had written to `of` when a print read the iterator to its end. */
+export interface IteratorPlace { at: object; next: IteratorNext; of?: unknown; shown?: number }
+/** The place of a list's own new iterator, made by the intrinsic. */
+export function listPlace(items: unknown[]): IteratorPlace { return { at: ARRAY_WALK.call(items) as object, next: ITERATOR_NEXTS[0] }; }
+/** The place of the Array, Set, Map or `matchAll` iterator a host call just built, or null when `o` is none. One of this realm is read by its
+ *  prototype alone, so nothing is used up; another realm's is read whole and walked from that list. */
+export function iteratorPlace(o: object): IteratorPlace | null {
+    const i = ITERATOR_PROTOS.indexOf(Object.getPrototypeOf(o) as object);
+    if (i >= 0) return { at: o, next: ITERATOR_NEXTS[i] };
+    const items = drainIterator(o);
+    return items && listPlace(items);
+}
 
 /** The items of a real Array, Set or Map ITERATOR of this realm, drained by BORROWING the intrinsic `next` (it throws on
  *  anything that is no such iterator, before consuming a thing), or null when `o` is not one. Never runs the object's own
  *  `next`, `Symbol.iterator` or `Symbol.toStringTag`, which a page object can all set. */
-export function drainIterator(o: object): unknown[] | null {
+function drainIterator(o: object): unknown[] | null {
     for (const next of ITERATOR_NEXTS) {
         let r: IteratorResult<unknown>;
         try { r = next.call(o); } catch { continue; }
@@ -687,7 +771,7 @@ const PAGE_ML_METHODS: ReadonlySet<string> = new Set(["queryAll", "a11y"]);
 
 /** Where a survey is evaluated. `page`: the page's main world, with its DOM. `worker`: the service worker, with no
  *  DOM, where the run's own context can be read without it ever entering the page (docs/spec/CURRENT_CONTEXT.md).
- *  `policy`: a policy over one call's facts (docs/spec/POLICIES.md), with no `ml`, no DOM and no clock, whose only root
+ *  `policy`: a policy over one call's facts (docs/spec/POLICIES.md), with no `ml`, no DOM and no clock but the instant it is given, whose only root
  *  is `c`, a facade that refuses a field it does not have; `==` and `!=` are refused there (`evalPolicy`). */
 export type ReadonlyRealm = "page" | "worker" | "policy";
 
