@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 
 const { evalReadonly, NotInDialect, Denied } = await import("../src/readonly-exec.ts");
 const { BUILDS, KEEPS_MARK } = await import("../src/readonly-exec/result-marks.ts");
+const { CONVERT } = await import("../src/readonly-exec/read-script.ts");
 const { DENIED_PROPS } = await import("../src/readonly-exec/policy.ts");
 const { asTable } = await import("../src/table/table-data.ts");
 
@@ -23,7 +24,8 @@ const asks = (e) => (e instanceof NotInDialect || e instanceof Denied) && !/is n
 function page() {
     const p = { ran: 0 };
     const f = function () { p.ran++; return [7]; };
-    return Object.assign(p, { f, list: [f], set: new Set([f]), map: new Map([["k", f]]), swapped: new Map([[f, 1]]), named: { slice: f }, pairs: [["slice", f]], nested: [[f]], sym: Symbol("s"),
+    Object.defineProperty(p, "throws", { get() { throw f; } });
+    return Object.assign(p, { f, list: [f], two: [f, f], set: new Set([f]), map: new Map([["k", f]]), swapped: new Map([[f, 1]]), named: { slice: f }, pairs: [["slice", f]], nested: [[f]], sym: Symbol("s"),
         tables: Object.fromEntries([...DENIED_PROPS].map((k) => [`t_${k}`, asTable({ columns: [k], rows: [[1]] })])), bySymbol: { [Symbol.iterator]: f }, symbolPairs: [[Symbol.iterator, 1]] });
 }
 
@@ -57,8 +59,8 @@ const REFUSES = {
 };
 /** Why a call is in no class, by kind and then by name: what it answers is never a container of the values it was given. */
 const LEFT_OUT = {
-    "*": "what a callback answered, or text", array: { keys: "numbers", "*": "an item, a place or a truth, in no new container" }, string: "text, or a list of texts", number: "text", regexp: "a list of texts, or a truth",
-    date: "text or a number", set: "a truth, a count or nothing", map: "a value it held, or a truth", element: "a DOM object, a list of them, or text", document: "a DOM object or a list of them",
+    "*": "what a callback answered, or text", array: { keys: "numbers", forEach: "nothing", findIndex: "a place", findLastIndex: "a place", indexOf: "a place", lastIndexOf: "a place", some: "a truth", every: "a truth", includes: "a truth", join: "text" }, string: "text, or a list of texts", number: "text", regexp: "a list of texts, or a truth",
+    date: "text or a number", set: { has: "a truth", delete: "a truth", clear: "nothing", forEach: "nothing" }, map: { set: "the map", has: "a truth", delete: "a truth", clear: "nothing", forEach: "nothing" }, element: "a DOM object, a list of them, or text", document: "a DOM object or a list of them",
     collection: "the page's nodes, which are no function", tokenlist: "texts", style: "text", console: "nothing", Math: "a number", JSON: { stringify: "text" }, ObjectCtor: { keys: "texts" }, ArrayCtor: { isArray: "a truth" },
     table: "cells, which hold no function: `ml.table` refuses one",
     DateCtor: "a number", NumberCtor: "a number or a truth", embedding: "numbers and the texts they belong to", ml: "the worker's own answer, a copy of data, or a table, whose calls have rows here", answer: "the run's answer, kept as texts",
@@ -71,7 +73,8 @@ const whyLeft = (kind, m) => { const w = Object.hasOwn(LEFT_OUT, kind) ? LEFT_OU
 test("every admitted call is in one class, or left out for a reason", () => {
     const all = [...Object.entries(BUILDS), ...Object.entries(KEEPS_MARK)].flatMap(([kind, t]) => Object.keys(t).map((m) => [kind, m]));
     assert.ok(all.length > 100);
-    const classed = [...SETS, ...Object.keys(DEFINES), ...Object.keys(HOLDS), ...Object.keys(REFUSES)];
+    const items = Object.keys(ENTRIES["a call's result"]).filter((way) => way.includes(".") && !way.includes(" "));
+    const classed = [...SETS, ...Object.keys(DEFINES), ...Object.keys(HOLDS), ...Object.keys(REFUSES), ...items];
     assert.equal(new Set(classed).size, classed.length, "in one class only");
     assert.deepEqual(all.filter(([kind, m]) => !classed.includes(named(kind, m)) && !whyLeft(kind, m)).map(([kind, m]) => named(kind, m)), []);
     // What builds a container is never left out by a kind's general reason alone unless that reason covers it.
@@ -138,17 +141,40 @@ test("a call that would hold a page's function given as an argument asks for it"
 
 // --- however a value reached a variable, and however it is put under a name ---
 
-/** Each way a value the script did not read by name reaches the variable `x`; `body` runs with it there. */
-const ROUTES = {
-    "a callback's parameter": (body) => `p.list.forEach((x) => { ${body} })`, "for…of": (body) => `for (const x of p.list) { ${body} }`, "for…of over a Map's values": (body) => `for (const x of p.map.values()) { ${body} }`,
-    "a Set's forEach": (body) => `p.set.forEach((x) => { ${body} })`, "a Map's forEach": (body) => `p.map.forEach((x) => { ${body} })`, "the array a callback is given": (body) => `[1].forEach((n) => { const x = p.list.at(0); ${body} })`,
-    find: (body) => `const x = p.list.find(() => true); ${body}`, findLast: (body) => `const x = p.list.findLast(() => true); ${body}`, at: (body) => `const x = p.list.at(0); ${body}`,
-    pop: (body) => `const x = [...p.list].pop(); ${body}`, shift: (body) => `const x = [...p.list].shift(); ${body}`, reduce: (body) => `const x = p.list.reduce((a) => a); ${body}`, reduceRight: (body) => `const x = p.list.reduceRight((a) => a); ${body}`,
-    "a reduce's accumulator": (body) => `p.list.concat(1).reduce((x) => { ${body} return 1; })`, "a Map's get": (body) => `const x = p.map.get("k"); ${body}`, "a built Map's get": (body) => `const x = new Map(p.pairs).get("slice"); ${body}`,
-    "a spread argument": (body) => `((x) => { ${body} })(...p.list)`, "an awaited list": (body) => `const x = (await Promise.all(p.list)).at(0); ${body}`, then: (body) => `const x = await Promise.all(p.list).then((l) => l.at(0)); ${body}`,
-    "what an arrow returns": (body) => `const g = () => p.list.at(0); const x = g(); ${body}`, "a read by name": (body) => `const x = p.f; ${body}`, "a pattern": (body) => `const [x] = p.list; ${body}`, "an assignment": (body) => `let x = 1; x = p.list.at(0); ${body}`,
-    "a group's item": (body) => `Object.groupBy(p.list, () => "k").k.forEach((x) => { ${body} })`, "a conditional": (body) => `const x = p.list.at(0) ?? 1; ${body}`,
+/** Each place a value enters a script variable `x`, and the ways through it; `body` runs with `x` there. A way through a call is named by
+ *  the call, so a call the dialect admits later is in no row here and fails the check below until it is given one. */
+const ENTRIES = {
+    "a callback's argument": {
+        ...Object.fromEntries(["forEach", "map", "filter", "flatMap", "find", "findLast", "findIndex", "findLastIndex", "some", "every", "sort", "toSorted"].map((m) => [`array.${m}`, (body) => `[...p.two].${m}((x) => { ${body} return 1; })`])),
+        "array.reduce": (body) => `p.two.reduce((n, x) => { ${body} return 1; })`, "array.reduceRight": (body) => `p.two.reduceRight((x) => { ${body} return 1; })`,
+        "set.forEach": (body) => `p.set.forEach((x) => { ${body} })`, "map.forEach": (body) => `p.map.forEach((x) => { ${body} })`,
+        "ArrayCtor.from": (body) => `Array.from(p.two, (x) => { ${body} return 1; })`, "ObjectCtor.groupBy": (body) => `Object.groupBy(p.two, (x) => { ${body} return 1; })`,
+        "JSON.stringify": (body) => `JSON.stringify(p.list, (k, x) => { if (k === "") return x; ${body} return 1; })`,
+        "a promise's then": (body) => `await Promise.all(p.list).then((l) => { const x = l.at(0); ${body} })`,
+    },
+    "a loop's item": { "a list": (body) => `for (const x of p.list) { ${body} }`, "a Set": (body) => `for (const x of p.set) { ${body} }`, "a Map's values": (body) => `for (const x of p.map.values()) { ${body} }`, "a pattern": (body) => `for (const [, x] of p.map) { ${body} }` },
+    "a call's result": {
+        ...Object.fromEntries(["find", "findLast"].map((m) => [`array.${m}`, (body) => `const x = p.list.${m}(() => true); ${body}`])), "array.at": (body) => `const x = p.list.at(0); ${body}`,
+        ...Object.fromEntries(["pop", "shift"].map((m) => [`array.${m}`, (body) => `const x = [...p.list].${m}(); ${body}`])), ...Object.fromEntries(["reduce", "reduceRight"].map((m) => [`array.${m}`, (body) => `const x = p.list.${m}((a) => a); ${body}`])),
+        "map.get": (body) => `const x = p.map.get("k"); ${body}`, "a built Map's get": (body) => `const x = new Map(p.pairs).get("slice"); ${body}`, "the script's own arrow": (body) => `const g = () => p.list.at(0); const x = g(); ${body}`,
+        "a group's item": (body) => `Object.groupBy(p.list, () => "k").k.forEach((x) => { ${body} })`,
+    },
+    "an awaited value": { "Promise.all": (body) => `const x = (await Promise.all(p.list)).at(0); ${body}`, then: (body) => `const x = await Promise.all(p.list).then((l) => l.at(0)); ${body}` },
+    "a spread argument": { "a list": (body) => `((x) => { ${body} })(...p.list)`, "a Set": (body) => `((x) => { ${body} })(...p.set)` },
+    "what a catch is given": { "a getter's throw": (body) => `try { const y = p.throws; } catch (x) { ${body} }` },
+    "a read": { "by name": (body) => `const x = p.f; ${body}`, "a pattern": (body) => `const [x] = p.list; ${body}`, "a parameter's pattern": (body) => `(([x]) => { ${body} })(p.list)` },
+    "a value the script holds": { "an assignment": (body) => `let x = 1; x = p.list.at(0); ${body}`, "a conditional": (body) => `const x = p.ran === 0 ? p.list.at(0) : 1; ${body}`, "a logical": (body) => `const x = p.list.at(0) ?? 1; ${body}` },
 };
+/** Where each kind of syntax the reader names lets a value into a variable: an entry above, or in words why it lets none in. */
+const SYNTAX = {
+    ArrowFunctionExpression: ["a callback's argument", "a spread argument"], FunctionExpression: ["a callback's argument", "a spread argument"], ForOfStatement: ["a loop's item"], CallExpression: ["a call's result"], AwaitExpression: ["an awaited value"],
+    TryStatement: ["what a catch is given"], MemberExpression: ["a read"], VariableDeclaration: ["a read", "a value the script holds"], AssignmentExpression: ["a value the script holds"], ConditionalExpression: ["a value the script holds"], LogicalExpression: ["a value the script holds"],
+    Identifier: ["a value the script holds"], ArrayExpression: "a container: an item is read from it", ObjectExpression: "a container, and the table of stores", NewExpression: "a container: a value is read from it by a call",
+    ParenthesizedExpression: "the expression inside", ChainExpression: "the expression inside", Literal: "the script's own text", TemplateLiteral: "text", UnaryExpression: "text, a number or a truth", BinaryExpression: "text, a number or a truth", UpdateExpression: "a number",
+    Program: "statements", BlockStatement: "statements", ExpressionStatement: "a statement", IfStatement: "statements", ForStatement: "statements", WhileStatement: "statements", DoWhileStatement: "statements", SwitchStatement: "statements", ReturnStatement: "ends the arrow", BreakStatement: "a jump", ContinueStatement: "a jump",
+    ForInStatement: "refused", ThrowStatement: "refused", LabeledStatement: "refused", FunctionDeclaration: "read as an arrow given a name, or refused", ThisExpression: "no name of the environment", SequenceExpression: "refused", TaggedTemplateExpression: "refused",
+};
+const ROUTES = Object.fromEntries(Object.entries(ENTRIES).flatMap(([entry, ways]) => Object.entries(ways).map(([way, route]) => [`${entry}, ${way}`, route])));
 /** Each way a field named `k` of an object of the script's is given `x`; it leaves the object in `o`. */
 const STORES = {
     "a written member": (k) => `o = {}; o.${k} = x;`, "a computed member": (k) => `o = {}; o[${JSON.stringify(k)}] = x;`, "a member of an array": (k) => `o = [1, 2]; o.${k} = x;`, "a logical assignment": (k) => `o = { ${k}: null }; o.${k} = o.${k} ?? x;`,
@@ -157,6 +183,38 @@ const STORES = {
 };
 /** What a name is for: the script's own call of it, and what the engine looks it up for by itself. */
 const NAMES = { slice: "o.slice()", toString: "`${o}`", valueOf: "+o", toJSON: "JSON.stringify(o)", then: "await o" };
+
+test("every kind of syntax says where it lets a value into a variable, and every such place has a way through it", () => {
+    const kinds = Object.keys(CONVERT);
+    assert.ok(kinds.length > 30);
+    assert.deepEqual(kinds.filter((k) => !Object.hasOwn(SYNTAX, k)), [], "a kind of syntax in no row");
+    assert.deepEqual(Object.keys(SYNTAX).filter((k) => !kinds.includes(k)), [], "a row for no kind of syntax");
+    const places = new Set(Object.values(SYNTAX).filter(Array.isArray).flat());
+    assert.deepEqual([...places].sort(), Object.keys(ENTRIES).sort());
+    assert.deepEqual(Object.entries(ENTRIES).filter(([, ways]) => Object.keys(ways).length === 0), []);
+});
+
+test("every admitted call that hands a callback one of the page's values is a way through the table", async () => {
+    const given = { array: "[...p.two]", set: "p.set", map: "p.map" }, statics = { ArrayCtor: "Array", ObjectCtor: "Object", PromiseCtor: "Promise", JSON: "JSON" }, found = [];
+    for (const [kind, of] of [...Object.entries(given), ...Object.entries(statics)]) {
+        const calls = new Set([BUILDS, KEEPS_MARK].flatMap((t) => Object.keys(t[kind] ?? {})));
+        assert.ok(calls.size > 0, kind);
+        for (const m of calls) {
+            const args = Object.hasOwn(given, kind) ? "" : "p.two, ";
+            const ran = await withPage(`const seen = []; try { await ${of}.${m}(${args}(a, b) => { seen.push(1); return 1; }); } catch (e) {} return seen.length`, page(), "page").catch((e) => { if (!asks(e)) throw e; return 0; });
+            if (ran > 0) found.push(named(kind, m));
+        }
+    }
+    assert.ok(found.length > 10);
+    assert.deepEqual(found.filter((c) => !Object.hasOwn(ENTRIES["a callback's argument"], c)), []);
+});
+
+/** Wait for a use to end, whatever it ends with, and no longer than a moment: a page's function awaited as `then` never answers. */
+async function within(use) {
+    let timer;
+    await Promise.race([use.catch(() => {}), new Promise((done) => { timer = setTimeout(done, 50); })]);
+    clearTimeout(timer);
+}
 
 test("a page's function under a name is the reference, however it reached the script and however it was stored", async () => {
     const ways = Object.entries(ROUTES), stores = Object.entries(STORES), wrong = [];
@@ -167,7 +225,7 @@ test("a page's function under a name is the reference, however it reached the sc
             const [o] = await withPage(`${put} return [o]`, p, realm);
             if (typeof o?.[name] !== "function" || o[name] === p.f) wrong.push(`${cell}: stored ${typeof o?.[name]}`);
         } catch (e) { if (name !== "toJSON" || !/^a value with its own toJSON/.test(e.message)) wrong.push(`${cell}: ${e.message}`); }   // such an object is not answered at all
-        for (const js of [use, `o.${name}()`]) await withPage(`${put} const r = ${js}; return 1`, p, realm).catch(() => {});
+        for (const js of [use, `o.${name}()`]) await within(withPage(`${put} const r = ${js}; return 1`, p, realm));
         if (p.ran !== 0) wrong.push(`${cell}: ran`);
     }
     assert.deepEqual(wrong, []);
@@ -175,7 +233,7 @@ test("a page's function under a name is the reference, however it reached the sc
 
 test("an arrow of the script's stays the arrow under a name, and ordinary data is stored as it is", async () => {
     for (const realm of REALMS) {
-// A spread reads its source by name, where a function is the reference.
+        // A spread reads its source by name, where a function is the reference.
         for (const [how, store] of Object.entries(STORES)) { const [o, x] = await withPage(`const x = () => 41; let o = null; ${store("run")} return [o, x]`, page(), realm); assert.equal(o.run === x, how !== "a spread of a literal", how); }
         assert.equal(await withPage("const o = Object.assign({}, { valueOf: () => 41 }); return o + 1", page(), realm), 42);
         assert.deepEqual(await withPage("return Object.assign({ z: 0 }, p, null, undefined, 7, 'xy', { a: 3 })", { a: 1, b: { c: 2 } }, realm), { 0: "x", 1: "y", z: 0, a: 3, b: { c: 2 } });
