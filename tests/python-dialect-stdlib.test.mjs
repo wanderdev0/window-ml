@@ -3,8 +3,8 @@ import { test, before } from "node:test";
 import assert from "node:assert";
 import path from "node:path";
 import fs from "node:fs";
-import { STDLIB_MEMBERS, STDLIB_LEFT_OUT, JSON_MAX_DEPTH } from "../src/python/python-dialect-stdlib.ts";
-import { COLLECTION_MEMBERS, DEFAULT_FACTORIES, MORE_CONSUMERS } from "../src/python/python-dialect-collections.ts";
+import { STDLIB_MEMBERS, STDLIB_LEFT_OUT, STDLIB_STEPS, JSON_MAX_DEPTH } from "../src/python/python-dialect-stdlib.ts";
+import { COLLECTION_MEMBERS, COLLECTION_STEPS, DEFAULT_FACTORIES, MORE_CONSUMERS } from "../src/python/python-dialect-collections.ts";
 import { startPackages } from "../src/python/python-env.ts";
 import { wrapUserSetup, wrapUserScript } from "../src/python/python-runtime.ts";
 import { dialectSetup } from "../src/python/python-dialect-run.ts";
@@ -51,6 +51,15 @@ async function same(code) {
 async function asks(code, why) {
     const r = await cell(code);
     assert.ok(r.refused.includes(why), `${code}: ${r.refused || r.error || "ran inside"}`);
+}
+
+/** What a cell costs, in steps, over values `setup` left in the run. */
+async function cost(setup, code) {
+    const ns = fresh();
+    assert.equal((await cell(setup, ns, false)).error, null, setup);
+    const r = await cell(code, ns);
+    assert.deepEqual([r.refused, r.error], ["", null], code);
+    return py.runPython("import _restricted; _restricted.steps()");
 }
 
 // --- the tables ------------------------------------------------------------------------------------------------------------
@@ -107,6 +116,41 @@ test("math: a call is charged by the size of what it makes, before it runs", T, 
         assert.ok(performance.now() - at < 5000, code);
     }
     await same("import math\nv = [math.factorial(5000) % 1000007, math.comb(5000, 2500) % 1000007, math.prod(range(1, 2000)) % 1000007]");
+});
+
+test("math: each part of a charge that grows with the input is in it", T, async (t) => {
+    if (skip) return t.skip(skip);
+    const from = "import math, numpy as np, pandas as pd\n", m = (call) => `import math\nv = ${call}.bit_length()`;
+    const S = STDLIB_STEPS, limbs = (digits) => Math.floor(digits * Math.log2(10) / 30) + 1, near = (got, least, what) => assert.ok(got >= least && got < 3 * least, `${what}: ${got} steps, at least ${least}`);
+    // lcm's result is as long as its arguments together: number k is multiplied by all those before it.
+    const many = `${from}xs = [10**3000 + i for i in range(60)]`, n = limbs(3000);
+    near(await cost(many, m("math.lcm(*xs)")) - await cost(many, m("math.gcd(*xs)")), 59 * 58 / 2 * n * n / S.limbProducts, "lcm");
+    // Each number of prod is multiplied with a product that starts as long as its start.
+    near(await cost(from + "s = 10**100000", m("math.prod(range(1, 1000), start=s)")) - await cost(from + "s = 1", m("math.prod(range(1, 1000), start=s)")), 999 * (limbs(100000) - 1) / S.limbProducts, "prod");
+    // comb(n, n - 1) is as short a product as comb(n, 1).
+    const few = await cost(from, m("math.comb(10**6, 1)")), all = await cost(from, m("math.comb(10**6, 10**6 - 1)"));
+    assert.ok(Math.abs(all - few) < 100, `comb: ${few} and ${all}`);
+    // A Series and an Index are gone through once by the check and once by the call.
+    for (const kind of ["pd.Series", "pd.Index"]) {
+        const sum = async (k) => cost(`${from}x = ${kind}(np.arange(${k}, dtype=float))`, "import math\nv = math.fsum(x)");
+        near(await sum(100010) - await sum(10), 2 * 100000 * S.item, kind);
+    }
+});
+
+test("json: each part of a charge that grows with the input is in it", T, async (t) => {
+    if (skip) return t.skip(skip);
+    const S = STDLIB_STEPS, grew = async (setup, big, small, code, least) => {
+        const got = await cost(setup(big), code) - await cost(setup(small), code);
+        assert.ok(got >= least && got < 4 * least, `${setup(big)}: ${got} steps, at least ${least}`);
+    };
+    const read = "import json\nv = len(json.loads(x))", write = "import json\nv = len(json.dumps(x))";
+    // Two texts of one length: the brackets of one, and the strings of another, are counted on top of the characters.
+    const lists = JSON_MAX_DEPTH + 1, n = 100000;
+    await grew((item) => `x = '[' + '[],' * ${lists} + ${item} * ${n} + '1]'`, "'[],'", "'11,'", read, 2 * n * S.jsonToken);
+    await grew((item) => `x = '[' + '[],' * ${lists} + ${item} * ${n} + '1]'`, "'\"\",'", "'11,'", read, n * S.jsonToken);
+    // The text of the keys, and of a numpy text, is written as any other.
+    await grew((k) => `x = {'k' * ${k} + str(i): 1 for i in range(20)}`, 100001, 1, write, 20 * 100000 / S.jsonChars);
+    await grew((k) => `import numpy as np\nx = [np.str_('k' * ${k})]`, 1000001, 1, write, 1000000);
 });
 
 test("math: a pandas value that holds objects asks where the numbers are gone through, and one of plain numbers runs", T, async (t) => {
@@ -540,6 +584,12 @@ test("collections: a call is charged by the items it goes through", T, async (t)
     const big = `${FROM}r = range(900000)\n`;
     for (const c of ["v = Counter(r)", "v = [deque(r) for i in range(6)]", "v = OrderedDict([(i, i) for i in range(300000)] * 5)", "c = Counter({i: i for i in range(200000)})\nv = len(c.most_common())", "c = Counter({i: i for i in range(200000)})\nv = len(str(c))"]) await asks(big + c, "the step budget");
     await same(`${FROM}v = len(Counter(range(100000)))`);
+    // dict.update of each of the three that are dicts goes through its items too.
+    for (const kind of ["Counter", "defaultdict(int, ", "OrderedDict"]) {
+        const made = (n) => `${FROM}c = ${kind.includes("(") ? kind : `${kind}(`}{i: i for i in range(${n})})\nd = {}`, code = "e = {}\ne.update(c)\nv = len(e)";
+        const got = await cost(made(50010), code) - await cost(made(10), code);
+        assert.ok(got >= 50000 * COLLECTION_STEPS.keyed, `${kind}: ${got}`);
+    }
     // The reason is compared, so a check that let one through fails here and does not pass on an empty text.
     await assert.rejects(asks("v = 1", "the step budget"));
 });
