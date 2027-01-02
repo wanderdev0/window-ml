@@ -176,6 +176,16 @@ test("after it was shown an iterator goes on as the engine's does, and asks once
     for (const src of ["const a = [1]; const it = a.values(); a.push(2); return [...it]", "const m = new Map([[1, 1], [2, 2]]); const it = m.keys(); m.delete(2); return [...it]"]) await same(src);
 });
 
+// pin: a stated limit, not a goal: a change the page makes to its own collection between a showing and a later use is not seen.
+test("a page's collection the page itself changes after the showing: a later use gives the items that were listed, and does not ask", async () => {
+    for (const [make, it, want] of [[() => [1, 2], "document.c.values()", [1, 2]], [() => new Set([1, 2]), "document.c.values()", [1, 2]], [() => new Map([[1, 1], [2, 2]]), "document.c.keys()", [1, 2]]]) {
+        const doc = page(); doc.c = make();
+        const ps = () => { const c = doc.c; if (Array.isArray(c)) c.push(3); else if (c instanceof Set) c.add(3); else c.set(3, 3); return []; };
+        assert.deepEqual(plain(await dialect(`const it = ${it}; console.log(it); await ml.ps(); return [...it]`, doc, { ps })), want);
+        assert.equal(Array.isArray(doc.c) ? doc.c.length : doc.c.size, 3, "the page did change it");
+    }
+});
+
 test("an iterator is listed wherever it stands: in another's items, however deep, however many, and in a list that holds itself", async () => {
     for (const [src, want] of [
         ["return [['a'].values()].values()", [["a"]]],
@@ -238,7 +248,7 @@ test("PRINTED: a large Map's iterator is charged by its length, each time it is 
 test("CAPS: an iterator over more than a collection may hold is stopped by each walk that makes a list of it", async () => {
     // The page's list, since the script may not build one so long.
     const doc = page(); doc.big = Array(MAX_COLLECTION + 1);
-    const walks = ["[...it]", "Array.from(it)", "new Set(it)", "it", "await Promise.all(it)", "(() => { const [...all] = it; return 1 })()", "(() => { const [a, ...rest] = it; return a })()"];
+    const walks = ["[...it]", "Array.from(it)", "new Set(it)", "it", "{ a: [it] }", "(() => { console.log(it); return 1 })()", "await Promise.all(it)", "(() => { const [...all] = it; return 1 })()", "(() => { const [a, ...rest] = it; return a })()"];
     for (const walk of walks) await assert.rejects(dialect(`const it = document.big.keys(); return ${walk}`, doc), (e) => e instanceof ResourceStop && e.kind === "collection", walk);
     assert.equal(await dialect(`const it = document.big.keys(); const [a, b] = it; return b + it.next().value`, doc), 3, "control: what takes a few of it runs");
 });
