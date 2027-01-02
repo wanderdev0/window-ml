@@ -728,6 +728,10 @@ isolated-bundle suites ride in unit shard 1. An ordinary code change submitted 1
 when the hub or host filter matches; 16 instead of 18 on main); the fourth unit shard has added one to each since. The required check names (`changes`,
 `test (node 26)`, `build`, `e2e`, `bench`, `mobile-bundle`) are unchanged.
 
+**`mobile-bundle` also type-checks `mobile/`** (`node scripts/check-mobile-types.mjs`): it fails on a type error in a
+file under `mobile/` and only counts those in the root's `src/`, so it does not catch a shared file that is right for
+the extension and wrong for the phone.
+
 **The e2e suite runs as four time-balanced shards of SPEC FILES behind one gate.** `e2e (1/4)` … `e2e (4/4)` each
 run `node scripts/e2e-shards.mjs list k/4` and hand those files to Playwright (`--reporter=list,json`, the JSON
 report in `e2e-report.json`): longest-processing-time first over per-spec weights in `tests/e2e-shard-weights.json`

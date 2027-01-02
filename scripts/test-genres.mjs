@@ -91,6 +91,7 @@ const GENRES = {
             "build-pin.test.mjs",
             "check-doc-links.test.mjs",
             "check-jsdoc.test.mjs",
+            "check-mobile-types.test.mjs",
             "check-notebooks.test.mjs",
             "check-prompt-review.test.mjs",
             "review-load.test.mjs",

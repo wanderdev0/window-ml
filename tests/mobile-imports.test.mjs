@@ -204,3 +204,17 @@ test("the CI phone filter names every folder Metro watches", () => {
     const named = m[1].split("|").sort();
     assert.deepEqual(named, [...watched()].sort(), "the phone filter in tests.yml and watchFolders in mobile/metro.config.js must name the same src/ folders");
 });
+
+// The same job type-checks mobile/, and a type-only import is erased from the bundle but not from that check.
+test("the CI phone filter matches every src/ folder mobile/ imports from, type-only imports included", () => {
+    const yml = readFileSync(join(ROOT, ".github/workflows/tests.yml"), "utf8");
+    const filter = /grep -qE '(\^\(mobile\/\|src\/\([^']*)'/.exec(yml);
+    assert.ok(filter, "tests.yml still filters the phone's inputs with one grep starting ^(mobile/|src/(…)/");
+    const from = new Set();
+    for (const file of [join(ROOT, "mobile/App.tsx"), ...sources(join(ROOT, "mobile/src"))]) {
+        for (const m of readFileSync(file, "utf8").matchAll(/["'](?:\.\.\/)+(src\/[^"']+)["']/g)) from.add(m[1]);
+    }
+    assert.ok([...from].some((f) => f.startsWith("src/session/")), "control: a folder mobile/ takes only types from is among them");
+    const re = new RegExp(filter[1]);
+    assert.deepEqual([...from].filter((f) => !re.test(f)), [], "a change to these can break the phone's type check, and would skip it");
+});
