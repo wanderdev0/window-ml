@@ -6,7 +6,10 @@
 // (tests/ml-wire-harness.mjs). Which calls share a namespace: docs/dev/python-sandbox.md, "A run's namespace".
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { wireRun, OFFSCREEN, SITE } from "./ml-wire-harness.mjs";
+import { createRequire } from "node:module";
+import { plain, wireRun, OFFSCREEN, SITE } from "./ml-wire-harness.mjs";
+import { AgentFiles, PYTHON_STATE } from "../src/session/agent-files.ts";
+const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
 
 // --- a fake chrome and Worker around the real offscreen document ---
 
@@ -392,10 +395,57 @@ test("a session that is deleted drops its run's Python namespace: PY_DELETE_RUN,
     assert.deepEqual(events.map((e) => [e.reason, e.detail]), [["after-last-cell", { count: 3, afterCell: 1 }]]);
 });
 
-// --- the idle reap and the keep, the service worker's half (the clocks: python-reap.test.mjs) ---
+// --- a run's saved state, the service worker's half (docs/spec/PYTHON_SNAPSHOT.md) ---
 
 const POPUP = { url: "chrome-extension://test/popup.html" };
 const pyLog = async (bg, run) => (await bg.send({ type: "DUMP_RUN_LOG", payload: { run } }, POPUP)).data.events.filter((e) => e.subsystem === "python");
+const settled = () => new Promise((r) => setTimeout(r, 20));
+/** A session's saved state put on disk, as the offscreen document leaves it. */
+async function savedState(idb, hash) {
+    const was = globalThis.indexedDB;
+    globalThis.indexedDB = idb;
+    try { const files = new AgentFiles(); assert.ok(await files.systemPut(hash, PYTHON_STATE, new Blob(["image"]), null)); return files; }
+    finally { globalThis.indexedDB = was; }
+}
+
+test("a run's cells and its turn's end say whether its state is saved; off by default, and a page's cell says nothing", { timeout: 30000 }, async () => {
+    for (const on of [true, false]) {
+        const { bg, pyRuns } = await wireRun(async () => {}, on ? { configExtra: { pythonSaveState: true } } : {});
+        await settled();
+        assert.ok(pyRuns.length);
+        for (const m of pyRuns) assert.deepEqual(plain(m.state), { on, libraries: [] });
+        assert.deepEqual(bg.pyEnds.map((m) => plain(m.state)), [{ on }]);
+    }
+    const { loadBackground } = await import("./helpers.js");
+    const bg = loadBackground({ config: { pythonSaveState: true } });
+    await bg.send({ type: "PYTHON_EXEC", payload: { code: "1" } }, POPUP);
+    assert.equal(bg.pyRuns.at(-1)?.type, "PY_RUN", "positive control: the call ran");
+    assert.equal(bg.pyRuns.at(-1).state, undefined);
+});
+
+test("a restored state is in the run's log, and no field of it reaches the model beside the line", { timeout: 30000 }, async () => {
+    let wire;
+    const seen = [];
+    const { bg } = await wireRun(async (w) => { wire = w; }, { configExtra: { pythonSaveState: true }, onEvent: (e) => seen.push(JSON.stringify(e)), pyAnswer: () => ({ ok: true, stdout: "RESTORED-LINE", value: 1, nsRestored: { line: "RESTORED-LINE", bridged: true } }) });
+    await settled();
+    assert.deepEqual((await pyLog(bg, wire.run)).filter((e) => e.kind === "restored").length, 1);
+    assert.ok(seen.some((e) => e.includes("RESTORED-LINE")), "positive control: the line is in the output");
+    assert.ok(!seen.some((e) => e.includes("nsRestored")));
+});
+
+test("a deleted session's saved state goes with no offscreen document to delete it; another session's stays", { timeout: 30000 }, async () => {
+    const idb = new IDBFactory();
+    const { bg, hash } = await wireRun(async () => {}, { idb });
+    await settled();
+    const files = await savedState(idb, hash);
+    await files.systemPut("other", PYTHON_STATE, new Blob(["image"]), null);
+    await deleteSession(bg, hash);
+    await settled();
+    assert.deepEqual((await files.system()).map((n) => n.session), ["other"]);
+});
+
+// --- the idle reap and the keep, the service worker's half (the clocks: python-reap.test.mjs) ---
+
 
 test("PY_REAPED from the offscreen document puts the lost namespace and the late drops in the run's log; from a page, nothing", { timeout: 30000 }, async () => {
     let wire;
@@ -429,6 +479,9 @@ test("a reap that loses the run's namespace is a line in its transcript, between
     await delivered();
     assert.equal(notes.length, 2);
     assert.match(notes[1], /after 30 min idle: names/);
+    void bg.send({ type: "PY_REAPED", run: wire.run, live: true, between: true, saving: true, idleMs: 600_000 }, OFFSCREEN);
+    await delivered();
+    assert.equal(notes[2], "Python shut after 10 min idle between turns: its state is being saved for the next python_exec cell.");
 });
 
 test("a keep reaches PY_RUN from a worker-hosted run's python_exec, told once per turn in its run log", { timeout: 30000 }, async () => {

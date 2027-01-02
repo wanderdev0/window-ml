@@ -75,6 +75,9 @@ import { CELL_NOT_SENT, JsHost, jsTableRefusal, type JsWorkerLike } from "./js-s
 import { shownText } from "./python/pkg-card";
 import { MARKED_AGAIN, MARKED_FIRST, postMarks } from "./python/py-mark";
 import { nsResetLine } from "./python/ns-reset";
+import { SnapshotStore } from "./python/snapshot-host";
+import { SnapshotRuns, restoredLine, type Restored, type StateAnswer, type StateWish } from "./python/snapshot-runs";
+import { PYTHON_BUILD_FILE, readBrowserRow, readBuildRow, type AgentData } from "./python/snapshot-build";
 import { makeHideRule } from "./session/files-hide-rule";
 import type { HideEntry } from "./files-hide";
 import { askSiteOf } from "./ask-site";
@@ -137,7 +140,7 @@ setFilesReader(() => notifyingCommits(filesReader.openChannel("files"), committe
 const fsChannels = fsServer(() => notifyingCommits(filesReader.openChannel("files"), committed));   // state: plumbing — an exec's channel, closed with it
 // files.list (files-list-serve.ts): one directory a request, a fresh channel each time, the session the worker's word.
 const filesList = filesListServer({
-    open: () => filesReader.openChannel("files", { formsOnce: true }),
+    open: () => filesReader.openChannel("files", { formsOnce: true, person: true }),
     attachedCount: async (session) => (await filesSource.attached(session)).length,
     agentCount: async (session) => (await agentFiles.stats(session)).files,
     attachments: (session, detail) => filesReader.attachments(session, detail),
@@ -222,7 +225,7 @@ async function storeReturnedTable(r: PyResult & { ipc?: ArrayBuffer }, budget: u
 // `bootMs`/`runMs` come from the WORKER, which is the executor — anything measured downstream of it is
 // measuring the message bus as well. See python-worker.ts.
 type PyEnv = { python: string; pyodide: string; packages: { name: string; version?: string }[] };
-type PyResult = { edits?: CellEdits; names?: import("./python/name-record").NameRecord; stopped?: "restarted"; prewarm?: "started" | "already" | "warm" | "starting"; ok: boolean; env?: PyEnv; completions?: { name: string; type: string; complete: string }[]; bench?: { id: string; vars: { name: string; type: string; repr?: string }[] }; value?: unknown; stdout: string; error?: string; table?: { columns: string[]; rows: (string | number | null)[][] }; render?: "latex" | "img" | "figure"; bootMs?: number; runMs?: number; nsReset?: string; nsResetAt?: number; dropped?: { count: number; afterCell: number }; fatal?: boolean; notInDialect?: string;
+type PyResult = { edits?: CellEdits; names?: import("./python/name-record").NameRecord; stopped?: "restarted"; prewarm?: "started" | "already" | "warm" | "starting"; ok: boolean; env?: PyEnv; completions?: { name: string; type: string; complete: string }[]; bench?: { id: string; vars: { name: string; type: string; repr?: string }[] }; value?: unknown; stdout: string; error?: string; table?: { columns: string[]; rows: (string | number | null)[][] }; render?: "latex" | "img" | "figure"; bootMs?: number; runMs?: number; nsReset?: string; nsResetAt?: number; nsRestored?: { line: string; bridged: boolean }; dropped?: { count: number; afterCell: number }; fatal?: boolean; notInDialect?: string;
     /** This document's word, never the worker's: the inside try was refused by the outside mark (py-mark.ts). */
     marked?: true;
     /** This document's word, never the worker's: this cell's post set the outside mark. */
@@ -292,7 +295,7 @@ defineState({
 });
 let nextId = 1;
 // `worker`: the stamp came from the service worker (not a content script), so the cell's start may be told for it (PY_STARTED `client`).
-type WireStamp = { client: string; run: string | null; worker?: true };
+type WireStamp = { client: string; run: string | null; worker?: true; probe?: true };
 // `cell` names a worker-hosted run's LEASED cell (the service worker's id for it, py-lease.ts): its start is told to the
 // service worker, its cap is the detached ceiling, its output is kept in `ring` for `task tail`, and a cancel reaches it
 // by that id. `stopOnStart` is a cancel that came before the cell started, done when it does. `cancel` answers that
@@ -487,6 +490,7 @@ const NS_DROPPED_NAMES_MAX = 50;
 function dropNamespace(run: string, reason?: string): void {
     const held = runNsVars.get(run);
     runNsVars.delete(run);
+    restoredNs.delete(run);   // a restore nobody was told of went with it: the loss is the newer word
     if (reason === undefined || SILENT_DROPS.has(reason)) { nsLoss.delete(run); return; }
     const at = Date.now();
     nsLoss.set(run, { at, reason });
@@ -503,7 +507,7 @@ function killWorker(principal: string, reason: string): void {
     // ROOT C: a kill wipes every run dict this worker held: its own run's for `run:<id>`, every run's for the
     // legacy shared `full` one (unreachable since `mode` went). Each such run's next cell opens with the loss line (PYTHON_DIALECT.md, "Lifetime and loss").
     const killedRuns = [...runPrincipals].filter(([, ps]) => ps.has(principal)).map(([runId]) => runId);
-    const named = reason === "timeout" || reason === "start-timeout" || reason === "library-removed" || reason === "stopped" || reason === "install-deadline" || reason === "kernel-death";
+    const named = reason === "timeout" || reason === "start-timeout" || reason === "library-removed" || reason === "stopped" || reason === "install-deadline" || reason === "kernel-death" || reason === "restore-refused";
     const lossReason = named ? reason : "crashed";
     if (entry) {
         try { entry.w.terminate(); } catch { /* already gone */ }
@@ -582,9 +586,14 @@ async function reapWorker(principal: string, idleMs: number): Promise<void> {
     });
     // A cell posted while the worker answered: it is not idle any more, and its own answer restarts the clock.
     // A cell that started and finished inside the window is no longer pending, and still means the worker was not idle.
-    if (workers.get(principal) !== entry || (workerUses.get(principal) ?? 0) !== usesBefore || [...pending.values()].some((p) => p.principal === principal)) return;
+    const busy = (): boolean => workers.get(principal) !== entry || (workerUses.get(principal) ?? 0) !== usesBefore || [...pending.values()].some((p) => p.principal === principal);
+    if (busy()) return;
+    const write = run !== null && stateRuns.has(run) ? await snapshots.take(run) : null;
+    // A cell posted while the image was taken: the worker lives on, and the image is older than the run already.
+    if (busy()) return;
     try { entry.w.terminate(); } catch { /* already gone */ }
     workers.delete(principal);
+    write?.();   // with nobody waiting; a new worker of the run waits for it
     libraryPrincipals.delete(principal);
     keptPrincipals.delete(principal);
     workerUses.delete(principal);
@@ -596,7 +605,7 @@ async function reapWorker(principal: string, idleMs: number): Promise<void> {
     reportHousekeeping({ subsystem: "pyodide", kind: "reap", key: principal, ms: idleMs, detail: { live: run !== null, ...(between ? { between: true } : {}) } });
     const ofRun = principal.startsWith("run:") ? principal.slice(4) : null;
     if (ofRun && (run || dropped)) {
-        try { chrome.runtime.sendMessage({ type: "PY_REAPED", run: ofRun, live: run !== null, ...(between ? { between: true } : {}), idleMs, ...(dropped ? { dropped } : {}) }).catch(() => { /* no worker listening */ }); } catch { /* context gone */ }
+        try { chrome.runtime.sendMessage({ type: "PY_REAPED", run: ofRun, live: run !== null, ...(between ? { between: true } : {}), ...(write ? { saving: true } : {}), idleMs, ...(dropped ? { dropped } : {}) }).catch(() => { /* no worker listening */ }); } catch { /* context gone */ }
     }
 }
 
@@ -741,6 +750,7 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
         // These fields are this document's alone: whatever the worker sent under those names is dropped.
         delete result.marked;
         delete result.markSet;
+        delete result.nsRestored;
         delete result.valueKey;
         if (entry?.markSet) result.markSet = true;
         // Which names the cell set, with the place given above: only the service worker's own cell of a run carries them.
@@ -763,13 +773,22 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
                 runNsVars.set(runId, { id: result.bench.id, vars: result.bench.vars.map(({ name, type }) => ({ name, type })) });
                 if (entry.principal) (runPrincipals.get(runId) ?? runPrincipals.set(runId, new Set()).get(runId)!).add(entry.principal);
             }
-            // A cell refused as outside the dialect is discarded and asked again outside it: the line waits for that one.
-            const loss = (result as { notInDialect?: string }).notInDialect ? undefined : nsLoss.get(runId);
+            // A cell refused as outside the dialect is discarded and asked again outside it: the line waits for that one. So
+            // it does past the service worker's own probe of the sandbox, whose answer no model reads.
+            const unread = !!(result as { notInDialect?: string }).notInDialect || entry.wire.probe === true;
+            const loss = unread ? undefined : nsLoss.get(runId);
             if (loss) {
                 nsLoss.delete(runId);
                 const line = nsResetLine(loss.at, loss.reason);
                 // `nsResetAt` tells the service worker WHICH loss was told, so it does not supply the same one again (`PY_RUN` `loss`).
                 Object.assign(result, { stdout: result.stdout ? `${line}\n${result.stdout}` : line, nsReset: line, nsResetAt: loss.at });
+            }
+            // The same for a state that came back: told once, by the first cell that runs (PYTHON_SNAPSHOT.md, Conditions 4).
+            const back = unread ? undefined : restoredNs.get(runId);
+            if (back) {
+                restoredNs.delete(runId);
+                const line = restoredLine(back);
+                Object.assign(result, { stdout: result.stdout ? `${line}\n${result.stdout}` : line, nsRestored: { line, bridged: back.bridged } });
             }
         }
         const cellVars = entry?.wire ? wireByClient.get(entry.wire.client)?.vars : undefined;
@@ -827,6 +846,98 @@ function noteWheels(w: Worker, sent: WheelRef[], ok: boolean): void {
     if (!sent.length) return;
     const have = wheelsIn.get(w) ?? wheelsIn.set(w, new Set()).get(w)!;
     for (const x of sent) { if (ok) have.add(x.sha256); else have.delete(x.sha256); }
+}
+
+// ---- A run's SAVED STATE (docs/spec/PYTHON_SNAPSHOT.md) ----
+// An idle worker of a run hands over its image before it is ended, and the run's next worker is given it before anything
+// else. The steps are snapshot-runs.ts's and the files snapshot-host.ts's; what follows is this document's side of a worker.
+/** How long an idle worker may take to hand over its image: nobody waits for it, and a cell that comes gives it up. */
+const SNAPSHOT_TAKE_MS = 60_000;
+/** The most one image may take on disk, and the most memory it may be made of: past 1 GiB a save comes near
+ *  {@link SNAPSHOT_TAKE_MS} (35 s at 1 GiB, 59 s at 1.6; notebooks/python-snapshot/README.md, section 10). */
+const SNAPSHOT_LIMITS = { bytes: 256 * 2 ** 20, heap: 2 ** 30 };
+const stateRuns = new Set<string>();   // state: plumbing — runs whose state may be saved, as the service worker's last message of each said
+const restoredNs = new Map<string, Restored>();   // state: plumbing — a restore the run's next cell tells
+const bridgedWorkers = new WeakSet<Worker>();   // state: plumbing — workers that ran a cell with the JavaScript bridges; python.bridged is the run's own mark
+/** What a run's messages wait behind, so that they keep their order. `gone`: the run was deleted or released while they waited. */
+interface StateGate { tail: Promise<void>; gone?: true }
+const stateGates = new Map<string, StateGate>();   // state: plumbing — one while a run has messages waiting
+const snapshots = new SnapshotRuns({   // state: plumbing — saves and restores under way
+    store: new SnapshotStore({
+        files: agentFiles,
+        build: () => readBuildRow(async () => (await fetch(chrome.runtime.getURL(PYTHON_BUILD_FILE))).json()),
+        browser: () => readBrowserRow((navigator as Navigator & { userAgentData?: AgentData }).userAgentData),
+        note: (session, { kind, reason, ...rest }) => reportHousekeeping({ subsystem: "pyodide", kind, reason, key: session, ...("bytes" in rest ? { bytes: rest.bytes } : {}), ...("library" in rest && rest.library ? { detail: { library: rest.library } } : {}) }),
+    }),
+    limits: SNAPSHOT_LIMITS,
+    ask: (run, msg, transfer) => {
+        const principal = `run:${run}`, w = workers.get(principal)?.w;
+        if (!w) return Promise.resolve(null);
+        const id = nextId++;
+        return new Promise((resolve) => {
+            const restores = "restore" in msg;
+            const timer = setTimeout(() => { pending.delete(id); resolve(restores ? null : { ok: false, saved: { notSaved: "time" } }); }, restores ? PY_START_TIMEOUT_MS : SNAPSHOT_TAKE_MS);
+            pending.set(id, { resolve: (r) => { clearTimeout(timer); resolve(r as StateAnswer); }, timer, principal });
+            try { w.postMessage({ id, ...msg }, transfer); }
+            catch { clearTimeout(timer); pending.delete(id); resolve(null); }
+        });
+    },
+    marks: (run) => { const w = workers.get(`run:${run}`)?.w; return { outside: !!w && outsideMarks.has(w), bridged: !!w && bridgedWorkers.has(w) }; },
+    setMarks: (run, marks) => {
+        const w = ensureWorker(`run:${run}`, true);
+        if (marks.outside) outsideMarks.set(w, { told: false });
+        if (marks.bridged) bridgedWorkers.add(w);
+        if (marks.libraries) libraryPrincipals.add(`run:${run}`);
+    },
+    wheels: async (_run, loads, installs) => {
+        const refs = wheelRefs(installs), out: WheelBytes[] = [];
+        for (const l of loads) {
+            const ref = refs.find((r) => r.filename === l.name && r.sha256 === l.sha256), blob = ref && await mirroredWheel(ref.sha256).catch(() => undefined);
+            if (!blob) return null;
+            out.push({ ...ref!, bytes: await blob.arrayBuffer() });
+        }
+        return out;
+    },
+    end: (run) => killWorker(`run:${run}`, "restore-refused"),
+});
+
+/** Do `f` after everything this run's messages already wait behind. @returns false when the run went away meanwhile */
+async function gated(run: string, f: () => Promise<void>): Promise<boolean> {
+    const gate = stateGates.get(run) ?? { tail: Promise.resolve() };
+    stateGates.set(run, gate);
+    const mine = gate.tail = gate.tail.then(f).catch(() => { /* a cell never fails for its saved state */ });
+    await mine;
+    if (gate.tail === mine && stateGates.get(run) === gate) stateGates.delete(run);
+    return !gate.gone;
+}
+
+/**
+ * Before a cell of a run is posted: its saved state goes to a worker that has not started, and one on disk is marked older.
+ * @param run the run
+ * @param wish the service worker's word on it
+ * @returns false when the run was deleted or released while this waited: the cell is not posted
+ */
+function stateBeforeCell(run: string, wish: StateWish): Promise<boolean> {
+    return gated(run, async () => {
+        const back = await snapshots.before(run, wish, () => workers.has(`run:${run}`));
+        const w = workers.get(`run:${run}`)?.w;
+        if (back && w) {
+            (runPrincipals.get(run) ?? runPrincipals.set(run, new Set()).get(run)!).add(`run:${run}`);
+            noteWheels(w, wheelRefs(wish.installs), true);
+            nsLoss.delete(run);
+            restoredNs.set(run, back);
+        }
+        if (wish.on) await snapshots.cell(run);
+    });
+}
+
+/** The service worker's word on a run's saved state, off a message: null when it said nothing. */
+function stateWish(msg: { state?: unknown; installs?: unknown }, run: string): StateWish | null {
+    const s = msg.state as { on?: unknown; libraries?: unknown } | undefined;
+    if (!s || typeof s.on !== "boolean") return null;
+    if (s.on) stateRuns.add(run); else stateRuns.delete(run);
+    const before = libraryRemovals;
+    return { on: s.on, libraries: Array.isArray(s.libraries) ? s.libraries : [], installs: msg.installs, stale: () => libraryRemovals !== before };
 }
 
 // ---- An install's CANDIDATE (PACKAGES_INSTALL.md, slice 4, items 2 and 4) ----
@@ -943,6 +1054,7 @@ function runInWorker(code: string, image: string | null, hardened: boolean, stre
     if (inside && mark) {
         const first = !mark.told;
         mark.told = true;
+        armReap(principal);   // ensureWorker stopped the idle clock, and no answer of the worker will restart it
         return Promise.resolve({ ok: false, stdout: "", notInDialect: first ? MARKED_FIRST : MARKED_AGAIN, marked: true });
     }
     const wasMarked = mark !== undefined;
@@ -1006,6 +1118,7 @@ function runInWorker(code: string, image: string | null, hardened: boolean, stre
             return;
         }
         // Marked only once the worker has the library: a post that threw handed it nothing, and a removal must not restart it.
+        if (bridges && hardened && !inside) bridgedWorkers.add(w);
         if ((inside && Array.isArray(libraries?.libraries) && libraries.libraries.length) || libraries?.library) libraryPrincipals.add(principal);
         // Whether THIS post set the mark: the service worker writes the run log's record of it from the result. Only a
         // run's own worker is told: no other principal has a run log.
@@ -1172,7 +1285,7 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     // on each `ML_CALL`; the worker is told only `wire: true` + the run id (LANE_1_PR2_DESIGN.md).
     // The listener's sender check comes first; these hold if a handler is ever called another way.
     const wireStamp: WireStamp | undefined = msg.wire && typeof msg.wire.client === "string"
-        ? { client: String(msg.wire.client), run: msg.wire.run ?? null, ...(!sender.tab ? { worker: true as const } : {}) }
+        ? { client: String(msg.wire.client), run: msg.wire.run ?? null, ...(!sender.tab ? { worker: true as const } : {}), ...(!sender.tab && msg.probe === true ? { probe: true as const } : {}) }
         : undefined;
     // A KEEP (py-reap.ts) is a live turn's, on its own worker: only a cell of a worker-hosted run carries one.
     // Only the service worker may arm one, and only for a turn `PY_DELETE_RUN` has not ended: its cell says so with `turnLive`
@@ -1192,8 +1305,10 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
             nsLoss.set(run, { at: l.at, reason: l.reason });
     }
     const removalsBefore = libraryRemovals;
+    const state = ownLive && sender.id === chrome.runtime.id && msg.hardened !== false && !msg.complete ? stateWish(msg, wireStamp!.run!) : null;
     Promise.resolve()
         .then(async () => {
+            if (state && !await stateBeforeCell(wireStamp!.run!, state)) return { ok: false, stdout: "", error: "Python worker stopped (the session was closed)." };
             const principal = String(msg.principal ?? (msg.hardened !== false ? "own" : "full"));
             // The run's installs ride only its own readonly cell, which only the service worker sends: never a page's.
             const refs = ownLive && msg.hardened !== false ? wheelRefs(msg.installs) : [];
@@ -1219,6 +1334,7 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
                 // A cell's edits as diffs (FILE_ATTACHMENTS.md): only the service worker asks, and only for its run's own cell.
                 msg.edits === true && ownLive && sender.id === chrome.runtime.id);
             if (w) noteWheels(w, sent, !(r as { installFailed?: boolean }).installFailed);
+            if (state?.on && (r.notInDialect || wireStamp!.probe)) snapshots.uncount(wireStamp!.run!);
             const told = await storeReturnedTable(r, msg.valueBudget);   // a copy of the result, so its `ml.vars` relay follows it
             const cellVars = varsOfResult.get(r);
             if (cellVars) varsOfResult.set(told, cellVars);
@@ -1369,9 +1485,25 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
 chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     if (msg?.type !== "PY_DELETE_RUN" || typeof msg.run !== "string" || !msg.run) return undefined;
     if (sender.id !== chrome.runtime.id || sender.tab) return undefined;   // the service worker's word only, like every message here
-    const run = String(msg.run);
+    const run = String(msg.run), gate = stateGates.get(run);
+    // A session that leaves the list takes its saved state with it; a release keeps it (PYTHON_SNAPSHOT.md, Conditions 16).
+    const leaves = typeof msg.reason !== "string" || SILENT_DROPS.has(msg.reason);
+    const saved = leaves ? snapshots.drop(run).catch(() => { /* the sweep takes it */ }) : Promise.resolve();
+    // A restore under way finishes first, or the names it brings back would outlive this. The cells waiting for it do not run.
+    if (gate) {
+        gate.gone = true;
+        stateGates.delete(run);
+        void gated(run, () => gate.tail.then(() => void deleteRun(msg, run, saved, sendResponse)));
+        return true;
+    }
+    return deleteRun(msg, run, saved, sendResponse);
+});
+
+/** {@link PY_DELETE_RUN}'s work. `saved` resolves when the saved state is gone, which the answer waits for. */
+function deleteRun(msg: { reason?: unknown; principal?: unknown }, run: string, saved: Promise<void>, sendResponse: (r: unknown) => void): true {
     endedRuns.delete(run); endedRuns.add(run);   // re-added last: the oldest is evicted first
     if (endedRuns.size > ENDED_RUNS_MAX) endedRuns.delete(endedRuns.values().next().value as string);
+    stateRuns.delete(run);
     const principals = new Set(runPrincipals.get(run) ?? []);
     principals.add(String(msg.principal ?? `run:${run}`));
     keptPrincipals.delete(`run:${run}`);   // the turn ended, and its keep with it (py-reap.ts)
@@ -1392,13 +1524,13 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
             catch { pending.delete(id); resolve(undefined); }
         }));
     }
-    if (!asks.length) { sendResponse({ ok: true }); return undefined; }
-    void Promise.all(asks).then((answers) => {
+    void Promise.all(asks).then(async (answers) => {
+        await saved;
         const dropped = answers.find((d) => d && d.count > 0);
         sendResponse({ ok: true, ...(dropped ? { dropped } : {}) });
     });
     return true;
-});
+}
 
 // Whether a run's namespace is still held (TABLESS_RUN.md step 4): some worker holds a dict for it. A resume with no tab
 // tells the model its Python names are gone only when this answers false. The service worker's word only.
@@ -1424,6 +1556,7 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     if (sender.id !== chrome.runtime.id || sender.tab) return undefined;
     const run = String(msg.run);
     const own = `run:${run}`;
+    stateWish(msg, run);
     if (typeof msg.ms === "number" && Number.isFinite(msg.ms) && msg.ms >= 0) betweenTurnsMs = msg.ms;
     endedRuns.delete(run); endedRuns.add(run);
     if (endedRuns.size > ENDED_RUNS_MAX) endedRuns.delete(endedRuns.values().next().value as string);

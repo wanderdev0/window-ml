@@ -17,6 +17,7 @@ import { writeIsolatedKit } from "./scripts/gen-isolated-kit.mjs";
 import { writeCoreEnv } from "./scripts/gen-core-env.mjs";
 import { writePkgShipped } from "./scripts/gen-pkg-shipped.mjs";
 import { writePkgCore } from "./scripts/gen-pkg-core.mjs";
+import { writePythonBuild } from "./scripts/gen-python-build.mjs";
 import { buildWeb } from "./scripts/build-web.mjs";
 import { keepStops } from "./scripts/stop-glue.mjs";
 import { writeSidebarCss } from "./scripts/sidebar-css.mjs";
@@ -298,14 +299,14 @@ writePkgCore();
 writeSchema();
 
 if (watch) {
-    const copyPlugin = { name: "copy-assets", setup(b) { b.onEnd(() => copyAssets()); } };
+    const copyPlugin = { name: "copy-assets", setup(b) { b.onEnd(() => { copyAssets(); writePythonBuild(BUILD_DIR); }); } };
     const coreCtx = await esbuild.context({ ...base, entryPoints: coreEntries, plugins: [copyPlugin] });
     const sidebarCtx = await esbuild.context({ ...base, entryPoints: uiEntries, minify: true, plugins: [copyPlugin] });
     const popupCtx = await esbuild.context({ ...base, entryPoints: { popup }, minify: true, plugins: [noRenderers, copyPlugin] });
     await popupCtx.watch();
     await coreCtx.watch();
     await sidebarCtx.watch();
-    copyPyodide(); copyKatexFonts(); copySqlite(); copyQuickjs(); copyWebp(); copyPdfjs();   // once — static, not worth recopying on every rebuild
+    copyPyodide(); copyKatexFonts(); copySqlite(); copyQuickjs(); copyWebp(); copyPdfjs(); writePythonBuild(BUILD_DIR);   // once — static, not worth recopying on every rebuild
     console.log(`watching… (${OUTDIR}/)`);
 } else {
     try {
@@ -319,6 +320,7 @@ if (watch) {
     // The vm/integration tests still read the BUNDLES above as text, so those entries stay.
     copyAssets();
     copyPyodide();
+    writePythonBuild(BUILD_DIR);
     copyKatexFonts();
     copySqlite();
     copyQuickjs();

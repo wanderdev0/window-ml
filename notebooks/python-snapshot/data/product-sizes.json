@@ -1,0 +1,1300 @@
+{
+  "commit": "5c714df8747015cd5318b57436ad953be01d4138",
+  "extracted_at": "2027-01-02T06:02:28+00:00",
+  "rows": {
+    "bigRunEnded": "stopped at the 20 minute cap of the test queue after repetition 2 of 3",
+    "chunkMiB": 8,
+    "commit": "5c714df8747015cd5318b57436ad953be01d4138",
+    "date": "2027-01-02",
+    "env": {
+      "chromium": "151.0.7922.34",
+      "route": "shipped path, limits raised in a scratch copy"
+    },
+    "item": "product-sizes",
+    "machine": {
+      "arch": "arm64",
+      "cores": 15,
+      "cpu": "Apple M5 Pro",
+      "memGB": 24,
+      "platform": "darwin"
+    },
+    "runs": [
+      {
+        "chunks": 0,
+        "emptyMem": 920,
+        "fill": "none",
+        "firstCellMs": 4107,
+        "freshCellMs": 4013,
+        "heapMiB": 201,
+        "heldMem": 1608,
+        "load1": 24.4,
+        "notes": [],
+        "rep": 0,
+        "restoreMem": {
+          "browser": {
+            "peak": 307,
+            "start": 307
+          },
+          "renderer": {
+            "peak": 1607,
+            "start": 920
+          },
+          "samples": 51
+        },
+        "restored": true,
+        "restoredCellMs": 3095,
+        "same": true,
+        "saveMs": 1999,
+        "set": "main",
+        "stored": 50018292,
+        "takeMem": {
+          "browser": {
+            "peak": 259,
+            "start": 211
+          },
+          "renderer": {
+            "peak": 1310,
+            "start": 1164
+          },
+          "samples": 35
+        },
+        "takeMs": 1970,
+        "targetMiB": 241
+      },
+      {
+        "chunks": 17,
+        "emptyMem": 1228,
+        "fill": "easy",
+        "firstCellMs": 3971,
+        "freshCellMs": 3914,
+        "heapMiB": 347,
+        "heldMem": 1958,
+        "load1": 16.8,
+        "notes": [],
+        "rep": 0,
+        "restoreMem": {
+          "browser": {
+            "peak": 361,
+            "start": 361
+          },
+          "renderer": {
+            "peak": 1958,
+            "start": 1228
+          },
+          "samples": 53
+        },
+        "restored": true,
+        "restoredCellMs": 3181,
+        "same": true,
+        "saveMs": 7212,
+        "set": "main",
+        "stored": 76978879,
+        "takeMem": {
+          "browser": {
+            "peak": 361,
+            "start": 308
+          },
+          "renderer": {
+            "peak": 1703,
+            "start": 1673
+          },
+          "samples": 123
+        },
+        "takeMs": 7131,
+        "targetMiB": 384
+      },
+      {
+        "chunks": 17,
+        "emptyMem": 1749,
+        "fill": "hard",
+        "firstCellMs": 4217,
+        "freshCellMs": 4381,
+        "heapMiB": 347,
+        "heldMem": 1924,
+        "load1": 11.7,
+        "notes": [],
+        "rep": 0,
+        "restoreMem": {
+          "browser": {
+            "peak": 583,
+            "start": 583
+          },
+          "renderer": {
+            "peak": 2117,
+            "start": 1749
+          },
+          "samples": 56
+        },
+        "restored": true,
+        "restoredCellMs": 3505,
+        "same": true,
+        "saveMs": 3724,
+        "set": "main",
+        "stored": 192695901,
+        "takeMem": {
+          "browser": {
+            "peak": 583,
+            "start": 214
+          },
+          "renderer": {
+            "peak": 2172,
+            "start": 1861
+          },
+          "samples": 64
+        },
+        "takeMs": 3477,
+        "targetMiB": 384
+      },
+      {
+        "chunks": 33,
+        "emptyMem": 1403,
+        "fill": "easy",
+        "firstCellMs": 4265,
+        "freshCellMs": 4071,
+        "heapMiB": 500,
+        "heldMem": 2358,
+        "load1": 9.4,
+        "notes": [],
+        "rep": 0,
+        "restoreMem": {
+          "browser": {
+            "peak": 410,
+            "start": 410
+          },
+          "renderer": {
+            "peak": 2358,
+            "start": 1403
+          },
+          "samples": 56
+        },
+        "restored": true,
+        "restoredCellMs": 3407,
+        "same": true,
+        "saveMs": 12532,
+        "set": "main",
+        "stored": 102307751,
+        "takeMem": {
+          "browser": {
+            "peak": 410,
+            "start": 214
+          },
+          "renderer": {
+            "peak": 2034,
+            "start": 1837
+          },
+          "samples": 211
+        },
+        "takeMs": 12391,
+        "targetMiB": 512
+      },
+      {
+        "chunks": 33,
+        "emptyMem": 2329,
+        "fill": "hard",
+        "firstCellMs": 4610,
+        "freshCellMs": 4068,
+        "heapMiB": 499,
+        "heldMem": 3064,
+        "load1": 7.1,
+        "notes": [],
+        "rep": 0,
+        "restoreMem": {
+          "browser": {
+            "peak": 840,
+            "start": 840
+          },
+          "renderer": {
+            "peak": 3064,
+            "start": 2329
+          },
+          "samples": 56
+        },
+        "restored": true,
+        "restoredCellMs": 3397,
+        "same": true,
+        "saveMs": 5458,
+        "set": "main",
+        "stored": 326946051,
+        "takeMem": {
+          "browser": {
+            "peak": 840,
+            "start": 215
+          },
+          "renderer": {
+            "peak": 2666,
+            "start": 2208
+          },
+          "samples": 92
+        },
+        "takeMs": 5028,
+        "targetMiB": 512
+      },
+      {
+        "chunks": 65,
+        "emptyMem": 1440,
+        "fill": "easy",
+        "firstCellMs": 4114,
+        "freshCellMs": 4184,
+        "heapMiB": 700,
+        "heldMem": 2808,
+        "load1": 6.5,
+        "notes": [],
+        "rep": 0,
+        "restoreMem": {
+          "browser": {
+            "peak": 465,
+            "start": 465
+          },
+          "renderer": {
+            "peak": 2808,
+            "start": 1440
+          },
+          "samples": 61
+        },
+        "restored": true,
+        "restoredCellMs": 3791,
+        "same": true,
+        "saveMs": 23849,
+        "set": "main",
+        "stored": 153204636,
+        "takeMem": {
+          "browser": {
+            "peak": 464,
+            "start": 215
+          },
+          "renderer": {
+            "peak": 2965,
+            "start": 2954
+          },
+          "samples": 389
+        },
+        "takeMs": 23644,
+        "targetMiB": 768
+      },
+      {
+        "chunks": 65,
+        "emptyMem": 2418,
+        "fill": "hard",
+        "firstCellMs": 5814,
+        "freshCellMs": 4410,
+        "heapMiB": 700,
+        "heldMem": 2433,
+        "load1": 8,
+        "notes": [],
+        "rep": 0,
+        "restoreMem": {
+          "browser": {
+            "peak": 1312,
+            "start": 1310
+          },
+          "renderer": {
+            "peak": 3001,
+            "start": 2418
+          },
+          "samples": 57
+        },
+        "restored": true,
+        "restoredCellMs": 4139,
+        "same": true,
+        "saveMs": 11188,
+        "set": "main",
+        "stored": 595407272,
+        "takeMem": {
+          "browser": {
+            "peak": 1310,
+            "start": 172
+          },
+          "renderer": {
+            "peak": 3008,
+            "start": 2034
+          },
+          "samples": 145
+        },
+        "takeMs": 8793,
+        "targetMiB": 768
+      },
+      {
+        "chunks": 97,
+        "emptyMem": 2071,
+        "fill": "easy",
+        "firstCellMs": 4697,
+        "freshCellMs": 4660,
+        "heapMiB": 1012,
+        "heldMem": 3029,
+        "load1": 22.7,
+        "notes": [],
+        "rep": 0,
+        "restoreMem": {
+          "browser": {
+            "peak": 568,
+            "start": 568
+          },
+          "renderer": {
+            "peak": 3223,
+            "start": 2071
+          },
+          "samples": 61
+        },
+        "restored": true,
+        "restoredCellMs": 4507,
+        "same": true,
+        "saveMs": 35532,
+        "set": "main",
+        "stored": 203970754,
+        "takeMem": {
+          "browser": {
+            "peak": 568,
+            "start": 177
+          },
+          "renderer": {
+            "peak": 3137,
+            "start": 2852
+          },
+          "samples": 494
+        },
+        "takeMs": 34547,
+        "targetMiB": 1024
+      },
+      {
+        "chunks": 97,
+        "emptyMem": 2786,
+        "fill": "hard",
+        "firstCellMs": 6723,
+        "freshCellMs": 4848,
+        "heapMiB": 1012,
+        "heldMem": 3634,
+        "load1": 28.2,
+        "notes": [],
+        "rep": 0,
+        "restoreMem": {
+          "browser": {
+            "peak": 1831,
+            "start": 1830
+          },
+          "renderer": {
+            "peak": 3634,
+            "start": 2787
+          },
+          "samples": 76
+        },
+        "restored": true,
+        "restoredCellMs": 4857,
+        "same": true,
+        "saveMs": 14001,
+        "set": "main",
+        "stored": 863907512,
+        "takeMem": {
+          "browser": {
+            "peak": 1829,
+            "start": 179
+          },
+          "renderer": {
+            "peak": 4521,
+            "start": 3061
+          },
+          "samples": 200
+        },
+        "takeMs": 12524,
+        "targetMiB": 1024
+      },
+      {
+        "chunks": 0,
+        "emptyMem": 1862,
+        "fill": "none",
+        "firstCellMs": 4940,
+        "freshCellMs": 4408,
+        "heapMiB": 201,
+        "heldMem": 2296,
+        "load1": 23.7,
+        "notes": [],
+        "rep": 1,
+        "restoreMem": {
+          "browser": {
+            "peak": 275,
+            "start": 275
+          },
+          "renderer": {
+            "peak": 2317,
+            "start": 1862
+          },
+          "samples": 54
+        },
+        "restored": true,
+        "restoredCellMs": 3326,
+        "same": true,
+        "saveMs": 2283,
+        "set": "main",
+        "stored": 50116070,
+        "takeMem": {
+          "browser": {
+            "peak": 275,
+            "start": 179
+          },
+          "renderer": {
+            "peak": 2267,
+            "start": 2117
+          },
+          "samples": 39
+        },
+        "takeMs": 2209,
+        "targetMiB": 241
+      },
+      {
+        "chunks": 17,
+        "emptyMem": 1953,
+        "fill": "easy",
+        "firstCellMs": 4372,
+        "freshCellMs": 4108,
+        "heapMiB": 347,
+        "heldMem": 2455,
+        "load1": 19.2,
+        "notes": [],
+        "rep": 1,
+        "restoreMem": {
+          "browser": {
+            "peak": 327,
+            "start": 327
+          },
+          "renderer": {
+            "peak": 2529,
+            "start": 1953
+          },
+          "samples": 56
+        },
+        "restored": true,
+        "restoredCellMs": 3415,
+        "same": true,
+        "saveMs": 7808,
+        "set": "main",
+        "stored": 77014197,
+        "takeMem": {
+          "browser": {
+            "peak": 327,
+            "start": 180
+          },
+          "renderer": {
+            "peak": 2484,
+            "start": 2373
+          },
+          "samples": 131
+        },
+        "takeMs": 7694,
+        "targetMiB": 384
+      },
+      {
+        "chunks": 17,
+        "emptyMem": 1886,
+        "fill": "hard",
+        "firstCellMs": 4508,
+        "freshCellMs": 4131,
+        "heapMiB": 347,
+        "heldMem": 2508,
+        "load1": 16.3,
+        "notes": [],
+        "rep": 1,
+        "restoreMem": {
+          "browser": {
+            "peak": 546,
+            "start": 546
+          },
+          "renderer": {
+            "peak": 2508,
+            "start": 1886
+          },
+          "samples": 56
+        },
+        "restored": true,
+        "restoredCellMs": 3434,
+        "same": true,
+        "saveMs": 4009,
+        "set": "main",
+        "stored": 192558871,
+        "takeMem": {
+          "browser": {
+            "peak": 546,
+            "start": 180
+          },
+          "renderer": {
+            "peak": 2447,
+            "start": 2436
+          },
+          "samples": 67
+        },
+        "takeMs": 3666,
+        "targetMiB": 384
+      },
+      {
+        "chunks": 33,
+        "emptyMem": 1972,
+        "fill": "easy",
+        "firstCellMs": 4316,
+        "freshCellMs": 3966,
+        "heapMiB": 501,
+        "heldMem": 2720,
+        "load1": 13.2,
+        "notes": [],
+        "rep": 1,
+        "restoreMem": {
+          "browser": {
+            "peak": 375,
+            "start": 375
+          },
+          "renderer": {
+            "peak": 2720,
+            "start": 1972
+          },
+          "samples": 56
+        },
+        "restored": true,
+        "restoredCellMs": 3359,
+        "same": true,
+        "saveMs": 12490,
+        "set": "main",
+        "stored": 102504251,
+        "takeMem": {
+          "browser": {
+            "peak": 278,
+            "start": 178
+          },
+          "renderer": {
+            "peak": 2546,
+            "start": 2468
+          },
+          "samples": 210
+        },
+        "takeMs": 12362,
+        "targetMiB": 512
+      },
+      {
+        "chunks": 33,
+        "emptyMem": 2494,
+        "fill": "hard",
+        "firstCellMs": 4508,
+        "freshCellMs": 3976,
+        "heapMiB": 501,
+        "heldMem": 2921,
+        "load1": 8.7,
+        "notes": [],
+        "rep": 1,
+        "restoreMem": {
+          "browser": {
+            "peak": 805,
+            "start": 805
+          },
+          "renderer": {
+            "peak": 3232,
+            "start": 2494
+          },
+          "samples": 56
+        },
+        "restored": true,
+        "restoredCellMs": 3421,
+        "same": true,
+        "saveMs": 5385,
+        "set": "main",
+        "stored": 326950186,
+        "takeMem": {
+          "browser": {
+            "peak": 805,
+            "start": 179
+          },
+          "renderer": {
+            "peak": 2855,
+            "start": 2572
+          },
+          "samples": 92
+        },
+        "takeMs": 4981,
+        "targetMiB": 512
+      },
+      {
+        "chunks": 65,
+        "emptyMem": 1497,
+        "fill": "easy",
+        "firstCellMs": 4020,
+        "freshCellMs": 4120,
+        "heapMiB": 700,
+        "heldMem": 2801,
+        "load1": 6.5,
+        "notes": [],
+        "rep": 1,
+        "restoreMem": {
+          "browser": {
+            "peak": 467,
+            "start": 467
+          },
+          "renderer": {
+            "peak": 2801,
+            "start": 1502
+          },
+          "samples": 61
+        },
+        "restored": true,
+        "restoredCellMs": 3780,
+        "same": true,
+        "saveMs": 22803,
+        "set": "main",
+        "stored": 153119050,
+        "takeMem": {
+          "browser": {
+            "peak": 464,
+            "start": 180
+          },
+          "renderer": {
+            "peak": 3132,
+            "start": 3120
+          },
+          "samples": 374
+        },
+        "takeMs": 22565,
+        "targetMiB": 768
+      },
+      {
+        "chunks": 65,
+        "emptyMem": 2172,
+        "fill": "hard",
+        "firstCellMs": 5503,
+        "freshCellMs": 4290,
+        "heapMiB": 700,
+        "heldMem": 2372,
+        "load1": 5.8,
+        "notes": [],
+        "rep": 1,
+        "restoreMem": {
+          "browser": {
+            "peak": 1311,
+            "start": 1311
+          },
+          "renderer": {
+            "peak": 2940,
+            "start": 2181
+          },
+          "samples": 63
+        },
+        "restored": true,
+        "restoredCellMs": 3987,
+        "same": true,
+        "saveMs": 9468,
+        "set": "main",
+        "stored": 595444310,
+        "takeMem": {
+          "browser": {
+            "peak": 1309,
+            "start": 174
+          },
+          "renderer": {
+            "peak": 3404,
+            "start": 2087
+          },
+          "samples": 154
+        },
+        "takeMs": 8282,
+        "targetMiB": 768
+      },
+      {
+        "chunks": 97,
+        "emptyMem": 1178,
+        "fill": "easy",
+        "firstCellMs": 4482,
+        "freshCellMs": 4431,
+        "heapMiB": 1012,
+        "heldMem": 3020,
+        "load1": 6.9,
+        "notes": [],
+        "rep": 1,
+        "restoreMem": {
+          "browser": {
+            "peak": 562,
+            "start": 562
+          },
+          "renderer": {
+            "peak": 3214,
+            "start": 1178
+          },
+          "samples": 66
+        },
+        "restored": true,
+        "restoredCellMs": 4091,
+        "same": true,
+        "saveMs": 34630,
+        "set": "main",
+        "stored": 203986849,
+        "takeMem": {
+          "browser": {
+            "peak": 561,
+            "start": 177
+          },
+          "renderer": {
+            "peak": 2763,
+            "start": 2757
+          },
+          "samples": 564
+        },
+        "takeMs": 34356,
+        "targetMiB": 1024
+      },
+      {
+        "chunks": 97,
+        "emptyMem": 594,
+        "fill": "hard",
+        "firstCellMs": 6135,
+        "freshCellMs": 4343,
+        "heapMiB": 1012,
+        "heldMem": 3460,
+        "load1": 8.5,
+        "notes": [],
+        "rep": 1,
+        "restoreMem": {
+          "browser": {
+            "peak": 760,
+            "start": 753
+          },
+          "renderer": {
+            "peak": 3459,
+            "start": 599
+          },
+          "samples": 76
+        },
+        "restored": true,
+        "restoredCellMs": 4794,
+        "same": true,
+        "saveMs": 13282,
+        "set": "main",
+        "stored": 863865415,
+        "takeMem": {
+          "browser": {
+            "peak": 1636,
+            "start": 176
+          },
+          "renderer": {
+            "peak": 3922,
+            "start": 1509
+          },
+          "samples": 216
+        },
+        "takeMs": 11292,
+        "targetMiB": 1024
+      },
+      {
+        "chunks": 0,
+        "emptyMem": 1780,
+        "fill": "none",
+        "firstCellMs": 4167,
+        "freshCellMs": 4281,
+        "heapMiB": 201,
+        "heldMem": 2218,
+        "load1": 7.5,
+        "notes": [],
+        "rep": 2,
+        "restoreMem": {
+          "browser": {
+            "peak": 273,
+            "start": 273
+          },
+          "renderer": {
+            "peak": 2276,
+            "start": 1780
+          },
+          "samples": 51
+        },
+        "restored": true,
+        "restoredCellMs": 3072,
+        "same": true,
+        "saveMs": 2056,
+        "set": "main",
+        "stored": 50017436,
+        "takeMem": {
+          "browser": {
+            "peak": 271,
+            "start": 175
+          },
+          "renderer": {
+            "peak": 2185,
+            "start": 2035
+          },
+          "samples": 36
+        },
+        "takeMs": 1958,
+        "targetMiB": 241
+      },
+      {
+        "chunks": 17,
+        "emptyMem": 1867,
+        "fill": "easy",
+        "firstCellMs": 4113,
+        "freshCellMs": 4031,
+        "heapMiB": 347,
+        "heldMem": 2378,
+        "load1": 6.4,
+        "notes": [],
+        "rep": 2,
+        "restoreMem": {
+          "browser": {
+            "peak": 326,
+            "start": 326
+          },
+          "renderer": {
+            "peak": 2451,
+            "start": 1867
+          },
+          "samples": 53
+        },
+        "restored": true,
+        "restoredCellMs": 3243,
+        "same": true,
+        "saveMs": 7396,
+        "set": "main",
+        "stored": 76902241,
+        "takeMem": {
+          "browser": {
+            "peak": 252,
+            "start": 178
+          },
+          "renderer": {
+            "peak": 2376,
+            "start": 2291
+          },
+          "samples": 125
+        },
+        "takeMs": 7320,
+        "targetMiB": 384
+      },
+      {
+        "chunks": 17,
+        "emptyMem": 2236,
+        "fill": "hard",
+        "firstCellMs": 4251,
+        "freshCellMs": 4453,
+        "heapMiB": 348,
+        "heldMem": 2821,
+        "load1": 5.2,
+        "notes": [],
+        "rep": 2,
+        "restoreMem": {
+          "browser": {
+            "peak": 550,
+            "start": 550
+          },
+          "renderer": {
+            "peak": 2821,
+            "start": 2238
+          },
+          "samples": 55
+        },
+        "restored": true,
+        "restoredCellMs": 3387,
+        "same": true,
+        "saveMs": 3745,
+        "set": "main",
+        "stored": 192627143,
+        "takeMem": {
+          "browser": {
+            "peak": 548,
+            "start": 179
+          },
+          "renderer": {
+            "peak": 2669,
+            "start": 2354
+          },
+          "samples": 64
+        },
+        "takeMs": 3508,
+        "targetMiB": 384
+      },
+      {
+        "chunks": 33,
+        "emptyMem": 896,
+        "fill": "easy",
+        "firstCellMs": 4697,
+        "freshCellMs": 4786,
+        "heapMiB": 500,
+        "heldMem": 2168,
+        "load1": 4.6,
+        "notes": [],
+        "rep": 2,
+        "restoreMem": {
+          "browser": {
+            "peak": 367,
+            "start": 367
+          },
+          "renderer": {
+            "peak": 2168,
+            "start": 896
+          },
+          "samples": 62
+        },
+        "restored": true,
+        "restoredCellMs": 3889,
+        "same": true,
+        "saveMs": 13583,
+        "set": "main",
+        "stored": 102346118,
+        "takeMem": {
+          "browser": {
+            "peak": 366,
+            "start": 167
+          },
+          "renderer": {
+            "peak": 1417,
+            "start": 1188
+          },
+          "samples": 221
+        },
+        "takeMs": 13443,
+        "targetMiB": 512
+      },
+      {
+        "chunks": 33,
+        "emptyMem": 1766,
+        "fill": "hard",
+        "firstCellMs": 4915,
+        "freshCellMs": 4649,
+        "heapMiB": 500,
+        "heldMem": 2998,
+        "load1": 4.7,
+        "notes": [],
+        "rep": 2,
+        "restoreMem": {
+          "browser": {
+            "peak": 804,
+            "start": 804
+          },
+          "renderer": {
+            "peak": 2998,
+            "start": 1768
+          },
+          "samples": 61
+        },
+        "restored": true,
+        "restoredCellMs": 3785,
+        "same": true,
+        "saveMs": 5859,
+        "set": "main",
+        "stored": 327030740,
+        "takeMem": {
+          "browser": {
+            "peak": 802,
+            "start": 176
+          },
+          "renderer": {
+            "peak": 2159,
+            "start": 1462
+          },
+          "samples": 97
+        },
+        "takeMs": 5330,
+        "targetMiB": 512
+      },
+      {
+        "chunks": 65,
+        "emptyMem": 1108,
+        "fill": "easy",
+        "firstCellMs": 4720,
+        "freshCellMs": 4262,
+        "heapMiB": 700,
+        "heldMem": 2695,
+        "load1": 6.9,
+        "notes": [],
+        "rep": 2,
+        "restoreMem": {
+          "browser": {
+            "peak": 469,
+            "start": 469
+          },
+          "renderer": {
+            "peak": 2695,
+            "start": 1108
+          },
+          "samples": 65
+        },
+        "restored": true,
+        "restoredCellMs": 4057,
+        "same": true,
+        "saveMs": 25527,
+        "set": "main",
+        "stored": 153178232,
+        "takeMem": {
+          "browser": {
+            "peak": 467,
+            "start": 178
+          },
+          "renderer": {
+            "peak": 1739,
+            "start": 1628
+          },
+          "samples": 406
+        },
+        "takeMs": 25214,
+        "targetMiB": 768
+      },
+      {
+        "chunks": 65,
+        "emptyMem": 3058,
+        "fill": "hard",
+        "firstCellMs": 5889,
+        "freshCellMs": 4185,
+        "heapMiB": 700,
+        "heldMem": 4245,
+        "load1": 7.2,
+        "notes": [],
+        "rep": 2,
+        "restoreMem": {
+          "browser": {
+            "peak": 1318,
+            "start": 1318
+          },
+          "renderer": {
+            "peak": 4245,
+            "start": 3058
+          },
+          "samples": 58
+        },
+        "restored": true,
+        "restoredCellMs": 3555,
+        "same": true,
+        "saveMs": 9161,
+        "set": "main",
+        "stored": 595413383,
+        "takeMem": {
+          "browser": {
+            "peak": 1317,
+            "start": 178
+          },
+          "renderer": {
+            "peak": 3632,
+            "start": 2306
+          },
+          "samples": 151
+        },
+        "takeMs": 8364,
+        "targetMiB": 768
+      },
+      {
+        "chunks": 97,
+        "emptyMem": 1664,
+        "fill": "easy",
+        "firstCellMs": 4126,
+        "freshCellMs": 3986,
+        "heapMiB": 1012,
+        "heldMem": 3347,
+        "load1": 7.4,
+        "notes": [],
+        "rep": 2,
+        "restoreMem": {
+          "browser": {
+            "peak": 569,
+            "start": 569
+          },
+          "renderer": {
+            "peak": 3542,
+            "start": 1665
+          },
+          "samples": 64
+        },
+        "restored": true,
+        "restoredCellMs": 3868,
+        "same": true,
+        "saveMs": 32820,
+        "set": "main",
+        "stored": 203979440,
+        "takeMem": {
+          "browser": {
+            "peak": 567,
+            "start": 179
+          },
+          "renderer": {
+            "peak": 3949,
+            "start": 3937
+          },
+          "samples": 541
+        },
+        "takeMs": 32549,
+        "targetMiB": 1024
+      },
+      {
+        "chunks": 97,
+        "emptyMem": 3357,
+        "fill": "hard",
+        "firstCellMs": 5609,
+        "freshCellMs": 3955,
+        "heapMiB": 1012,
+        "heldMem": 4113,
+        "load1": 5.6,
+        "notes": [],
+        "rep": 2,
+        "restoreMem": {
+          "browser": {
+            "peak": 1835,
+            "start": 1835
+          },
+          "renderer": {
+            "peak": 4113,
+            "start": 3367
+          },
+          "samples": 64
+        },
+        "restored": true,
+        "restoredCellMs": 3952,
+        "same": true,
+        "saveMs": 12163,
+        "set": "main",
+        "stored": 863963382,
+        "takeMem": {
+          "browser": {
+            "peak": 1838,
+            "start": 180
+          },
+          "renderer": {
+            "peak": 4962,
+            "start": 3399
+          },
+          "samples": 202
+        },
+        "takeMs": 10797,
+        "targetMiB": 1024
+      },
+      {
+        "chunks": 182,
+        "emptyMem": 1392,
+        "fill": "easy",
+        "firstCellMs": 4247,
+        "freshCellMs": 3983,
+        "heapMiB": 1636,
+        "heldMem": 4252,
+        "load1": 4.1,
+        "notes": [],
+        "rep": 0,
+        "restoreMem": {
+          "browser": {
+            "peak": 822,
+            "start": 822
+          },
+          "renderer": {
+            "peak": 4575,
+            "start": 1392
+          },
+          "samples": 75
+        },
+        "restored": true,
+        "restoredCellMs": 4563,
+        "same": true,
+        "saveMs": 59892,
+        "set": "big",
+        "stored": 338688464,
+        "takeMem": {
+          "browser": {
+            "peak": 822,
+            "start": 211
+          },
+          "renderer": {
+            "peak": 2808,
+            "start": 2622
+          },
+          "samples": 983
+        },
+        "takeMs": 59406,
+        "targetMiB": 1700
+      },
+      {
+        "chunks": 182,
+        "emptyMem": 2209,
+        "fill": "hard",
+        "firstCellMs": 6941,
+        "freshCellMs": 3960,
+        "heapMiB": 1636,
+        "heldMem": 5693,
+        "load1": 3,
+        "notes": [],
+        "rep": 0,
+        "restoreMem": {
+          "browser": {
+            "peak": 1686,
+            "start": 1685
+          },
+          "renderer": {
+            "peak": 5700,
+            "start": 2209
+          },
+          "samples": 74
+        },
+        "restored": true,
+        "restoredCellMs": 4557,
+        "same": true,
+        "saveMs": 21763,
+        "set": "big",
+        "stored": 1577067403,
+        "takeMem": {
+          "browser": {
+            "peak": 1688,
+            "start": 183
+          },
+          "renderer": {
+            "peak": 5993,
+            "start": 4464
+          },
+          "samples": 357
+        },
+        "takeMs": 18617,
+        "targetMiB": 1700
+      },
+      {
+        "chunks": 182,
+        "emptyMem": 3252,
+        "fill": "easy",
+        "firstCellMs": 4118,
+        "freshCellMs": 3968,
+        "heapMiB": 1636,
+        "heldMem": 4863,
+        "load1": 3.8,
+        "notes": [],
+        "rep": 1,
+        "restoreMem": {
+          "browser": {
+            "peak": 832,
+            "start": 832
+          },
+          "renderer": {
+            "peak": 5186,
+            "start": 3255
+          },
+          "samples": 72
+        },
+        "restored": true,
+        "restoredCellMs": 4385,
+        "same": true,
+        "saveMs": 58794,
+        "set": "big",
+        "stored": 338771478,
+        "takeMem": {
+          "browser": {
+            "peak": 830,
+            "start": 181
+          },
+          "renderer": {
+            "peak": 4788,
+            "start": 4359
+          },
+          "samples": 970
+        },
+        "takeMs": 58296,
+        "targetMiB": 1700
+      },
+      {
+        "chunks": 182,
+        "error": "timed out: the save",
+        "fill": "hard",
+        "firstCellMs": 6909,
+        "heapMiB": null,
+        "load1": 3.6,
+        "notes": [],
+        "rep": 1,
+        "set": "big",
+        "targetMiB": 1700
+      }
+    ]
+  },
+  "source": {
+    "raw": "$SNAP_SCRATCH/raw/product-sizes.json",
+    "script": "notebooks/python-snapshot/product-sizes.mjs"
+  }
+}

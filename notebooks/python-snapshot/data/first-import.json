@@ -1,0 +1,613 @@
+{
+  "commit": "513c5d6bcf0a922acf9147afd6b334be56f1c586",
+  "extracted_at": "2027-01-01T15:16:47+00:00",
+  "rows": {
+    "cores": {
+      "fork": {
+        "buildId": "9995b2c216002c6ee62fb8e97c11614f289ba09ef50985b29e202271756d9807",
+        "wasmBytes": 9619445
+      },
+      "stock": {
+        "buildId": "2cf7085e96ffaa58f5400af724c388859f9e21586cf6f254da008c60685a5d05",
+        "wasmBytes": 9596462
+      }
+    },
+    "date": "2027-01-01T15:14:57.175Z",
+    "item": "first-import",
+    "machine": {
+      "arch": "arm64",
+      "cores": 15,
+      "cpu": "Apple M5 Pro",
+      "memGB": 24,
+      "node": "v26.12.1",
+      "platform": "darwin"
+    },
+    "rows": [
+      {
+        "case": "shipped",
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "child": "first-import-child.mjs",
+          "core": "fork",
+          "label": "shipped",
+          "out": "first-import-1.json",
+          "role": "shipped",
+          "seed": 1000
+        },
+        "ok": true,
+        "shipped": {
+          "asked": 189,
+          "failed": {
+            "matplotlib.backends._tkagg": "ImportError: initialization failed",
+            "pyarrow.libarrow_python": "ImportError: dynamic module does not define module export function (PyInit_libarrow_python)",
+            "scipy.libs.libopenblas": "ModuleNotFoundError: No module named 'scipy.libs'",
+            "scipy.linalg._matfuncs_sqrtm_triu": "ImportError: cannot import name 'within_block_loop' from partially initialized module 'scipy.linalg._matfuncs_sqrtm_triu' (most likel"
+          },
+          "imported": 189,
+          "libsAfter": 197,
+          "libsBefore": 197,
+          "newLibs": [],
+          "soOnDisk": 196,
+          "tableAfter": 106841,
+          "tableBefore": 106835
+        }
+      },
+      {
+        "case": "loaded at import; the list replayed",
+        "libsNew": 2,
+        "ok": true,
+        "same": {
+          "count": [
+            16,
+            14
+          ],
+          "missing": [
+            "_cext.cpython-314-wasm32-emscripten.so",
+            "_contourpy.cpython-314-wasm32-emscripten.so"
+          ],
+          "moved": [],
+          "order": false,
+          "table": false,
+          "tableMoved": []
+        },
+        "seed": 1000,
+        "soOnDisk": 2
+      },
+      {
+        "case": "loaded at import; the list and the files replayed",
+        "libsNew": 2,
+        "ok": true,
+        "same": {
+          "count": [
+            16,
+            16
+          ],
+          "missing": [],
+          "moved": [
+            "_cext.cpython-314-wasm32-emscripten.so",
+            "_contourpy.cpython-314-wasm32-emscripten.so"
+          ],
+          "order": true,
+          "table": true,
+          "tableMoved": [
+            "_contourpy.cpython-314-wasm32-emscripten.so"
+          ]
+        },
+        "seed": 1000,
+        "soOnDisk": 2
+      },
+      {
+        "case": "loaded at install after cells; replayed",
+        "libsNew": 2,
+        "ok": true,
+        "same": {
+          "count": [
+            16,
+            16
+          ],
+          "missing": [],
+          "moved": [
+            "_contourpy.cpython-314-wasm32-emscripten.so",
+            "_cext.cpython-314-wasm32-emscripten.so"
+          ],
+          "order": true,
+          "table": true,
+          "tableMoved": []
+        },
+        "seed": 1000,
+        "soOnDisk": 2
+      },
+      {
+        "case": "loaded at install before cells; replayed",
+        "libsNew": 2,
+        "ok": true,
+        "same": {
+          "count": [
+            16,
+            16
+          ],
+          "missing": [],
+          "moved": [],
+          "order": true,
+          "table": true,
+          "tableMoved": []
+        },
+        "seed": 1000,
+        "soOnDisk": 2
+      },
+      {
+        "case": "shipped",
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "child": "first-import-child.mjs",
+          "core": "fork",
+          "label": "shipped",
+          "out": "first-import-8.json",
+          "role": "shipped",
+          "seed": 1001
+        },
+        "ok": true,
+        "shipped": {
+          "asked": 189,
+          "failed": {
+            "matplotlib.backends._tkagg": "ImportError: initialization failed",
+            "pyarrow.libarrow_python": "ImportError: dynamic module does not define module export function (PyInit_libarrow_python)",
+            "scipy.libs.libopenblas": "ModuleNotFoundError: No module named 'scipy.libs'",
+            "scipy.linalg._matfuncs_sqrtm_triu": "ImportError: cannot import name 'within_block_loop' from partially initialized module 'scipy.linalg._matfuncs_sqrtm_triu' (most likel"
+          },
+          "imported": 189,
+          "libsAfter": 197,
+          "libsBefore": 197,
+          "newLibs": [],
+          "soOnDisk": 196,
+          "tableAfter": 106841,
+          "tableBefore": 106835
+        }
+      },
+      {
+        "case": "loaded at import; the list replayed",
+        "libsNew": 2,
+        "ok": true,
+        "same": {
+          "count": [
+            16,
+            14
+          ],
+          "missing": [
+            "_cext.cpython-314-wasm32-emscripten.so",
+            "_contourpy.cpython-314-wasm32-emscripten.so"
+          ],
+          "moved": [],
+          "order": false,
+          "table": false,
+          "tableMoved": []
+        },
+        "seed": 1001,
+        "soOnDisk": 2
+      },
+      {
+        "case": "loaded at import; the list and the files replayed",
+        "libsNew": 2,
+        "ok": true,
+        "same": {
+          "count": [
+            16,
+            16
+          ],
+          "missing": [],
+          "moved": [
+            "_cext.cpython-314-wasm32-emscripten.so",
+            "_contourpy.cpython-314-wasm32-emscripten.so"
+          ],
+          "order": true,
+          "table": true,
+          "tableMoved": [
+            "_contourpy.cpython-314-wasm32-emscripten.so"
+          ]
+        },
+        "seed": 1001,
+        "soOnDisk": 2
+      },
+      {
+        "case": "loaded at install after cells; replayed",
+        "libsNew": 2,
+        "ok": true,
+        "same": {
+          "count": [
+            16,
+            16
+          ],
+          "missing": [],
+          "moved": [
+            "_contourpy.cpython-314-wasm32-emscripten.so",
+            "_cext.cpython-314-wasm32-emscripten.so"
+          ],
+          "order": true,
+          "table": true,
+          "tableMoved": []
+        },
+        "seed": 1001,
+        "soOnDisk": 2
+      },
+      {
+        "case": "loaded at install before cells; replayed",
+        "libsNew": 2,
+        "ok": true,
+        "same": {
+          "count": [
+            16,
+            16
+          ],
+          "missing": [],
+          "moved": [],
+          "order": true,
+          "table": true,
+          "tableMoved": []
+        },
+        "seed": 1001,
+        "soOnDisk": 2
+      },
+      {
+        "case": "shipped",
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "child": "first-import-child.mjs",
+          "core": "fork",
+          "label": "shipped",
+          "out": "first-import-15.json",
+          "role": "shipped",
+          "seed": 1002
+        },
+        "ok": true,
+        "shipped": {
+          "asked": 189,
+          "failed": {
+            "matplotlib.backends._tkagg": "ImportError: initialization failed",
+            "pyarrow.libarrow_python": "ImportError: dynamic module does not define module export function (PyInit_libarrow_python)",
+            "scipy.libs.libopenblas": "ModuleNotFoundError: No module named 'scipy.libs'",
+            "scipy.linalg._matfuncs_sqrtm_triu": "ImportError: cannot import name 'within_block_loop' from partially initialized module 'scipy.linalg._matfuncs_sqrtm_triu' (most likel"
+          },
+          "imported": 189,
+          "libsAfter": 197,
+          "libsBefore": 197,
+          "newLibs": [],
+          "soOnDisk": 196,
+          "tableAfter": 106841,
+          "tableBefore": 106835
+        }
+      },
+      {
+        "case": "loaded at import; the list replayed",
+        "libsNew": 2,
+        "ok": true,
+        "same": {
+          "count": [
+            16,
+            14
+          ],
+          "missing": [
+            "_cext.cpython-314-wasm32-emscripten.so",
+            "_contourpy.cpython-314-wasm32-emscripten.so"
+          ],
+          "moved": [],
+          "order": false,
+          "table": false,
+          "tableMoved": []
+        },
+        "seed": 1002,
+        "soOnDisk": 2
+      },
+      {
+        "case": "loaded at import; the list and the files replayed",
+        "libsNew": 2,
+        "ok": true,
+        "same": {
+          "count": [
+            16,
+            16
+          ],
+          "missing": [],
+          "moved": [
+            "_cext.cpython-314-wasm32-emscripten.so",
+            "_contourpy.cpython-314-wasm32-emscripten.so"
+          ],
+          "order": true,
+          "table": true,
+          "tableMoved": [
+            "_contourpy.cpython-314-wasm32-emscripten.so"
+          ]
+        },
+        "seed": 1002,
+        "soOnDisk": 2
+      },
+      {
+        "case": "loaded at install after cells; replayed",
+        "libsNew": 2,
+        "ok": true,
+        "same": {
+          "count": [
+            16,
+            16
+          ],
+          "missing": [],
+          "moved": [
+            "_contourpy.cpython-314-wasm32-emscripten.so",
+            "_cext.cpython-314-wasm32-emscripten.so"
+          ],
+          "order": true,
+          "table": true,
+          "tableMoved": []
+        },
+        "seed": 1002,
+        "soOnDisk": 2
+      },
+      {
+        "case": "loaded at install before cells; replayed",
+        "libsNew": 2,
+        "ok": true,
+        "same": {
+          "count": [
+            16,
+            16
+          ],
+          "missing": [],
+          "moved": [],
+          "order": true,
+          "table": true,
+          "tableMoved": []
+        },
+        "seed": 1002,
+        "soOnDisk": 2
+      },
+      {
+        "case": "shipped",
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "child": "first-import-child.mjs",
+          "core": "fork",
+          "label": "shipped",
+          "out": "first-import-22.json",
+          "role": "shipped",
+          "seed": 1003
+        },
+        "ok": true,
+        "shipped": {
+          "asked": 189,
+          "failed": {
+            "matplotlib.backends._tkagg": "ImportError: initialization failed",
+            "pyarrow.libarrow_python": "ImportError: dynamic module does not define module export function (PyInit_libarrow_python)",
+            "scipy.libs.libopenblas": "ModuleNotFoundError: No module named 'scipy.libs'",
+            "scipy.linalg._matfuncs_sqrtm_triu": "ImportError: cannot import name 'within_block_loop' from partially initialized module 'scipy.linalg._matfuncs_sqrtm_triu' (most likel"
+          },
+          "imported": 189,
+          "libsAfter": 197,
+          "libsBefore": 197,
+          "newLibs": [],
+          "soOnDisk": 196,
+          "tableAfter": 106841,
+          "tableBefore": 106835
+        }
+      },
+      {
+        "case": "loaded at import; the list replayed",
+        "libsNew": 2,
+        "ok": true,
+        "same": {
+          "count": [
+            16,
+            14
+          ],
+          "missing": [
+            "_cext.cpython-314-wasm32-emscripten.so",
+            "_contourpy.cpython-314-wasm32-emscripten.so"
+          ],
+          "moved": [],
+          "order": false,
+          "table": false,
+          "tableMoved": []
+        },
+        "seed": 1003,
+        "soOnDisk": 2
+      },
+      {
+        "case": "loaded at import; the list and the files replayed",
+        "libsNew": 2,
+        "ok": true,
+        "same": {
+          "count": [
+            16,
+            16
+          ],
+          "missing": [],
+          "moved": [
+            "_cext.cpython-314-wasm32-emscripten.so",
+            "_contourpy.cpython-314-wasm32-emscripten.so"
+          ],
+          "order": true,
+          "table": true,
+          "tableMoved": [
+            "_contourpy.cpython-314-wasm32-emscripten.so"
+          ]
+        },
+        "seed": 1003,
+        "soOnDisk": 2
+      },
+      {
+        "case": "loaded at install after cells; replayed",
+        "libsNew": 2,
+        "ok": true,
+        "same": {
+          "count": [
+            16,
+            16
+          ],
+          "missing": [],
+          "moved": [
+            "_contourpy.cpython-314-wasm32-emscripten.so",
+            "_cext.cpython-314-wasm32-emscripten.so"
+          ],
+          "order": true,
+          "table": true,
+          "tableMoved": []
+        },
+        "seed": 1003,
+        "soOnDisk": 2
+      },
+      {
+        "case": "loaded at install before cells; replayed",
+        "libsNew": 2,
+        "ok": true,
+        "same": {
+          "count": [
+            16,
+            16
+          ],
+          "missing": [],
+          "moved": [],
+          "order": true,
+          "table": true,
+          "tableMoved": []
+        },
+        "seed": 1003,
+        "soOnDisk": 2
+      },
+      {
+        "case": "shipped",
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "child": "first-import-child.mjs",
+          "core": "fork",
+          "label": "shipped",
+          "out": "first-import-29.json",
+          "role": "shipped",
+          "seed": 1004
+        },
+        "ok": true,
+        "shipped": {
+          "asked": 189,
+          "failed": {
+            "matplotlib.backends._tkagg": "ImportError: initialization failed",
+            "pyarrow.libarrow_python": "ImportError: dynamic module does not define module export function (PyInit_libarrow_python)",
+            "scipy.libs.libopenblas": "ModuleNotFoundError: No module named 'scipy.libs'",
+            "scipy.linalg._matfuncs_sqrtm_triu": "ImportError: cannot import name 'within_block_loop' from partially initialized module 'scipy.linalg._matfuncs_sqrtm_triu' (most likel"
+          },
+          "imported": 189,
+          "libsAfter": 197,
+          "libsBefore": 197,
+          "newLibs": [],
+          "soOnDisk": 196,
+          "tableAfter": 106841,
+          "tableBefore": 106835
+        }
+      },
+      {
+        "case": "loaded at import; the list replayed",
+        "libsNew": 2,
+        "ok": true,
+        "same": {
+          "count": [
+            16,
+            14
+          ],
+          "missing": [
+            "_cext.cpython-314-wasm32-emscripten.so",
+            "_contourpy.cpython-314-wasm32-emscripten.so"
+          ],
+          "moved": [],
+          "order": false,
+          "table": false,
+          "tableMoved": []
+        },
+        "seed": 1004,
+        "soOnDisk": 2
+      },
+      {
+        "case": "loaded at import; the list and the files replayed",
+        "libsNew": 2,
+        "ok": true,
+        "same": {
+          "count": [
+            16,
+            16
+          ],
+          "missing": [],
+          "moved": [
+            "_cext.cpython-314-wasm32-emscripten.so",
+            "_contourpy.cpython-314-wasm32-emscripten.so"
+          ],
+          "order": true,
+          "table": true,
+          "tableMoved": [
+            "_contourpy.cpython-314-wasm32-emscripten.so"
+          ]
+        },
+        "seed": 1004,
+        "soOnDisk": 2
+      },
+      {
+        "case": "loaded at install after cells; replayed",
+        "libsNew": 2,
+        "ok": true,
+        "same": {
+          "count": [
+            16,
+            16
+          ],
+          "missing": [],
+          "moved": [
+            "_contourpy.cpython-314-wasm32-emscripten.so",
+            "_cext.cpython-314-wasm32-emscripten.so"
+          ],
+          "order": true,
+          "table": true,
+          "tableMoved": []
+        },
+        "seed": 1004,
+        "soOnDisk": 2
+      },
+      {
+        "case": "loaded at install before cells; replayed",
+        "libsNew": 2,
+        "ok": true,
+        "same": {
+          "count": [
+            16,
+            16
+          ],
+          "missing": [],
+          "moved": [],
+          "order": true,
+          "table": true,
+          "tableMoved": []
+        },
+        "seed": 1004,
+        "soOnDisk": 2
+      }
+    ]
+  },
+  "source": {
+    "item": "first-import",
+    "raw": "$SNAP_SCRATCH/raw/first-import.json",
+    "script": "notebooks/python-snapshot/measure-snapshot.mjs"
+  }
+}

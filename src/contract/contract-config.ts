@@ -131,6 +131,9 @@ export interface MlConfig {
     /** Minutes a run's Python namespace may sit unused between turns before its worker is shut and the names are lost
      *  (the run's next cell is told). The namespace itself lives as long as the run. 0 never reaps it for idleness. */
     pythonIdleMinutes: number;
+    /** Save a run's Python state (its variables and imports) to disk when its idle worker is shut, and give it back to the
+     *  run's next one (docs/spec/PYTHON_SNAPSHOT.md). Off: nothing is saved, and a saved state found is deleted. */
+    pythonSaveState: boolean;
     /** Minutes a detached task (an `ml.sh` call or a `python_exec` cell that outran its lease) may run before it is
      *  ended, whichever executor runs it. 1..60; a value outside reads as 60, the ceiling (docs/spec/ASYNC_CALLS.md,
      *  rule 4b). A call's own `timeoutMs` is clamped to it. */
@@ -364,6 +367,7 @@ export const DEFAULT_CONFIG: MlConfig = {
     sessionRetentionDays: 0,
     sessionStoreBudgetMB: 256,
     pythonIdleMinutes: 10,
+    pythonSaveState: false,
     detachedTaskMaxMin: 60,
     closedRunGraceMin: 10,
     taskNotifyOnly: false,
@@ -476,6 +480,7 @@ export const SETTING_PLACES: Readonly<Partial<Record<keyof MlConfig, SettingPlac
     valueStoreBudgetMB: { tab: "advanced", section: "pointers" },
     autoApprovePython: { tab: "advanced", section: "python" },
     pythonIdleMinutes: { tab: "advanced", section: "python" },
+    pythonSaveState: { tab: "advanced", section: "python" },
     detachedTaskMaxMin: { tab: "advanced", section: "python" },
     closedRunGraceMin: { tab: "advanced", section: "python" },
     taskNotifyOnly: { tab: "advanced", section: "python" },

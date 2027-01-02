@@ -49,7 +49,7 @@ import wmlnb
 HERE = wmlnb.ROOT / "notebooks" / "python-snapshot"
 DATA = HERE / "data"
 SCRATCH = os.environ.get("SNAP_SCRATCH", "")
-ITEMS = ["feasibility", "delta", "timing", "breaks", "binding", "determinism", "fs-state"]
+ITEMS = ["feasibility", "delta", "timing", "breaks", "binding", "determinism", "fs-state", "first-import"]
 pd.set_option("display.width", 220); pd.set_option("display.max_columns", 40); pd.set_option("display.max_colwidth", 90)
 
 def raw(item):
@@ -671,6 +671,65 @@ print(pd.DataFrame([{
     "import pytz.reference": lz[k]["importSubmodule"],
     "site-packages/pytz in MEMFS": lz[k]["sitePackagesPytz"],
 } for k in ["norepl", "replay"]]).T.to_string(header=False))
+""")
+
+md("""
+## 9. Libraries loaded after the start
+
+Node, the shipped fork core (`measure-snapshot.mjs first-import`, `first-import-child.mjs`). An installed wheel's compiled
+libraries load at their first import. Two wheels the core ships play the installed ones over a start that loaded numpy
+only; each row compares the worker that would be saved with a fresh one repeating its loads. Then the shipped packages,
+moved to `/shared/packages` as the worker moves them: does importing them load any library the start had not?
+""")
+
+code("""
+FI = R["first-import"]
+def case(rs):
+    s = [r["same"] for r in rs]
+    return {"repetitions": len(rs), "all the same answer": len({json.dumps({k: sorted(v) if isinstance(v, list) and v and isinstance(v[0], str) else v for k, v in x.items()}) for x in s}) == 1,
+            "libraries (saved, fresh)": tuple(s[0]["count"]), "missing": len(s[0]["missing"]), "moved": len(s[0]["moved"]), "table length equal": s[0]["table"]}
+by = {}
+for r in FI["rows"]:
+    if r.get("same"): by.setdefault(r["case"], []).append(r)
+print(f"measured {FI['date']}")
+print(pd.DataFrame([{"case": k, **case(v)} for k, v in by.items()]).to_string(index=False))
+""")
+
+code("""
+sh = [r["shipped"] for r in FI["rows"] if r.get("shipped")]
+print(pd.DataFrame([{"compiled files": x["soOnDisk"], "asked for": x["asked"], "refused": len(x["failed"]), "libraries before": x["libsBefore"], "after": x["libsAfter"], "new": len(x["newLibs"])} for x in sh]).to_string(index=False))
+print()
+print("refused:", ", ".join(sh[0]["failed"]))
+""")
+
+md("""
+## 10. The shipped path by memory size
+
+The built extension in headless Chromium (`product-sizes.mjs`): one cell fills memory, the turn ends, the worker is saved
+and shut, and the next cell runs in another worker that was given the state. The two limits and the save's deadline were
+raised in a scratch copy of the build; nothing else differs from what ships. `easy` holds consecutive integers, `hard`
+random ones. The control is the same cell in a fresh worker with nothing to give back. Memory is the extension renderer's
+RSS (`ps`, every 50 ms).
+""")
+
+code("""
+PS = wmlnb.extract(DATA / "product-sizes.json", lambda: json.loads((Path(SCRATCH) / "raw" / "product-sizes.json").read_text()),
+                   source={"script": "notebooks/python-snapshot/product-sizes.mjs", "raw": "$SNAP_SCRATCH/raw/product-sizes.json"})
+done = [r for r in PS["runs"] if not r.get("error")]
+def med(xs, k=1000, d=1): return f"{np.median(xs) / k:.{d}f} [{min(xs) / k:.{d}f}-{max(xs) / k:.{d}f}]"
+rows = []
+for size, fill in dict.fromkeys((r["targetMiB"], r["fill"]) for r in PS["runs"]):
+    g = [r for r in done if (r["targetMiB"], r["fill"]) == (size, fill)]
+    rows.append({"memory MiB": round(np.median([r["heapMiB"] for r in g])), "contents": fill, "equal": f"{sum(bool(r['same'] and r['restored']) for r in g)} of {sum((r['targetMiB'], r['fill']) == (size, fill) for r in PS['runs'])}",
+                 "save s": med([r["takeMs"] for r in g]), "stored MiB": round(np.median([r["stored"] for r in g]) / MiB),
+                 "restored first cell s": med([r["restoredCellMs"] for r in g]), "fresh first cell s": med([r["freshCellMs"] for r in g]),
+                 "restore peak over no worker, MiB": med([r["restoreMem"]["renderer"]["peak"] - r["emptyMem"] for r in g], 1, 0), "save growth, MiB": med([r["takeMem"]["renderer"]["peak"] - r["takeMem"]["renderer"]["start"] for r in g], 1, 0)})
+print(f"measured {PS['date']}, {PS['env']['chromium'][-60:]}, {PS['machine']['cores']} cores, {PS['machine']['memGB']} GB")
+print(pd.DataFrame(rows).to_string(index=False))
+print()
+for r in PS["runs"]:
+    if r.get("error"): print(f"not finished: {r['targetMiB']} MiB asked for, {r['fill']}, repetition {r['rep']}: {r['error']}")
+print("the 1.6 GiB series was", PS["bigRunEnded"])
 """)
 
 nb = nbf.v4.new_notebook()

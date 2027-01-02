@@ -15,7 +15,7 @@
 // locked — that is why `self.name` is "readonly" or "full", set by the host when it spawns us.
 
 import { benchVarsScript } from "./bench-vars";
-import { loadInOrder, startPackages, PY_PACKAGE_LOADS, PY_LAZY_LOADS, PY_BENCH_BASE_NAMES, pyodideLoadOptions, pinEnvironment, type EachLoad } from "./python-env";
+import { loadInOrder, startPackages, PY_PACKAGE_LOADS, PY_LAZY_LOADS, PY_BENCH_BASE_NAMES, pyodideLoadOptions, drawHashSeed, pinEnvironment, type EachLoad } from "./python-env";
 import { DIALECT_FILES, DIALECT_MODULES, DIALECT_NODES } from "./dialect-data";
 import { cellParts, LOADERS_INSTALL, COMPLETE_HELPER, completeIn, RESET, injectInputs, stdoutWriter, bindTableBytes, bytesOut, takeIpc, releaseNamespace, hostRunScript, type PyCompletion } from "./python-runtime";
 import { importPath, ODD_PATH, type ImportPath } from "./python-import-path";
@@ -23,7 +23,8 @@ import { launchHold, type Held, type LaunchHold } from "./launch-hold";
 import { cellNames, runNames, ODD_BUILTIN, ODD_KEY, type CellNames } from "./python-cell-names";
 import { nameRecorder, type NameRecord, type NameRecorder } from "./name-record";
 import { dialectSetup, libraryLoad, libraryShape, listingSteps, type DialectLibrary } from "./python-dialect-run";
-import { loadRecord, trackLibraries, trackWheel } from "./load-record";
+import { loadRecord, recordHeldLibrary, trackLibraries, trackWheel, type LoadEntry } from "./load-record";
+import { becomeImage, snapshotSide, takeImage, watchBoot, type ImageLimits, type SnapshotSide, type WorkerImage } from "./snapshot-worker";
 import { lockdownReadonly } from "./lockdown";
 import { makeFilesMount, FILES_OPEN_WORDS } from "./files-mount";
 import { restrictedCharge, chargeMemfsListings } from "./listing-charge";
@@ -90,7 +91,7 @@ function endInterrupt(): void {
     Atomics.store(interruptFlag, 0, 0);
 }
 
-type RunMsg = { id: number; code: string; image: string | null; hardened: boolean; stream?: boolean; env?: boolean; complete?: { line: number; column: number; bench?: "readonly" | "full" }; persist?: boolean; benchReset?: boolean; wire?: boolean; inside?: boolean; bridges?: boolean; run?: string | null; deleteRun?: string; takeDropped?: boolean; libraries?: DialectLibrary[]; library?: { op: "shape" | "load"; lib: DialectLibrary }; wheels?: WheelBytes[] };
+type RunMsg = { id: number; code: string; image: string | null; hardened: boolean; stream?: boolean; env?: boolean; complete?: { line: number; column: number; bench?: "readonly" | "full" }; persist?: boolean; benchReset?: boolean; wire?: boolean; inside?: boolean; bridges?: boolean; run?: string | null; deleteRun?: string; takeDropped?: boolean; libraries?: DialectLibrary[]; library?: { op: "shape" | "load"; lib: DialectLibrary }; wheels?: WheelBytes[]; takeImage?: { run: string; limits: ImageLimits }; restore?: RestoreMsg };
 /** A wheel the run installed (python_install, slice 4), as the offscreen document hands it over: already checked against its
  *  sha256 and its archive checked (`pkg-archive.ts`); unpacked into site-packages before the cell when this worker lacks it. */
 type WheelBytes = { filename: string; sha256: string; bytes: ArrayBuffer };
@@ -140,6 +141,9 @@ function makeWireSend(id: number, bind: (buffer: ArrayBuffer, name: string) => v
 }
 
 let pyodideReady: Promise<any> | null = null;
+/** This interpreter's hash seed: a new one, or a saved image's, set before the boot. */
+let seed = 0;   // state: plumbing — 0 until the boot; part of a saved image's record
+let snapshot: SnapshotSide | null = null;   // state: plumbing — what a save and a restore are measured from; set once, at the end of the boot
 let imports: ImportPath | null = null;   // state: plumbing — sets where a cell's imports look, library folders or the working directory too; built first at boot
 let names: CellNames | null = null;   // state: plumbing — takes our names out of a namespace for an inside cell; built at boot
 let recorder: NameRecorder | null = null;   // state: plumbing — which names each cell set, for the panel; built at boot
@@ -169,7 +173,9 @@ function getPyodide(by: "prewarm" | "run" = "run"): Promise<any> {
         const base = self.location.href;
         const t0 = Date.now();
         const { loadPyodide } = await import(new URL("pyodide/pyodide.mjs", base).href);
-        const py = await loadPyodide(pyodideLoadOptions(new URL("pyodide/", base).href));
+        const py = await loadPyodide(pyodideLoadOptions(new URL("pyodide/", base).href, seed ||= drawHashSeed()));
+        // First of ours: every object the boot hands to JS must stand at the same address in a worker that restores this one.
+        const watch = READONLY ? watchBoot(py) : null;
         pinEnvironment(py);
         // The kernel's death's cause, from Pyodide's fatal-error handler (`API.on_fatal`, called with what it caught), not
         // a rejection's reason or a cell's answer, which a cell can choose; those stand in only for a Pyodide without the
@@ -203,9 +209,9 @@ function getPyodide(by: "prewarm" | "run" = "run"): Promise<any> {
         // Before ANY run and before the lockdown: a package that needs the `js` bridge to import (pyarrow's
         // timezone helper) is imported here, where the bridge exists. See python-env.ts `prepare`.
         await startPackages(py, async () => {
-            // Lazy tooling (jedi) loads BEFORE the lockdown too: `complete()` calls `py.loadPackage(PY_LAZY_LOADS)`
-            // after the strip has removed `fetch`, and Pyodide's loader needs it to fetch the wheel. Only readonly
-            // workers pay this at boot — a full worker still has `fetch` and can load it on demand.
+            // Lazy tooling (jedi) loads BEFORE the lockdown too: the strip removes `fetch`, which Pyodide's loader needs to
+            // read the wheel, so `complete()` could not load it later. Only readonly workers pay this at boot: a full
+            // worker still has `fetch` and loads it on the first completion.
             if (READONLY && PY_LAZY_LOADS.length) await loadInOrder(py, PY_LAZY_LOADS, recorded);
             // The installed packages move to `/shared/packages` before anything imports from them, so every module names
             // that path; in the readonly worker the tree is read-only to cells from here on (shared-packages.ts).
@@ -224,6 +230,7 @@ function getPyodide(by: "prewarm" | "run" = "run"): Promise<any> {
             harness = held.harness;
             bridgeLift = held.bridges;
         }
+        if (watch) snapshot = snapshotSide(py, watch);   // last of the boot
         pyodideLive = true;
         interpreter = py;
         post({ booted: true, ms: Date.now() - t0, by });
@@ -363,6 +370,7 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
     const wasLive = pyodideLive;
     const w0 = Date.now();
     const py = await getPyodide();
+    snapshot?.watch.stop();   // a cell runs now: this worker restores nothing any more
     clearInterrupt();
     // Each cell sees `/files` as it is now: what the last cell's mount knew of it (stats, cached chunks) is dropped.
     filesMount?.remount();
@@ -628,6 +636,51 @@ async function installWheels(wheels: WheelBytes[]): Promise<{ text: string; clas
     return null;
 }
 
+/**
+ * Save the run's interpreter (docs/spec/PYTHON_SNAPSHOT.md, Conditions 5 and 6): the image, or why there is none.
+ * @param runId whose namespace
+ * @param limits the most an image may take
+ * @param stopped whether something was posted since, which then waits behind the save: nobody waits for an image
+ */
+async function saveRun(runId: string, limits: ImageLimits, stopped: () => boolean) {
+    const entry = runs.get(runId);
+    if (!snapshot || !interpreter || !entry) return { notSaved: "layout" as const };
+    if (pendingWire.size) return { notSaved: "pending-task" as const };
+    const notes = { ns: entry.id, cells: cellSeq, dialect: dialectReady !== null && await dialectReady === "", completer: completerReady !== null };
+    return takeImage(interpreter, snapshot, entry.ns, { seed, loads: loads.list(), unsure: loads.unsure(), notes }, limits, stopped);
+}
+let posts = 0;   // state: plumbing — counts the messages that reached this worker, so a save can tell that one came after it
+
+/** A saved run as the offscreen document hands it over, its tag checked, and what the replay of its loads needs. */
+type RestoreMsg = { run: string; image: WorkerImage; packed: ArrayBuffer; wheels: WheelBytes[]; libraries: DialectLibrary[] };
+
+/**
+ * Become a saved run (Conditions 7): boot with its seed, repeat its loads in their order, then take its memory. No Python
+ * runs between the boot and the memory: a wheel's files are written from JS, and a library is checked and not run.
+ * @returns whether it did, or why not, with nothing written; it throws when it failed partway, and the worker is done for
+ */
+async function restoreRun({ run: runId, image, packed, wheels, libraries }: RestoreMsg): Promise<{ restored: true } | { refused: "loads" | "layout"; why: string; library?: string }> {
+    const py = await getPyodide();
+    const given = (e: LoadEntry) => wheels.find((w) => w.filename === e.name && w.sha256 === e.sha256);
+    for (const e of image.loads) {
+        if (e.kind === "wheel") {
+            const w = given(e), failed = w ? await installWheels([w]) : null;
+            if (!w || failed) return { refused: "loads", why: failed?.text ?? `${e.name} was not given` };
+        } else if (e.kind === "library") {
+            const lib = libraries.find((l) => l.name === e.name && l.sha256 === e.sha256);
+            if (!lib || !await recordHeldLibrary(loads, lib)) return { refused: "loads", why: lib ? "its source does not match its sha256 pin" : "it was not given", library: e.name };
+        }
+    }
+    const became = await becomeImage(py, snapshot!, image, loads.list(), new Uint8Array(packed));
+    if ("refused" in became) return became;
+    runs.set(runId, { ns: became.ns, id: image.notes.ns });
+    cellSeq = image.notes.cells;
+    // Both are set up in the interpreter on first use: what the image's had is what this one has now.
+    dialectReady = image.notes.dialect ? Promise.resolve("") : null;
+    completerReady = image.notes.completer ? Promise.resolve() : null;
+    return { restored: true };
+}
+
 // THE KERNEL'S DEATH (ruling 26). A fatal Pyodide error ends the interpreter, not the cell: a JS stack overflow in the
 // parser (a call chain past ~10,000 attributes in Chromium) never settles the cell's promise, and escapes as an unhandled
 // rejection on this worker's `self` (measured 2026-11-18: never as `error`, never as the host's `worker.onerror`); a trap
@@ -693,6 +746,7 @@ function onMessage(e: MessageEvent): void {
         return;
     }
     if (!msg || typeof msg.id !== "number") return;
+    posts++;
     // A dead kernel answers everything with its death: its chain may never settle again (the cell that killed it did not).
     if (fatal !== null) { post({ id: msg.id, ok: false, stdout: "", error: fatal, fatal: true }); return; }
     // ROOT C: drop a run's kept namespace when the run closes or is archived. Through the chain so it
@@ -704,6 +758,27 @@ function onMessage(e: MessageEvent): void {
             const late = cellDropped();
             post({ id: msg.id, ok: true, stdout: "", ...(late ? { dropped: { count: late, afterCell: cellSeq } } : {}) });
         });
+        return;
+    }
+    // A SAVE, asked of an idle worker. Anything posted after it gives it up (`posts`).
+    if (msg.takeImage) {
+        const { run: runId, limits } = msg.takeImage, at = posts;
+        runChain = runChain.then(() => saveRun(runId, limits, () => posts !== at)).then(
+            (saved) => post({ id: msg.id, ok: true, stdout: "", saved }),
+            (err: unknown) => post({ id: msg.id, ok: false, stdout: "", error: String(err) }),
+        );
+        return;
+    }
+    // A RESTORE, the first thing posted to a new worker: the boot takes its hash seed from the image.
+    if (msg.restore) {
+        const given = msg.restore;
+        if (pyodideReady) { post({ id: msg.id, ok: true, stdout: "", restore: { refused: "layout", why: "this worker had already started" } }); return; }
+        seed = given.image.seed;
+        runChain = runChain.then(() => restoreRun(given)).then(
+            (restore) => post({ id: msg.id, ok: true, stdout: "", restore }),
+            // Partway: the memory may be half of each, so nothing runs here again.
+            (err: unknown) => { fatal = `the saved Python state could not be restored (${String((err as Error)?.message ?? err)})`; post({ id: msg.id, ok: false, stdout: "", error: fatal, fatal: true }); },
+        );
         return;
     }
     if (typeof msg.deleteRun === "string" && msg.deleteRun) {

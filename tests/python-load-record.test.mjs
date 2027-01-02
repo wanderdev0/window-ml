@@ -79,7 +79,7 @@ test("load record: neither the caller's object nor a listed one changes the reco
 
 const sha = (t) => createHash("sha256").update(t, "utf8").digest("hex");
 const LIBS = ["a", "b", "c"].map((name) => ({ name, source: `X = "é${name}"\n`, sha256: sha(`X = "é${name}"\n`) }));
-const entry = ({ name, sha256 }) => ({ kind: "library", name, sha256 });
+const entry = ({ name, sha256, names = [] }) => ({ kind: "library", name, sha256, names });
 
 test("load record: of one script's libraries, those that loaded are listed under OUR names and hashes, whatever the answer calls them", async () => {
     const r = loadRecord();
@@ -143,4 +143,17 @@ test("load record: every load in the worker goes through its record", () => {
     assert.equal(count(/trackWheel\(loads, w, \(\) => packages!\.put\(unpacked\.files\)\)/g), 1);
     assert.equal(count(/\blibraryLoad\(/g), 1, "a library loads through loadLibraries");
     assert.equal(count(/trackLibraries\(loads, libs, \(given\) => ownRun\(py, libraryLoad\(given,/g), 1);
+});
+
+test("a library's names are our message's at the load that took effect: a repeat with others changes nothing, and the answer names none", async () => {
+    const r = loadRecord(), lib = { ...LIBS[0], names: ["X", "y"] };
+    const answer = async (given) => JSON.stringify(given.map((l) => ({ name: l.name, why: "", names: ["forged"] })));
+    await trackLibraries(r, [lib], answer);
+    for (const names of [["X"], ["X", "y", "z"]]) await trackLibraries(r, [{ ...lib, names }], answer);
+    assert.deepEqual(r.list(), [entry(lib)]);
+    // One refused first decides nothing.
+    const s = loadRecord();
+    await trackLibraries(s, [{ ...lib, names: ["X"] }], async () => JSON.stringify([{ name: "a", why: "refused" }]));
+    await trackLibraries(s, [lib], answer);
+    assert.deepEqual(s.list(), [entry(lib)]);
 });

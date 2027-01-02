@@ -516,6 +516,7 @@
     "tests/sidebar-view-embed.test.js": 14529,
     "tests/sidebar-vram.test.js": 3859,
     "tests/slot-limit.test.mjs": 9951,
+    "tests/snapshot-worker.test.mjs": 165000,
     "tests/spawn-hide-list.test.mjs": 11451,
     "tests/stale-tab-id.test.mjs": 2867,
     "tests/start-page.test.mjs": 22007,

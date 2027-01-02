@@ -28,11 +28,11 @@ import { approvalKey } from "../approval-key";
 import { ImagesRefused, VISION_UNKNOWN_REFUSAL } from "../image-gate";
 import { holdsShownMarker } from "../secret-scrub";
 import { imageHeader } from "./image-header";
-import { inMount, isFilePath } from "./mount-path";
+import { inMount, isFilePath, isSystemPath } from "./mount-path";
 import { thumbRefusal, THUMB_SENTENCE, type FilesThumbAnswer } from "./files-thumb-serve";
 import { isPreviewMax, isPreviewSheet, previewRefusal, type FilesPreviewAnswer } from "./files-preview-serve";
 import { PREVIEW_SENTENCE } from "./files-preview";
-import { isAgentPath, isAttachedFilePath, MANAGE_SENTENCE, type FilesDeleted, type ManageAnswer } from "./files-manage";
+import { isAgentPath, isAttachedFilePath, MANAGE_SENTENCE, SAVED_STATE_PATH, type FilesDeleted, type ManageAnswer } from "./files-manage";
 import { isReadRange, READ_SENTENCE, type FileReadAnswer } from "./files-read";
 import { handedOn } from "./send-dedupe";
 import { SESSIONS_UNREAD } from "./readback";
@@ -1214,7 +1214,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
                 return "ok" in m ? ok(m.ok) : fail(m.fail, m.message);
             }
             if (!deps.thumbnailFile) return fail("unsupported", THUMB_SENTENCE.noRuntime);
-            if (!isFilePath(c.path)) return fail("invalid", THUMB_SENTENCE.path);
+            if (!isFilePath(c.path) || isSystemPath(c.path)) return fail("invalid", THUMB_SENTENCE.path);
             // PRIVACY MODE does not cover a thumbnail, and there is no gate (ruled 2026-12-14, FILE_THUMBNAILS.md): it is
             // the person viewing their own session's files, with no run and no tab, as `files.list` is.
             let r: FilesThumbAnswer;
@@ -1248,7 +1248,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
                 return "ok" in m ? ok(m.ok) : fail(m.fail, m.message);
             }
             if (!deps.previewFile) return fail("unsupported", PREVIEW_SENTENCE.noRuntime);
-            if (!isFilePath(c.path)) return fail("invalid", PREVIEW_SENTENCE.path);
+            if (!isFilePath(c.path) || isSystemPath(c.path)) return fail("invalid", PREVIEW_SENTENCE.path);
             if (!isPreviewMax(c.max)) return fail("invalid", PREVIEW_SENTENCE.max);
             // PRIVACY MODE does not cover a preview, and there is no gate (ruled 2026-12-21): it is the person viewing their
             // own session's files, with no run and no tab, as `files.list` and `files.thumbnail` are.
@@ -1269,7 +1269,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             const s = session(c);
             if (s.error) return s.error;
             if (!deps.deleteFile) return fail("unsupported", MANAGE_SENTENCE.noRuntime);
-            if (!isAgentPath(c.path) && !isAttachedFilePath(c.path)) return fail("invalid", MANAGE_SENTENCE.path);
+            if (!isAgentPath(c.path) && !isAttachedFilePath(c.path) && c.path !== SAVED_STATE_PATH) return fail("invalid", MANAGE_SENTENCE.path);
             const r = await deps.deleteFile(s.id.hash, c.path).catch(() => null);
             if (!r) return fail("unavailable", MANAGE_SENTENCE.unavailable);
             return "ok" in r ? ok(r.ok) : fail(r.fail, r.message);
@@ -1290,7 +1290,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             const s = session(c);
             if (s.error) return s.error;
             if (!deps.readFile) return fail("unsupported", READ_SENTENCE.noRuntime);
-            if (!isFilePath(c.path)) return fail("invalid", READ_SENTENCE.path);
+            if (!isFilePath(c.path) || isSystemPath(c.path)) return fail("invalid", READ_SENTENCE.path);
             if (!isReadRange(c.offset, c.length, c.version)) return fail("invalid", READ_SENTENCE.range);
             const r = await deps.readFile(s.id.hash, c.path, c.offset, c.length, c.version).catch(() => null);
             if (!r) return fail("unavailable", READ_SENTENCE.unavailable);

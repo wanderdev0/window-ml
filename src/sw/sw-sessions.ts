@@ -12,7 +12,7 @@ import { setOnCallEnd } from "./sw-shell-call";
 import { previewSessionFile } from "./sw-files-preview";
 import { deleteSessionFile, renameSessionFile, setFileDeleteStore } from "./sw-files-manage";
 import { fileDeletesReady, forgetFileDeletes, withDeletes } from "./sw-file-deletes";
-import { isAttachedFilePath } from "../session/files-manage";
+import { isAttachedFilePath, SAVED_STATE_PATH } from "../session/files-manage";
 import { readSessionFile } from "./sw-files-read";
 import { restoreChatRecord } from "../session/chat-record";
 import { forgetRunPolicies, runPolicies, archivedPolicyLoss } from "./sw-policies";
@@ -62,7 +62,7 @@ import { forgetVars, markVarsRestored } from "./sw-vars-life";
 import { readPdfOffscreen } from "./sw-attach";
 import type { PdfMessage } from "../pdf/pdf-wire";
 import { pythonBundlePresent, deletePythonRun, pythonNamespace, setPythonLossSource, setSavedPayloadSource } from "./sw-python";
-import { calledPython, resumePython } from "../python/ns-reset";
+import { archivedHistory, calledPython, NS_UNRECORDED, resumePython, unarchivedHistory } from "../python/ns-reset";
 import { resumedNoTabNote, isNoTab, NO_TAB, offNoTab } from "./no-tab";
 import { tabNow, topFrame } from "./top-frame";
 import { browserSession } from "./browser-session";
@@ -558,7 +558,7 @@ export function configureSessionCommands(run: RunDeps): void {
         deleteFile: async (hash, path) => {
             const r = await deleteSessionFile(hash, path);
             // Under `agent/` the offscreen document's commit says so (`filesCommitted`); an attachment's delete is the worker's own.
-            if ("ok" in r && isAttachedFilePath(path)) sessionServer.filesChanged(hash);
+            if ("ok" in r && (isAttachedFilePath(path) || path === SAVED_STATE_PATH)) sessionServer.filesChanged(hash);
             return r;
         },
         renameFile: (hash, from, to) => renameSessionFile(hash, from, to),
@@ -722,14 +722,15 @@ export function configureSessionCommands(run: RunDeps): void {
             const py = python ?? (offers("python_exec") ? resumePython(true, await pythonNamespace(hash), undefined, calledPython(bgRuns.get(hash)?.messages)) : undefined);
             const nsGone = !!py && !("kept" in py);
             // A stored loss the run was not told is named in the note, and then it is told (`nsToldAt`): its next cell does not say it again.
-            const nsLoss = py && "reset" in py && py.reset.at !== p.nsToldAt ? { at: py.reset.at, reason: py.reset.reason } : undefined;
+            const nsLoss = py && "reset" in py && py.reset.at !== p.nsToldAt ? { at: py.reset.at, reason: py.reset.reason }
+                : py && "gone" in py && py.at !== undefined && py.at !== p.nsToldAt ? { at: py.at, reason: NS_UNRECORDED } : undefined;
             const snap = bgRuns.get(hash);
             // `exec` with no tab is the worker's read-only survey, or the JS sandbox once the person approves, in either setting.
             const exec = offers("exec") ? { sh: !!p.shell, python: offers("python_exec"), ar: !!p.autoApproveReadonly } : undefined;
             // A page privacy mode covers reads as no page (gate 6): with no tab to key on, by its URL's hash (`urlCovered`).
             const lastUrl = fromUrl ?? p.pageUrl;
             const shownLast = lastUrl && !(await urlCovered(lastUrl)) ? lastUrl : undefined;
-            const note = resumedNoTabNote({ fromUrl: shownLast, nsGone, ...(nsLoss ? { nsLoss } : {}), navigate: offers("navigate"), ...(exec ? { exec } : {}), ...(restart ? { restarted: true } : {}), ...(tabMoved ? { tabMoved } : {}) });
+            const note = resumedNoTabNote({ fromUrl: shownLast, nsGone, ...(nsLoss && nsLoss.reason !== NS_UNRECORDED ? { nsLoss } : {}), navigate: offers("navigate"), ...(exec ? { exec } : {}), ...(restart ? { restarted: true } : {}), ...(tabMoved ? { tabMoved } : {}) });
             // Given once: a run told this already, with no tab since (`noTabTold`, cleared by every way onto a tab), is
             // not told it again after each eviction. A note that reads differently (another page, its names gone since) is.
             if (snap && p.noTabTold !== note) { snap.moved = note; snap.p = { ...snap.p, noTabTold: note, ...(nsLoss ? { nsToldAt: nsLoss.at } : {}) }; }
@@ -899,9 +900,11 @@ export const sessionStore = (() => {
             archive: {
                 enabled: () => archiveOn,
                 move: async (row, events, history) => {
+                    const at = Date.now(), ns = history?.kind === "agent" ? await pythonNamespace(row.hash) : undefined;
+                    const had = !!ns && (ns.held || ns.saved === true);
                     // The latch's row, never one naming a page a pass has yet to judge (rows-latch.ts `archivedSummary`).
                     const summary = await archivedSummary(row.summary, { latch: rowsLatch, settled: () => rowsPassInFlight ?? startRowsPass() ?? Promise.resolve(), held: (h) => sessionServer.index.get(h) ?? undefined, boundMs: ARCHIVE_PASS_WAIT_MS });
-                    await archiveCall<boolean>("put", { input: { summary, events, history, split: row.split, bytes: row.bytes, folder: row.folder ?? null }, archivedTs: Date.now() });
+                    await archiveCall<boolean>("put", { input: { summary, events, history: archivedHistory(history, had, at), split: row.split, bytes: row.bytes, folder: row.folder ?? null }, archivedTs: at });
                     scheduleFolderSync();
                 },
             },
@@ -1455,7 +1458,7 @@ export async function unarchiveSession(hash: string): Promise<boolean | "live"> 
     // Its own folder comes back with it, so its next mount finds that folder again. Checked against the id the row is
     // kept under, which is the summary's and not the archive's key: a file could carry two different ones.
     const folder = folderRecordFits(got.summary.id.hash, got.folder) ? got.folder : null;
-    await sessionStore.restoreSession(got.summary, got.events, got.history, Date.now(), folder);
+    await sessionStore.restoreSession(got.summary, got.events, unarchivedHistory(got.history, Date.now()), Date.now(), folder);
     await markVarsRestored(got.summary.id.hash);   // the archive does not hold what its code set with `ml.vars`
     // A chat resumes from its `ml_session_` record, which the archive does not hold as such: put it back, never over a live one.
     await restoreChatRecord(hash, got.history, {

@@ -39,6 +39,7 @@ import { defineState } from "../state-registry";
 import { DEFAULT_CONFIG, filesQuotaBytes } from "../contract/contract-config";
 import { idleMinutes } from "../python/py-reap";
 import { dropRunInstalls, runInstalls } from "./sw-pkg-installs";
+import { forgetPythonState, pythonStateOf } from "./sw-agent-files";
 import type { KeptText } from "../agent/kept-output";
 
 // LIVE python_exec stdout streaming: maps a run's streamId (the page requestId) → its tabId, so a PY_STDOUT
@@ -239,6 +240,9 @@ export interface PythonCaller {
      *  `mode`"): a run the worker drives trying it before its own gate. Honoured only with `runGated`. A cell outside
      *  comes back as `notInDialect` and nothing it did is kept. */
     inside?: boolean;
+    /** The worker's own empty cell, asking only what the sandbox can do (`pythonDialectReady`): no model reads its answer, so
+     *  the offscreen document keeps the run's loss or restored line for the next cell. Set only by worker code. */
+    probe?: boolean;
     /** The caller's record of page tool answers cut before the cell received them (page-tool-text.ts), kept on its wire client. */
     cuts?: import("./page-tool-text").AnswerCuts;
     /** The compiles of the step the cell runs in, kept on its wire client: what gives it `ml.view.compile` (sw-ml-view.ts).
@@ -433,7 +437,7 @@ export async function runPython(payload: any, requestId: string | undefined, cal
     // The lift, only for the exact code the person approved, and only outside the dialect (an inside cell needs none).
     const bridges = outside && caller.bridges === true && !!caller.pyCodeOk?.(String(payload?.code ?? ""));
     if (keep && !keptRuns.has(caller.wireRun!)) { keptRuns.add(caller.wireRun!); recordRunLog(caller.wireRun!, { subsystem: "python", kind: "keep" }); }
-    const run = { type: "PY_RUN", principal, ...(wire ? { wire: { client: wire.handle, run: caller.wireRun ?? null } } : {}), ...(valueBudget ? { valueBudget } : {}), code: payload?.code, image: payload?.image ?? null, hardened: true, stream: !!streamId, streamId, ...(noTimeout ? { noTimeout: true } : {}), ...(payload?.env ? { env: true } : {}), ...(complete ? { complete } : {}), ...(persist ? { persist: true } : {}), ...(benchReset ? { benchReset: true } : {}), ...(inside ? { inside: true } : {}), ...(keep ? { keep: true } : {}), ...(bridges ? { bridges: true } : {}), ...(caller.edits && caller.wireRun && caller.runGated && !complete ? { edits: true } : {}), ...(cell ? { cell, ...(typeof caller.detachedMaxMs === "number" ? { detachedMaxMs: caller.detachedMaxMs } : {}) } : {}) };
+    const run = { type: "PY_RUN", principal, ...(wire ? { wire: { client: wire.handle, run: caller.wireRun ?? null } } : {}), ...(valueBudget ? { valueBudget } : {}), code: payload?.code, image: payload?.image ?? null, hardened: true, stream: !!streamId, streamId, ...(noTimeout ? { noTimeout: true } : {}), ...(payload?.env ? { env: true } : {}), ...(complete ? { complete } : {}), ...(persist ? { persist: true } : {}), ...(benchReset ? { benchReset: true } : {}), ...(inside ? { inside: true } : {}), ...(caller.probe ? { probe: true } : {}), ...(keep ? { keep: true } : {}), ...(bridges ? { bridges: true } : {}), ...(caller.edits && caller.wireRun && caller.runGated && !complete ? { edits: true } : {}), ...(cell ? { cell, ...(typeof caller.detachedMaxMs === "number" ? { detachedMaxMs: caller.detachedMaxMs } : {}) } : {}) };
     // The packages the run installed (python_install) ride every cell of its own worker, which unpacks the ones it lacks.
     if (caller.wireRun && principal === `run:${caller.wireRun}` && !complete) {
         const installs = await runInstalls(caller.wireRun).catch(() => []);
@@ -442,6 +446,7 @@ export async function runPython(payload: any, requestId: string | undefined, cal
         const loss = await lossSource?.untold(caller.wireRun).catch(() => undefined);
         if (loss) Object.assign(run, { loss });
     }
+    const saveState = caller.wireRun && principal === `run:${caller.wireRun}` && !complete ? await savesPythonState() : null;
     // A keep is a LIVE turn's: checked again at every send, since the awaits above and the retry below can cross the turn's
     // end (`endPythonTurn`), and a keep landing after it would outlive its turn in the offscreen document.
     if (cell) liveCells.add(cell);
@@ -455,6 +460,8 @@ export async function runPython(payload: any, requestId: string | undefined, cal
         delete (run as { libraries?: unknown }).libraries;
         const libraries = inside ? dialectLibraries() : [];
         if (libraries.length) Object.assign(run, { libraries });
+        // Whether the run's state is saved and given back, and what a saved one's libraries are checked against (PYTHON_SNAPSHOT.md).
+        if (saveState !== null) Object.assign(run, { state: { on: saveState, libraries: saveState ? dialectLibraries() : [] } });
         // Every cell of a worker-hosted run says whether its turn is live, so the offscreen document knows the run is not between turns.
         if (caller.wireRun && runControllers.has(caller.wireRun)) Object.assign(run, { turnLive: true });
         else { delete (run as { keep?: boolean }).keep; delete (run as { turnLive?: boolean }).turnLive; }
@@ -492,6 +499,16 @@ export async function runPython(payload: any, requestId: string | undefined, cal
         // The cell opened with a loss line: that loss is told, whichever side held it.
         const resetAt = (res as { nsResetAt?: unknown } | undefined)?.nsResetAt;
         if (typeof resetAt === "number" && caller.wireRun && principal === `run:${caller.wireRun}`) lossSource?.told(caller.wireRun, resetAt);
+        // The run's saved state came back before this cell. The loss its session recorded is told by that line, and the run
+        // ran with the bridges lifted if the saved one did: the mark may have gone with the browser.
+        const back = (res as { nsRestored?: { bridged?: unknown } } | undefined)?.nsRestored;
+        if (back && caller.wireRun && principal === `run:${caller.wireRun}`) {
+            const loss = await lossSource?.untold(caller.wireRun).catch(() => undefined);
+            if (loss) lossSource?.told(caller.wireRun, loss.at);
+            if (back.bridged === true) { const mark = await markPythonBridged(caller.wireRun); mark.sent(); await mark.release(); }
+            recordRunLog(caller.wireRun, { subsystem: "python", kind: "restored" });
+            delete (res as { nsRestored?: unknown }).nsRestored;
+        }
         caller.onCellFacts?.({ wire: wire?.calls() ?? [], markSet: (res as { markSet?: unknown } | undefined)?.markSet === true, ...(names !== undefined ? { names } : {}) });
         // A page-started cell's tables as the cell read them, faked (ruling 133), for the page's `inputTables`: what the
         // page hoisted is its own read, which the cell never saw.
@@ -533,6 +550,11 @@ function pyCodeGranted(tabId: number | undefined, outside: boolean, code: string
     return !!g && pyCodeCovers(g, outside, code);
 }
 
+/** Whether the person saves a run's Python state (`pythonSaveState`); off when the settings cannot be read. */
+async function savesPythonState(): Promise<boolean> {
+    try { return (await chrome.storage.sync.get({ pythonSaveState: DEFAULT_CONFIG.pythonSaveState }))?.pythonSaveState === true; } catch { return false; }
+}
+
 /**
  * A TURN of a worker-hosted run ended (the run lives on): tell the offscreen host (`PY_END_TURN`). The run's own
  * Python worker keeps its namespace for the next turn, idle-reaped after `pythonIdleMinutes`; the turn's keep ends;
@@ -547,7 +569,7 @@ export function endPythonTurn(runId: string): void {
         let minutes: unknown = DEFAULT_CONFIG.pythonIdleMinutes;
         try { minutes = (await chrome.storage.sync.get({ pythonIdleMinutes: DEFAULT_CONFIG.pythonIdleMinutes }))?.pythonIdleMinutes; } catch { /* default */ }
         const ms = Math.round(idleMinutes(minutes, DEFAULT_CONFIG.pythonIdleMinutes) * 60_000);
-        try { await chrome.runtime.sendMessage({ type: "PY_END_TURN", run: runId, ms }); } catch { /* no offscreen listening: the worker is gone with its Map */ }
+        try { await chrome.runtime.sendMessage({ type: "PY_END_TURN", run: runId, ms, state: { on: await savesPythonState() } }); } catch { /* no offscreen listening: the worker is gone with its Map */ }
     })();
 }
 
@@ -566,6 +588,8 @@ export function deletePythonRun(runId: string, reason?: ReleaseReason | "archive
     keptRuns.delete(runId);
     void forgetPythonBridged(runId);
     void dropRunInstalls(runId);
+    // Here too: with no offscreen document open nothing else would. One that is open also gives up a save under way.
+    if (!reason || reason === "archived" || reason === "deleted") void forgetPythonState(runId);
     try {
         chrome.runtime.sendMessage({ type: "PY_DELETE_RUN", run: runId, principal: `run:${runId}`, ...(reason ? { reason } : {}) })
             .then((res: { dropped?: { count: number; afterCell: number } } | undefined) => {
@@ -620,9 +644,12 @@ export function pythonReaped(message: any, sender: chrome.runtime.MessageSender,
     const run = message.run as string;
     if (message.live === true) {
         recordRunLog(run, { subsystem: "python", kind: "reap", reason: message.between === true ? "idle-between-turns" : "idle" });
-        // The person sees it where the run is, not only in the log: the names the model defined are gone.
+        // The person sees it where the run is, not only in the log: the names the model defined are gone, or being saved
+        // (`saving`: the worker handed its state over, and the file is written after this message).
         const min = Math.max(1, Math.round((Number(message.idleMs) || 0) / 60_000));
-        tell?.(run, `Python namespace dropped after ${min} min idle${message.between === true ? " between turns" : ""}: names from earlier python_exec cells are gone.`);
+        const idle = `after ${min} min idle${message.between === true ? " between turns" : ""}`;
+        tell?.(run, message.saving === true ? `Python shut ${idle}: its state is being saved for the next python_exec cell.`
+            : `Python namespace dropped ${idle}: names from earlier python_exec cells are gone.`);
     }
     const dropped = message.dropped as { count?: unknown; afterCell?: unknown } | undefined;
     if (dropped && typeof dropped.count === "number" && dropped.count > 0) recordRunLog(run, { subsystem: "python", kind: "dropped", reason: "at-reap", detail: { count: dropped.count, afterCell: Number(dropped.afterCell) || 0 } });
@@ -918,13 +945,15 @@ export function pythonBundlePresent(): Promise<boolean> {
  * @param runId the run
  * @returns `held` true when some worker holds a dict for it, false when none does or the sandbox did not answer;
  *   `count` when held and a cell reported its names; `marked` when a cell outside the dialect ran, or is running, in its
- *   sandbox, which then runs no cell inside (py-mark.ts)
+ *   sandbox, which then runs no cell inside (py-mark.ts); `saved` when it is not held and a saved state is on disk, with
+ *   the setting on: its next cell restores it, or says it is gone
  */
-export async function pythonNamespace(runId: string): Promise<{ held: boolean; count?: number; marked?: true }> {
-    if (!(await chrome.offscreen?.hasDocument?.().catch(() => false))) return { held: false };
+export async function pythonNamespace(runId: string): Promise<{ held: boolean; count?: number; marked?: true; saved?: true }> {
+    const saved = async () => (await savesPythonState() && await pythonStateOf(runId).catch(() => undefined) ? { saved: true as const } : {});
+    if (!(await chrome.offscreen?.hasDocument?.().catch(() => false))) return { held: false, ...await saved() };
     const res = await Promise.resolve(chrome.runtime.sendMessage({ type: "PY_HAS_RUN", run: runId })).catch(() => undefined) as { held?: boolean; count?: unknown; marked?: unknown } | undefined;
     const marked = res?.marked === true ? { marked: true as const } : {};
-    if (res?.held !== true) return { held: false, ...marked };
+    if (res?.held !== true) return { held: false, ...marked, ...await saved() };
     return { held: true, ...marked, ...(typeof res.count === "number" && Number.isSafeInteger(res.count) && res.count >= 0 ? { count: res.count } : {}) };
 }
 

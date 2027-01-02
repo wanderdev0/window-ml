@@ -10,7 +10,7 @@
 /** The database's name: its own, beside the value store's, so its lifetime (the session's) is not the value store's budget. */
 export const AGENT_FILES_DB = "ml-agent-files";
 
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const NODES = "nodes";
 const BLOBS = "blobs";
 const LOST = "lost";
@@ -18,6 +18,15 @@ const LOST = "lost";
 const CELLS = "cells";
 /** One row per file a scope touched: the file as the cell first found it. */
 const BEFORE = "before";
+/** What window.ml itself keeps for a session, listed under `/files/system/` to the person only (PYTHON_SNAPSHOT.md). No
+ *  method that reads {@link NODES} reads it: it is in no run's listing, quota or count. */
+const SYSTEM = "system";
+
+/** The saved Python state's name, under `system/`: the one file there. */
+export const PYTHON_STATE = "python-state";
+
+/** A file window.ml keeps for a session, at `system/<path>`. Its bytes are in the blob store, under `blob`. */
+export interface SystemNode { session: string; path: string; size: number; mtimeMs: number; version: string; blob: string }
 
 /** A file as a cell first found it (FILE_ATTACHMENTS.md, "A cell's edits as diffs"). `orig` is the blob key it held
  *  then, while the bytes are still stored: live under some path (`kept` false) or kept for the cell alone (`kept` true). */
@@ -172,6 +181,7 @@ export class AgentFiles {
                     before.createIndex("path", ["session", "path"]);
                     before.createIndex("orig", ["session", "orig"]);
                 }
+                if (ev.oldVersion < 3) db.createObjectStore(SYSTEM, { keyPath: ["session", "path"] }).createIndex("session", "session");
             };
             // An older connection that will not close (one with no versionchange handler) would leave this open waiting
             // for ever: give up after blockedMs, and close the connection if it arrives after all.
@@ -237,13 +247,60 @@ export class AgentFiles {
         return b;
     }
 
-    /** Every session that has files or discard notes here, for the sweep of unheld files: those with files first, in key order. */
+    /** What is kept for a session under `system/`, or every session's with none named. */
+    async system(session?: string): Promise<SystemNode[]> {
+        const db = await this.open(), rows = db.transaction(SYSTEM).objectStore(SYSTEM);
+        return await done(session === undefined ? rows.getAll() : rows.index("session").getAll(session)) as SystemNode[];
+    }
+
+    /**
+     * Put a file under `system/`, replacing the one there, in one transaction: a write cut off leaves the old one whole.
+     * @param session the session
+     * @param path its name there ({@link PYTHON_STATE})
+     * @param data its bytes
+     * @param ifVersion the version that was there when the caller began, or null for none: when another is there now (the
+     *   person deleted it meanwhile, say) nothing is written
+     * @returns the stored node, or null when nothing was written
+     */
+    async systemPut(session: string, path: string, data: Blob, ifVersion: string | null): Promise<SystemNode | null> {
+        const db = await this.open();
+        const tx = db.transaction([SYSTEM, BLOBS], "readwrite");
+        const rows = tx.objectStore(SYSTEM), blobs = tx.objectStore(BLOBS);
+        const was = await done(rows.get([session, path])) as SystemNode | undefined;
+        if ((was?.version ?? null) !== ifVersion) { await committed(tx); return null; }
+        const node: SystemNode = { session, path, size: data.size, mtimeMs: this.now(), version: mint("s"), blob: mint("b") };
+        blobs.put(data, node.blob);
+        if (was) blobs.delete(was.blob);
+        rows.put(node);
+        await committed(tx);
+        return node;
+    }
+
+    /**
+     * Delete a file under `system/` and its bytes.
+     * @param session the session
+     * @param path its name there
+     * @param version only when this is the version there; any when left out
+     * @returns what went, or null when there was none
+     */
+    async systemDelete(session: string, path: string, version?: string): Promise<SystemNode | null> {
+        const db = await this.open();
+        const tx = db.transaction([SYSTEM, BLOBS], "readwrite");
+        const was = await done(tx.objectStore(SYSTEM).get([session, path])) as SystemNode | undefined;
+        const goes = !!was && (version === undefined || was.version === version);
+        if (goes) { tx.objectStore(SYSTEM).delete([session, path]); tx.objectStore(BLOBS).delete(was.blob); }
+        await committed(tx);
+        return goes ? was : null;
+    }
+
+    /** Every session that has files, discard notes or a saved state here, for the sweep of unheld files: those with files first, in key order. */
     async sessions(): Promise<string[]> {
         const db = await this.open();
-        const tx = db.transaction([NODES, LOST]);
+        const tx = db.transaction([NODES, LOST, SYSTEM]);
         const keys = await done(tx.objectStore(NODES).getAllKeys()) as unknown as [string, string][];
         const lost = await done(tx.objectStore(LOST).getAll()) as LostWrite[];
-        return [...new Set([...keys.map((k) => k[0]), ...lost.map((l) => l.session)])];
+        const system = await done(tx.objectStore(SYSTEM).getAllKeys()) as unknown as [string, string][];
+        return [...new Set([...keys.map((k) => k[0]), ...lost.map((l) => l.session), ...system.map((k) => k[0])])];
     }
 
     /**
@@ -429,13 +486,14 @@ export class AgentFiles {
     }
 
     /**
-     * Delete every file, folder, discard note and open cell's row of a session, as ONE transaction, and say what went: how many nodes, and
-     * the bytes of its files as stored, read in the same transaction as the delete.
+     * Delete every file, folder, discard note, open cell's row and saved state of a session, as ONE transaction, and say what
+     * went: how many nodes, and the bytes as stored, read in the same transaction as the delete. `bytes` counts all of it, and
+     * `system` is the part of it that was under `system/`.
      * @param session the session
      */
-    async forgetSessionSized(session: string): Promise<{ nodes: number; bytes: number }> {
+    async forgetSessionSized(session: string): Promise<{ nodes: number; bytes: number; system: number }> {
         const db = await this.open();
-        const tx = db.transaction([NODES, BLOBS, LOST, CELLS, BEFORE], "readwrite");
+        const tx = db.transaction([NODES, BLOBS, LOST, CELLS, BEFORE, SYSTEM], "readwrite");
         const nodes = tx.objectStore(NODES);
         const all = await done(nodes.index("session").getAll(session)) as AgentNode[];
         let bytes = 0;
@@ -450,8 +508,14 @@ export class AgentFiles {
         for (const k of await done(cells.index("session").getAllKeys(session))) cells.delete(k);
         const lost = tx.objectStore(LOST);
         for (const k of await done(lost.index("session").getAllKeys(session))) lost.delete(k);
+        let system = 0;
+        for (const n of await done(tx.objectStore(SYSTEM).index("session").getAll(session)) as SystemNode[]) {
+            system += n.size;
+            tx.objectStore(BLOBS).delete(n.blob);
+            tx.objectStore(SYSTEM).delete([session, n.path]);
+        }
         await committed(tx);
-        return { nodes: all.length, bytes };
+        return { nodes: all.length, bytes: bytes + system, system };
     }
 
     /**

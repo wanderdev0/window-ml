@@ -101,6 +101,7 @@ export const SETTING_CLASSES: Readonly<{ [K in keyof MlConfig]: SettingDecl }> =
     debugMode: { class: "guarded", reason: "decides whether a page's ml.agent runs in the extension's loop or the page's" },
     siteRequests: { class: "guarded", reason: "lets sites that may not use window.ml ask for access", widens: on },
     listPageSessions: { class: "guarded", reason: "wakes each page's debug bus to list its sessions", widens: on },
+    pythonSaveState: { class: "guarded", reason: "keeps a session's Python variables on this computer's disk between uses", widens: on },
     persistUiRuns: { class: "guarded", reason: "keeps the sessions this browser's own UI starts", widens: off },
     sessionArchive: { class: "guarded", reason: "moves an evicted session to the archive instead of deleting it", widens: off },
     sessionRetentionDays: { class: "guarded", reason: "how long a saved session is kept", widens: tighter },

@@ -5,6 +5,7 @@
 
 import { ensureOffscreen } from "./sw-offscreen";
 import { dropFileFromMemory, dropFileFromSnapshot, hydrationDone, runInboxes } from "./sw-runs";
+import { deletePythonState } from "./sw-agent-files";
 import { closeFileDelete, fileDeletesReady, openFileDelete, openFileDeletes, withoutFile, type FileDelete } from "./sw-file-deletes";
 import { savedOrHeldFiles } from "./sw-python";
 import { sessionFakeForms } from "./sw-fake-key";
@@ -15,7 +16,7 @@ import { releaseFileKeys } from "./sw-values";
 import { recordHousekeeping } from "./sw-housekeeping";
 import type { SessionStore } from "../session/session-store";
 import { quotedPath } from "../python/files-reader";
-import { isAttachedFilePath, MANAGE_SENTENCE, type FilesDeleted, type ManageAnswer, type ManageFail } from "../session/files-manage";
+import { isAttachedFilePath, MANAGE_SENTENCE, SAVED_STATE_PATH, type FilesDeleted, type ManageAnswer, type ManageFail } from "../session/files-manage";
 import type { ManageServed, PersonChange } from "../session/files-manage-serve";
 
 /** The most changes one line names; the rest are counted. */
@@ -89,11 +90,13 @@ async function change<T>(hash: string, msg: Record<string, unknown>, take: (ok: 
 /**
  * Delete one file or folder of a session, for the person.
  * @param hash the session, as the command handler resolved it
- * @param path a shown path under `agent/`, or one attachment, `attached/<handle>/<name>`
+ * @param path a shown path under `agent/`, one attachment, `attached/<handle>/<name>`, or the saved Python state
  * @param deps how to reach the offscreen document
  */
 export function deleteSessionFile(hash: string, path: string, deps: ManageRelayDeps = defaultDeps): Promise<ManageAnswer<FilesDeleted>> {
     if (isAttachedFilePath(path)) return deleteAttachedFile(hash, path);
+    // The run is not told: it was never shown the file. Deleted here, so no Python worker and no document is woken.
+    if (path === SAVED_STATE_PATH) return deletePythonState(hash).then((gone) => gone ? { ok: { files: 1, folders: 0, hidden: 0 } } : { fail: "not-found", message: MANAGE_SENTENCE.missing }, () => ({ fail: "unavailable", message: MANAGE_SENTENCE.unavailable }));
     return change(hash, { type: "FILES_DELETE", path }, (o) => o && count(o.files) && count(o.folders) && count(o.hidden) ? { files: o.files, folders: o.folders, hidden: o.hidden } : null, deps);
 }
 

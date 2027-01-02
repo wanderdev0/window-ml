@@ -766,7 +766,8 @@ browser: every worker-hosted run that ran Python kept a whole Pyodide realm. Now
   of a run BETWEEN turns (`PY_END_TURN` seen, no cell of a live turn since: a cell stamped `turnLive` puts the run back on
   the live clock) waits the person's `pythonIdleMinutes` (DevTools Settings, default 10; 0 never reaps it) and the next
   cell says `idle between turns`. Either loss is also one `agent-note` line in the run's transcript (`PY_REAPED` →
-  `noteRunLine`, `sw-run-start.ts`), besides the run-log record. The bench (`own`) is never reaped (nor was the `full` worker, which nothing starts now).
+  `noteRunLine`, `sw-run-start.ts`), besides the run-log record; the line says the state is being saved when the worker
+  handed it over (`saving`). The bench (`own`) is never reaped (nor was the `full` worker, which nothing starts now).
   The clock is set through `longTimeout` (`py-reap.ts`), in steps of at most `MAX_TIMER_MS` (2^31-1 ms): a setting of
   35792 minutes or more would otherwise wrap inside `setTimeout` and reap at once.
 - **A keep** is a worker-hosted turn asking, through `python_exec` `keep: true`, to hold its worker through idle gaps
@@ -921,6 +922,39 @@ transport, on the server's per-call suspension. Two rules the wiring must keep: 
 reach it through the factory's closure, so a JsProxy there would be one in the namespace), and `codec` holds the
 harness's references captured before any cell ran, never the importable `json`/`base64`, which a cell may patch.
 Tested under real CPython against a fake transport: `tests/ml-facade.test.mjs`.
+
+## A run's state saved on idle and given back (`snapshot-*.ts`)
+
+The rules are `docs/spec/PYTHON_SNAPSHOT.md`; the setting is `pythonSaveState` (DevTools Settings, off by default, not in
+the public config). What goes where:
+
+| File | What it does |
+| --- | --- |
+| `snapshot-image.ts` | memory to bytes and back, and the repairs of what JavaScript keeps beside it. Runs in the worker; decides nothing |
+| `snapshot-worker.ts` | when a worker may be saved (idle loop, nothing loaded late, under the limits), and the load list compared |
+| `snapshot-file.ts`, `snapshot-key.ts` | the file's form, its tag, the key and the age mark. Offscreen document only |
+| `snapshot-host.ts` | the files on disk: written whole, checked, deleted with a record |
+| `snapshot-runs.ts` | the order of a run's saves and restores; `offscreen.ts` gives it the worker and keeps a run's messages in order (`gated`) |
+| `snapshot-build.ts`, `sw-python-sweep.ts` | the check with no boot, and the pass at worker start that deletes what fails it |
+
+Each of these was learned by measuring or by breaking it:
+
+- **The layout guard compares places, not code.** It asks that every library and every boot object lies where the image's
+  did. Refused in practice: another hash seed, packages loaded in one call (their order varies), one library fewer. A change
+  that moves nothing passes it, so the build row has a hash of every file the boot reads (`PYTHON_BUILD_FILES`).
+- **With the guard off, a function-table slot can hold another function.** The call then traps, or runs the wrong one and
+  the interpreter goes on with a broken type: an error far from its cause. The slots a cell added are looked up again by
+  library and export name, never by number.
+- **A slot the boot freed is the next one given out.** A cell's first `ctypes` callback took one, below the place where
+  the image looks: the state was saved, and calling the callback after the restore ended the interpreter. `closeTable`
+  takes every free slot at the end of the boot, and a later write below that end stops the save.
+- **A proxy collected by JavaScript gives up a Python reference.** After a restore the count in memory is the image's, so a
+  proxy of the boot that is collected later takes one too many. `watchProxies` keeps each one for the worker's life. A new
+  proxy made in the boot after `bootState` must be held or destroyed.
+- **A restored worker never runs a library again**: the module is in the memory. It is checked against the person's store
+  before a byte is written. A wheel's files are not in the memory, so they are put in place again.
+- **The worker's own probe must not take the run's line** (`pythonDialectReady` sends `pass` with `probe: true`). Its answer
+  is read by no model; without the flag the loss was marked as told and never was.
 
 ## A traceback past the model's cap (`py-traceback.ts`)
 

@@ -191,10 +191,10 @@ export class RangedReader {
      *  after a read whose range the mask changed, for the person's Download (files-read-serve.ts); never for a channel
      *  code or a model reads through, which must not learn that a value is masked
      */
-    openChannel(volume: VolumeName, opts: { formsOnce?: boolean; onMasked?: () => void } = {}): FilesChannel {
+    openChannel(volume: VolumeName, opts: { formsOnce?: boolean; onMasked?: () => void; person?: true } = {}): FilesChannel {
         const vol = this.volumes[volume];
         if (!vol) throw new Error(`no volume ${String(volume)}`);
-        return this.channel(vol, opts.formsOnce === true, undefined, opts.onMasked);
+        return this.channel(vol, opts.formsOnce === true, undefined, opts.onMasked, opts.person === true);
     }
 
     /**
@@ -239,7 +239,7 @@ export class RangedReader {
     }
 
     /** {@link openChannel}'s channel, over a resolved volume. */
-    private channel(vol: Volume, formsOnce: boolean, person?: (removeTree: PersonChannel["removeTree"]) => void, onMasked?: () => void): FilesChannel {
+    private channel(vol: Volume, formsOnce: boolean, person?: (removeTree: PersonChannel["removeTree"]) => void, onMasked?: () => void, listsSystem = false): FilesChannel {
         const reader = this;
         let session: string | null = null;
         let disposed = false;
@@ -274,7 +274,7 @@ export class RangedReader {
         };
         /** Resolve a stored path, translating a pass-through-a-file into this call's ENOTDIR. */
         const resolve = async (s: string, p: string, syscall: string): Promise<VNode | null> => {
-            try { return await vol.node(s, p); } catch (e) { if (isFsError(e) && e.code === "ENOTDIR") throw fsError("ENOTDIR", syscall, p); throw e; }
+            try { return await vol.node(s, p, listsSystem); } catch (e) { if (isFsError(e) && e.code === "ENOTDIR") throw fsError("ENOTDIR", syscall, p); throw e; }
         };
         /**
          * A path as a caller writes it, resolved to the stored path (FILE_ATTACHMENTS.md, "Names under `/files`"): each

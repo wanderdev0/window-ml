@@ -737,7 +737,7 @@ export type Command =
      *  absent, the first that is not hidden. This browser's own pages only; a hub client is refused. */
     | { type: "files.preview"; session: SessionId; path: string; max?: number; mount?: string; sheet?: number }
     /** Delete a file, or a folder and everything under it, under a session's `/files/agent/` (FILE_MANAGE.md, "The
-     *  commands"): all of it or none of it. `path` is a shown path with no leading slash. This browser's own pages only,
+     *  commands"), or the saved Python state, `system/python-state`: all of it or none of it. `path` is a shown path with no leading slash. This browser's own pages only,
      *  from a person's gesture; a hub client is refused at any scope. */
     | { type: "files.delete"; session: SessionId; path: string }
     /** Rename or move a file or a folder under a session's `/files/agent/` (FILE_MANAGE.md, "The commands"): `to` must not

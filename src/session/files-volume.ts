@@ -56,8 +56,9 @@ export interface VNode {
 
 /** A volume: the tree a channel reads, resolved one path at a time for one session. `/history/` is a second one. */
 export interface Volume {
-    /** The node at a canonical path, or null when there is none. Throws ENOTDIR when a file is passed through. */
-    node(session: string, path: string): Promise<VNode | null>;
+    /** The node at a canonical path, or null when there is none. Throws ENOTDIR when a file is passed through. `person` is
+     *  the person's own listing, the one caller that is told of `system/`. */
+    node(session: string, path: string, person?: boolean): Promise<VNode | null>;
 }
 
 /** A Node-shaped error, the only thing a refused call rejects with. Its message names the call and the path as the
@@ -67,7 +68,7 @@ export function fsError(code: FsErrorCode, syscall: string, path?: string, messa
 }
 
 /** What the reader needs of the store of run-made files (agent-files.ts). */
-export type AgentStore = Pick<AgentFiles, "node" | "children" | "blob" | "usage" | "commit" | "cellRead" | "cellDrop">;
+export type AgentStore = Pick<AgentFiles, "node" | "children" | "blob" | "usage" | "commit" | "cellRead" | "cellDrop"> & Partial<Pick<AgentFiles, "system">>;
 
 /** The last segment of a path. */
 const baseName = (p: string): string => p.slice(p.lastIndexOf("/") + 1);
@@ -75,13 +76,14 @@ const baseName = (p: string): string => p.slice(p.lastIndexOf("/") + 1);
 /**
  * The `files` volume over the shelf: the root holds `attached/` and `agent/`; `attached/<handle>/` holds that
  * attachment, read-only; `agent/` is the run's own space, the files its runs made (`agent`, agent-files.ts), empty
- * where there is no such store. A folder's times are its newest attachment's, or the reader's start when there is none.
+ * where there is no such store. `system/`, what window.ml keeps for the session, is there for the person's listing only, with
+ * no bytes to read; to every other caller it is a name that does not exist. A folder's times are its newest attachment's, or the reader's start when there is none.
  */
 export function filesVolume(source: FilesSource, startedMs: number, agent?: AgentStore): Volume {
     const dir = (mtimeMs: number, readonly: boolean, children: () => Promise<string[]>): VNode =>
         ({ kind: "dir", size: 0, mtimeMs, birthtimeMs: mtimeMs, readonly, children });
     return {
-        async node(session, path) {
+        async node(session, path, person) {
             if (path === "agent") return dir(startedMs, false, async () => (agent ? (await agent.children(session, "")).map((n) => baseName(n.path)) : []));
             if (path.startsWith("agent/")) {
                 if (!agent) return null;
@@ -100,9 +102,15 @@ export function filesVolume(source: FilesSource, startedMs: number, agent?: Agen
                 const key = n.blob!;
                 return { kind: "file", size: n.size, mtimeMs: n.mtimeMs, birthtimeMs: n.birthtimeMs, readonly: false, version: n.version!, blob: () => agent.blob(key) };
             }
+            const kept = person === true && agent?.system ? await agent.system(session) : [];
+            if (kept.length && (path === "system" || path.startsWith("system/"))) {
+                if (path === "system") return dir(Math.max(...kept.map((n) => n.mtimeMs)), true, async () => kept.map((n) => n.path));
+                const n = kept.find((k) => `system/${k.path}` === path);
+                return n ? { kind: "file", size: n.size, mtimeMs: n.mtimeMs, birthtimeMs: n.mtimeMs, readonly: true, version: n.version, blob: () => Promise.reject(fsError("EACCES", "open", path)) } : null;
+            }
             const files = await source.attached(session);
             const newest = files.reduce((m, f) => Math.max(m, f.attachedMs), 0) || startedMs;
-            if (path === "") return dir(newest, true, async () => ["agent", "attached"]);
+            if (path === "") return dir(newest, true, async () => ["agent", "attached", ...(kept.length ? ["system"] : [])]);
             if (path === "attached") return dir(newest, true, async () => [...new Set(files.map((f) => f.handle))]);
             const [top, handle, name, ...rest] = path.split("/");
             if (top !== "attached") return null;

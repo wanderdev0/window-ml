@@ -6,6 +6,10 @@ export function inMount(p: unknown): p is string {
     return p === "" || p.split("/").every((seg) => seg !== "" && seg !== "." && seg !== "..");
 }
 
+/** Is `p` the reserved `system` folder or in it: what window.ml keeps for the session, which a command that reads bytes
+ *  refuses by the path alone (PYTHON_SNAPSHOT.md, "Deleting it"). */
+export const isSystemPath = (p: string): boolean => p === "system" || p.startsWith("system/");
+
 /** Is `p` the path of a FILE inside the mount: `inMount`, not the root, with no backslash and no `~` segment
  *  (FILE_THUMBNAILS.md, red-team property 3). A file a run named with either is still listed; it draws no picture. */
 export function isFilePath(p: unknown): p is string {

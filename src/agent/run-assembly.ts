@@ -97,6 +97,8 @@ export interface AssemblyOptions {
     functionSurface?: boolean;
     /** The worker drives the run, so its JavaScript names persist and the lifetimes list says how long. The worker's to set. */
     jsNames?: boolean;
+    /** The person saves a run's Python state (`pythonSaveState`), so the lifetimes list says it is restored. The worker's to set. */
+    pySaved?: boolean;
     images?: (string | HTMLImageElement)[];
 }
 
@@ -138,7 +140,7 @@ export interface AssembledRun {
  * @param opts what the run should contain
  * @returns the assembled run
  */
-export async function assembleRun(ml: AssemblyMl, task: string, { tools = null, extraTools = [], serverTools = [], commanderTools = false, system = null, systemAppend = null, model = null, vision = null, unattended = false, navigate = true, crossOrigin = false, toolTokens = false, answer = false, shell = false, current = false, functionSurface = false, jsNames = false, images = [] }: AssemblyOptions = {}): Promise<AssembledRun> {
+export async function assembleRun(ml: AssemblyMl, task: string, { tools = null, extraTools = [], serverTools = [], commanderTools = false, system = null, systemAppend = null, model = null, vision = null, unattended = false, navigate = true, crossOrigin = false, toolTokens = false, answer = false, shell = false, current = false, functionSurface = false, jsNames = false, pySaved = false, images = [] }: AssemblyOptions = {}): Promise<AssembledRun> {
     let toolset = [...(tools || ml.domTools || []), ...extraTools];
     // `answer` is for a CALLER that wants elements or a curated block back (`AgentResult.elements`), not for a person
     // reading the reply, which embeds outputs inline. So the default kit leaves it out unless asked; a `tools` list
@@ -320,7 +322,7 @@ export async function assembleRun(ml: AssemblyMl, task: string, { tools = null, 
     const systemPrompt = composeSystemPrompt({
         system, systemAppend, names, vision: hasCap("vision"), toolTokens, answer: !!byName.answer, pierceClosed,
         pipe: toolset.some(t => !!(t.parameters?.properties as Record<string, unknown> | undefined)?.pipe),
-        current: hasCurrent, unattended, navigate, shell, codeSurvey, jsNames, ...lifetimeFigures(agentCfg),
+        current: hasCurrent, unattended, navigate, shell, codeSurvey, jsNames, ...lifetimeFigures(agentCfg), pySaved,
     });
 
     return {
@@ -397,6 +399,8 @@ export interface PromptFacts {
     jsNames?: boolean;
     /** The lifetimes list's figures (`lifetimeFigures`); absent, the settings' defaults. */
     idleMin?: number; capMin?: number;
+    /** The person saves Python state (`pythonSaveState`); it says something only of a run the worker drives (`jsNames`). */
+    pySaved?: boolean;
 }
 
 /**
@@ -452,7 +456,7 @@ export function composeSystemPrompt(f: PromptFacts): string {
         if (has("python_exec")) systemPrompt += PYTHON_CLAUSE;
         else if (has("exec")) systemPrompt += EXEC_COMPUTE_CLAUSE;
         // Every lifetime in one list (rule 4b), once, so the model never counts on a thing that is gone.
-        systemPrompt += lifetimesClause(f.idleMin ?? lifetimeFigures(null).idleMin, f.capMin ?? lifetimeFigures(null).capMin, !!f.toolTokens, !!f.shell && has("exec"), !!f.jsNames && has("exec"));
+        systemPrompt += lifetimesClause(f.idleMin ?? lifetimeFigures(null).idleMin, f.capMin ?? lifetimeFigures(null).capMin, !!f.toolTokens, !!f.shell && has("exec"), !!f.jsNames && has("exec"), !!f.pySaved && !!f.jsNames);
         // Its own run, as data: only where a survey reaches `ml.current`, which needs the read-only path to auto-run.
         if (f.current && has("exec")) systemPrompt += currentClause(has("agent_api_docs"));
         // Terminal access, only where the person turned it on and an `exec` script can reach it. The check on `ml.current` is named

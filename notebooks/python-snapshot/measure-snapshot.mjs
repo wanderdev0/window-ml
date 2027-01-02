@@ -1,7 +1,7 @@
 // measure-snapshot.mjs — can a Pyodide kernel's state be saved as an image between cells and restored in a fresh process?
 //
 // Run: `node scripts/test-slot.mjs run --kind batch -- node --import tsx notebooks/python-snapshot/measure-snapshot.mjs <item> [--reps N]`
-// where item is one of feasibility, delta, timing, breaks, binding, determinism, fs-state. Each item spawns snap-child.mjs once per
+// where item is one of feasibility, delta, timing, breaks, binding, determinism, fs-state, first-import. Each item spawns snap-child.mjs once per
 // job (one Pyodide process at a time, so a restore never shares a process with the image's maker) and writes
 // `raw/<item>.json` under the scratch directory (`SNAP_SCRATCH`, required: images are tens to hundreds of MB and are
 // never committed). The notebook pins those files into data/ with wmlnb.extract.
@@ -175,6 +175,37 @@ const ITEMS = {
         child("fs", "make", "fs"); child("fs", "restore", "fs");
         child("mounts", "make", "mounts"); child("mounts", "restore", "mounts");
         child("lazy", "make", "lazy"); child("lazy", "norepl", "lazy"); child("lazy", "replay", "lazy");
+        write(rows);
+    },
+    "first-import"() {
+        // Section 9 (Open point 16): the libraries an installed wheel loads at its first import, and whether another
+        // process can put them where they were. Each pair is a maker and a restoring boot under one hash seed.
+        const rows = [], child = (role, seed, label, extra = {}) => run({ child: "first-import-child.mjs", role, seed, label, ...extra });
+        const wheels = fs.readdirSync(CORES.fork).filter((f) => /^(contourpy|kiwisolver)-.*\.whl$/.test(f)).sort(), imports = ["kiwisolver", "contourpy"];
+        const same = (a, b) => {
+            const x = a.layout?.libs ?? [], y = b.layout?.libs ?? [], there = new Map(y.map((l) => [l.name, l])), file = (l) => l.name.split("/").pop();
+            return {
+                table: a.layout?.table === b.layout?.table, count: [x.length, y.length], order: JSON.stringify(x.map((l) => l.name)) === JSON.stringify(y.map((l) => l.name)),
+                missing: x.filter((l) => !there.has(l.name)).map(file),
+                moved: x.filter((l) => there.has(l.name) && there.get(l.name).memoryBase !== l.memoryBase).map(file),
+                tableMoved: x.filter((l) => there.has(l.name) && there.get(l.name).tableBase !== l.tableBase).map(file),
+            };
+        };
+        for (let i = 0; i < REPS; i++) {
+            const seed = 1000 + i;
+            rows.push({ case: "shipped", ...child("shipped", seed, "shipped") });
+            // The maker as it is today: cells, the install, then the imports. Against a boot that replays the load list
+            // only, and one that also loads the same files in the order the maker's cells did.
+            const today = child("installed", seed, "maker, loaded at import", { wheels, imports, cellsBefore: true, load: "import" });
+            const list = child("installed", seed, "replay the list", { wheels, load: "none" });
+            const files = child("installed", seed, "replay the list and the files", { wheels, load: "replay", replay: today.libsNew ?? [] });
+            // Loaded at the install instead: after cells, as an install mid-run is, and before any.
+            const late = child("installed", seed, "maker, loaded at install after cells", { wheels, cellsBefore: true, load: "install" });
+            const early = child("installed", seed, "maker, loaded at install before cells", { wheels, load: "install" });
+            const again = child("installed", seed, "replay, loaded at install", { wheels, load: "install" });
+            for (const [name, a, b] of [["loaded at import; the list replayed", today, list], ["loaded at import; the list and the files replayed", today, files], ["loaded at install after cells; replayed", late, again], ["loaded at install before cells; replayed", early, again]])
+                rows.push({ case: name, seed, ok: a.ok && b.ok, soOnDisk: a.soOnDisk, libsNew: a.libsNew?.length, same: same(a, b) });
+        }
         write(rows);
     },
     determinism() {

@@ -63,6 +63,7 @@ export const SETTING_TEXT: Readonly<Partial<Record<keyof MlConfig, SettingText>>
     valueStoreBudgetMB: { name: "Stored table budget (MB)", tip: "Disk for fetched tables too large to show whole. The table a pointer names is kept on disk, so a later step can read every row rather than the preview. Past this size, the one read longest ago is dropped first, and a step that then reads it is told to fetch it again. A value no one has read in a day is dropped regardless, and the browser's own storage quota caps this further (at most half of it). 0 stores nothing." },
     autoApprovePython: { name: "Auto-approve readonly python_exec calls", tip: "Experimental, off by default while the Python sandbox is being hardened. Run a run's python_exec cells that the read-only Python dialect covers without an approval prompt. Python a page starts by itself always asks, and so does every cell outside the dialect. Code with hidden/bidi characters also still asks." },
     pythonIdleMinutes: { name: "Python namespace idle limit (minutes)" },
+    pythonSaveState: { name: "Save Python state between uses (experiment)" },
     detachedTaskMaxMin: { name: "Detached task limit (minutes)" },
     closedRunGraceMin: { name: "Closed-tab run grace (minutes)" },
     taskNotifyOnly: { name: "Finished tasks only notify" },

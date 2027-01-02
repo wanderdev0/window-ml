@@ -2,6 +2,7 @@
 
 import { inMount, isFilePath } from "./mount-path";
 import { NEW_NAME_SENTENCE } from "./new-name";
+import { PYTHON_STATE } from "./agent-files";
 
 /** Every refusal `files.delete` and `files.rename` may carry: fixed text, never a path, a name or a reader's own words. */
 export const MANAGE_SENTENCE = {
@@ -34,6 +35,10 @@ export type ManageAnswer<T> = { ok: T } | { fail: ManageFail; message: string };
 export function isAttachedFilePath(p: unknown): p is string {
     return inMount(p) && p.startsWith("attached/") && p.split("/").length === 3;
 }
+
+/** The saved Python state's shown path: the one file under `system/` the person may delete, in this spelling only
+ *  (PYTHON_SNAPSHOT.md, "Deleting it"). */
+export const SAVED_STATE_PATH = `system/${PYTHON_STATE}`;
 
 /** Is `p` a path the person may change: a file or folder under `agent/`, never `agent/` itself. */
 export function isAgentPath(p: unknown): p is string {

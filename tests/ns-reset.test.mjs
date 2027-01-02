@@ -57,6 +57,7 @@ test("held wins over a record; not held with a record is a reset; neither is gon
     assert.deepEqual(R.resumePython(true, { held: true, count: 3 }, rec, true), { kept: { count: 3 } }, "a held namespace is newer than any record");
     assert.deepEqual(R.resumePython(true, { held: true }, rec, true), { kept: {} });
     assert.deepEqual(R.resumePython(true, { held: false }, rec, true), { reset: rec });
+    assert.equal(R.resumePython(true, { held: false, saved: true }, rec, true), undefined, "a saved state: only its next cell knows whether it came back");
     assert.deepEqual(R.resumePython(true, { held: false }, { at: 5, reason: "idle" }, true), { reset: { at: 5, reason: "idle" } }, "no names: none invented");
     assert.deepEqual(R.resumePython(true, { held: false }, undefined, true), { gone: true });
     assert.equal(R.resumePython(false, { held: true, count: 3 }, rec, true), undefined);
@@ -138,4 +139,28 @@ test("isResumePython admits the three forms and refuses what the divider could n
         { reset: { at: Infinity, reason: "idle" } }, { reset: { at: 1 } }, { reset: { at: 1, reason: "idle", names: "x" } }, { reset: { at: 1, reason: "idle", names: [1] } },
         { reset: { at: 1, reason: "idle", names: Array(51).fill("x") } }, { reset: { at: 1, reason: "x".repeat(257) } }, { gone: false }, { gone: "yes" }])
         assert.equal(R.isResumePython(bad), false, JSON.stringify(bad));
+});
+
+// --- a session archived, and brought back ---
+
+test("the archive's two lines: the archiving with its time, and a loss nobody recorded with neither time nor reason", () => {
+    assert.equal(R.nsResetLine(Date.UTC(2027, 0, 1, 9, 30), "archived"), "namespace reset at 2027-01-01T09:30:00.000Z: the session was archived");
+    assert.equal(R.nsResetLine(5, "unrecorded"), "namespace reset: names defined in earlier cells are gone");
+});
+
+test("a loss nobody recorded reads `gone` to the person, as before, and its `at` is never drawn", () => {
+    const py = R.resumePython(true, { held: false }, { at: 5, reason: "unrecorded" }, true);
+    assert.deepEqual(py, { gone: true, at: 5 });
+    assert.ok(R.isResumePython(py)); assert.ok(!R.isResumePython({ gone: true, at: "5" }));
+    assert.equal(R.pythonResumeText(py), R.pythonResumeText({ gone: true }));
+});
+
+test("an archived loss replaces an older record; a chat, an empty history and an older record met on the way back stay as they are", () => {
+    const old = { at: 1, reason: "idle" }, call = [{ role: "assistant", content: null, tool_calls: [{ id: "a", name: "python_exec", args: {} }] }];
+    assert.deepEqual(R.archivedHistory({ kind: "agent", messages: call, nsDropped: old }, true, 9).nsDropped, { at: 9, reason: "archived" });
+    assert.deepEqual(R.archivedHistory({ kind: "agent", messages: call, nsDropped: old }, false, 9).nsDropped, old);
+    assert.deepEqual(R.unarchivedHistory({ kind: "agent", messages: call, nsDropped: old }, 9).nsDropped, old);
+    assert.deepEqual(R.unarchivedHistory({ kind: "agent", messages: call }, 9).nsDropped, { at: 9, reason: "unrecorded" });
+    assert.equal(R.unarchivedHistory({ kind: "agent", messages: [] }, 9).nsDropped, undefined);
+    for (const h of [null, { kind: "chat", session: {} }]) { assert.equal(R.archivedHistory(h, true, 9), h); assert.equal(R.unarchivedHistory(h, 9), h); }
 });

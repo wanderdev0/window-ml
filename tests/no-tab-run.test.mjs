@@ -363,14 +363,14 @@ async function restarted({ first: calls = [], script = [], pyHeld, tools, py } =
  * (helpers.js); `listed: false` for an unsaved run, which no row lists.
  * @returns as {@link restarted}
  */
-async function boot({ indexedDB, from, hash, script = [], pyHeld, tab8 = true, extraTabs = [], openCreated = false, py = {}, apiKey = "k", keepSnapshots = false, session, sessionFails, listed = true }) {
+async function boot({ indexedDB, from, hash, script = [], pyHeld, tab8 = true, extraTabs = [], openCreated = false, py = {}, apiKey = "k", keepSnapshots = false, session, sessionFails, listed = true, configExtra = {} }) {
     const local = structuredClone(from.localStore);
     // `keepSnapshots`: a run live when the worker or the browser stopped keeps its snapshot (a settled one has none).
     if (!keepSnapshots) for (const k of Object.keys(local)) if (k.startsWith("ml_bgrun_")) delete local[k];
     const bg = loadBackground({
         // `session`: chrome.storage.session as the worker finds it; absent, empty (a new browser session).
         indexedDB, local, openCreated, ...(pyHeld ? { pyHeld } : {}), ...py, session: session ?? {}, ...(sessionFails ? { sessionFails } : {}),
-        config: { chatUrl: "http://host/api/chat/completions", apiKey, model: "m", apiFormat: "openai", debugMode: "off" },
+        config: { chatUrl: "http://host/api/chat/completions", apiKey, model: "m", apiFormat: "openai", debugMode: "off", ...configExtra },
         openTabs: [...(tab8 ? [{ id: 8, windowId: 3, active: true, url: OTHER_URL, title: "Other" }] : []), ...extraTabs],
         onFetch: async (call) => {
             if (call.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "m" }] });
@@ -1565,6 +1565,78 @@ test("a second release, a new record with a new `at`, is told again", T, async (
     assert.equal((await cellTurn(r)).loss, undefined);
     await dropped(r, { at: 1700000099999, reason: "person" });
     assert.deepEqual((await cellTurn(r)).loss, { at: 1700000099999, reason: "person" }, "the new record is told");
+    assert.equal((await cellTurn(r)).loss, undefined);
+});
+
+// --- a session archived and brought back (docs/spec/PYTHON_SNAPSHOT.md, Conditions 4, "A session resumed from the archive") ---
+
+const TOLD_PY = { ...NO_PAGE_PY, onPyRun: (m) => (m.loss ? { ok: true, stdout: "", nsResetAt: m.loss.at } : { ok: true, stdout: "" }) };
+/** Save a run whose first turn made `first`, and let a worker with the archive on move it there: what the archive was given. */
+async function archived({ first = [PY], held = true } = {}) {
+    const { IDBFactory } = require("fake-indexeddb");
+    const indexedDB = new IDBFactory();
+    const one = await run({ first, indexedDB, keep: true });
+    assert.ok(await until(() => !one.live() && one.bodies().length >= 1), "the first turn settles");
+    assert.ok(await storedRow(indexedDB, one.hash), "the session is stored");
+    let put;
+    await boot({ indexedDB, from: one.bg, hash: one.hash, pyHeld: () => held, listed: false, configExtra: { sessionArchive: true, sessionRetentionDays: 1e-9 },
+        py: { onArchiveOp: async (m) => { if (m.op === "put") put = structuredClone(m.args); return { ok: true, result: m.op === "list" ? [] : true }; } } });
+    assert.ok(await until(() => put, 400), "the session was moved to the archive");
+    return { from: one.bg, hash: one.hash, put };
+}
+/** A worker whose archive holds that session, and the session brought back out of it. */
+async function broughtBack({ from, hash, put }) {
+    const { IDBFactory } = require("fake-indexeddb");
+    const r = await boot({ indexedDB: new IDBFactory(), from, hash, listed: false, configExtra: { sessionArchive: true },
+        py: { ...TOLD_PY, onArchiveOp: async (m) => ({ ok: true, result: m.op === "read" && m.args?.hash === hash ? structuredClone(put.input) : m.op === "list" ? [] : null }) } });
+    const res = await r.command({ type: "session.unarchive", session: session(hash) });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    return r;
+}
+const resumeOn = async (r, target) => {
+    const res = await r.command({ type: "session.resume", session: session(r.hash), target });
+    assert.equal(res.ok, true, JSON.stringify(res));
+};
+
+test("a namespace held when its session is archived is a loss the archive carries; with none held, the history goes as it was", T, async () => {
+    const { put } = await archived();
+    assert.deepEqual(put.input.history.nsDropped, { at: put.archivedTs, reason: "archived" });
+    assert.equal((await archived({ held: false })).put.input.history.nsDropped, undefined);
+});
+
+test("brought back onto a tab, the first cell carries the archiving's loss and the second does not", T, async () => {
+    const a = await archived(), r = await broughtBack(a);
+    await resumeOn(r, { kind: "tab", tabId: 8 });
+    assert.deepEqual((await cellTurn(r)).loss, { at: a.put.archivedTs, reason: "archived" });
+    assert.equal((await cellTurn(r)).loss, undefined);
+});
+
+test("brought back with no tab, the note says the session was archived, and no cell says it again", T, async () => {
+    const a = await archived(), r = await broughtBack(a);
+    await resumeOn(r, { kind: "detached" });
+    const cell = await cellTurn(r);
+    assert.ok(noteOf(r.bodies()[0]).includes(` Its Python namespace was not kept (reset at ${new Date(a.put.archivedTs).toISOString()}: the session was archived): names defined in earlier cells are gone.`), noteOf(r.bodies()[0]));
+    assert.equal(cell.loss, undefined);
+});
+
+test("UPGRADE: a session an older build archived with no record: one line with no reason, by the first cell on a tab or by the note with none", T, async () => {
+    const a = await archived();
+    delete a.put.input.history.nsDropped;   // as the older build stored it
+    const r = await broughtBack(a);
+    await resumeOn(r, { kind: "tab", tabId: 8 });
+    const { loss } = await cellTurn(r);
+    assert.equal(loss?.reason, "unrecorded");
+    assert.equal((await cellTurn(r)).loss, undefined);
+    const q = await broughtBack(a);
+    await resumeOn(q, { kind: "detached" });
+    const cell = await cellTurn(q);
+    assert.ok(noteOf(q.bodies()[0]).includes(" Its Python namespace was not kept: names defined in earlier cells are gone."), noteOf(q.bodies()[0]));
+    assert.equal(cell.loss, undefined, "the note told it");
+});
+
+test("UPGRADE: the same session with no Python call comes back with nothing said", T, async () => {
+    const a = await archived({ first: [], held: false }), r = await broughtBack(a);
+    await resumeOn(r, { kind: "tab", tabId: 8 });
     assert.equal((await cellTurn(r)).loss, undefined);
 });
 

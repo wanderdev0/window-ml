@@ -372,7 +372,7 @@ async function writeV1(idb, files) {
     return db;
 }
 
-test("UPGRADE: a database the version-1 code wrote opens under the new store at version 2 with every file readable and no cell rows", T, async () => {
+test("UPGRADE: a database the version-1 code wrote opens under the new store at version 3 with every file readable and no cell rows", T, async () => {
     const idb = new IDBFactory();
     (await writeV1(idb, [["a.txt", "alpha", 1], ["b.txt", "bravo!", 2]])).close();
     const store = new AgentFiles({ idb, dbName: DB });
@@ -384,9 +384,10 @@ test("UPGRADE: a database the version-1 code wrote opens under the new store at 
     assert.deepEqual(await store.cellRead("s", "any"), []);
     const db = await new Promise((res, rej) => { const r = idb.open(DB); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
     try {
-        assert.equal(db.version, 2);
+        assert.equal(db.version, 3);
         assert.ok(db.objectStoreNames.contains("cells"), "cells store");
         assert.ok(db.objectStoreNames.contains("before"), "before store");
+        assert.ok(db.objectStoreNames.contains("system"), "system store");
         for (const s of ["nodes", "blobs", "lost"]) assert.ok(db.objectStoreNames.contains(s), s);
     } finally { db.close(); }
     await store.commit("s", [put("a.txt", "changed")], { hidden: () => false, scopes: ["A"] });

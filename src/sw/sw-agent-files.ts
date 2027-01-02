@@ -1,7 +1,7 @@
 // sw-agent-files.ts — the service worker's side of the files a session's runs keep under `/files/agent/`: deleting them
 // with their session, and declaring them to the state inspector. The offscreen document writes them (agent-files.ts).
 
-import { AgentFiles, type AgentOp } from "../session/agent-files";
+import { AgentFiles, PYTHON_STATE, type AgentOp } from "../session/agent-files";
 import { recordHousekeeping } from "./sw-housekeeping";
 import type { HousekeepingReport } from "../log/housekeeping";
 import { defineState } from "../state-registry";
@@ -20,6 +20,27 @@ defineState({
         return { files: nodes.map((n) => ({ path: `agent/${n.path}`, kind: n.kind, size: n.size })), lost: lost.map((l) => ({ path: l.path, at: l.at })) };
     },
 });
+
+defineState({
+    id: "python.snapshot", scope: "session", realm: "worker", audience: "human", lostOn: [],
+    describe: "The session's saved Python state (docs/spec/PYTHON_SNAPSHOT.md): its size and when it was written, never its bytes. Replaced at each save; deleted with the session, when it is archived, and when a check refuses it.",
+    read: async ({ runId }) => { const n = runId ? await pythonStateOf(runId) : undefined; return n && { size: n.size, at: n.mtimeMs }; },
+});
+
+/** A session's saved Python state, as the file store lists it: undefined when there is none. */
+export async function pythonStateOf(hash: string): Promise<{ size: number; mtimeMs: number } | undefined> {
+    const n = (await agentFiles().system(hash)).find((x) => x.path === PYTHON_STATE);
+    return n && { size: n.size, mtimeMs: n.mtimeMs };
+}
+
+/** Delete a session's saved Python state, asked for by the person: whether there was one. Rejects when it could not be. */
+export async function deletePythonState(hash: string): Promise<boolean> { return !!(await agentFiles().systemDelete(hash, PYTHON_STATE)); }
+
+/** Delete a session's saved Python state: its session left the list. Asked for, so no record; a failure is one. */
+export async function forgetPythonState(hash: string): Promise<void> {
+    try { await deletePythonState(hash); }
+    catch (e) { recordHousekeeping({ subsystem: "files", kind: "delete-failed", key: hash, detail: { error: String((e as Error)?.message ?? e) } }); }
+}
 
 /**
  * What a session's run-made files take now, in bytes: the sum the reader's quota checks (agent-files.ts `usage`).
@@ -88,7 +109,7 @@ export type SweepSkip = "no-store" | "not-hydrated" | "archive-unavailable" | "a
 /** What one pass asks, each as the worker answers it; injected so the rules run without a worker. */
 export interface SweepDeps {
     /** The store of run-made files. */
-    files: Pick<AgentFiles, "sessions" | "all" | "lost" | "forgetSessionSized">;
+    files: Pick<AgentFiles, "sessions" | "all" | "lost" | "system" | "forgetSessionSized">;
     now: () => number;
     /** When the last pass started; undefined when none has. A rejection starts no pass. */
     lastAt: () => Promise<number | undefined>;
@@ -166,9 +187,9 @@ export async function sweepAgentFiles(d: SweepDeps): Promise<"not-due" | "done" 
         const aged: string[] = [];
         for (const s of candidates) {
             if (first.has(s)) continue;
-            const [nodes, lost] = await Promise.all([d.files.all(s), d.files.lost(s)]);
-            if (!nodes.length && !lost.length) continue;   // emptied since the list: nothing to sweep, nothing to record
-            const newest = Math.max(...nodes.map((n) => n.mtimeMs), ...lost.map((l) => l.at));
+            const [nodes, lost, system] = await Promise.all([d.files.all(s), d.files.lost(s), d.files.system(s)]);
+            if (!nodes.length && !lost.length && !system.length) continue;   // emptied since the list: nothing to sweep, nothing to record
+            const newest = Math.max(...nodes.map((n) => n.mtimeMs), ...lost.map((l) => l.at), ...system.map((n) => n.mtimeMs));
             if (now - newest >= SWEEP_MIN_AGE_MS) aged.push(s);
         }
         const second = aged.length ? await readArchive() : new Set<string>();
@@ -186,9 +207,9 @@ export async function sweepAgentFiles(d: SweepDeps): Promise<"not-due" | "done" 
             if (typeof fresh === "string") return skip(fresh);
             if (fresh(s)) continue;
             try {
-                const { nodes, bytes } = await d.files.forgetSessionSized(s);
+                const { nodes, bytes, system } = await d.files.forgetSessionSized(s);
                 swept++;
-                d.record({ subsystem: "files", kind: "swept", key: s, bytes, detail: { nodes } });
+                d.record({ subsystem: "files", kind: "swept", key: s, bytes, detail: { nodes, ...(system ? { stateBytes: system } : {}) } });
             } catch { failed++; }
         }
     }
