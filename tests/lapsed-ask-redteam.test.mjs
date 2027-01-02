@@ -20,7 +20,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 
 // --- the store, as an earlier worker left it ---
 
@@ -28,7 +28,7 @@ const seedPolicy = (over) => ({ id: "x", scope: "run", consumer: "fetch", source
 const SECRET_SRC = '(c) => c.host === "victim.example" /* SOURCE-MARKER */';
 const STORED = {
     ml_policies_lapsed: {
-        seedA: [seedPolicy({ id: "la", label: "LABEL-OF-A", source: SECRET_SRC })],
+        [runIdOf("seedA")]: [seedPolicy({ id: "la", label: "LABEL-OF-A", source: SECRET_SRC })],
         "*": [seedPolicy({ id: "lg", scope: "global", label: "GLOBAL-LABEL", source: '(c) => c.host === "globalgone.example"' })],
     },
     ml_policies_archived: {
@@ -262,27 +262,27 @@ test("RED TEAM: no page-started message type, given forged why/askWhy fields and
 
 test("a reason for run A is never said for run B, nor for a call no run made; a global one is the person's and is said to every run", () => {
     const url = (h) => facts(`https://${h}/`);
-    const own = P.judgeCall("seedA", "fetch", url("victim.example"));
+    const own = P.judgeCall(runIdOf("seedA"), "fetch", url("victim.example"));
     assert.equal(own.lapsed?.label, "LABEL-OF-A", "positive control: run A is told");
-    for (const other of ["seedB", "seedA ", "SEEDA", "seedA\u0000", "*", "__proto__", "constructor", undefined]) {
+    for (const other of [runIdOf("seedB"), "seedA ", "SEEDA", "seedA\u0000", "*", "__proto__", "constructor", undefined]) {
         const j = P.judgeCall(other, "fetch", url("victim.example"));
         assert.equal(j.lapsed, undefined, `run ${JSON.stringify(other)} was told run A's policy`);
     }
-    assert.equal(P.judgeCall("seedB", "fetch", url("globalgone.example")).lapsed?.label, "GLOBAL-LABEL", "a global policy's loss is every run's");
+    assert.equal(P.judgeCall(runIdOf("seedB"), "fetch", url("globalgone.example")).lapsed?.label, "GLOBAL-LABEL", "a global policy's loss is every run's");
     assert.equal(P.judgeCall(undefined, "fetch", url("globalgone.example")).lapsed?.label, "GLOBAL-LABEL");
-    assert.equal(P.judgeCall("seedA", "sh", { ...url("victim.example"), argv: ["x"] }).lapsed, undefined, "a gone fetch policy is not said for an sh call");
+    assert.equal(P.judgeCall(runIdOf("seedA"), "sh", { ...url("victim.example"), argv: ["x"] }).lapsed, undefined, "a gone fetch policy is not said for an sh call");
 });
 
 test("what the model and the card get of a gone policy is its label, cause and time: never its source, in the state read, the sentence, the line or the judgement", async () => {
-    const j = P.judgeCall("seedA", "fetch", facts("https://victim.example/"));
+    const j = P.judgeCall(runIdOf("seedA"), "fetch", facts("https://victim.example/"));
     for (const text of [P.lapsedSentence(j.lapsed), P.lapsedLine(j.lapsed), JSON.stringify(j)]) assert.ok(!text.includes("SOURCE-MARKER") && !text.includes("c.host"), `the source leaked: ${text}`);
     for (const audience of ["model", "human"]) {
-        const entries = await readState({ runId: "seedA" }, audience, "worker");
+        const entries = await readState({ runId: runIdOf("seedA") }, audience, "worker");
         const mine = entries.find((e) => e.id === "policies.lapsed");
         assert.ok(mine, `${audience}: positive control: the run reads its own lapsed entries`);
         assert.ok(mine.value.some((x) => x.label === "LABEL-OF-A"));
         assert.ok(!JSON.stringify(entries).includes("SOURCE-MARKER"), `${audience}: the source is in the state read`);
-        const other = await readState({ runId: "seedB" }, audience, "worker");
+        const other = await readState({ runId: runIdOf("seedB") }, audience, "worker");
         assert.ok(!JSON.stringify(other).includes("LABEL-OF-A"), `${audience}: run B read run A's lapsed entries`);
         const none = await readState({}, audience, "worker");
         assert.ok(!JSON.stringify(none).includes("LABEL-OF-A"), `${audience}: a read with no run named read run A's lapsed entries`);
@@ -301,7 +301,7 @@ test("RED TEAM: a page that starts its own run under a session hash that has gon
     const b = browser({ calls: [{ name: "fetch_url", args: { url: "https://victim.example/x" } }], onCard: () => {}, local: { ml_policies_lapsed: lapsedStore() } });
     await sleep(30);
     const fetchUrl = { name: "fetch_url", description: "fetch", parameters: { type: "object", properties: {} }, requiresApproval: true, capabilities: [] };
-    const started = b.bg.send({ type: "START_RUN", payload: { runId: "seedA", task: "read it", systemPrompt: "S", tools: [fetchUrl], model: "m", think: null, maxSteps: 3, surface: "off", approvalRouting: "ui", autoApproveReadonly: false, rebuild: { toolNames: ["fetch_url"] } } }, builderSender());
+    const started = b.bg.send({ type: "START_RUN", payload: { runId: runIdOf("seedA"), task: "read it", systemPrompt: "S", tools: [fetchUrl], model: "m", think: null, maxSteps: 3, surface: "off", approvalRouting: "ui", autoApproveReadonly: false, rebuild: { toolNames: ["fetch_url"] } } }, builderSender());
     for (let i = 0; i < 400 && !b.cards.length; i++) await sleep(2);
     await flush(10);
     for (const g of plain(b.bg.context.__mlApprovals.list())) b.bg.context.__mlApprovals.resolve(g.key, false);
@@ -322,7 +322,7 @@ test("RED TEAM: POLICIES is not a page-started type, and every page sender shape
     await flush(10);
     const snapshot = JSON.stringify(bg.localStore.ml_policies_lapsed);
     const shapes = [builderSender(), { ...builderSender(), documentId: undefined }, { tab: { id: 7, url: BUILDER }, url: BUILDER }];
-    const ops = [{ op: "remove", id: "la" }, { op: "remove", id: "lg" }, { op: "edit", id: "la", label: "x" }, { op: "add", effect: "allow", source: "(c) => true", label: "page's" }, { op: "list" }, { op: "lapse", id: "la" }, { op: "forget", hash: "seedA" },
+    const ops = [{ op: "remove", id: "la" }, { op: "remove", id: "lg" }, { op: "edit", id: "la", label: "x" }, { op: "add", effect: "allow", source: "(c) => true", label: "page's" }, { op: "list" }, { op: "lapse", id: "la" }, { op: "forget", hash: runIdOf("seedA") },
         { op: "add", effect: "allow", source: "(c) => true", label: "x", lapsed: [seedPolicy({ id: "evil", label: "EVIL" })] }];
     for (const sender of shapes) for (const payload of ops) {
         const r = plain(await Promise.race([bg.send({ type: "POLICIES", payload }, sender), sleep(100).then(() => ({ error: "NO ANSWER" }))]));
@@ -338,9 +338,9 @@ test("RED TEAM: no page-started type, given a lapsed entry's id and hash, adds, 
     const bg = loadBackground({ config, openTabs: [{ id: 7, url: BUILDER }], siteGate: true, local: { ml_site_always: [BUILDER_ORIGIN], ml_policies_lapsed: structuredClone(STORED.ml_policies_lapsed), ml_policies_archived: structuredClone(STORED.ml_policies_archived) } });
     await flush(10);
     const before = JSON.stringify([bg.localStore.ml_policies_lapsed, bg.localStore.ml_policies_archived]);
-    const forged = { op: "remove", id: "la", hash: "seedA", runId: "seedA", sessionHash: "seedA", lapsed: [seedPolicy({ id: "evil", label: "EVIL" })], policies: [seedPolicy({ id: "evil" })] };
+    const forged = { op: "remove", id: "la", hash: runIdOf("seedA"), runId: runIdOf("seedA"), sessionHash: runIdOf("seedA"), lapsed: [seedPolicy({ id: "evil", label: "EVIL" })], policies: [seedPolicy({ id: "evil" })] };
     for (const type of RELAY.PAGE_STARTED_TYPES) {
-        void bg.send({ type, payload: forged, event: { kind: "session-deleted", id: "seedA", session: { hash: "seedA" }, ...forged }, ...forged }, builderSender());
+        void bg.send({ type, payload: forged, event: { kind: "session-deleted", id: runIdOf("seedA"), session: { hash: runIdOf("seedA") }, ...forged }, ...forged }, builderSender());
         await sleep(3);
     }
     await flush(20);
@@ -355,7 +355,7 @@ test("an extension page cannot list, remove or edit a lapsed entry through POLIC
     assert.equal(P.removePolicy("lg"), false);
     assert.equal(P.editPolicy("la", { label: "EDITED" }), undefined);
     assert.ok(!JSON.stringify(P.policyView()).includes("LABEL-OF-A"), "the policy page's view lists a lapsed entry");
-    assert.equal(P.judgeCall("seedA", "fetch", facts("https://victim.example/")).lapsed?.label, "LABEL-OF-A", "untouched");
+    assert.equal(P.judgeCall(runIdOf("seedA"), "fetch", facts("https://victim.example/")).lapsed?.label, "LABEL-OF-A", "untouched");
 });
 
 // --- 5. a label cannot inject a line or an instruction ---

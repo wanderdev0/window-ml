@@ -62,6 +62,8 @@ runtime) and hash, and what the page offers for a session follows what its runti
   In Calm view a finished thinking block is not drawn unless this device turns on "Show thinking in finished replies"
   (off by default). It shows while it is being written, it stays when it is all a turn has, and the session and the
   exports keep it.
+  Calm view draws no running token totals under the composer (2026-12-27): the session Summary's first tab has them
+  (`SESSION_SUMMARY.md`), and the context gauge stays on the composer's line.
 - **The session list pane hides**, Gemini-style, on a wide layout only.
 - **Approvals are reused exactly.** Inline approval decisions are already accepted only from extension-origin senders,
   and this page is one. Nothing new to build.

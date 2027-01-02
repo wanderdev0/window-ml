@@ -2,14 +2,14 @@
 //
 // docs/spec/POLICIES.md, "The policy realm". A policy runs on every gated call, in the approval path, so it must be pure,
 // must halt and must be unable to do anything but answer: it is a script of the read-only dialect, with no `ml`, no
-// DOM and no clock of its own (`c.now` is an instant the caller gives), whose only root is `c`. `c` refuses a field it does not have, and `==`/`!=` are refused, so the two
+// DOM and no clock of its own (`c.now` and `Date` are an instant the caller gives), whose only root is `c`. `c` refuses a field it does not have, and `==`/`!=` are refused, so the two
 // quiet mistakes that turn a rule into a grant (a typo'd field, a coercing compare) are a BROKEN policy instead. Anything
 // that goes wrong is no opinion: a broken policy fails closed, and the caller stores the reason against it.
 
 import { NotInDialect, Denied, ResourceStop } from "./limits";
-import { tokenize } from "./tokenizer";
-import { Parser, Node } from "./parser";
+import { readPolicy, type Node } from "./read-script";
 import { Evaluator, runSync } from "./evaluator";
+import { policyDateRoot } from "./policy-date";
 import { effectSet, EffectsData } from "../effects";
 
 /** What a policy says about a call when it holds: run it, refuse it, or put it to the person (`ask`, which never runs or
@@ -38,15 +38,16 @@ function parse(source: string): Node {
     if (hit) { parsed.delete(source); parsed.set(source, hit); }   // most recently used last
     else {
         try {
-            const ast = new Parser(tokenize(source)).parseProgram();
+            const ast = readPolicy(source);
             // Refused when PARSED, not only when reached: a `==` on a branch most calls skip would otherwise leave the
             // policy looking sound until the one call that takes it. (The evaluator refuses it too, keyed on the realm.)
             const loose = findNode(ast, (n) => n.type === "Binary" && (n.op === "==" || n.op === "!="));
-            // `while` and `do…while` are exec-realm only (docs/dev/policies.md): a policy is a function of the call, and its
+            // `while`, `do…while` and `for (;;)` are exec-realm only (docs/dev/policies.md): a policy is a function of the call, and its
             // loops are `for…of` over what the call holds. Refused when parsed, whatever the test or the body.
-            const loop = findNode(ast, (n) => n.type === "While" || n.type === "DoWhile");
+            const loop = findNode(ast, (n) => n.type === "While" || n.type === "DoWhile" || n.type === "For"), jump = findNode(ast, (n) => n.type === "Break" || n.type === "Continue");
+            const choice = findNode(ast, (n) => n.type === "Switch");
             hit = loose ? { error: `not allowed in a policy: ${loose.op} coerces; compare with ${loose.op}=` }
-                : loop ? { error: LOOP_REFUSAL } : { ast };
+                : loop ? { error: LOOP_REFUSAL } : choice ? { error: SWITCH_REFUSAL } : jump ? { error: JUMP_REFUSAL } : { ast };
         } catch (e) { hit = { error: brokenReason(e) }; }
         parsed.set(source, hit);
         if (parsed.size > PARSE_CACHE_SIZE) parsed.delete(parsed.keys().next().value as string);
@@ -70,8 +71,14 @@ function findNode(node: unknown, pred: (n: Node) => boolean): Node | undefined {
     return undefined;
 }
 
-/** What a policy containing `while` or `do…while` is broken with, whatever the test: the loop forms are for scripts. */
-const LOOP_REFUSAL = "not allowed in a policy: `while` and `do…while` are for scripts, not policies; loop with `for (const x of …)`";
+/** What a policy containing `break` or `continue` is broken with. */
+const JUMP_REFUSAL = "not allowed in a policy: `break` and `continue` are for scripts, not policies; leave a loop with `return`";
+
+/** What a policy containing a `switch` is broken with. Said before the `break` in it. */
+const SWITCH_REFUSAL = "not allowed in a policy: `switch` is for scripts, not policies; write `if` and `else`, and answer with `return`";
+
+/** What a policy containing `while`, `do…while` or `for (;;)` is broken with, whatever the test: the loop forms are for scripts. */
+const LOOP_REFUSAL = "not allowed in a policy: `while`, `do…while` and `for (;;)` are for scripts, not policies; loop with `for (const x of …)`";
 
 /** The text stored against a broken policy. A {@link ResourceStop} is worded for a policy, not as a script's error: a
  *  loop stop (a constant-true `while`) is the same refusal as any `while`; every other bound keeps its own text, which names the
@@ -85,11 +92,12 @@ export function brokenReason(e: unknown): string {
     return `threw ${String(e)}`;
 }
 
-/** The pure builtins a policy may use. No `ml`, no `document`, no `console`, no `Date` (the clock is not a fact of the
- *  call), no `Promise` (a policy answers synchronously). */
-function policyRoot(): Record<string, unknown> {
+/** The pure builtins a policy may use, and its own `Date` (policy-date.ts), whose clock is the judgement's instant. No
+ *  `ml`, no `document`, no `console`, no `Promise` (a policy answers synchronously). */
+function policyRoot(ev: Evaluator): Record<string, unknown> {
     const root: Record<string, unknown> = Object.create(null);
-    Object.assign(root, { Array, Object, JSON, Math, String, Number, Boolean, parseInt, parseFloat, isNaN, isFinite, undefined, NaN, Infinity });
+    Object.assign(root, { Array, Object, JSON, Math, String, Number, Boolean, parseInt, parseFloat, isNaN, isFinite, undefined, NaN, Infinity,
+        Date: ev.markStrict(policyDateRoot(ev.clock)) });
     return root;
 }
 
@@ -145,7 +153,7 @@ function buildFacade(ev: Evaluator, facts: Record<string, unknown>): Record<stri
  * spent, reading a field `c` does not have, `==`/`!=`, or a result that is not a boolean (`c.paths.length && …`
  * returns a number). An `allow` that holds after reading a fact that is `null` is no opinion too, with `unknown`
  * naming the fact, but not broken: the policy is sound and the fact unknown. The facts are copied, so nothing a policy
- * does reaches them. `opts.now` is the instant `c.now` stands for ({@link policyNow}); without it a policy that reads the
+ * does reaches them. `opts.now` is the instant `c.now` and `Date` stand for ({@link policyNow}); without it a policy that reads the
  * time is broken.
  */
 export function evalPolicy(source: string, facts: Record<string, unknown>, effect: PolicyEffect = "allow",
@@ -160,7 +168,7 @@ export function evalPolicy(source: string, facts: Record<string, unknown>, effec
         const c = buildFacade(ev, facts);
         ev.factsRoot = c;
         ev.now = opts.now;
-        const fn = runSync(ev.eval(ast, Object.create(policyRoot())));
+        const fn = runSync(ev.eval(ast, Object.create(policyRoot(ev))));
         const out = runSync(ev.callOwn(fn, [c]));
         spent();
         const at = ev.nowRead ? { readNow: true as const } : {};

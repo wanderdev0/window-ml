@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 const { AGENT_LEVEL_TYPES, PAGE_STARTED_TYPES, HANDLE_MAP, PAGE_RELAYED_EXTRA } = await import("../src/page-relay.ts");
 const { START_REFUSED, PAGE_TURN_BUDGET, OPENED_BY_AGENT_NOTE, pageTurnText } = await import("../src/agent-start.ts");
 const { PAGE_CONTEXT_HEAD } = await import("../src/agent/output-clip.ts");
@@ -35,7 +35,7 @@ const TOOLS = [
 ];
 const EXEC = { name: "exec", description: "run js", parameters: { type: "object", properties: { js: { type: "string" } } }, requiresApproval: true, capabilities: [] };
 /** A START_RUN payload of the site's own run. */
-const payload = (extra = {}) => ({ runId: "r1", task: "Summarise this thread.", systemPrompt: "S", tools: TOOLS, model: "m", think: null, maxSteps: 4,
+const payload = (extra = {}) => ({ runId: runIdOf("r1"), task: "Summarise this thread.", systemPrompt: "S", tools: TOOLS, model: "m", think: null, maxSteps: 4,
     autoApprovePython: false, autoApproveReadonly: false, surface: "off", ...extra });
 
 /**
@@ -90,13 +90,13 @@ test("a site that may use window.ml but not start agents: START_RUN, RESUME_RUN 
     for (const [level, refusal] of [[null, (t) => (t === "START_RUN" ? START_REFUSED.noLevelStart(ORIGIN) : START_REFUSED.noLevel(ORIGIN))], ["denied", () => START_REFUSED.denied(ORIGIN)]]) {
         const w = world({ level });
         for (const type of AGENT_LEVEL_TYPES) {
-            const r = await send(w.bg, { type, payload: type === "START_RUN" ? payload() : { runId: "r1", task: "x", text: "x" } }, page());
+            const r = await send(w.bg, { type, payload: type === "START_RUN" ? payload() : { runId: runIdOf("r1"), task: "x", text: "x" } }, page());
             assert.equal(r.error, refusal(type), `${level} ${type}`);
         }
         assert.equal(w.models.length, 0, `${level}: a model request went out`);
         assert.deepEqual(w.asks(), [], `${level}: a card was raised`);
         // The page's own cancel is still its to send.
-        const c = await send(w.bg, { type: "PAGE_CANCEL_RUN", payload: { runId: "r1" } }, page());
+        const c = await send(w.bg, { type: "PAGE_CANCEL_RUN", payload: { runId: runIdOf("r1") } }, page());
         assert.equal(c?.error, undefined, `${level}: PAGE_CANCEL_RUN was refused`);
     }
     // Positive control: the same site at "always" runs.
@@ -168,7 +168,7 @@ test("ask: \"Always allow agents\" sets the site's level and later starts run wi
     await decide(w.bg, w.asks()[0].requestId, "always");
     assert.equal((await done).data?.summary, "done");
     assert.equal(w.bg.localStore.ml_site_agents[ORIGIN], "always");
-    const r = await send(w.bg, { type: "START_RUN", payload: payload({ runId: "r2" }) }, page(), 2000);
+    const r = await send(w.bg, { type: "START_RUN", payload: payload({ runId: runIdOf("r2") }) }, page(), 2000);
     assert.equal(r.data?.summary, "done");
     assert.equal(w.asks().length, 1, "a second card was raised");
 });
@@ -200,7 +200,7 @@ test("a turn the PERSON sends through the extension never draws on the page turn
     await startAllowed(w);
     for (let i = 1; i <= PAGE_TURN_BUDGET; i++) await send(w.bg, { type: "START_RUN", payload: payload({ task: `turn ${i}` }) }, page(), 2000);
     // The person replies in the card: the shell asks the worker first (USER_RUN_ACTION), which notes it, then the page relays it.
-    const action = await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: "r1", action: "send", text: "my own reply" } }, shell());
+    const action = await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: runIdOf("r1"), action: "send", text: "my own reply" } }, shell());
     assert.equal(action.data, null, "the page still drives its run");
     const r = await send(w.bg, { type: "START_RUN", payload: payload({ task: "my own reply" }) }, page(), 2000);
     assert.equal(r.data?.summary, "done", "the person's turn asked or was refused");
@@ -230,7 +230,7 @@ test("a page's steer (INJECT_MESSAGE) is marked as the page's, and its claimed o
     let w;
     let steered;
     w = world({ level: "always", reply: () => {
-        if (w.models.length === 1) return { choices: [{ message: { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "findByText", arguments: "{}" } }] } }] };
+        if (w.models.length === 1) return { choices: [{ message: { content: null, tool_calls: [{ id: runIdOf("c1"), type: "function", function: { name: "findByText", arguments: "{}" } }] } }] };
         return { choices: [{ message: { content: "done" } }] };
     } });
     let release;
@@ -239,30 +239,30 @@ test("a page's steer (INJECT_MESSAGE) is marked as the page's, and its claimed o
     w.bg.context.chrome.tabs.sendMessage = async (...a) => { if (a[1]?.type === "RUN_TOOL_IN_PAGE" && !a[1].payload.finish && !a[1].payload.renderOnly && !a[1].payload.precheck) await hold; return orig(...a); };
     const run = w.bg.send({ type: "START_RUN", payload: payload() }, page());
     assert.ok(await until(() => w.models.length >= 1));
-    steered = await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "r1", text: "STEER", sayId: "s1", origin: { surface: "hud" } } }, page());
+    steered = await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: runIdOf("r1"), text: "STEER", sayId: "s1", origin: { surface: "hud" } } }, page());
     release();
     await run;
     assert.equal(steered.data, true);
     const users = w.models.at(-1).filter((m) => m.role === "user").map((m) => m.content);
     assert.ok(users.includes(pageTurnText(ORIGIN, "STEER")), JSON.stringify(users));
     assert.ok(!users.includes("STEER"), "the steer reached the model as a plain user message");
-    const dump = plain(await w.bg.send({ type: "DUMP_RUN_STATE", payload: { run: "r1" } }, { url: "chrome-extension://test/chat.html" }));
+    const dump = plain(await w.bg.send({ type: "DUMP_RUN_STATE", payload: { run: runIdOf("r1") } }, { url: "chrome-extension://test/chat.html" }));
     assert.ok(!JSON.stringify(dump).includes('"surface":"hud"'), "the page's claimed surface reached the run");
 });
 
 test("waiting for the person: the page ends its turn, the run stops, and the reply box opens under the site's prompt, labelled as the site's", T, async () => {
     const w = world({ level: "always" });
     await send(w.bg, { type: "START_RUN", payload: payload() }, page(), 2000);
-    const r = await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "r1", text: "", waitForPerson: "Which thread do you mean?" } }, page());
+    const r = await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: runIdOf("r1"), text: "", waitForPerson: "Which thread do you mean?" } }, page());
     assert.equal(r.data, true);
     const wait = w.events.find((e) => e.kind === "agent-wait");
     assert.deepEqual([wait?.prompt, wait?.site], ["Which thread do you mean?", ORIGIN]);
     // What the person types is their own turn.
-    await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: "r1", action: "send", text: "the one about cats" } }, shell());
+    await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: runIdOf("r1"), action: "send", text: "the one about cats" } }, shell());
     await send(w.bg, { type: "START_RUN", payload: payload({ task: "the one about cats" }) }, page(), 2000);
     assert.equal(w.models.at(-1).filter((m) => m.role === "user").at(-1).content, "the one about cats");
     // Another site's page cannot wait for the person in this run.
-    const other = await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "r1", text: "", waitForPerson: "x" } }, page({ url: "https://other.example/" }));
+    const other = await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: runIdOf("r1"), text: "", waitForPerson: "x" } }, page({ url: "https://other.example/" }));
     assert.notEqual(other?.data, true);
 });
 
@@ -296,10 +296,10 @@ test("binding: the run id from another tab, or another site on the same tab, is 
     assert.match(tab.error, /another tab/);
     const site = await send(w.bg, { type: "START_RUN", payload: payload({ task: "x" }) }, page({ url: "https://other.example/p" }));
     assert.equal(site.error, WORKER_RUN_REFUSED, "another site on the same tab reads the one refusal; the same site on another tab keeps the older text");
-    assert.ok(w.bg.sessionStore.ml_start_approved?.r1, "positive control: the approval was stored");
+    assert.ok(w.bg.sessionStore.ml_start_approved?.[runIdOf("r1")], "positive control: the approval was stored");
     await w.bg.send({ type: "SITE_ACCESS", payload: { edit: { op: "agents", origin: ORIGIN, level: "off" } } }, EXT);
     await flush(20);
-    assert.equal(w.bg.sessionStore.ml_start_approved?.r1, undefined, "the approval outlived the revoke");
+    assert.equal(w.bg.sessionStore.ml_start_approved?.[runIdOf("r1")], undefined, "the approval outlived the revoke");
     const refused = await send(w.bg, { type: "START_RUN", payload: payload({ task: "y" }) }, page());
     assert.equal(refused.error, START_REFUSED.noLevelStart(ORIGIN));
     await w.bg.send({ type: "SITE_ACCESS", payload: { edit: { op: "agents", origin: ORIGIN, level: "ask" } } }, EXT);
@@ -337,7 +337,7 @@ test("a page a running agent's navigation reached starts no agent: refused with 
     let release;
     const hold = new Promise((r) => { release = r; });
     w = world({ level: "always", reply: () => {
-        if (w.models.length === 1) return { choices: [{ message: { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "findByText", arguments: "{}" } }] } }] };
+        if (w.models.length === 1) return { choices: [{ message: { content: null, tool_calls: [{ id: runIdOf("c1"), type: "function", function: { name: "findByText", arguments: "{}" } }] } }] };
         return { choices: [{ message: { content: "done" } }] };
     } });
     // The driver: a run its page started on document doc-1, live while the tab moves to doc-2.
@@ -346,16 +346,16 @@ test("a page a running agent's navigation reached starts no agent: refused with 
     const run = w.bg.send({ type: "START_RUN", payload: payload() }, page());
     assert.ok(await until(() => w.models.length === 1));
     // Positive control: the document the run started on may still steer it, while it holds it.
-    const own = await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "r1", text: "own steer" } }, page());
+    const own = await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: runIdOf("r1"), text: "own steer" } }, page());
     assert.equal(own.data, true);
     w.bg.commit(7, { documentId: "doc-2", url: `${ORIGIN}/reached` });
-    const r = await send(w.bg, { type: "START_RUN", payload: payload({ runId: "intruder", task: "hijack" }) }, page({ doc: "doc-2", url: `${ORIGIN}/reached` }));
+    const r = await send(w.bg, { type: "START_RUN", payload: payload({ runId: runIdOf("intruder"), task: "hijack" }) }, page({ doc: "doc-2", url: `${ORIGIN}/reached` }));
     assert.equal(r.error, START_REFUSED.openedByAgent);
     assert.deepEqual(w.asks(), []);
     assert.equal(w.models.length, 1, "the reached page's start called the model");
-    assert.ok(w.events.some((e) => e.kind === "agent-note" && e.id === "r1" && e.text === OPENED_BY_AGENT_NOTE), "no quiet line in the driver's steps");
+    assert.ok(w.events.some((e) => e.kind === "agent-note" && e.id === runIdOf("r1") && e.text === OPENED_BY_AGENT_NOTE), "no quiet line in the driver's steps");
     // The document that is gone may not steer the run, while the run is live and holds the steer it took.
-    const stale = await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "r1", text: "stale steer" } }, page());
+    const stale = await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: runIdOf("r1"), text: "stale steer" } }, page());
     assert.deepEqual(plain(stale), { error: WORKER_RUN_REFUSED });
     release();
     await run;
@@ -375,41 +375,41 @@ test("floods: a second start on a waiting tab is refused at once; three denials 
     const decided = new Set();
     const answer = async (c, d) => { decided.add(c.ask.requestId); await decide(w.bg, c.ask.requestId, d, c.tabId); };
     // A's first card on tab 1; a second start on the same waiting tab is refused at once.
-    void w.bg.send({ type: "START_RUN", payload: payload({ runId: "a1" }) }, at(A, 1));
+    void w.bg.send({ type: "START_RUN", payload: payload({ runId: runIdOf("a1") }) }, at(A, 1));
     assert.ok(await until(() => w.asks().length === 1));
-    const second = await send(w.bg, { type: "START_RUN", payload: payload({ runId: "a2" }) }, at(A, 1));
+    const second = await send(w.bg, { type: "START_RUN", payload: payload({ runId: runIdOf("a2") }) }, at(A, 1));
     assert.equal(second.error, START_REFUSED.waiting);
     // A's own tabs 2 and 3 fill its three; a fourth A start, on a fresh tab or in a frame, raises no card.
-    void w.bg.send({ type: "START_RUN", payload: payload({ runId: "a3" }) }, at(A, 2));
-    void w.bg.send({ type: "START_RUN", payload: payload({ runId: "a4" }) }, at(A, 3));
+    void w.bg.send({ type: "START_RUN", payload: payload({ runId: runIdOf("a3") }) }, at(A, 2));
+    void w.bg.send({ type: "START_RUN", payload: payload({ runId: runIdOf("a4") }) }, at(A, 3));
     assert.ok(await until(() => w.asks().length === 3));
-    const fourth = await send(w.bg, { type: "START_RUN", payload: payload({ runId: "a5" }) }, at(A, 4));
+    const fourth = await send(w.bg, { type: "START_RUN", payload: payload({ runId: runIdOf("a5") }) }, at(A, 4));
     assert.equal(fourth.error, START_REFUSED.tooMany);
     assert.equal(START_REFUSED.tooMany, "Refused: this site already has 3 agent starts waiting for an answer. Try again later.");
-    const framed = await send(w.bg, { type: "START_RUN", payload: payload({ runId: "a6" }) }, { ...at(A, 5), frameId: 3, documentId: "doc-frame" });
+    const framed = await send(w.bg, { type: "START_RUN", payload: payload({ runId: runIdOf("a6") }) }, { ...at(A, 5), frameId: 3, documentId: "doc-frame" });
     assert.ok(framed.error, "a frame of A started without a card");
     assert.equal(w.asks().length, 3, "A raised a card past its three");
     // Another origin's start raises its card whatever A has waiting: no limit over all origins.
-    const b1 = w.bg.send({ type: "START_RUN", payload: payload({ runId: "b1" }) }, at(B, 4));
-    void w.bg.send({ type: "START_RUN", payload: payload({ runId: "c1" }) }, at(C, 5));
-    void w.bg.send({ type: "START_RUN", payload: payload({ runId: "d1" }) }, at(D, 6));
+    const b1 = w.bg.send({ type: "START_RUN", payload: payload({ runId: runIdOf("b1") }) }, at(B, 4));
+    void w.bg.send({ type: "START_RUN", payload: payload({ runId: runIdOf("c1") }) }, at(C, 5));
+    void w.bg.send({ type: "START_RUN", payload: payload({ runId: runIdOf("d1") }) }, at(D, 6));
     assert.ok(await until(() => w.asks().length === 6));
     assert.deepEqual(plain([...new Set(w.asks().map((x) => x.origin))].sort()), [A, B, C, D].sort());
     // B fills its own three on tabs 7 and 8; its fourth is refused with the same number, its own.
-    void w.bg.send({ type: "START_RUN", payload: payload({ runId: "b2" }) }, at(B, 7));
-    void w.bg.send({ type: "START_RUN", payload: payload({ runId: "b3" }) }, at(B, 8));
+    void w.bg.send({ type: "START_RUN", payload: payload({ runId: runIdOf("b2") }) }, at(B, 7));
+    void w.bg.send({ type: "START_RUN", payload: payload({ runId: runIdOf("b3") }) }, at(B, 8));
     assert.ok(await until(() => w.asks().length === 8));
-    const b4 = await send(w.bg, { type: "START_RUN", payload: payload({ runId: "b4" }) }, at(B, 9));
+    const b4 = await send(w.bg, { type: "START_RUN", payload: payload({ runId: runIdOf("b4") }) }, at(B, 9));
     assert.equal(b4.error, START_REFUSED.tooMany);
     // C, at one card, still raises its second.
-    void w.bg.send({ type: "START_RUN", payload: payload({ runId: "c2" }) }, at(C, 10));
+    void w.bg.send({ type: "START_RUN", payload: payload({ runId: runIdOf("c2") }) }, at(C, 10));
     assert.ok(await until(() => w.asks().length === 9));
     // Three denials of A quiet A only.
     const aCards = cardsOf(A);
     assert.deepEqual(plain(aCards.map((e) => e.tabId)), [1, 2, 3]);
     for (const c of aCards) await answer(c, "deny");
     await flush(20);
-    const quiet = await send(w.bg, { type: "START_RUN", payload: payload({ runId: "a7" }) }, at(A, 11));
+    const quiet = await send(w.bg, { type: "START_RUN", payload: payload({ runId: runIdOf("a7") }) }, at(A, 11));
     assert.equal(quiet.error, START_REFUSED.quieted);
     assert.equal(w.asks().length, 9, "a quieted site raised a card");
     // B's waiting card is still the person's to allow, B runs, and C still raises its third (its fourth is refused).
@@ -418,15 +418,15 @@ test("floods: a second start on a waiting tab is refused at once; three denials 
     await answer(bCards[0], "allow");
     assert.equal((await b1).data?.summary, "done", "B's allowed card did not run");
     assert.equal(w.models.length, 1, "B's allowed card ran no model");
-    void w.bg.send({ type: "START_RUN", payload: payload({ runId: "c3" }) }, at(C, 12));
+    void w.bg.send({ type: "START_RUN", payload: payload({ runId: runIdOf("c3") }) }, at(C, 12));
     assert.ok(await until(() => w.asks().length === 10), "C was refused under A's quiet");
-    const c4 = await send(w.bg, { type: "START_RUN", payload: payload({ runId: "c4" }) }, at(C, 13));
+    const c4 = await send(w.bg, { type: "START_RUN", payload: payload({ runId: runIdOf("c4") }) }, at(C, 13));
     assert.equal(c4.error, START_REFUSED.tooMany);
     // Changing A's level lifts A's quiet; A raises a card again.
     await w.bg.send({ type: "SITE_ACCESS", payload: { edit: { op: "agents", origin: A, level: "always" } } }, EXT);
     await w.bg.send({ type: "SITE_ACCESS", payload: { edit: { op: "agents", origin: A, level: "ask" } } }, EXT);
     await flush(20);
-    void w.bg.send({ type: "START_RUN", payload: payload({ runId: "q10" }) }, at(A, 11));
+    void w.bg.send({ type: "START_RUN", payload: payload({ runId: runIdOf("q10") }) }, at(A, 11));
     assert.ok(await until(() => w.asks().length === 11), "the quiet outlived a change of level");
     for (const c of cardsOf()) if (!decided.has(c.ask.requestId)) await answer(c, "deny");
 });
@@ -440,7 +440,7 @@ test("many sites each with a start waiting: each site's card sits on its own tab
     const at = (origin, tab) => page({ tab, url: `${origin}/` });
     // One card per origin, on the tab it came from: each start raises its site's own card.
     for (const [i, o] of origins.entries()) {
-        void w.bg.send({ type: "START_RUN", payload: payload({ runId: `s${i}-1` }) }, at(o, i + 1));
+        void w.bg.send({ type: "START_RUN", payload: payload({ runId: runIdOf(`s${i}-1`) }) }, at(o, i + 1));
         assert.ok(await until(() => w.asks().length === i + 1), `${o} raised no card`);
     }
     const cards = () => w.events.filter((e) => e.kind === "agent-start-ask");
@@ -451,23 +451,23 @@ test("many sites each with a start waiting: each site's card sits on its own tab
         assert.deepEqual(plain(got.data.asks.map((x) => x.origin)), [o], `tab ${i + 1} lists`);
     }
     // A frame of site A inside site B's tab raises no card and takes none of A's or B's three places.
-    const framed = await send(w.bg, { type: "START_RUN", payload: payload({ runId: "frame-a" }) },
+    const framed = await send(w.bg, { type: "START_RUN", payload: payload({ runId: runIdOf("frame-a") }) },
         { ...at(origins[0], 2), tab: { id: 2, url: `${origins[1]}/` }, url: `${origins[1]}/`, frameId: 5, documentId: "doc-frame" });
     assert.ok(framed.error, "a frame of A inside B's tab started without a card");
     assert.equal(w.asks().length, origins.length, "the frame raised a card");
     // A second start of the same site on a tab already showing one of its cards is refused at once, whatever its runId.
     for (const [i, o] of origins.entries()) {
-        const again = await send(w.bg, { type: "START_RUN", payload: payload({ runId: `s${i}-dup` }) }, at(o, i + 1));
+        const again = await send(w.bg, { type: "START_RUN", payload: payload({ runId: runIdOf(`s${i}-dup`) }) }, at(o, i + 1));
         assert.equal(again.error, START_REFUSED.waiting, `${o} on its waiting tab`);
     }
     assert.equal(w.asks().length, origins.length, "a duplicate raised a card");
     // Two more tabs each site fill its three (the frame took no place); a fourth on a fresh tab is refused.
     for (const [i, o] of origins.entries()) {
-        for (const k of [1, 2]) void w.bg.send({ type: "START_RUN", payload: payload({ runId: `s${i}-${k + 1}` }) }, at(o, origins.length + i * 2 + k));
+        for (const k of [1, 2]) void w.bg.send({ type: "START_RUN", payload: payload({ runId: runIdOf(`s${i}-${k + 1}`) }) }, at(o, origins.length + i * 2 + k));
     }
     assert.ok(await until(() => w.asks().length === origins.length * 3), `cards reached ${w.asks().length}`);
     for (const [i, o] of origins.entries()) {
-        const past = await send(w.bg, { type: "START_RUN", payload: payload({ runId: `s${i}-4` }) }, at(o, origins.length * 3 + i + 1));
+        const past = await send(w.bg, { type: "START_RUN", payload: payload({ runId: runIdOf(`s${i}-4`) }) }, at(o, origins.length * 3 + i + 1));
         assert.equal(past.error, START_REFUSED.tooMany, `${o}'s fourth`);
     }
     const all = cards();
@@ -505,7 +505,7 @@ test("approvalRouting \"external\" never puts the start ask on the __mlApprovals
     void w.bg.send({ type: "START_RUN", payload: payload({ approvalRouting: "external" }) }, page());
     assert.ok(await until(() => w.asks().length === 1));
     assert.deepEqual(plain(w.bg.context.__mlApprovals.list()), []);
-    assert.equal(w.bg.context.__mlApprovals.resolve(`r1:${w.asks()[0].requestId}`, true), false);
+    assert.equal(w.bg.context.__mlApprovals.resolve(`${runIdOf("r1")}:${w.asks()[0].requestId}`, true), false);
     assert.equal(w.models.length, 0);
 });
 
@@ -553,7 +553,7 @@ test("Q9: revoking the agent level while the site's agent runs answers the start
     assert.deepEqual(plain(r), { error: START_REFUSED.noLevelStart(ORIGIN) });
     await flush(8);
     const st = plain(w.bg.context.__mlRunStateForTest());
-    assert.ok(!st.controllers.includes("r1") && !st.starting.includes("r1"), `the revoked run is stopped: ${JSON.stringify(st)}`);
+    assert.ok(!st.controllers.includes(runIdOf("r1")) && !st.starting.includes(runIdOf("r1")), `the revoked run is stopped: ${JSON.stringify(st)}`);
     assert.equal(w.models.length, 1, "the revoked run took no further model step");
 });
 
@@ -562,7 +562,7 @@ test("Q17 after the run ended: the page it opened still starts no new agent, whi
     let release;
     const hold = new Promise((r) => { release = r; });
     w = world({ level: "always", reply: () => {
-        if (w.models.length === 1) return { choices: [{ message: { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "findByText", arguments: "{}" } }] } }] };
+        if (w.models.length === 1) return { choices: [{ message: { content: null, tool_calls: [{ id: runIdOf("c1"), type: "function", function: { name: "findByText", arguments: "{}" } }] } }] };
         return { choices: [{ message: { content: "done" } }] };
     } });
     const orig = w.bg.context.chrome.tabs.sendMessage;
@@ -573,9 +573,9 @@ test("Q17 after the run ended: the page it opened still starts no new agent, whi
     release();
     await run;
     const reached = page({ doc: "doc-2", url: `${ORIGIN}/reached` });
-    const fresh = await send(w.bg, { type: "START_RUN", payload: payload({ runId: "new-one", task: "mine now" }) }, reached);
+    const fresh = await send(w.bg, { type: "START_RUN", payload: payload({ runId: runIdOf("new-one"), task: "mine now" }) }, reached);
     assert.equal(fresh.error, START_REFUSED.openedByAgent, "a page the run opened started an agent once the run ended");
-    const next = await send(w.bg, { type: "RESUME_RUN", payload: { runId: "r1", task: "carry on" } }, reached, 2000);
+    const next = await send(w.bg, { type: "RESUME_RUN", payload: { runId: runIdOf("r1"), task: "carry on" } }, reached, 2000);
     assert.equal(next.data?.summary, "done", "the run's own next turn from the page it is on was refused");
     assert.equal(w.models.at(-1).filter((m) => m.role === "user").at(-1).content, pageTurnText(ORIGIN, "carry on"), "and it is still the page's turn");
 });
@@ -585,7 +585,7 @@ test("Q17: the person's own message, relayed by a page the run opened, is let th
     let release;
     const hold = new Promise((r) => { release = r; });
     w = world({ level: "always", reply: () => {
-        if (w.models.length === 1) return { choices: [{ message: { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "findByText", arguments: "{}" } }] } }] };
+        if (w.models.length === 1) return { choices: [{ message: { content: null, tool_calls: [{ id: runIdOf("c1"), type: "function", function: { name: "findByText", arguments: "{}" } }] } }] };
         return { choices: [{ message: { content: "done" } }] };
     } });
     const orig = w.bg.context.chrome.tabs.sendMessage;
@@ -594,10 +594,10 @@ test("Q17: the person's own message, relayed by a page the run opened, is let th
     assert.ok(await until(() => w.models.length === 1));
     w.bg.commit(7, { documentId: "doc-2", url: `${ORIGIN}/reached` });
     const reached = page({ doc: "doc-2", url: `${ORIGIN}/reached` });
-    const own = await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "r1", text: "page says" } }, reached);
+    const own = await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: runIdOf("r1"), text: "page says" } }, reached);
     assert.equal(own.error, START_REFUSED.openedByAgent);
-    await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: "r1", action: "send", text: "person says" } }, shell());
-    const person = await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "r1", text: "person says" } }, reached);
+    await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: runIdOf("r1"), action: "send", text: "person says" } }, shell());
+    const person = await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: runIdOf("r1"), text: "person says" } }, reached);
     assert.equal(person.data, true, "the person's steer was refused");
     release();
     await run;

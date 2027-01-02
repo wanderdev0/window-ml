@@ -9,6 +9,7 @@
 // caller raises a task ask until the wiring PR. A waiting ask's call is also marked on the step that started its cell
 // (`taskPauseSites`), numbered as the deck counts it.
 
+import { pyLines } from "../../python/py-format";
 import { pauseValuesOf } from "../pause-values";
 import { askSiteOf } from "../../ask-site";
 import { hotAsk, type PauseSite } from "../code-block";
@@ -22,7 +23,7 @@ import { WhyText } from "../policy-name";
 import { visibleControls } from "../../agent/security";
 import { services } from "../services";
 import { afterOwnAnimations } from "../after-animations";
-import { FactList, askLines, hotOn } from "./ask-card";
+import { FactList, askLines, hotOn, stopOf } from "./ask-card";
 import { AnswerScope, mayAnswerNow } from "./answer-scope";
 import { IconWarn } from "../icons";
 import { scrollToStepSeq } from "./step-scroll";
@@ -99,7 +100,7 @@ export function taskPauseSites(asks: readonly HeldTaskAsk[], st: { step?: number
         if (due !== undefined && (until === undefined || due < until)) until = due;
         cards ??= deckCards(deckWaiting(asks, hash, live), ui);
         const i = cards.findIndex((c) => c.id === a.id);
-        return [{ ...site, ask: taskMarkKey(hash, a.id), task: true, ...(values ? { values, factsAt: "below" as const } : {}), ...(i >= 0 && cards.length > 1 ? { n: i + 1, of: cards.length } : {}) }];
+        return [{ ...site, ...stopOf(a), ask: taskMarkKey(hash, a.id), task: true, ...(values ? { values, factsAt: "below" as const } : {}), ...(i >= 0 && cards.length > 1 ? { n: i + 1, of: cards.length } : {}) }];
     });
     return { sites, until };
 }
@@ -346,11 +347,11 @@ function DeckCard({ a, hash, now, held, own, swap, cardRef, i, count, move }: { 
 function CellExcerpt({ a, hash }: { a: HeldTaskAsk; hash: string }) {
     const [whole, setWhole] = useState(false);
     const code = taskAskCellCode(sessionMap.get(hash)?.steps?.find((s) => s.step === a.task.step && s.tool === "python_exec"));
-    const ex = taskAskExcerpt(code, a.site, whole);
+    const ex = taskAskExcerpt(code && pyLines(code), a.site, whole);
     if (!ex) return null;
     // The WHOLE cell is highlighted and each kept row cut to its window (`slice`), so the excerpt is coloured as the cell is.
     // The card's facts stand above this excerpt.
-    const mark = { line: ex.mark.line, col: ex.mark.col, endLine: ex.mark.endLine, endCol: ex.mark.endCol, values: pauseValuesOf(a.values), factsAt: "above" as const };
+    const mark = { line: ex.mark.line, col: ex.mark.col, endLine: ex.mark.endLine, endCol: ex.mark.endCol, ...stopOf(a), values: pauseValuesOf(a.values), factsAt: "above" as const };
     return (
         <div class="task-ask-excerpt">
             <Code text={code!} visible="prose" lang="python" slice={whole ? undefined : { first: ex.first, cuts: ex.cuts }} pause={mark} />

@@ -2497,6 +2497,7 @@ test("only a log that ran the named specs, with counts that fit the state, is a 
     for (const [state, log, reply, want] of [
         ["failed", RED_SPECS, stepExit(1), 1],
         ["failed", `${NAMED}  1 did not run\n  2 passed (1s)\n`, stepExit(1), 1],
+        ["failed", `${NAMED}  1 flaky\n  2 passed (1s)\n`, stepExit(1), 1],
         ["succeeded", RED_SPECS, {}, "no test counts"],
         ["failed", GREEN_SPECS, stepExit(1), "no test counts"],
         ["failed", NAMED, stepExit(1), "no test counts"],
@@ -2563,6 +2564,7 @@ test("the pictures a run kept are saved byte for byte beside its log, private, a
 test("failedBrowserTitles names each failed test once, without colour codes, at most 20", () => {
     assert.deepEqual(failedBrowserTitles(RED_SPECS), ["tests/e2e/a.spec.mjs:3:1 › the card opens"]);
     assert.deepEqual(failedBrowserTitles("\x1b[31m  1) tests/e2e/a.spec.mjs:3:1 › one ────\x1b[39m\n  2) not a heading\n"), ["tests/e2e/a.spec.mjs:3:1 › one"]);
+    assert.deepEqual(failedBrowserTitles("  1) a.spec.mjs:3:1 › one ──\n  2) a.spec.mjs:9:1 › two ──\n  3) a.spec.mjs:3:1 › one ──\n"), ["a.spec.mjs:3:1 › one", "a.spec.mjs:9:1 › two"]);
     assert.equal(failedBrowserTitles(Array.from({ length: 30 }, (_, i) => `  ${i + 1}) a.spec.mjs:${i}:1 › t${i} ──`).join("\n")).length, 20);
 });
 
@@ -2913,4 +2915,9 @@ test("a browser shard is not sent while any shard queue on the box has a run in 
         const r = await attempt(box, { job: "e2e", shard: "1", shardRoom: async () => false });
         assert.deepEqual([r.ok, r.reason, box.requests.length], [false, "busy", 0]);
     } finally { await box.close(); }
+    const named = await specsBox("succeeded", GREEN_SPECS);
+    try {
+        const r = await attempt(named, { job: "e2e", specs: SPECS, shardRoom: async () => assert.fail("named specs asked for a shard's place") });
+        assert.equal(r.exit, 0);
+    } finally { await named.close(); }
 });

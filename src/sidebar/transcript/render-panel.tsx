@@ -6,16 +6,20 @@ import type { ComponentChildren } from "preact";
 import { GLYPH, RESOLVED_LABEL, rungLabel, rungMeta } from "../export/fetch-ladder";
 import { IconBack, IconCheck, IconClose, IconCopy, IconExpand, IconEye, IconEyeOff, IconForward, IconRows, IconSummary } from "../icons";
 import { scrollToStepSeq, revisionStepSeq } from "./step-scroll";
-import { useState, useRef, useEffect, useLayoutEffect, useMemo } from "preact/hooks";
+import { useContext, useState, useRef, useEffect, useLayoutEffect, useMemo } from "preact/hooks";
 import { signal } from "@preact/signals";
 import type { RenderDescriptor, LocateSubstep, CodeRevision } from "../../contract/contract-render";
 import type { TableSource } from "../../contract/contract-fetch";
 import type { PauseSite } from "../code-block";
-import { codeDiff, diffStat } from "../../diff";
+import { refusedLinesOf, refusedOnShown } from "../code-block";
+import { refusalMarkIn } from "../../refused-at";
+import type { RefusedAt } from "../../contract/contract-debug";
+import { codeDiff, DIFF_CONTEXT, diffStat } from "../../diff";
 import { downloadBlob } from "../export/download";   // a table too large for the clipboard is saved as a file
 import { elementReference } from "../../dom/dom";
-import { pyFormat, lineChanged } from "../../python/py-format";
-import { lineMapBetween, siteInFormatted } from "../../line-map";
+import { pyFormat, pyLines, lineChanged } from "../../python/py-format";
+import { siteInFormatted } from "../../line-map";
+import { hasLoneLineEnd, lineEndBreaks, shownLineMap, withBreaks } from "../code/line-ends";
 import { services, type StoredTableRead } from "../services";
 import { splitCuts, strippedInsideOf, type MarkPart } from "./turn-scan";
 import { RedactedMark } from "./user-text";
@@ -41,14 +45,14 @@ import {
     openCtxMenu, ClickableImg, Code, panelCodeLinks, CopyBtn, SheetChip, inlineText, stepKey, cursorTipOn, cursorTipPlain, PointerChip, TipText,
     highlightToken, highlightEl, clearHighlight, tokenHover, pickedHover,
 } from "../ui-kit";
-import { displaySource, lnoWidth } from "../code-block";
+import { displaySource, lnoWidth, reflowedSource } from "../code-block";
 import { outputLinks, hasOutputLink, outputLinkTip } from "../output-links";
 import { DiffLines, SplitLines } from "../code-diff";
-import { SurfaceText, useSurfaceText, VisibleText } from "../visible-text";
+import { ApprovalSurface, SurfaceText, useSurfaceText, VisibleText } from "../visible-text";
 import { RuleCardRender } from "../card/rule-card-view";
 import { RuleDeck } from "../card/rule-deck";
 import { deckRules } from "../card/rule-seen";
-import type { MarkForm } from "../../agent/security";
+import { visibleControls, type MarkForm } from "../../agent/security";
 import { Dialog } from "../dialog";
 import { copyText } from "../clipboard";
 import { PkgCardRender } from "../card/pkg-card-view";
@@ -540,7 +544,7 @@ export function PyDfTable({ columns, rows, noCollapse, rowCount, dtypes, delimit
                 and what the tests assert against. */}
             {noCollapse ? null : (
                 <div class="r-df-bar">
-                    <button class="tt r-df-btn" aria-label={collapsed ? "Show the table" : "Hide the table"} onClick={() => setCollapsed(v => !v)}>
+                    <button class="tt r-df-btn" aria-label={collapsed ? "Show the table" : "Hide the table"} aria-expanded={!collapsed} onClick={() => setCollapsed(v => !v)}>
                         {collapsed ? <IconEyeOff /> : <IconEye />}<span class="tt-pop left" role="tooltip">{collapsed ? "Show the table" : "Hide the table"}</span>
                     </button>
                     {!collapsed ? <button class="tt r-df-btn" aria-label={copyLabel} onClick={() => { void copyCsv(); }} {...cursorTipPlain(`${copyLabel} — ${copyTip}`)}>{copied ? <IconCheck /> : <IconCopy />}</button> : null}
@@ -752,7 +756,7 @@ function RevisionSwitch({ views, picked, narrow, onPick }: { views: [RevisionVie
 /** WHAT CHANGED SINCE THE CALL THIS REVISES. The commonest loop in a run is: a code tool fails, the model
  *  retries with a tweak, and the reader diffs two twenty-line blocks by eye to find the one line that moved.
  *
- *  Both sides are REFLOWED before comparing (the same `displaySource`/`pyFormat` the block itself draws
+ *  Both sides are REFLOWED before comparing (the same `reflowedSource`/`pyFormat` the block itself draws
  *  through), or pure spacing differences drown the real change — a model writes dense on purpose, and two
  *  calls it wrote a minute apart are not spaced the same way.
  *
@@ -774,7 +778,7 @@ function RevisionSwitch({ views, picked, narrow, onPick }: { views: [RevisionVie
  *  @gallery failed step opens on the diff {"revision":{"ref":"9d3822f","tool":"exec","seq":1,"before":"const n = 1;\nreturn n;"},"after":"const n = 2;\nreturn nn;","lang":"javascript","failed":true}
  */
 export function CodeDiff({ revision, after, lang, hash, seq, failed, view: initial, splitMinPx = SPLIT_MIN_PX, tools, children }: { revision: CodeRevision; after: string; lang: string; hash?: string; seq?: number; failed?: boolean; view?: RevisionView; splitMinPx?: number; /** the code view's toolbar, drawn in the header while that view is shown */ tools?: ComponentChildren; children?: ComponentChildren }) {
-    const mark = useSurfaceText();
+    const mark = useSurfaceText(), marks = useContext(ApprovalSurface);
     // THE DIFF IS WHERE IT OPENS ONLY WHEN THE STEP FAILED. That is when "what did I change" is the question you
     // are actually asking — a retry that WORKED is a step whose output you want, and a diff in front of the
     // code answers a question nobody asked. The code is one click away, and the header still says what it
@@ -798,8 +802,12 @@ export function CodeDiff({ revision, after, lang, hash, seq, failed, view: initi
     const atStep = ctxStep({ hash, seq });
     const root = useRef<HTMLDivElement>(null);
     const narrow = useNarrow(root, splitMinPx);
-    const before = lang === "python" ? pyFormat(revision.before).text : displaySource(revision.before, lang, true);
-    const rows = useMemo(() => codeDiff(before, after), [before, after]);
+    const before = lang === "python" ? (hasLoneLineEnd(revision.before, "python") ? revision.before : pyFormat(revision.before).text) : reflowedSource(revision.before, lang, true);
+    const rows = useMemo(() => {
+        const lines = (code: string): string => withBreaks(code, lineEndBreaks(code, lang));   // a row is a line of the language
+        // An unchanged line with a mark on it is shown, never counted into a gap.
+        return codeDiff(lines(before), lines(after), DIFF_CONTEXT, marks ? (text) => visibleControls(text) !== text : undefined);
+    }, [before, after, lang, marks]);
     // Nothing to show is not the same as nothing to say: a retry whose source is IDENTICAL is a fact worth
     // stating, since the model believes it changed something. There is no diff to switch to then.
     const stat = rows ? diffStat(rows) : { added: 0, removed: 0 };
@@ -870,22 +878,28 @@ export function CodeDiff({ revision, after, lang, hash, seq, failed, view: initi
     );
 }
 
-function PythonInRender({ d, live, failLine, ctx, failed, pause, toolsHosted }: { d: Extract<RenderDescriptor, { type: "python-in" }>; live?: boolean; failLine?: number | null; ctx?: CodeCtx; failed?: boolean; pause?: PauseSite | PauseSite[]; toolsHosted?: boolean }) {
+function PythonInRender({ d, live, failLine, ctx, failed, pause, toolsHosted, refusedAt }: { d: Extract<RenderDescriptor, { type: "python-in" }>; live?: boolean; failLine?: number | null; ctx?: CodeCtx; failed?: boolean; pause?: PauseSite | PauseSite[]; toolsHosted?: boolean; refusedAt?: RefusedAt }) {
     const rv = rev.value;   // subscribe: a landed annotation repaints the block (retained via data-rev below)
-    const fmt = useMemo(() => pyFormat(d.code), [d.code]);
+    const code = useMemo(() => pyLines(d.code), [d.code]);   // every line number below is Python's
+    // A cell with a lone carriage return is drawn as written: `Code` draws the mark and the line break after it.
+    const asWritten = hasLoneLineEnd(d.code, "python");
+    const fmt = useMemo(() => asWritten ? { text: code, map: [], changed: false } : pyFormat(code), [code, asWritten]);
     // WHERE IT BROKE, marked on the code rather than only in the traceback — the traceback tells you a
     // number, and the number is only useful once you have found the line it names. Mapped through the
     // formatter, so it survives the reflow.
     const failAt = failLine != null ? (fmt.map[failLine] ?? failLine) : null;
-    const failNote = failLine != null && lineChanged(d.code, fmt, failLine)
+    const failNote = failLine != null && lineChanged(code, fmt, failLine)
         ? `This line failed. It is shown reflowed for reading — in the code as written it was one longer line.`
         : "This line failed.";
     // WHERE THE CELL PAUSED, while its approval waits: the span the runtime reported, in the code as the model wrote it,
     // carried onto the reflowed text by its tokens. Nothing when it does not fit the code.
     const paused = useMemo(() => {
         const sites = pause ? (Array.isArray(pause) ? pause : [pause]) : [];
-        return sites.flatMap((p) => { const at = siteInFormatted(d.code, fmt.text, p); return at ? [{ ...p, ...at }] : []; });
-    }, [d.code, fmt.text, pause]);
+        return sites.flatMap((p) => { const at = siteInFormatted(code, fmt.text, p); return at ? [{ ...p, ...at, ...(p.at ? { at: siteInFormatted(code, fmt.text, p.at) ?? null } : {}) }] : []; });
+    }, [code, fmt.text, pause]);
+    // WHERE THE DIALECT REFUSED IT, carried onto the reflowed text as the pause is; where the span cannot be, its lines.
+    const mark = refusedAt ? refusalMarkIn(code, refusedAt) : undefined;
+    const refused = mark && ((mark.col !== undefined && siteInFormatted(code, fmt.text, mark as Required<typeof mark>)) || refusedLinesOf(mark, fmt.changed ? fmt.map : null));
     const block = useRef<HTMLDivElement>(null);
     const find = useCodeFind(block);
     const cast = PY_CAST[d.mode];
@@ -926,9 +940,9 @@ function PythonInRender({ d, live, failLine, ctx, failed, pause, toolsHosted }: 
                         ref={block} tabIndex={0} onKeyDown={find.onKey}>
                         {find.bar ? <div class="code-find">{find.bar}</div> : null}
                         {ctx && !toolsHosted && !d.revision ? <CodeTools ctx={ctx} lang="python" src={fmt.text} /> : null}
-                        <Code text={fmt.text} lang="python" hash={ctx?.hash} atStep={ctxStep(ctx)} lineIds="pyline" markLine={failAt} markTitle={failNote} notes={notesForBlock(ctx, rv)} pause={paused.length ? paused : undefined} />
+                        <Code text={asWritten ? d.code : fmt.text} lang="python" hash={ctx?.hash} atStep={ctxStep(ctx)} lineIds="pyline" markLine={failAt} markTitle={failNote} notes={notesForBlock(ctx, rv)} pause={paused.length ? paused : undefined} refused={refused} />
                     </div>);
-                return d.revision ? <CodeDiff revision={d.revision} after={fmt.text} lang="python" hash={ctx?.hash} seq={ctx?.seq} failed={failed}
+                return d.revision ? <CodeDiff revision={d.revision} after={asWritten ? d.code : fmt.text} lang="python" hash={ctx?.hash} seq={ctx?.seq} failed={failed}
                     tools={ctx ? <CodeTools ctx={ctx} lang="python" src={fmt.text} /> : null}>{blk}</CodeDiff> : blk;
             })()}
         </div>
@@ -1456,10 +1470,13 @@ export function useFind<T = never>(box: { current: HTMLElement | null }, reveal:
  *  for a descriptor that is not code. */
 export function inLineMap(d: RenderDescriptor | undefined): number[] | null {
     if (!d) return null;
-    if (d.type === "python-in") { const f = pyFormat(d.code); return f.changed ? f.map : null; }
+    if (d.type === "python-in") {
+        if (hasLoneLineEnd(d.code, "python")) return null;   // drawn as written
+        const f = pyFormat(d.code); return f.changed ? f.map : null;
+    }
     if (d.type === "code") {
         const shown = displaySource(d.text, d.lang, d.format, d.marks);
-        return shown === d.text ? null : lineMapBetween(d.text, shown);
+        return shownLineMap(d.text, shown, d.lang);
     }
     return null;
 }
@@ -1855,7 +1872,7 @@ export function PyBenchOut({ d, running, marks, vars }: { d: Extract<RenderDescr
  *  @gallery {"d":{"type":"code","lang":"javascript","text":"// Rule 1 of 2: allow\nreturn true;\n\n// Rule 2 of 2: deny\nreturn false;","note":"Rule 1 of 2. Covers 3 of 3 fetches.\n\nRule 2 of 2. Covers none.","rules":[{"effect":"allow","source":"return c.host === \"a.example\";","note":"Covers 3 of 3 fetches."},{"effect":"deny","source":"return c.url.includes(\"/admin/\");","note":"Covers none."}]}}
  *  @gallery unquoted JSX template {"d":{"type":"code","text":"const view = ml.view.compile(\"(d) => <p>\\n    <b>{d.title}</b>\\n</p>\"\n\n    );\nreturn view;","lang":"javascript","format":true,"note":"1 unquoted JSX template turned into text","templates":[{"start":29,"end":69,"from":"(d) => <p>\n    <b>{d.title}</b>\n</p>"}]}}
  *  @gallery two templates {"d": {"type": "code", "lang": "javascript", "text": "const v0 = ml.view.compile(\"(d) => <table>\\n    <tbody>\\n        {d.rows.map((r) => <tr key={r.id}>\\n            <td>{r.name}</td>\\n            <td class=\\\"num\\\">{r.price.toFixed(2)}</td>\\n        </tr>)}\\n    </tbody>\\n</table>\");\nconst v1 = ml.view.compile(\"(d) => <p>\\n    <b>{d.title}</b>\\n</p>\");\nreturn v0, v1;", "format": true, "note": "2 unquoted JSX templates turned into text", "templates": [{"start": 27, "end": 229, "from": "(d) => <table>\n    <tbody>\n        {d.rows.map((r) => <tr key={r.id}>\n            <td>{r.name}</td>\n            <td class=\"num\">{r.price.toFixed(2)}</td>\n        </tr>)}\n    </tbody>\n</table>"}, {"start": 259, "end": 299, "from": "(d) => <p>\n    <b>{d.title}</b>\n</p>"}]}} */
-export function CodeRender({ d, failLine, ctx, failed, gate, args, toolsHosted }: { d: Extract<RenderDescriptor, { type: "code" }>; failLine?: number | null; ctx?: CodeCtx; failed?: boolean; gate?: string; args?: unknown; /** the host draws the toolbar (`StepCodeTools`) */ toolsHosted?: boolean }) {
+export function CodeRender({ d, failLine, ctx, failed, gate, args, toolsHosted, refusedAt }: { d: Extract<RenderDescriptor, { type: "code" }>; failLine?: number | null; ctx?: CodeCtx; failed?: boolean; gate?: string; args?: unknown; /** the host draws the toolbar (`StepCodeTools`) */ toolsHosted?: boolean; refusedAt?: RefusedAt }) {
     const rv = rev.value;   // subscribe: a landed annotation repaints the block (retained via data-rev below)
     // The annotator has to number the lines the READER sees, and `Code` beautifies JS internally — so the
     // source it will draw is derived here rather than assumed to be `d.text`.
@@ -1863,8 +1880,9 @@ export function CodeRender({ d, failLine, ctx, failed, gate, args, toolsHosted }
     // The map from the typed lines to the shown ones, derived HERE (it is what `Code` derives and reports through
     // `onMap`): a revising call can be showing its diff, with no `Code` mounted to report anything, and a stack trace
     // beside it still resolves through this map.
-    const map = useMemo(() => (shown === d.text ? null : lineMapBetween(d.text, shown)), [d.text, shown]);
+    const map = useMemo(() => shownLineMap(d.text, shown, d.lang), [d.text, shown, d.lang]);
     const shownFail = failLine != null ? (map?.[failLine] ?? failLine) : null;
+    const refused = refusedOnShown(refusedAt, (args as { js?: unknown; code?: unknown } | undefined)?.js ?? (args as { code?: unknown } | undefined)?.code, d.text, shown);
     // A template with no box has no control to open it from, so its source is drawn under the code instead.
     const tplSources = templateSources(d.templates);
     const boxed = new Set(templateSites(d.text, shown, d.templates).map((t) => t.i));
@@ -1913,10 +1931,10 @@ export function CodeRender({ d, failLine, ctx, failed, gate, args, toolsHosted }
                 unconditional caveat is noise that undermines the times it is true. */}
             <Code text={d.text} lang={d.lang} format={d.format} marks={d.marks} templates={d.templates} hash={ctx?.hash} atStep={ctxStep(ctx)}
                 lineIds="line" markLine={shownFail}
-                markTitle={shownFail != null && shownFail !== failLine
+                markTitle={shownFail != null && shownFail !== failLine && !hasLoneLineEnd(d.text, d.lang)
                     ? "This line failed. It is shown reflowed for reading — in the code as written this was one line, so the failure is somewhere in the statement starting here."
                     : "This line failed."}
-                notes={notesForBlock(ctx, rv)} />
+                notes={notesForBlock(ctx, rv)} refused={refused} />
     </>;
     const inner = d.card
         ? <RuleCardRender card={d.card} args={args}><div class="code-body">{own}{body}</div></RuleCardRender>
@@ -1928,7 +1946,7 @@ export function CodeRender({ d, failLine, ctx, failed, gate, args, toolsHosted }
             {/* A rule card's toolbar is positioned against its nearest positioned ancestor, which on a revising call has to
                 be the CODE (`.code-body`), or it sits over the REVISES header above it. */}
             {d.revision
-                ? <CodeDiff revision={d.revision} after={shown} lang={d.lang === "python" ? "python" : "javascript"} hash={ctx?.hash} seq={ctx?.seq} failed={failed}
+                ? <CodeDiff revision={d.revision} after={reflowedSource(d.text, d.lang, d.format, d.marks)} lang={d.lang === "python" ? "python" : "javascript"} hash={ctx?.hash} seq={ctx?.seq} failed={failed}
                     tools={d.card ? null : tools}>
                     <div class="code-body">{inner}</div>
                 </CodeDiff>
@@ -2105,7 +2123,7 @@ function LookRender({ d }: { d: Extract<RenderDescriptor, { type: "look" }> }) {
     return (
         <div class="r-look">
             <div class="r-image">
-                <ClickableImg src={d.image} alt={d.label || "look"} />
+                {d.image ? <ClickableImg src={d.image} alt={d.label || "look"} /> : null}
                 <div class="r-image-label">{d.label ? `${d.label} · ` : ""}viewed by <b>{d.model || "default"}</b></div>
             </div>
             {/* The exact prompt the reader was asked over the image — collapsed by default (secondary), but
@@ -2162,7 +2180,7 @@ function FetchLadder({ attempts, resolvedBy }: { attempts: import("../../contrac
  *  @gallery paused on a call mid-line {"d":{"type":"python-in","mode":"script","code":"def f(v):\n    return 1\ny = 1 + f(await ml.sh.run([\"ls\"]))"},"pause":{"line":3,"col":16,"endLine":3,"endCol":34}}
  *  @gallery paused on a long call {"d":{"type":"python-in","mode":"script","code":"r = await ml.sh.run(['echo', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'cccccccccccccccccccccccccccccc'])\nprint(r)"},"pause":{"line":1,"col":10,"endLine":1,"endCol":139}}
  *  @gallery-flow sections slide in the calm chat tests/gallery-flows/RenderPanelSections.mjs {"d":{"type":"python-out","value":"{\"ls\":\"total 32\\nline\\ttab\",\"n\":3}","stdout":"one\ntwo\nthree\nfour\nfive\nsix"}} */
-export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause, gate, args, toolsHosted }: { d: RenderDescriptor; marks?: [number, number][]; live?: boolean; failLine?: number | null; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[]; gate?: string; args?: unknown; toolsHosted?: boolean }) {
+export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause, gate, args, toolsHosted, refusedAt }: { d: RenderDescriptor; marks?: [number, number][]; live?: boolean; failLine?: number | null; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[]; gate?: string; args?: unknown; toolsHosted?: boolean; refusedAt?: RefusedAt }) {
     switch (d.type) {
         case "image": {
             // If the label references an @pt/@box (e.g. look's `element "@pt:…"`), hovering the shot
@@ -2171,7 +2189,7 @@ export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, li
             return <div class={`r-image${th.onPointerEnter ? " r-hoverable" : ""}`} {...th}>
                 <ClickableImg src={d.src} alt={d.label || "image"} />{d.label ? <div class="r-image-label"><SurfaceText text={d.label} line /></div> : null}</div>;
         }
-        case "code": return <CodeRender d={d} failLine={failLine} ctx={ctx} failed={failed} gate={gate} args={args} toolsHosted={toolsHosted} />;
+        case "code": return <CodeRender d={d} failLine={failLine} ctx={ctx} failed={failed} gate={gate} args={args} toolsHosted={toolsHosted} refusedAt={refusedAt} />;
         case "packages": return <PkgCardRender request={d.request} verdict={d.verdict} />;
         case "setting": return <SettingCardRender d={d} />;
         case "files-rule": return <FilesRuleCardRender d={d} />;
@@ -2223,7 +2241,7 @@ export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, li
             }
             return <Code text={pretty(d)} lang="json" />;
         case "locate": return <LocateRender d={d} />;
-        case "python-in": return <PythonInRender d={d} live={live} failLine={failLine} ctx={ctx} failed={failed} pause={pause} toolsHosted={toolsHosted} />;
+        case "python-in": return <PythonInRender d={d} live={live} failLine={failLine} ctx={ctx} failed={failed} pause={pause} toolsHosted={toolsHosted} refusedAt={refusedAt} />;
         case "python-out": return <PythonOutRender d={d} marks={marks} live={live} ranMs={ranMs} ranSince={ranSince} lineMap={lineMap} remoteMs={remoteMs} />;
         case "exec-out": return <ExecOutRender d={d} marks={marks} live={live} ranMs={ranMs} ranSince={ranSince} lineMap={lineMap} remoteMs={remoteMs} />;
         case "look": return <LookRender d={d} />;

@@ -8,12 +8,14 @@ import assert from "node:assert";
 import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
+import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 import { PY_PACKAGE_LOADS } from "../src/python/python-env.ts";
 import { PY_INTERRUPT_KILL_MS, keptNamesText } from "../src/python/py-lease.ts";
 import { withKeptNames, pyCancelText } from "../src/sw/sw-python-task.ts";
 import { armFileGuard } from "./helpers-fileguard.mjs";
+import { NO_CDN_URL } from "./no-cdn-fetch.mjs";
 
 const DIST = path.resolve(import.meta.dirname, "../dist");
 const at = (f) => path.join(DIST, "pyodide", f);
@@ -164,6 +166,82 @@ sys.unraisablehook = sys.__unraisablehook__
         assert.ok(garbled >= 5, `control: the read fell in the hand-over: ${JSON.stringify(seen)}`);
         assert.deepStrictEqual([whole, kept], [153, "kept"], `sleep(${secs}): the interpreter works after each`);
     }
+});
+
+/**
+ * From here on, drop the one rejection hundreds of Stops in a hand-over leave behind, and give every other to the runner.
+ * It is Pyodide's own (an `ErrnoError` 20 from a wait the Stop cut, with or without our catch), nothing awaits it, and
+ * it may come rows later, where the runner would fail the file for it.
+ */
+function dropCutWaits() {
+    const runner = process.listeners("unhandledRejection");
+    process.removeAllListeners("unhandledRejection");
+    process.on("unhandledRejection", (e, p) => { if (!(e?.name === "ErrnoError" && e.errno === 20)) for (const l of runner) l.call(process, e, p); });
+}
+
+test("a Stop the interpreter sees while asyncio.run or run_until_complete hands its wait to JavaScript is a KeyboardInterrupt", T, async () => {
+    // As above: counting the turns moves the read through the hand-over. What a Stop does to the awaited task itself is the task's own.
+    dropCutWaits();
+    let garbled = 0;
+    for (const how of ["asyncio.run(nap())", "asyncio.new_event_loop().run_until_complete(nap())"]) {
+        landed = 0;
+        let r;
+        try {
+            r = await cell(`import asyncio, sys
+seen, unraised = {}, []
+sys.unraisablehook = lambda u: unraised.append(u.exc_type.__name__)
+async def nap():
+    await asyncio.sleep(0.01)
+    return "slept"
+def one(k):
+    got = None
+    try:
+        try:
+            print("STOP-AT", 1 + k // 51, flush=True)
+            for _ in range(k % 51): pass
+            got = ${how}
+        except BaseException as e:
+            got = type(e).__name__ + (" for a garbled wait" if type(e.__context__).__name__ == "ConversionError" else "")
+        print("STOP-OFF", flush=True)
+    except KeyboardInterrupt:
+        got = "KeyboardInterrupt"
+        print("STOP-OFF", flush=True)
+    return got
+for k in range(51 * 4):
+    got = one(k)
+    seen[got] = seen.get(got, 0) + 1
+sys.unraisablehook = sys.__unraisablehook__
+[seen, unraised]`, { run: "loop" });
+        } finally { stopIn = -1; }
+        const [seen] = r.value ?? assert.fail(JSON.stringify(r));
+        assert.strictEqual(seen.ConversionError ?? 0, 0, `${how}: ${JSON.stringify(seen)}`);
+        assert.strictEqual(landed, 204, `${how}: every try's Stop was seen`);
+        garbled += seen["KeyboardInterrupt for a garbled wait"] ?? 0;
+    }
+    assert.ok(garbled >= 3, `control: the read fell in the hand-over ${garbled} times`);
+});
+
+test("run_until_complete gives a coroutine's own answer and its own ConversionError, and that of a finished future", T, () => {
+    // In a process of its own: the row above leaves hundreds of interrupted waits behind, and this one is about none.
+    const cell = `import asyncio
+ConversionError = next(c for c in Exception.__subclasses__() if c.__name__ == 'ConversionError')
+async def gives(n): return n
+async def fails(): raise ConversionError("mine")
+out = [asyncio.run(gives(7))]
+for run in (asyncio.run, asyncio.new_event_loop().run_until_complete):
+    try: run(fails())
+    except BaseException as e: out.append([type(e).__name__, str(e)])
+done = asyncio.get_event_loop().create_future()
+done.set_result(8)
+out.append(asyncio.get_event_loop().run_until_complete(done))
+out += [asyncio.run(gives(n)) for n in range(10)]
+import json
+print(json.dumps(out))`;
+    const r = spawnSync(process.execPath, ["--import", "tsx", "--import", NO_CDN_URL, path.join(import.meta.dirname, "fixtures", "import-folders-child.mjs")], { input: JSON.stringify({ seed: {}, steps: [{ cell }, { cell: "print(6 * 7)" }] }), encoding: "utf8", timeout: 120_000, maxBuffer: 1 << 28 });
+    const answers = JSON.parse(r.stdout.trim().split("\n").at(-1) || "{}").answers ?? assert.fail(r.stderr.slice(-800));
+    assert.strictEqual(answers[0].error, null);
+    assert.deepStrictEqual(JSON.parse(answers[0].stdout.split("\n").at(-1)), [7, ["ConversionError", "mine"], ["ConversionError", "mine"], 8, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    assert.strictEqual(answers[1].stdout, "42", "and the interpreter works after it");
 });
 
 test("a ConversionError that is not the wait's own stays one", T, async () => {

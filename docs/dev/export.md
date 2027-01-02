@@ -80,7 +80,9 @@ and the print document.
 | elements inside one another | 400 | |
 
 On screen, a formula wider than the text scrolls sideways: one on its own lines as a whole, and one inside a sentence by
-each piece KaTeX does not break across lines (`.tex-piece`), so its line breaks stay. The print document gives the boxes no style.
+each piece KaTeX does not break across lines (`.tex-piece`), so its line breaks stay. The print document gives the
+pieces no style. A formula that stands on its own in the print document is drawn inside its own block. A part too wide
+for the line is cut at the text's edge.
 
 A formula may define commands with `\newcommand`, `\renewcommand`, `\providecommand`, `\DeclareMathOperator` (also starred)
 or a plain `\def`; one defined outside every group holds for the later formulas of the same reply. MathJax, in Jupyter and
@@ -97,13 +99,18 @@ in a 720 px column; expect a few times more on a slow machine:
 | rows of 20 matrix cells | 10 ms | 47 ms | 1.07M |
 | fractions, 40 deep | 8 ms | 81 ms | 1.08M |
 
-Nothing drawn is kept: every redraw of a streaming reply typesets all of its formulas again, and pays the layout and paint
-of the whole reply.
+Nothing typeset is kept: every update of a streaming reply typesets all of its formulas again. Layout and paint are paid
+only for the blocks it replaces, those whose HTML changed or whose words are still fading in (`drawBlocks`,
+streaming-md.tsx).
 
-A cited formula is typeset: in the sentence when it is plain, and otherwise in a paragraph of its own. It is typeset only
-when every character is printable ASCII, so `x − y` with a typographic minus is shown as code. And one that Markdown
-could read as something else is a code block too (`citedMath`): it holds a character Markdown acts on, an address, a
-link's shape, a space at either end, or two underscores that stand as emphasis would, as in `\hat{x}_{1} + \hat{y}_{2}`.
+A cited formula stands in the sentence, as `$…$`, when it is plain (`standsInSentence`) and ASCII, also where it is
+the whole paragraph: the sidebar draws that one at display size, and the export does not, since no rule of Markdown's
+reads the `$…$` of a plain value and a `math` block for `x` is noise. Every other one stands on its own: in the
+Markdown file as a `math` code block holding its source byte for byte, which GitHub typesets and any other reader
+shows as the source, and in the print document as the typesetter's HTML, where a wide one breaks between its parts. No
+rule of Markdown's reads either, so what a formula holds does not matter. One the typesetter refuses is the value as
+code: in the sentence when it is plain, such as `a_b_c`, and in a code block of its own otherwise. The formulas one
+answer cites share the limits of a reply, and a command one defines does not hold in another (`typesetter(true)`).
 
 `tests/export-outside.test.mjs` has a row for each place and shape.
 The rows read the Markdown file with `marked` and with GitHub's own reader, cmark-gfm (`npm run fetch-gfm-reader`; the rows
@@ -194,7 +201,7 @@ it must report its own measured eval time, or the span is the tool plus the netw
 
 **`totals.subcallTokens` counts a delegated sub-call once** (2026-12-27, no version bump: the fields and their meaning
 are unchanged, the value was wrong). A step's `subUsage` is the run's tally so far, so the total is the latest tally,
-added to an earlier one only where the tally started again (`subTallies`, `export-json.ts`). `totals.subcallTokens` in a
+added to an earlier one only where the tally started again (`subTallies`, `sub-tallies.ts`). `totals.subcallTokens` in a
 JSON export made before this change is the sum of cumulative tallies and is too high for a run with more than one step
 after a delegated call; so are the sub-call rows of `totals.byModel`. A tally that started again, lists no single calls
 (`calls_`) and is already higher in every count at its first record is read as the earlier one gone on, so the earlier
@@ -215,11 +222,18 @@ never repaired, and with none left the key is absent.
 
 **A background task's picture (2026-12-27, no version bump).** A `python_exec` cell that detached and ended in an image gives the model the picture with the result line, so the `agent-task-say` event carries it (`image`) and both exports draw it: the Markdown/PDF export under `Task <id> Result`, after the text (a sidecar `images/say-<n>-task-img.png` in the `.md`), the JSON export as `messages[].images` on the message with `task`. No new field. What is drawn is what `rasterDataUrl` (`raster.ts`) passes, checked where the reducer reads the event, so an http(s) or SVG URL draws and fetches nothing. A session stored before the field has no picture. `tests/task-say.test.mjs`, section "the picture a task's result carried".
 
-**Schema widening, 2026-12-27 (no version bump).** `messages[].imageRefused` (`"type"` or `"size"`) is new and optional, on the message with `task`: the model was given a picture that was not kept. The Markdown/PDF export says so in words after the result's text.
+**Schema widening, 2026-12-27 (no version bump).** `messages[].imageRefused` (`"type"` or `"size"`) is new and optional, on the message with `task`: a picture came with the result and is left out. A background task's image is sent to the model only when it is a raster image within the size cap. The result's text says to the model that one was left out and why, and the Markdown/PDF export says so in words after that text.
+
+**Schema widening, 2026-12-31 (no version bump).** `ExportStep.imageRefused` (`"type"` or `"size"`) is new and optional, and the `image` of a `look` render is optional. A step's image is shown, exported and sent to the model only when it is a raster image within the size cap (`step-images.ts`); `imageRefused` says an image of this step was left out and why, and the Markdown/PDF export says so in words on the step. `tests/raster-step-images.test.mjs`.
 
 **Schema widening, 2026-12-27 (no version bump).** `messages[].omitted` (`true`) is new and optional, on a chat's user message: a hub left the message out because it was too large, so `text` is empty in this export, though the session holds it. Written only by a client that read the session over a hub. The Markdown/PDF export writes "Too large to show over the hub; open this session on the computer." in its place. `tests/hub-chat-words.test.mjs`.
 
 **Schema widening, 2026-12-26 (no version bump).** `session.notes` is new and optional: the lines the worker said about the session (`agent-note`: a write that failed, Python state that was lost, a message that was not sent), each `{ text, at, atStep }`, `atStep` on an agent run only. Absent when there are none. The Markdown/PDF export writes each as a note line: after its step on a run, after the turns that had begun on a chat. The text arrives already masked. `session.notes[].at` is in `VOLATILE_FIELDS`. `tests/session-notes-export.test.mjs`.
+
+**Schema widening, 2026-12-26, a moved tab (no version bump).** `ExportResume.tabMoved` (`true`) is new and optional: the
+run resumed with no tab because the tab it ran on, still open, shows another page. Both text exports then write "resumed
+with no tab: its tab is now on another page" (`noTabResumeText`); no export names that page. It only accepts more, so
+`x-schemaVersion` stays 1. `tests/resume-note-upgrade.test.mjs`.
 
 **Schema widening, 2026-12-26, kept names (no version bump).** `ExportStep.usesNames` is new and optional: on an `exec` step, the names from earlier execs its script uses, each `{ name, step }`, `step` the `seq` of the step that had last written it (null when unknown). Absent when it uses none and in a session from an older build. The Markdown/PDF export writes them as a note line under the step's heading.
 
@@ -285,6 +299,23 @@ model)", then a sentence that the result was not waited for, then the model's te
 accepts more, so `x-schemaVersion` stays 1. Where output was skipped because it came too fast, the 6,144 characters after
 the gap are not kept, as in a task's output, and the gap line counts them. `tests/stopped-call-step.test.mjs`.
 
+**Schema widening, 2027-01-01 (no version bump).** `ExportStep.approval` takes a new value, `refused`: the call did not
+run and no person's Deny decided it (a policy, an unattended run, or the extension itself); `denied` is a person's or the
+approvals channel's answer. The Markdown/PDF export writes `refused (not by the user)`. In a run stored before, a refusal
+reads `denied` and cannot be told apart from a person's Deny. It only accepts more, so `x-schemaVersion` stays 1.
+`tests/refused-approval.test.mjs`.
+
+**Schema widening, 2027-01-01 (no version bump).** `ExportStep.askWhy.at` (`{line, col?, endLine?, endCol?}`) is new and
+optional: where the code stands that the read-only dialect refused, in the cell's own text, for the cause `outside-dialect`
+alone. Absent when it is not known, when its shape is not right, and on every step stored before it. The Markdown/PDF
+export prints no reason for an ask, so it gives no line. It only accepts more, so `x-schemaVersion` stays 1. What the
+numbers count: `docs/spec/CELL_FACTS.md`, "Where the refusal is". `tests/export.test.mjs`.
+
+**Schema widening, 2027-01-02 (no version bump).** `ExportStep.cell.why.kind` takes two new values: `waited`, the cell
+spent its waiting time on values that did not arrive, and `no-answer`, the page the cell was sent to did not answer in
+time. Either way the call asked. The run log's `cell` takes them too. It only accepts more, so
+`x-schemaVersion` stays 1. `tests/readonly-wait-legs.test.mjs`.
+
 **A code card's note.** The Markdown/PDF export writes it after the code as a `Note:` block of plain text, never markdown, since it can hold text from outside; a proposal of several rules writes each rule's code with its own note under it. The reason on a `change_setting` card and on a `propose_files_rule` card is written the same way, with the card's other sentences and paths.
 
 **A resume is in every surface, and it is not a step.** A session picked up again on a different page
@@ -310,6 +341,10 @@ rate includes the network; that whole matrix (openai/ollama x streamed/not) is p
 `/ollama/api/chat` NDJSON route because only the OpenAI one had ever been exercised end to end.
 
 ## What the model saw, and which artifact to reach for
+
+**A limit: the exports carry code as the model sent it, unmarked.** The Markdown export writes the characters themselves, so a
+viewer may draw direction and control characters its own way; the JSON export is the exact record. The Markdown export's In
+block is reflowed only under the rule in output-and-code.md ("The JavaScript drawn for a script"), and its raw args never are.
 
 **RULE — the log/export ALWAYS carries what the MODEL actually saw.** The exports (Markdown +
 PDF) and the DevTools/debug log exist for DEBUGGABILITY: there must ALWAYS be a view of the raw

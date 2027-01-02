@@ -43,10 +43,14 @@ import { tableLiterals } from "../python/table-literals";
 import { readRecords } from "../table/records-table";
 import { withoutModelNotes } from "../sidebar/transcript/model-notes";
 import { REGISTRY_FORM_MAX, shownCounts, type RedactionCut } from "../secret-registry";
+import { didNotRun, gateApproval } from "./approval-outcome";
 import { CRASH_SUMMARY } from "./crash-summary";
 import { STOPPED_SURVEY } from "./cut-call";
+import { whyOfCall } from "../refused-at";
+import { stepImageLine, withStepImages, type ImageRefusal } from "../step-images";
 
-export type Approval = "readonly" | "sandbox" | "same-origin" | "consented" | "self-source" | "user" | "denied" | "skipped" | "cancelled";
+/** How an approval-gated call was decided: the value a step's `approval` carries (its meanings: contract-debug.ts). */
+export type Approval = "readonly" | "sandbox" | "same-origin" | "consented" | "self-source" | "user" | "denied" | "refused" | "skipped" | "cancelled";
 /** What the loop knows about a tool besides running it: its name, whether it asks first, and where it runs. */
 export interface ToolMeta { name: string; requiresApproval?: boolean; capabilities?: string[]; remote?: import("../contract").RemoteToolTarget; }
 // The tool's serializable result. `renderIn`/`renderOut` are the debug-render slots computed by the
@@ -608,14 +612,14 @@ const STOPPED_RUNNING = "Error: the user cancelled the run while this call was r
 /** {@link orStopped}'s answer when the run's signal aborted first. */
 const STOPPED: unique symbol = Symbol("stopped");
 
-const normalize = (d: ApprovalDecision, orig: Record<string, unknown>): { approved: boolean; feedback: string | null; arguments: Record<string, unknown>; source: "user" | "external" | "policy" | "worker"; cancelled: boolean } => {
+const normalize = (d: ApprovalDecision, orig: Record<string, unknown>): { approved: boolean; feedback: string | null; arguments: Record<string, unknown>; source: "user" | "external" | "policy" | "worker" | "mismatch"; cancelled: boolean } => {
     if (d && typeof d === "object") return {
         approved: !!d.approved,
         feedback: typeof d.feedback === "string" && d.feedback.trim() ? d.feedback.trim() : null,
         arguments: d.approved && d.arguments && typeof d.arguments === "object" ? d.arguments : orig,
-        source: d.source === "external" || d.source === "policy" || d.source === "worker" ? d.source : "user",
-        // The worker only ever closes a card as a denial.
-        ...(d.source === "worker" ? { approved: false } : {}),
+        source: d.source === "external" || d.source === "policy" || d.source === "worker" || d.source === "mismatch" ? d.source : "user",
+        // The worker only ever closes a card, or turns an answer down, as a denial.
+        ...(d.source === "worker" || d.source === "mismatch" ? { approved: false } : {}),
         cancelled: !!d.cancelled,
     };
     return { approved: !!d, feedback: null, arguments: orig, source: "user", cancelled: false };
@@ -1269,7 +1273,8 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                     const r = deps.tryReadonly ? await orStopped(deps.tryReadonly(call.name, args, fan ?? undefined, { seq: s, step })) : null;
                     // Stopped mid-try: its lines so far stay (they ran). An exec survey's host stops its interpreter
                     // (readonly-exec.md); a Python cell's sandbox is not told, so it is not said to have stopped.
-                    if (r === STOPPED) { stoppedMidCall = true; ro = { result: call.name === "exec" ? STOPPED_SURVEY : STOPPED_RUNNING }; }
+                    // A try that ended unanswered under the Stop is the same: a page's own survey refuses in that turn.
+                    if (r === STOPPED || (!r && signal?.aborted)) { stoppedMidCall = true; ro = { result: call.name === "exec" ? STOPPED_SURVEY : STOPPED_RUNNING }; }
                     else ro = r ? withText(r) : null;
                 }
                 catch (e) { threw(call.name, "readonly", e); ro = null; }
@@ -1284,10 +1289,14 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                 if (ro) {
                     approval = call.name === "python_exec" ? "sandbox" : "readonly";   // a Python cell ran inside the dialect, in the sandbox
                     tr = ro; result = ro.result;   // the interpreter already produced the result
+                } else if (signal?.aborted) {
+                    // Stopped while the loop was deciding: a stopped call neither runs nor asks.
+                    approval = "cancelled";
+                    result = CANCELLED_RESULT;
                 } else if (auto?.refused) {
                     // A POLICY refused it (sw-policies.ts): no card, and runTool is never called. The model is told which
                     // policy, so it can stop trying rather than rephrase.
-                    approval = "denied";
+                    approval = "refused";
                     result = auto.refused;
                 } else if (auto) {
                     approval = auto.approval;
@@ -1299,10 +1308,13 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                     // WITHOUT gating — approving something that will just fail is pointless friction. It
                     // never ran; the "skipped" provenance tells the UI why there was no prompt. `result` set above.
                     approval = "skipped";
+                } else if (signal?.aborted) {   // stopped during the precheck
+                    approval = "cancelled";
+                    result = CANCELLED_RESULT;
                 } else if (opts.unattended) {
                     // Unattended run: nothing auto-approved it and there's no human to ask, so REFUSE (never
                     // prompt) and steer to read-only. Mirrors the page loop; same clean message on both paths.
-                    approval = "denied";
+                    approval = "refused";
                     result = UNATTENDED_REFUSAL;
                 } else {
                     // The gate's own duration. It is the HUMAN's time, not the machine's, and leaving it out of
@@ -1312,7 +1324,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                     // A gate that THREW decided nothing: the call does not run, and the model reads why.
                     let rawDecision: ApprovalDecision | undefined, gateErr: { e: unknown } | undefined;
                     let askWhy: import("../contract").AskWhy | undefined;
-                    try { askWhy = deps.askWhy?.(call.name, args); } catch (e) { threw(call.name, "auto-approve", e); }
+                    try { askWhy = whyOfCall(call.name, args, deps.askWhy?.(call.name, args)); } catch (e) { threw(call.name, "auto-approve", e); }
                     try { rawDecision = await deps.approve({ tool: call.name, arguments: args, seq: s, step, ...(askWhy ? { askWhy } : {}) }); }
                     catch (e) { threw(call.name, "approve", e); gateErr = { e }; }
                     lastApproveMs = Date.now() - gateT0;
@@ -1341,16 +1353,16 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                             stopRun = true;
                         } else {
                             if (!d.approved) {
-                                approval = "denied";
+                                approval = gateApproval(false, d.source);
                                 // Attribute the denial accurately: a human in a browser surface, or an external
                                 // approver (the __mlApprovals IPC channel — an orchestrator / policy driver).
                                 const who = d.source === "external" ? "an external approver" : d.source === "policy" ? "a policy the person set while the card was showing" : d.source === "worker" ? "the extension, before the person answered" : "the user";
-                                result = d.feedback
-                                    ? `Denied by ${who}: ${d.feedback}\nDo not retry this exact call unchanged; address the feedback or try another approach.`
+                                result = d.source === "mismatch" ? d.feedback ?? "Refused by the extension after the call was approved. It did not run."
+                                    : d.feedback ? `Denied by ${who}: ${d.feedback}\nDo not retry this exact call unchanged; address the feedback or try another approach.`
                                     : `Denied by ${who}. Do not retry this exact call; try another approach.`;
                                 // NB: runTool is NOT called — the security invariant.
                             } else {
-                                approval = d.source === "policy" ? "consented" : "user";
+                                approval = gateApproval(true, d.source);
                                 args = d.arguments;                                   // possibly gate-edited
                                 // A person saw the card (a policy or the external channel did not): what only a card can
                                 // grant, a python_exec cell's JavaScript bridges (bridge-names.ts), rides on this.
@@ -1367,6 +1379,13 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             if (stoppedMidCall) stopRun = true;
             result = String(result);
             if (gateWhy && approval !== "cancelled") result += `\n${gateWhy}`;
+            // A picture the check refuses goes nowhere from here: not to the model, a pointer, the step or the exports.
+            let imageRefused: ImageRefusal | undefined;
+            if (tr) {
+                const checked = withStepImages(tr);
+                tr = checked.kept; imageRefused = checked.refused;
+                if (imageRefused) result += `\n\n${stepImageLine(imageRefused)}`;
+            }
             let redactions: RedactionCut[] | undefined;
             if (deps.forModel) {
                 try {
@@ -1423,10 +1442,10 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             // pointing at "not a valid selector" is pointless; the model should fix + retry. Deterministic id so
             // the answer/final-text renderer re-derives it from `seq`.
             // A token points at a REAL, usable output — so never mint one for a call that didn't produce one:
-            //  · BLOCKED — the gate was denied / cancelled / skipped, so the tool never ran (no output at all).
+            //  · BLOCKED — the call was denied / refused / cancelled / skipped, so the tool never ran (no output at all).
             //  · ERRORED — it ran but failed: an `Error:`/`Denied` string, OR (robust to any prefix, e.g. a
             //    ">1 table matched" note the python tool prepends) the python render's own `error` flag.
-            const blocked = approval === "denied" || approval === "cancelled" || approval === "skipped";
+            const blocked = didNotRun(approval);
             // Match the error marker at a LINE start, not just string start — `exec` prepends any `console.log`
             // output (`console:\n…\n\nError: …`) and `python_exec` can prepend a table note, so `^Error:` alone
             // A RETRY's link to what it revises — resolved HERE, BEFORE this step mints its own pointer,
@@ -1587,12 +1606,12 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                 // The marks are offsets into the view's own text, so they go with that text only.
                 if (text) kept = { streamOutput: text, streamMarks: text === printed.text ? printed.marks : [] };
             }
-            deps.emit?.({ step, seq: s, ...(stoppedMidCall ? { stoppedMidCall: true as const, ...kept } : {}), tool: call.name, arguments: args, result, ...(tokenId ? { token: tokenId } : {}), ...(forModel !== result ? { modelResult: forModel } : {}), approval, renderIn: renderInWithDiff, renderOut: tr?.renderOut, feedback: tr?.feedback, elements: tr?.elements, reused: tr?.reused, ...(lastToolMs != null ? { toolMs: lastToolMs } : {}), ...(lastApproveMs != null ? { approveMs: lastApproveMs } : {}), ...(lastDispatchMs ? { dispatchMs: lastDispatchMs } : {}), ...(tr?.remoteMs ? { remoteMs: tr.remoteMs } : {}), ...(tr?.shCalls?.length ? { shCalls: tr.shCalls } : {}), ...(tr?.shRefused?.length ? { shRefused: tr.shRefused, ...(tr.shRefusedMore ? { shRefusedMore: tr.shRefusedMore } : {}) } : {}), ...(redactions ? { redactions } : {}), ...(tr?.strippedInside ? { strippedInside: tr.strippedInside } : {}), ...(tr?.edits ? { edits: tr.edits } : {}), ...(cell ? { cell } : {}), ...(names ? { names } : {}), ...(tr?.views?.length ? { views: tr.views } : {}), ...(viewCopy !== undefined ? { viewCopy } : {}), ...(viewCopyChars !== undefined ? { viewCopyChars } : {}) });   // DONE (patches the START)
+            deps.emit?.({ step, seq: s, ...(stoppedMidCall ? { stoppedMidCall: true as const, ...kept } : {}), tool: call.name, arguments: args, result, ...(tokenId ? { token: tokenId } : {}), ...(forModel !== result ? { modelResult: forModel } : {}), approval, renderIn: renderInWithDiff, renderOut: tr?.renderOut, feedback: tr?.feedback, ...(imageRefused ? { imageRefused } : {}), elements: tr?.elements, reused: tr?.reused, ...(lastToolMs != null ? { toolMs: lastToolMs } : {}), ...(lastApproveMs != null ? { approveMs: lastApproveMs } : {}), ...(lastDispatchMs ? { dispatchMs: lastDispatchMs } : {}), ...(tr?.remoteMs ? { remoteMs: tr.remoteMs } : {}), ...(tr?.shCalls?.length ? { shCalls: tr.shCalls } : {}), ...(tr?.shRefused?.length ? { shRefused: tr.shRefused, ...(tr.shRefusedMore ? { shRefusedMore: tr.shRefusedMore } : {}) } : {}), ...(redactions ? { redactions } : {}), ...(tr?.strippedInside ? { strippedInside: tr.strippedInside } : {}), ...(tr?.edits ? { edits: tr.edits } : {}), ...(cell ? { cell } : {}), ...(names ? { names } : {}), ...(tr?.views?.length ? { views: tr.views } : {}), ...(viewCopy !== undefined ? { viewCopy } : {}), ...(viewCopyChars !== undefined ? { viewCopyChars } : {}) });   // DONE (patches the START)
             pushed(() => deps.pushToolResult(messages, call, forModel), { seq: s, tool: call.name, truncated: cutBeforeModel(tr?.renderOut) });
             if (crashedNow) crashNote = crashedNow;
             if (tr?.image) pendingImages.push({ image: tr.image, label: tr.imageLabel || "screenshot" });
             // Multiple images from one call (look's overlay + no-overlay) → each becomes its own inline image.
-            if (tr?.images) for (const im of tr.images) pendingImages.push({ image: im.image, label: im.label || "screenshot" });
+            if (Array.isArray(tr?.images)) for (const im of tr.images) pendingImages.push({ image: im.image, label: im.label || "screenshot" });
         }
         // A gate was CANCELLED this step (Stop) — exit now as cancelled, even if the AbortSignal never fired
         // (the no-controller case the top-of-step check can't catch). The cancelled step's DONE already emitted.

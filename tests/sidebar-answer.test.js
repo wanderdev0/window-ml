@@ -98,7 +98,7 @@ async function imageCiteRun(w, hash) {
     w.window.HTMLElement.prototype.scrollIntoView = function () {};   // jsdom stub; make the jump path clean
     await w.dispatch(agentStart(hash, "draw a fractal"));
     await w.dispatch(agentStep(hash, 1, { seq: 1, tool: "python_exec", token: OUT, result: "Returned an image.",
-        renderOut: { type: "python-out", image: "data:image/png;base64,PIC" } }));
+        renderOut: { type: "python-out", image: "data:image/png;base64,iVBORw0KGgoAAAANPIC" } }));
     await w.dispatch(agentResult(hash, "Here is the fractal:\n\n![Mandelbrot](@tool:" + OUT + ":out)", 1));
 }
 
@@ -510,7 +510,7 @@ test("answer render (sidebar): `| img` is HARDENED against abuse (external/js/ht
         "javascript:alert(1)",                                        // js scheme
         "data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==", // data:text/html carrying a <script>
         "data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+",     // svg (onload) — rejected as a surface
-        'data:image/png;base64,AAAA" onerror="alert(1)',              // attribute-breakout attempt
+        'data:image/png;base64,iVBORw0KGgoAAAANAAAA" onerror="alert(1)',              // attribute-breakout attempt
         "data:image/png;base64,AA<script>alert(1)</script>",          // markup in the "base64"
         "not base64 at all !!! $$$",                                  // junk
     ];
@@ -738,7 +738,7 @@ test("answer render (sidebar): clicking a citation IMAGE opens the lightbox and 
     const step = w.shadow.querySelector('[data-astep-seq="1"]');
     assert.ok(img && step, "the citation renders a zoomable image and the source step row exists");
     img.click(); await w.tick();
-    assert.ok(posted.some(d => d.__mlLightbox === "data:image/png;base64,PIC"), "the image click posts __mlLightbox (opens the lightbox)");
+    assert.ok(posted.some(d => d.__mlLightbox === "data:image/png;base64,iVBORw0KGgoAAAANPIC"), "the image click posts __mlLightbox (opens the lightbox)");
     assert.ok(!step.classList.contains("astep-pulse"), "the image click did NOT bubble to the citation jump (no scroll/pulse)");
     // Positive control: the CAPTION still jumps to the source step.
     const anno = w.shadow.querySelector(".msg.asst .answer-rendered .tok-ref .tok-anno");
@@ -755,7 +755,7 @@ test("answer render (HUD card): the SAME image click opens the lightbox without 
     const img = w.window.document.querySelector(".answer-rendered .tok-ref img.zoomable");
     assert.ok(img, "the HUD card renders the zoomable citation image");
     img.click(); await w.tick();
-    assert.ok(posted.some(d => d.__mlLightbox === "data:image/png;base64,PIC"), "the HUD image click posts __mlLightbox too");
+    assert.ok(posted.some(d => d.__mlLightbox === "data:image/png;base64,iVBORw0KGgoAAAANPIC"), "the HUD image click posts __mlLightbox too");
 });
 
 // --- a block embed: only its caption navigates, and its body has the value's own tools ------------------

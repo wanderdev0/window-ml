@@ -49,13 +49,13 @@ export function OptionsBlock({ s }: { s: Session }) {
     const [showRaw, setShowRaw] = useState(false);
     return (
         <div class="block">
-            <div class="block-head" role="button" onClick={() => setOpenB(v => !v)}>
+            <div class="block-head" role="button" aria-expanded={openB} onClick={() => setOpenB(v => !v)}>
                 <span class={`tri${openB ? " open" : ""}`} aria-hidden="true"><IconChevron /></span>
                 <span class="block-label">options</span>
                 <span class="sp" />
                 {openB
                     ? <>
-                        <button class="raw-btn" onClick={(e) => { e.stopPropagation(); setShowRaw(v => !v); }}>{showRaw ? "nice" : "raw"}</button>
+                        <button class="raw-btn" data-discloses={showRaw ? undefined : true} onClick={(e) => { e.stopPropagation(); setShowRaw(v => !v); }}>{showRaw ? "nice" : "raw"}</button>
                         <CopyBtn text={pretty(c)} tip="copy JSON" />
                     </>
                     : null}
@@ -194,7 +194,7 @@ export function ReplyBubble({ content, status, model, profile, ts, reasoning = n
                     pulse swaps in FOR the status dot (same slot, so the model chip / text don't shift on settle);
                     copy/raw/stamp are the only things that appear when it settles (on the right, no left shift). */}
                 {hasReply
-                    ? <button class="who-toggle" title={collapsed ? "expand" : "collapse"} onClick={toggleCollapsed}>
+                    ? <button class="who-toggle" title={collapsed ? "expand" : "collapse"} aria-expanded={collapsed ? closing : !closing} onClick={toggleCollapsed}>
                         <span class={`tri${collapsed ? "" : " open"}`} aria-hidden="true"><IconChevron /></span>
                       </button>
                     : null}
@@ -210,7 +210,7 @@ export function ReplyBubble({ content, status, model, profile, ts, reasoning = n
                 {hasReply && !capped && !streaming
                     ? <>
                         <CopyBtn text={content} tip="copy markdown" />
-                        {collapsed ? null : <button class="raw-btn" onClick={() => setShowRaw(v => !v)}>{showRaw ? "nice" : "raw"}</button>}
+                        {collapsed ? null : <button class="raw-btn" data-discloses={showRaw ? undefined : true} onClick={() => setShowRaw(v => !v)}>{showRaw ? "nice" : "raw"}</button>}
                     </>
                     : null}
                 {streaming ? null : <Stamp ts={ts} />}
@@ -255,7 +255,7 @@ export function ReplyBubble({ content, status, model, profile, ts, reasoning = n
                             : null}
                       </>
                     : collapsed
-                        ? <div class="asst-collapsed" onClick={toggleCollapsed}>{preview!.text}{preview!.more ? <span class="more"> …</span> : null}</div>
+                        ? <div class="asst-collapsed" data-discloses onClick={toggleCollapsed}>{preview!.text}{preview!.more ? <span class="more"> …</span> : null}</div>
                         : showRaw
                             ? <Code text={content} lang="markdown" hash={tokenRun?.hash || anchorHash} atStep={atStep} />
                             : tokenRun && hasTokens(content, citedIn(tokenRun, atStep).isAlias, viewsOf(tokenRun, atStep, ts))

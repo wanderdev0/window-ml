@@ -3,7 +3,11 @@
 
 import { isTable } from "../table/table-brand";   // a table facade is recognised by BRAND, and the brand module is itself dependency-free
 import { isEmbedding } from "../ml/embedding";   // an embedding is recognised by BRAND too; embedding.ts imports nothing
-import { Denied, ResourceStop, riskyRegex, PIPE_CHARS_PER_STEP, MAX_STRING, NotInDialect, NeedsPage, EMBED_SURVEY_CHARS, EMBED_SURVEY_CALLS, EMBED_CALL_INPUTS, HOST_SCAN_CHARS_PER_STEP, TASK_TAIL_STEPS, HOST_CHARS_PER_STEP, VIEW_STEPS_PER_TEMPLATE_CHAR, VIEW_COMPILE_STEPS, VIEW_SURVEY_CALLS } from "./limits";
+import { VARS_CALLS, varToWire, type VarsCallName } from "../ml/ml-vars";
+import { ML_FS_ROOTS, resolveFsPath } from "../ml/ml-fs";
+import { encodingOf } from "../ml/ml-fs-node";
+import type { PipeLimits } from "../pointers/text-pipe";
+import { Denied, ResourceStop, riskyRegex, PIPE_CHARS_PER_STEP, MAX_STRING, NotInDialect, NeedsPage, EMBED_SURVEY_CHARS, EMBED_SURVEY_CALLS, EMBED_CALL_INPUTS, HOST_SCAN_CHARS_PER_STEP, TASK_TAIL_STEPS, HOST_CHARS_PER_STEP, VIEW_STEPS_PER_TEMPLATE_CHAR, VIEW_COMPILE_STEPS, VIEW_SURVEY_CALLS, VARS_CALL_STEPS } from "./limits";
 import { viewCallArgs, type ViewCall } from "../view/view-call";
 import { VIEW_MAX_CHARS } from "../view/view-node";
 import { asPerson } from "../fetch-credentials";
@@ -94,8 +98,27 @@ const isTokenListHere = tokenListBrand();
 // Set, and must not be mutable.
 type MethodKind =
     | "array" | "string" | "number" | "date" | "regexp" | "set" | "map" | "promise"
-    | "element" | "document" | "collection" | "tokenlist" | "style" | "console" | "table" | "embedding"
+    | "element" | "document" | "collection" | "tokenlist" | "style" | "console" | "table" | "embedding" | "fsnode"
     | "Math" | "JSON" | "ObjectCtor" | "ArrayCtor" | "PromiseCtor" | "DateCtor" | "NumberCtor";
+
+/** What Node's `Stats` and `Dirent` can be asked, each a yes or no. */
+const FS_NODE_METHODS = ["isFile", "isDirectory", "isSymbolicLink", "isBlockDevice", "isCharacterDevice", "isFIFO", "isSocket"] as const;
+/** The `Stats` and `Dirent` objects `fsNode` made, each with whether it is a folder. */
+const FS_NODES = new WeakMap<object, boolean>();   // state: plumbing — gone with the objects
+const FS_NODE_ANSWERS = Object.fromEntries(FS_NODE_METHODS.map((name) => [name, {
+    value: function (this: object): boolean { const dir = FS_NODES.get(this); return name === "isDirectory" ? dir === true : name === "isFile" && dir === false; },
+}]));
+
+/**
+ * What a survey holds of a `Stats` or a `Dirent`: its plain fields and its questions, frozen, with nothing of the host's object. The
+ * questions are not listed (`Object.keys`, JSON), as Node's are not.
+ * @param n the host's object
+ */
+function fsNode(n: unknown): object {
+    const out = Object.defineProperties({ ...(n as object) }, FS_NODE_ANSWERS);
+    FS_NODES.set(out, (n as { isDirectory(): boolean }).isDirectory());
+    return Object.freeze(out);
+}
 
 const BY_KIND: Record<MethodKind | "*", readonly string[]> = {
     // Harmless on anything. `then` is here because the dialect APPLIES a callback to a non-thenable (the shape
@@ -107,7 +130,7 @@ const BY_KIND: Record<MethodKind | "*", readonly string[]> = {
     // plain data, never the realm. The `owned` gate below is what keeps them off the page's arrays.
     array: ["map", "filter", "forEach", "reduce", "reduceRight", "find", "findIndex", "findLast", "findLastIndex",
         "some", "every", "includes", "indexOf", "lastIndexOf", "slice", "concat", "join",
-        "flat", "flatMap", "sort", "reverse", "at", "fill", "push", "pop", "shift", "unshift", "splice",
+        "flat", "flatMap", "sort", "toSorted", "reverse", "at", "fill", "push", "pop", "shift", "unshift", "splice",
         "keys", "values", "entries"],
     // String, plus the string side of RegExp matching. All side-effect-free; `match`/`matchAll` return match
     // arrays, not the realm.
@@ -142,7 +165,7 @@ const BY_KIND: Record<MethodKind | "*", readonly string[]> = {
     // the element's attribute and stay out, so on a token list they are refused as withheld, not missing (so is `supports`,
     // a pure read no survey has asked for, and which throws on every list but `rel`'s); `value` is a
     // property (a write to it is refused as any write to a page object is). `keys`/`values`/`entries`/`forEach` are
-    // Array.prototype's own on this interface, and an iterator they return is drained (`drainIterator`).
+    // Array.prototype's own on this interface, and an iterator they return is the script's (`iteratorPlace`).
     tokenlist: ["contains", "item", "forEach", "keys", "values", "entries"],
     // CSSStyleDeclaration (getComputedStyle) — pure readers. Named property reads (`.color`) go through
     // readMember. No setProperty/removeProperty: mutation, and they throw on a computed style anyway.
@@ -156,9 +179,11 @@ const BY_KIND: Record<MethodKind | "*", readonly string[]> = {
     // An `ml.embed` result (embedding.ts): a unit vector and the two comparisons on it. Each is O(dimensions x
     // candidates), charged before it runs (evaluator.ts `preflight`), and neither reads anything but other embeddings.
     embedding: ["dot", "rank"],
+    // What `ml.fs` says a path is (`fsNode`): membership by identity, as a table's.
+    fsnode: [...FS_NODE_METHODS],
     Math: ["max", "min", "floor", "ceil", "round", "abs", "pow", "sqrt", "sign", "trunc"],
     JSON: ["stringify", "parse"],
-    ObjectCtor: ["keys", "values", "entries", "fromEntries", "assign"],
+    ObjectCtor: ["keys", "values", "entries", "fromEntries", "assign", "groupBy"],
     ArrayCtor: ["from", "isArray", "of"],
     // Promise combinators. `Promise` itself is never callable (not a CALLABLE_ROOT, and `new` isn't in the
     // dialect), so this cannot mint a promise around anything the gates did not already allow.
@@ -189,7 +214,9 @@ export const CONVERTS: Readonly<Record<string, Readonly<Record<string, Positions
         substring: "all", substr: "all", slice: "all", at: "all", charAt: "all", charCodeAt: "all", codePointAt: "all",
         repeat: "all", padStart: "all", padEnd: "all", normalize: "all", includes: "all", indexOf: "all", lastIndexOf: "all",
         startsWith: "all", endsWith: "all", concat: "all", localeCompare: "all", split: "all", replace: "all", replaceAll: "all",
+        match: [0], matchAll: [0], search: [0],
     },
+    regexp: { test: [0], exec: [0] },
     array: { flat: [0], slice: [0, 1], at: [0], splice: [0, 1], fill: [1, 2], includes: [1], indexOf: [1], lastIndexOf: [1] },
     number: pos(all("toFixed", "toPrecision", "toLocaleString"), { toString: [0] }),
     date: pos(all("toLocaleString", "toLocaleDateString", "toLocaleTimeString")),
@@ -207,6 +234,17 @@ export const CONVERTS: Readonly<Record<string, Readonly<Record<string, Positions
     table: { col: "all", select: "all", records: "all", head: "all" },
 };
 
+/** The same for the members of `ml` itself, which is no receiver kind: a count, a pointer, a URL, a model's name, a selector. */
+export const ML_CONVERTS: Readonly<Record<string, Positions>> = { range: "all", dereference: [0], fetch: [0], capabilities: [0], queryAll: [0] };
+
+/** The arguments of an admitted method that the host reads as OPTIONS or as a list of locales: it converts the FIELDS of an object there, so each
+ *  field must hold a value `converts` accepts too. */
+export const READS_FIELDS: Readonly<Record<string, Readonly<Record<string, readonly number[]>>>> = {
+    string: { localeCompare: [1, 2] },
+    number: { toLocaleString: [0, 1] },
+    date: { toLocaleString: [0, 1], toLocaleDateString: [0, 1], toLocaleTimeString: [0, 1] },
+};
+
 const NONE = "takes no argument";
 const DATA = "its arguments are values compared or stored as data, never converted";
 /** The admitted methods that convert NO argument, each with the reason. A method here that gains a converting position is a bug the
@@ -215,15 +253,13 @@ export const NO_CONVERSION: Readonly<Record<string, Readonly<Record<string, stri
     "*": { then: "takes a callback, judged by onlyOurFunctions", toString: NONE + " (a number's radix is under `number`)" },
     array: { map: "callback", filter: "callback", forEach: "callback", reduce: "callback", reduceRight: "callback", find: "callback",
         findIndex: "callback", findLast: "callback", findLastIndex: "callback", some: "callback", every: "callback", flatMap: "callback",
-        sort: "callback or none", join: "its separator is judged by joinsData and the string-separator check",
+        sort: "callback or none", toSorted: "as sort", join: "its separator is judged by joinsData and the string-separator check",
         concat: DATA, reverse: NONE, push: DATA, pop: NONE, shift: NONE, unshift: DATA, keys: NONE, values: NONE, entries: NONE },
-    string: { toLowerCase: NONE, toUpperCase: NONE, trim: NONE, trimStart: NONE, trimEnd: NONE,
-        match: "a non-string non-regex pattern already refuses (redteam-coercion)", matchAll: "as match", search: "as match" },
+    string: { toLowerCase: NONE, toUpperCase: NONE, trim: NONE, trimStart: NONE, trimEnd: NONE },
     date: { getTime: NONE, getTimezoneOffset: NONE, valueOf: NONE, toISOString: NONE, toJSON: NONE, toString: NONE, toDateString: NONE,
         toTimeString: NONE, toUTCString: NONE, getFullYear: NONE, getMonth: NONE, getDate: NONE, getDay: NONE, getHours: NONE,
         getMinutes: NONE, getSeconds: NONE, getMilliseconds: NONE, getUTCFullYear: NONE, getUTCMonth: NONE, getUTCDate: NONE,
         getUTCDay: NONE, getUTCHours: NONE, getUTCMinutes: NONE, getUTCSeconds: NONE, getUTCMilliseconds: NONE },
-    regexp: { test: "a non-string argument already refuses (redteam-coercion)", exec: "as test" },
     set: { has: DATA, add: DATA, delete: DATA, clear: NONE, forEach: "callback", keys: NONE, values: NONE, entries: NONE },
     map: { has: DATA, get: DATA, set: DATA, delete: DATA, clear: NONE, forEach: "callback", keys: NONE, values: NONE, entries: NONE },
     promise: {},
@@ -233,8 +269,10 @@ export const NO_CONVERSION: Readonly<Record<string, Readonly<Record<string, stri
     tokenlist: { forEach: "callback", keys: NONE, values: NONE, entries: NONE },
     console: { log: "recorded through printable(), never converted", info: "as log", warn: "as log", error: "as log", debug: "as log" },
     embedding: { dot: "arguments are validated as embeddings by preflight", rank: "as dot" },
+    fsnode: { isFile: NONE, isDirectory: NONE, isSymbolicLink: NONE, isBlockDevice: NONE, isCharacterDevice: NONE, isFIFO: NONE, isSocket: NONE },
     table: { copy: NONE },
-    ObjectCtor: { keys: "property reads, not conversion", values: "as keys", entries: "as keys", fromEntries: "as keys", assign: "as keys" },
+    ObjectCtor: { keys: "property reads, not conversion", values: "as keys", entries: "as keys", fromEntries: "each pair's key is converted, judged by the evaluator's `pairs`", assign: "as keys",
+        groupBy: "its items are an iterable judged by `iterates`; what its callback answers is a key, judged by `converts`" },
     ArrayCtor: { from: "its first argument is an iterable judged by `iterates` (an array-like included), its mapper by onlyOurFunctions", isArray: DATA, of: DATA },
     PromiseCtor: { all: DATA, allSettled: DATA },
     DateCtor: { now: NONE },
@@ -244,7 +282,8 @@ export const NO_CONVERSION: Readonly<Record<string, Readonly<Record<string, stri
 /** The argument indexes of `args` that `kind`'s method `key` converts to a primitive, or none. */
 export function convertingArgs(kind: string | null, key: string, count: number): number[] {
     if (kind === null) return [];
-    const at = CONVERTS[kind] !== undefined && Object.hasOwn(CONVERTS[kind], key) ? CONVERTS[kind][key] : undefined;
+    const table = kind === "ml" ? ML_CONVERTS : CONVERTS[kind];
+    const at = table !== undefined && Object.hasOwn(table, key) ? table[key] : undefined;
     if (at === undefined) return [];
     return at === "all" ? Array.from({ length: count }, (_, i) => i) : at.filter((i) => i < count);
 }
@@ -333,6 +372,7 @@ export function kindOf(obj: unknown, isTokenList: (o: unknown) => boolean = isTo
     if (isTable(obj)) return "table";
     // The same for an embedding: only `Embedding.from` grants it, so a page object cannot claim `dot`.
     if (isEmbedding(obj)) return "embedding";
+    if (FS_NODES.has(obj)) return "fsnode";
     const o = obj as Record<string, unknown>;
     // A String OBJECT, not a primitive: `ml.dereference` returns a String subclass (DerefText) so a pointer
     // read is usable as the string it is. It must get the string methods, or the wrapper silently costs the
@@ -405,6 +445,13 @@ function brandOf(o: unknown): Brand | null {
     return null;
 }
 
+/** A real Error, of any realm. An engine without `Error.isError` has only the tag and this realm's class to tell one by. */
+export function isError(o: unknown): o is Error {
+    if (o === null || typeof o !== "object") return false;
+    const told = (Error as unknown as { isError?: (v: unknown) => boolean }).isError;
+    return typeof told === "function" ? told(o) : o instanceof Error || Object.prototype.toString.call(o) === "[object Error]";
+}
+
 /** A real Set, of any realm. */
 export const isSet = (o: unknown): boolean => brandOf(o) === "set";
 
@@ -429,12 +476,76 @@ const regexpSticky = Object.getOwnPropertyDescriptor(RegExp.prototype, "sticky")
  *  so a flag the object claims for itself changes nothing. */
 export const regexKeepsPlace = (re: RegExp): boolean => regexpGlobal?.call(re) === true || regexpSticky?.call(re) === true;
 
-const ITERATOR_NEXTS = [[], new Set(), new Map()].map((c) => Object.getPrototypeOf((c as Iterable<unknown>)[Symbol.iterator]()).next as (this: unknown) => IteratorResult<unknown>);
+const ARRAY_WALK = Array.prototype[Symbol.iterator], SET_WALK = Set.prototype[Symbol.iterator], MAP_WALK = Map.prototype[Symbol.iterator];
+
+/** Does a walk of this array, Set or Map use this realm's own iterator for its kind? Found by descriptors up the prototypes, so
+ *  a getter a class puts there is not run. A subclass with an iterator of its own, and another realm's collection, answer no. */
+export function walksByIntrinsic(o: object): boolean {
+    for (let at: object | null = o; at !== null; at = Object.getPrototypeOf(at)) {
+        const d = Object.getOwnPropertyDescriptor(at, Symbol.iterator);
+        if (d !== undefined) return d.value === (Array.isArray(o) ? ARRAY_WALK : isMap(o) ? MAP_WALK : SET_WALK);
+    }
+    return false;
+}
+
+/** What the host looks up on an array to convert it to a primitive, with this realm's own answer for each. */
+type Conversion = readonly (readonly [PropertyKey, unknown])[];
+const ARRAY_CONVERSION: Conversion = [["toString", Array.prototype.toString], ["join", Array.prototype.join], ["valueOf", Object.prototype.valueOf], [Symbol.toPrimitive, undefined]];
+const STRING_CONVERSION: Conversion = [["toString", String.prototype.toString], ["valueOf", String.prototype.valueOf], [Symbol.toPrimitive, undefined]];
+const NUMBER_CONVERSION: Conversion = [["toString", Number.prototype.toString], ["valueOf", Number.prototype.valueOf], [Symbol.toPrimitive, undefined]];
+
+/** Does converting `a` call only the functions `table` names? Found by descriptors up the prototypes, so no getter is run. `protos`
+ *  remembers the answer for each prototype, for a caller that asks about many values at once. */
+function convertsAs(table: Conversion, a: object, protos: Map<object | null, boolean>): boolean {
+    const proto = Object.getPrototypeOf(a) as object | null;
+    const from = (start: object | null): boolean => table.every(([k, want]) => {
+        for (let at = start; at !== null; at = Object.getPrototypeOf(at)) {
+            const d = Object.getOwnPropertyDescriptor(at, k);
+            if (d !== undefined) return "value" in d && d.value === want;
+        }
+        return want === undefined;
+    });
+    if (table.some(([k]) => Object.hasOwn(a, k))) return from(a);
+    let known = protos.get(proto);
+    if (known === undefined) protos.set(proto, known = from(proto));
+    return known;
+}
+
+/** Does converting this array to text or a number call only this realm's own functions? An array or a class with a conversion of its
+ *  own, and another realm's array, answer no. */
+export function arrayConvertsByIntrinsics(a: object, protos: Map<object | null, boolean>): boolean { return convertsAs(ARRAY_CONVERSION, a, protos); }
+
+/** Does writing this String or Number object as JSON call only this realm's own functions? `JSON.stringify` converts either to its primitive;
+ *  a Boolean or a BigInt object it reads by its slot, so those, and anything that is no such object, answer yes. */
+export function boxWritesByIntrinsics(o: object, protos: { string: Map<object | null, boolean>; number: Map<object | null, boolean> }): boolean {
+    if (isStringObject(o)) return convertsAs(STRING_CONVERSION, o, protos.string);
+    if (!isBoxedPrimitive(o)) return true;
+    try { Number.prototype.valueOf.call(o); } catch { return true; }
+    return convertsAs(NUMBER_CONVERSION, o, protos.number);
+}
+
+type IteratorNext = (this: unknown) => IteratorResult<unknown>;
+const ITERATOR_PROTOS = [[].values(), new Set().values(), new Map().entries(), "".matchAll(/x/g)].map((it) => Object.getPrototypeOf(it) as object);
+const ITERATOR_NEXTS = ITERATOR_PROTOS.map((p) => (p as { next: IteratorNext }).next);
+
+/** Where a script's walk of an iterator stands: the iterator read, and the intrinsic `next` that reads it. `of`: the collection it
+ *  walks, or a string. `shown`: how often the script had written to `of` when a print read the iterator to its end. */
+export interface IteratorPlace { at: object; next: IteratorNext; of?: unknown; shown?: number }
+/** The place of a list's own new iterator, made by the intrinsic. */
+export function listPlace(items: unknown[]): IteratorPlace { return { at: ARRAY_WALK.call(items) as object, next: ITERATOR_NEXTS[0] }; }
+/** The place of the Array, Set, Map or `matchAll` iterator a host call just built, or null when `o` is none. One of this realm is read by its
+ *  prototype alone, so nothing is used up; another realm's is read whole and walked from that list. */
+export function iteratorPlace(o: object): IteratorPlace | null {
+    const i = ITERATOR_PROTOS.indexOf(Object.getPrototypeOf(o) as object);
+    if (i >= 0) return { at: o, next: ITERATOR_NEXTS[i] };
+    const items = drainIterator(o);
+    return items && listPlace(items);
+}
 
 /** The items of a real Array, Set or Map ITERATOR of this realm, drained by BORROWING the intrinsic `next` (it throws on
  *  anything that is no such iterator, before consuming a thing), or null when `o` is not one. Never runs the object's own
  *  `next`, `Symbol.iterator` or `Symbol.toStringTag`, which a page object can all set. */
-export function drainIterator(o: object): unknown[] | null {
+function drainIterator(o: object): unknown[] | null {
     for (const next of ITERATOR_NEXTS) {
         let r: IteratorResult<unknown>;
         try { r = next.call(o); } catch { continue; }
@@ -562,6 +673,28 @@ export const TASKS_READONLY_METHODS: ReadonlySet<string> = new Set(["tail"]);
  *  off it first (`const { wait } = ml.tasks`) is put to the person too, and never told the member does not exist. */
 const TASKS_ASKING = ["wait", "cancel"];
 
+/** The `ml.vars` members a survey may call: all four. Its changes wait in a buffer the worker keeps, and reach the run only when the
+ *  script has ended for good (sw-vars-door.ts `surveyVars`), so a script put to the person has changed nothing. The worker's survey
+ *  has them, and no other realm does. */
+export const VARS_READONLY_METHODS: ReadonlySet<string> = new Set(VARS_CALLS);
+
+/** The `ml.fs` members a survey may call: Node's reads that answer data (docs/spec/FILE_ATTACHMENTS.md, "`ml.fs`"). An allow list, so
+ *  every member that writes, one that hands out a live handle, and any added later, puts the script to the person. The worker's
+ *  survey has them, and no other realm does. */
+export const FS_READONLY_METHODS: ReadonlySet<string> = new Set(["readFile", "readdir", "stat", "lstat", "access", "statfs", "realpath"]);
+
+/** The folders at the top of `ml.fs`'s disk a survey reads without asking. A list of its own: a root `ml.fs` serves later asks until it
+ *  is named here. `/` itself is free, since it holds only the roots' names. */
+export const FS_READONLY_ROOTS: ReadonlySet<string> = new Set(["files"]);
+
+/** The host's side of a survey's `ml.fs` (sw-fs-survey.ts `surveyFs`): its members, each request charged through `charge` before it is sent. */
+export type SurveyFsHost = (charge: (steps: number) => void) => Record<string, unknown>;
+
+/** The refusal of an `ml.fs` member, or a form of one, that a survey may not call. */
+export function fsAsks(what: string, name = what): NotInDialect {
+    return new NotInDialect(`ml.fs.${what} is not in the read-only dialect: it is put to the person`, { name: `ml.fs.${name}` });
+}
+
 /** The refusal of an `ml.tasks` member outside {@link TASKS_READONLY_METHODS}. */
 export function tasksAsks(key: string): NotInDialect {
     return new NotInDialect(`ml.tasks.${key} is not in the read-only dialect: it is put to the person`, { name: `ml.tasks.${key}` });
@@ -638,7 +771,7 @@ const PAGE_ML_METHODS: ReadonlySet<string> = new Set(["queryAll", "a11y"]);
 
 /** Where a survey is evaluated. `page`: the page's main world, with its DOM. `worker`: the service worker, with no
  *  DOM, where the run's own context can be read without it ever entering the page (docs/spec/CURRENT_CONTEXT.md).
- *  `policy`: a policy over one call's facts (docs/spec/POLICIES.md), with no `ml`, no DOM and no clock, whose only root
+ *  `policy`: a policy over one call's facts (docs/spec/POLICIES.md), with no `ml`, no DOM and no clock but the instant it is given, whose only root
  *  is `c`, a facade that refuses a field it does not have; `==` and `!=` are refused there (`evalPolicy`). */
 export type ReadonlyRealm = "page" | "worker" | "policy";
 
@@ -722,6 +855,16 @@ export function mlFacade(ml: unknown, reused?: string[], answerFacade?: unknown,
     // The SOURCE is unwrapped HERE, from own data properties only: handing the host an arbitrary object would let
     // it read a getter, and on the page a getter is the page's code. A third argument from the script is never
     // forwarded, so a script cannot pass its own (absent) limits.
+    const pipeLimits = (of: string): PipeLimits => ({
+        onPattern: (src: string) => {
+            const why = riskyRegex(src);
+            if (why) throw new Denied(`${of}: the pattern ${JSON.stringify(src)} has ${why}, which can run for hours on one line — it needs approval`);
+        },
+        charge: (chars: number) => meter?.charge(Math.ceil(chars / PIPE_CHARS_PER_STEP)),
+        ...(meter ? { steps: (n: number) => meter.charge(n) } : {}),
+        maxChars: MAX_STRING,
+        tooLarge: (_msg: string, stage: string): never => { throw new ResourceStop("string", { stage }); },
+    });
     const hostPipe = (ml as Record<string, unknown>)["pipe"];
     if (typeof hostPipe === "function") {
         const own = (o: object, k: string): unknown => Object.getOwnPropertyDescriptor(o, k)?.value;
@@ -737,16 +880,7 @@ export function mlFacade(ml: unknown, reused?: string[], answerFacade?: unknown,
             }
             if (stages != null && typeof stages !== "string" && !(Array.isArray(stages) && stages.every(x => typeof x === "string")))
                 throw new Error("ml.pipe's stages are a string (\"grep x | head 5\") or an array of strings, one stage each.");
-            return (hostPipe as (...a: unknown[]) => unknown).call(ml, text, Array.isArray(stages) ? [...stages] : stages, {
-                onPattern: (src: string) => {
-                    const why = riskyRegex(src);
-                    if (why) throw new Denied(`ml.pipe: the pattern ${JSON.stringify(src)} has ${why}, which can run for hours on one line — it needs approval`);
-                },
-                charge: (chars: number) => meter?.charge(Math.ceil(chars / PIPE_CHARS_PER_STEP)),
-                ...(meter ? { steps: (n: number) => meter.charge(n) } : {}),
-                maxChars: MAX_STRING,
-                tooLarge: (_msg: string, stage: string): never => { throw new ResourceStop("string", { stage }); },
-            });
+            return (hostPipe as (...a: unknown[]) => unknown).call(ml, text, Array.isArray(stages) ? [...stages] : stages, pipeLimits("ml.pipe"));
         };
     }
     // `ml.jsonPath(value, expr, { paths })` — RFC 9535 JSONPath over JSON data (json-path.ts): no eval, its own parser.
@@ -845,6 +979,55 @@ export function mlFacade(ml: unknown, reused?: string[], answerFacade?: unknown,
         };
         for (const name of TASKS_ASKING) tasks[name] = (): never => { throw tasksAsks(name); };
         out.tasks = Object.freeze(tasks);
+    }
+    // `ml.vars` — the run's kept values, over the worker's buffer for this script (sw-vars-door.ts `surveyVars`). The host gets a
+    // plain copy in the ml wire's form, never the script's own objects, with the size charged as it is copied and the call's own
+    // price before anything is read. A pipe meets the same limits as `ml.pipe`. Dispatched by IDENTITY (`onVars` in evaluator.ts).
+    const hostVars = (ml as Record<string, unknown>)["vars"];
+    if (worker && typeof hostVars === "function") {
+        const vars: Record<string, unknown> = Object.create(null);
+        for (const name of VARS_CALLS) vars[name] = (...args: unknown[]): unknown => {
+            meter?.charge(VARS_CALL_STEPS);
+            const plain = args.slice(0, name === "set" ? 1 : 2).map((x) => x === undefined ? null : plainCopy(x, 0, "ml.vars"));
+            if (name === "set" && args.length > 1) plain.push(varToWire(args[1], (chars) => meter?.charge(Math.ceil(chars / HOST_CHARS_PER_STEP))));
+            return (hostVars as (call: VarsCallName, a: unknown[], l: PipeLimits) => unknown)(name, plain, pipeLimits("ml.vars.get"));
+        };
+        out.vars = Object.freeze(vars);
+    }
+    // `ml.fs` — the run's own files, read through the reader an approved exec reads them through (sw-fs-survey.ts `surveyFs`). The host gets
+    // plain copies, and what it answers is rebuilt as data. The host charges each request before it is sent. Dispatched by IDENTITY
+    // (`onFs` in evaluator.ts).
+    const hostFs = (ml as Record<string, unknown>)["fs"];
+    if (worker && typeof hostFs === "function") {
+        const host = (hostFs as SurveyFsHost)((steps) => meter?.charge(steps));
+        const fs: Record<string, unknown> = Object.create(null);
+        for (const name of Object.keys(host)) if (typeof host[name] === "function" && !FS_READONLY_METHODS.has(name)) fs[name] = (): never => { throw fsAsks(name); };
+        for (const name of FS_READONLY_METHODS) fs[name] = (...args: unknown[]): unknown => {
+            const [path, opts] = args.slice(0, 2).map((x) => x === undefined ? undefined : plainCopy(x, 0, "ml.fs"));
+            const o = (opts !== null && typeof opts === "object" ? opts : {}) as Record<string, unknown>;
+            if (typeof path === "string") {
+                const { root } = resolveFsPath(path);
+                const asking = root === "/" ? o.recursive ? ML_FS_ROOTS.find((r) => !FS_READONLY_ROOTS.has(r)) : undefined : root !== null && !FS_READONLY_ROOTS.has(root) ? root : undefined;
+                if (asking !== undefined) throw fsAsks(`${name} under /${asking}`, name);
+            }
+            if (name === "readFile") {
+                if (o.flag !== undefined && o.flag !== null && o.flag !== "r") throw fsAsks(`${name} with a flag other than "r"`, name);
+                const enc = typeof opts === "string" ? opts : o.encoding;
+                if (enc === undefined || enc === null || enc === "buffer") throw fsAsks(`${name} without a text encoding, which answers bytes,`, name);
+            }
+            if (name === "statfs" && o.bigint) throw fsAsks(`${name} with bigint`, name);
+            return (host[name] as (...a: unknown[]) => Promise<unknown>)(path, opts).then((r) => {
+                // Text longer than the bytes it was read from, which were charged at the open. The encoding is the one the read decoded by,
+                // whatever its spelling.
+                const enc = name === "readFile" && typeof r === "string" ? encodingOf(opts) : null;
+                if (enc === "hex" || enc === "base64") meter?.charge(Math.ceil((r as string).length / HOST_CHARS_PER_STEP));
+                if (name === "stat" || name === "lstat") return fsNode(r);
+                return Array.isArray(r) ? r.map((e) => typeof e === "string" ? e : fsNode(e)) : r;
+            });
+        };
+        fs.constants = Object.freeze({ ...(host.constants as object) });
+        Object.defineProperty(fs, "promises", { value: fs });
+        out.fs = Object.freeze(fs);
     }
     // `ml.view.compile` — compile a view against an output of this run (sw-view-exec.ts). It gives a survey nothing it could
     // not read itself, and leaves nothing: a view is recorded on the step only when the survey is answered. The call is

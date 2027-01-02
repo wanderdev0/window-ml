@@ -54,7 +54,7 @@ json.dumps(_out, default=repr)
 }
 
 const STATS = `
-import math
+import re
 SCALE = 2
 NAMES = ("a", "b")
 def total(xs):
@@ -64,8 +64,8 @@ def total(xs):
     return s
 def mean(xs, ndigits=None):
     return round(total(xs) / len(xs), ndigits) if ndigits is not None else total(xs) / len(xs)
-def root(x):
-    return math.sqrt(x)
+def plain(x):
+    return re.escape(x)
 def spin(n):
     s = 0
     for i in range(n):
@@ -78,13 +78,13 @@ def spin(n):
 
 test("an admitted library is importable by a cell under its listed names, and its functions run gated", async (t) => {
     if (skip) return t.skip(skip);
-    assert.deepStrictEqual(await load(lib("stats_a", STATS, ["total", "mean", "root", "spin", "SCALE"])), { stats_a: "" });
+    assert.deepStrictEqual(await load(lib("stats_a", STATS, ["total", "mean", "plain", "spin", "SCALE"])), { stats_a: "" });
     assert.deepStrictEqual(cell("import stats_a\nreturn stats_a.total([1, 2, 3])"), { value: 6 });
     assert.deepStrictEqual(cell("from stats_a import mean\nreturn mean([1, 2])"), { value: 1.5 });
     assert.deepStrictEqual(cell("import stats_a\nreturn stats_a.SCALE"), { value: 2 });
-    // Gated inside its body exactly as a cell is: tier 3 trusts no annotation. The stdlib manifest admits math.fsum only,
+    // Gated inside its body exactly as a cell is: tier 3 trusts no annotation. `re.escape` is not in the stdlib table,
     // and the cell's step budget covers the library's loops.
-    assert.match(cell("import stats_a\nreturn stats_a.root(9)").refused, /NotInDialect.*sqrt/);
+    assert.match(cell("import stats_a\nreturn stats_a.plain('9')").refused, /NotInDialect.*escape/);
     assert.match(cell("import stats_a\nreturn stats_a.spin(1000)").refused, /NotInDialect.*step budget/);
     assert.deepStrictEqual(cell("import stats_a\nreturn stats_a.spin(10)"), { value: 100 });
     // An unlisted name is not readable, though the module has it.
@@ -146,7 +146,7 @@ test("a listed name that is not a function or a constant is refused, and a dunde
 
 test("loading the same pin again is a no-op; the library's functions run only inside a run", async (t) => {
     if (skip) return t.skip(skip);
-    assert.deepStrictEqual(await load(lib("stats_a", STATS, ["total", "mean", "root", "spin", "SCALE"])), { stats_a: "" });
+    assert.deepStrictEqual(await load(lib("stats_a", STATS, ["total", "mean", "plain", "spin", "SCALE"])), { stats_a: "" });
     const outside = py.runPython(`
 import sys
 try:
@@ -178,7 +178,7 @@ test("the shape rule refuses, with the line, every top-level statement that woul
         "X = []": 1, "X = {}": 1, "X = {1}": 1, "X = (1, [2])": 1, "X = len('a')": 1, "X = Y = ()": 0,
         "def f(acc=[]):\n    return acc": 1, "def f(*, acc={}):\n    return acc": 1, "def f(n=len):\n    return n": 1,
         "for i in range(3):\n    pass": 1, "x = [i for i in range(3)]": 1, "print(1)": 1, "if True:\n    X = 1": 1,
-        "import os": 1, "import os.path": 1, "from os import path": 1, "from . import x": 1, "from statistics import median": 1, "from math import sqrt": 1,
+        "import os": 1, "import os.path": 1, "from os import path": 1, "from . import x": 1, "from statistics import median": 1, "from re import escape": 1,
         "\"\"\"doc\"\"\"\nX = 1\nY = X": 3, "X: int": 1, "X: int = 3": 1, "f = lambda x: x": 1, "assert True": 1, "X = 1\nX += 1": 2,
     };
     for (const [src, line] of Object.entries(cases)) {

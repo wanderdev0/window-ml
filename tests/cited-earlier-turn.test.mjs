@@ -9,7 +9,8 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground, loadPageWorld } = require("./helpers");
+const { jsonResponse, loadBackground, loadPageWorld, runIdOf } = require("./helpers");
+const PAGE_RUN = runIdOf("page-run");
 
 const { TokenStore } = await import("../src/pointers/token-pipe.ts");
 const { earlierRenders, resolveOutputs } = await import("../src/pointers/answer-set.ts");
@@ -59,7 +60,7 @@ function session({ tools = ["python_exec", "exec"] } = {}) {
         lastAsked: () => String(asked.at(-1).filter((m) => m.role === "user").at(-1).content),
         modelCalls: () => asked.length,
         /** The person's message to the run, typed in the extension's own card on the tab. */
-        person: (text) => bg.send({ type: "USER_RUN_ACTION", payload: { hash: "page-run", action: "send", text, surface: "hud" } }, { tab: { id: 7, url: tab.url }, url: bg.context.chrome.runtime.getURL("sidebar.html"), frameId: 3 }),
+        person: (text) => bg.send({ type: "USER_RUN_ACTION", payload: { hash: PAGE_RUN, action: "send", text, surface: "hud" } }, { tab: { id: 7, url: tab.url }, url: bg.context.chrome.runtime.getURL("sidebar.html"), frameId: 3 }),
         /** The answer the model gives next, when no page's turn sets it. */
         script: (calls, answer) => { script = [...calls]; final = answer; atAnswer = null; },
         /** The tab's document is replaced: the same page again, or another. */
@@ -69,9 +70,9 @@ function session({ tools = ["python_exec", "exec"] } = {}) {
             script = [...calls]; final = answer; atAnswer = during; atTool = onTool;
             let reply;
             const payload = type === "START_RUN"
-                ? { runId: "page-run", task, systemPrompt: "sys", tools: tools.map(tool), model: "text-driver", think: null, maxSteps: 20, surface: "off", crossOrigin: true, toolTokens: true, seqBase, stepBase, approvalRouting: "both",
+                ? { runId: PAGE_RUN, task, systemPrompt: "sys", tools: tools.map(tool), model: "text-driver", think: null, maxSteps: 20, surface: "off", crossOrigin: true, toolTokens: true, seqBase, stepBase, approvalRouting: "both",
                     rebuild: { toolNames: tools, model: "text-driver", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: true } }
-                : { runId: "page-run", task };
+                : { runId: PAGE_RUN, task };
             void bg.send({ type, payload }, sender()).then((r) => { reply = plain(r) ?? {}; });
             for (let i = 0; i < 12000 && !reply; i++) {
                 for (const g of bg.context.__mlApprovals.list()) bg.context.__mlApprovals.resolve(g.key, true);

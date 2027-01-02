@@ -11,6 +11,7 @@ import type { ShAnswer, ShCallContext } from "./sw-shell-call";
 import { shRead, shRun } from "./sw-shell-call";
 import { forModel } from "./sw-scrub";
 import type { WorkerReadonlyOutcome } from "./sw-readonly";
+import { SURVEY_WAIT_MS, waitedOutText } from "../readonly-exec/limits";
 
 /** One `ml.sh` call a survey started: the program (`argv[0]`, as the script wrote it) and how it went so far. */
 export interface SurveyShCall { program: string; outcome: "running" | "ok" | "denied" | "refused" | "aborted" | "error" }
@@ -54,18 +55,18 @@ export function surveySh(ctx: ShCallContext, via: { run: typeof shRun; read: typ
  * The step's final result for a survey that started program calls and then reached something outside the worker's dialect.
  * Names each call by program and outcome only: no output, which has not been through the bounds a result goes through.
  * @param started the calls the survey started
- * @param why what it reached: `needs-page`, `refused` or `threw`
+ * @param why what it reached: `needs-page`, `refused` or `threw`; or `waited`, when it spent its waiting time
  * @returns the error result, with no render descriptors of its own (the caller adds the code it renders)
  */
-export function stoppedAfterCalls(started: readonly SurveyShCall[], why: "needs-page" | "refused" | "threw"): ToolRunResult {
+export function stoppedAfterCalls(started: readonly SurveyShCall[], why: "needs-page" | "refused" | "waited" | "threw"): ToolRunResult {
     const n = started.length;
     const list = started.map((c) => `${c.program.split("/").pop() || c.program}: ${c.outcome}`).join("; ");
-    const where = why === "needs-page" ? "reached for the page" : why === "refused" ? "reached something outside the worker's dialect" : "failed outside the script's own code";
-    return { result: `Error: this script started ${n} ml.sh call${n === 1 ? "" : "s"} (${list}) and then ${where}. It was stopped there and NOT run again, because running it again would make those calls twice. Put the page work in its own exec.` };
+    const where = why === "needs-page" ? "reached for the page" : why === "waited" ? waitedOutText(SURVEY_WAIT_MS) : why === "refused" ? "reached something outside the worker's dialect" : "failed outside the script's own code";
+    return { result: `Error: this script started ${n} ml.sh call${n === 1 ? "" : "s"} (${list}) and then ${where}. It was stopped there and NOT run again, because running it again would make those calls twice.${why === "waited" ? "" : " Put the page work in its own exec."}` };
 }
 
 /** What {@link guardSurvey} answers when the survey started a program and then could not finish in the worker. */
-export interface SurveyStopped { kind: "stopped"; why: "needs-page" | "refused" | "threw"; result: ToolRunResult }
+export interface SurveyStopped { kind: "stopped"; why: "needs-page" | "refused" | "waited" | "threw"; result: ToolRunResult }
 
 /**
  * Run one survey and turn every exit that would send the script on to another leg (the page, the person's approval, an isolated
@@ -82,6 +83,6 @@ export async function guardSurvey(sh: SurveySh | undefined, survey: () => Promis
         return { kind: "stopped", why: "threw", result: stoppedAfterCalls(sh.started, "threw") };
     }
     if (!sh?.started.length || w.kind === "answered") return w;
-    const why = w.kind === "needs-page" ? "needs-page" : "refused";
+    const why = w.kind === "needs-page" ? "needs-page" : w.waited ? "waited" : "refused";
     return { kind: "stopped", why, result: stoppedAfterCalls(sh.started, why) };
 }

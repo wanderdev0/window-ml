@@ -689,6 +689,30 @@ test("agent run: a DENIED navigate does NOT render a transition divider (the pag
     assert.ok(!w.shadow.querySelector(".nav-divider"), "no divider for a nav that didn't happen");
 });
 
+test("agent run: a REFUSED navigate does NOT render a transition divider", async () => {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart("nav3", "try to leave"));
+    await w.dispatch(agentStep("nav3", 1, { seq: 1, tool: "navigate", approval: "refused", arguments: { url: "https://evil.example/" }, result: "Refused by the policy." }));
+    await w.dispatch(agentResult("nav3", "Stayed put.", 1));
+    w.shadow.querySelector(".row").click();
+    await w.tick();
+    assert.ok(!w.shadow.querySelector(".nav-divider"), "no divider for a nav that didn't happen");
+});
+
+test("UPGRADE: of four stored navigates only the one that ran gets a transition divider", async () => {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart("nav4", "go places"));
+    // None of the results starts with "Error", so only the approval says which call ran.
+    const steps = [["cancelled", "cancelled", "The user cancelled the run."], ["skipped", "skipped", "No element matches the target."], ["refused", "refused", "Refused by the policy."], ["user", "ran", "Navigated."]];
+    for (const [i, [approval, host, result]] of steps.entries()) await w.dispatch(agentStep("nav4", i + 1, { seq: i + 1, tool: "navigate", approval, arguments: { url: `https://${host}.example/` }, result }));
+    await w.dispatch(agentResult("nav4", "Done.", 4));
+    w.shadow.querySelector(".row").click();
+    await w.tick();
+    const urls = [...w.shadow.querySelectorAll(".nav-divider .nav-url")].map((e) => e.textContent);
+    assert.equal(urls.length, 1, urls.join(", "));
+    assert.match(urls[0], /ran\.example/);
+});
+
 // --- what a run says about itself: the options block and the run-stats bar -------------------------------
 
 test("stream:true: live reasoning fills a live thinking block (ticking count); a real step then clears it", async () => {

@@ -53,29 +53,32 @@ interface Context { token: string }
 /** What the extension below uses of acorn's parser, which its published types leave out. */
 interface Reader { pos: number; input: string; getTokenFromCode(code: number): unknown; finishToken(type: unknown, value: unknown): unknown; updateContext(prev: unknown): void; overrideContext(c: Context): void; context: Context[] }
 
+/** Acorn's parser with its two misreadings of a dividing `/` corrected: what every reader of an exec's script parses with. */
+export const ScriptParser: typeof Parser = Parser.extend((Base) => class extends (Base as unknown as new (...a: unknown[]) => Reader) {
+    /** Acorn reads the `/` in `x.in / 2` as a division and the one in `x?.in / 2` as a regex: both are properties. */
+    override updateContext(prev: unknown): void { super.updateContext(prev === tokTypes.questionDot ? tokTypes.dot : prev); }
+
+    /** For an anonymous `async function (` acorn marks the open parenthesis as the function: the mark goes one below. */
+    override overrideContext(c: Context): void {
+        const top = this.context.length - 1;
+        if (c.token === "function" && this.context[top].token === "(") this.context[top - 1] = c;
+        else super.overrideContext(c);
+    }
+} as unknown as typeof Parser);
+
 /**
- * Acorn's parser with a pointer in code read as one name. Only the parser knows where a regex literal, a template's text or
+ * The script parser with a pointer in code read as one name. Only the parser knows where a regex literal, a template's text or
  * a comment stands, so one written in any of those is never seen here.
  * @param found called with the offsets of each pointer, in the order the parser reaches them
  */
 export function pointerParser(found?: (start: number, end: number) => void): typeof Parser {
-    return Parser.extend((Base) => class extends (Base as unknown as new (...a: unknown[]) => Reader) {
+    return ScriptParser.extend((Base) => class extends (Base as unknown as new (...a: unknown[]) => Reader) {
         override getTokenFromCode(c: number): unknown {
             const end = c === 64 ? pointerEnd(this.input, this.pos) : null;   // "@"
             if (end === null) return super.getTokenFromCode(c);
             found?.(this.pos, end);
             this.pos = end;
             return this.finishToken(tokTypes.name, "pointer");
-        }
-
-        /** Acorn reads the `/` in `x.in / 2` as a division and the one in `x?.in / 2` as a regex: both are properties. */
-        override updateContext(prev: unknown): void { super.updateContext(prev === tokTypes.questionDot ? tokTypes.dot : prev); }
-
-        /** For an anonymous `async function (` acorn marks the open parenthesis as the function: the mark goes one below. */
-        override overrideContext(c: Context): void {
-            const top = this.context.length - 1;
-            if (c.token === "function" && this.context[top].token === "(") this.context[top - 1] = c;
-            else super.overrideContext(c);
         }
     } as unknown as typeof Parser);
 }

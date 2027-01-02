@@ -9,6 +9,8 @@ import {
     T, CHAT, TEXT, PDF, PIXEL, UNREADABLE, STEP, ticks, until, held, hudOn, pageOn, sessionOf, world, settled, move, chatSend, hudSend, userCount, NOT_SENT, shownAs, judge,
     holdModel, queuedUnderSend, queuedTab, reader, answered, exported, pageBuilt, pagePayload, rebuild, RESULT, HISTORY,
 } from "./send-during-move-world.mjs";
+const { runIdOf } = (await import("node:module")).createRequire(import.meta.url)("./helpers");
+const CAPPED_RUN = runIdOf("pagecapped1");
 
 const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
 
@@ -397,7 +399,7 @@ function pageRecords(w, say = () => ({ outcome: "turn" })) {
 async function pageBuiltCapped() {
     const w = world();
     w.script.push(STEP);
-    const hash = "pagecapped1";
+    const hash = CAPPED_RUN;
     const r = await w.bg.send({ type: "START_RUN", payload: pagePayload(hash, { task: "first", rebuild, maxSteps: 1 }) }, pageOn(7));
     assert.ok(!r.error, JSON.stringify(r));
     assert.ok(await until(() => w.idle(hash)() && w.row(hash)?.status === "capped"), "the run stops at its step limit");

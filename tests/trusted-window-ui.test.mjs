@@ -367,7 +367,7 @@ for (const by of ["pointer", "key"]) {
     });
 }
 pressRows([
-    { name: "a manifest's Add (MANIFESTS)", world: async () => { const u = await advanced(); await u.type(await u.el(".man-source"), "{\"program\": \"git\"}"); return u; },
+    { name: "a manifest's Add (MANIFESTS)", world: async () => { const u = await advanced(); (await u.el(".man-add .raw-btn")).click(); await u.type(await u.el(".man-source"), "{\"program\": \"git\"}"); return u; },
         control: (u) => u.el(".man-source ~ button, .man-source + button, .man-source ~ * button"), msg: decides("MANIFESTS", (p) => p.op) },
     { name: "a stored secret's Remove (SECRET_REGISTRY)", world: advanced, control: (u) => u.el("button[aria-label='Remove the secret TOKEN']"), msg: decides("SECRET_REGISTRY", (p) => p.op) },
     { name: "a library's Remove (LIBRARIES)", world: advanced, control: (u) => u.el("button[aria-label='Remove the library stats_lib']"), msg: decides("LIBRARIES", (p) => p.op) },
@@ -1004,7 +1004,7 @@ for (const [name, world, field, hash] of [
 
 // What a Stop takes back is answered as a refused send: the whole of it returns to a box, under the Stop's own sentence.
 const STOPPED = ["Your message was not sent: you stopped all runs.", "Your message was not sent: you stopped this session."];
-const ATTACHED = { image: ["shot.png", "image/png", "png"], text: ["notes.txt", "text/plain", "line one\n"], pdf: ["report.pdf", "application/pdf", "%PDF-1.7"] };
+const ATTACHED = { image: ["shot.png", "image/png", new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], text: ["notes.txt", "text/plain", "line one\n"], pdf: ["report.pdf", "application/pdf", "%PDF-1.7"] };
 /** Attach files through a box's file input, as a person picks them. */
 async function attach(u, input, picked) {
     const el = await u.el(input);

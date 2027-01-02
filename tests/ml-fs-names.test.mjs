@@ -325,8 +325,8 @@ test("the mode bit of copyFile is fs.constants.COPYFILE_EXCL, as Node's", () => 
  *  ml.fs pieces are pinned, so another lane's doc edit elsewhere does not trip this row. */
 const MAIN_ML_FS_TEXT = Object.freeze({
     contractIface: "4b862fd8569ec4774b7a95dee84420f8e2cfd5867bdcb10eade8ea217e9d4608",
-    contractMember: "acc01203bc988ed68b5dc720321fbc3fd2ef6b5d460497b0cfd2475b2ebdac0f",
-    docsMember: "7fc4c5095035ab3e9e710122c310e6c2c4e33d672c0e248795efa50a19850645",
+    contractMember: "f6441cf2b805b82628e6a744cd2fc083f74952fea684a829814606d6174e8f2e",
+    docsMember: "7f2d79c466e9170fb7179e86e923593336c81812236a31efc0d5f217feb3f898",
     docsType: "c2266fed62420f6bbd64514eb4740f1783ea923d88f31b8de1e98458d67b6a3a",
 });
 

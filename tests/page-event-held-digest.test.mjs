@@ -3,10 +3,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
-const { digestHold, jsonResponse, loadBackground, pageKey } = createRequire(import.meta.url)("./helpers");
+const { digestHold, jsonResponse, loadBackground, pageKey, runIdOf } = createRequire(import.meta.url)("./helpers");
 
 const T = { timeout: 20000 };
-const ORIGIN = "https://site.example", SITE = `${ORIGIN}/page`, OWN = "page0001", KEY = pageKey(ORIGIN, OWN);
+const ORIGIN = "https://site.example", SITE = `${ORIGIN}/page`, OWN = runIdOf("page0001"), KEY = pageKey(ORIGIN, OWN);
 const page = { tab: { id: 7, url: SITE, title: "Site title" }, url: SITE, origin: ORIGIN, frameId: 0 };
 const ev = (hash, kind, over) => ({ kind, id: hash, ts: 1, save: false, session: { hash, turn: 0 }, ...over });
 const start = ev(OWN, "agent", { task: "the page's own", model: "m", maxSteps: 5, config: null });
@@ -105,7 +105,7 @@ for (const type of ["ML_DEBUG_EVENT", "ML_SESSION_EVENT"]) for (const overtaken 
 
 test("a page's events whose run the worker takes while they are held go to that run, within its bounds, and make no session of their own", T, async () => {
     // guards: src/background.ts indexPageEvent, `const now = workerClaimOf(ev)`
-    const PARENT = "page0002";
+    const PARENT = runIdOf("page0002");
     // The run's start is being judged here, so the worker has no claim on its hash yet. The start names a fork's parent:
     // its own hash was digested for the START_RUN, so the parent's digest is the one left to hold.
     const onPresence = async () => {

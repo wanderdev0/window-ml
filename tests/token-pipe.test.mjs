@@ -680,7 +680,7 @@ test("the file-links sentence ships only where the run's code can name a /files/
     assert.doesNotMatch(FILE_LINKS_CLAUSE, / {2}/, "no run of two spaces");
     const count = (f) => composeSystemPrompt(f).split(FILE_LINKS_CLAUSE).length - 1;
     assert.equal(count({ names: ["exec"] }), 1, "an attended exec has ml.fs");
-    assert.equal(count({ names: ["exec"], unattended: true }), 0, "an unattended exec is the read-only dialect, with no ml.fs");
+    assert.equal(count({ names: ["exec"], unattended: true }), 1, "an unattended exec is the read-only dialect, which reads /files/ through ml.fs");
     assert.equal(count({ names: ["python_exec"], unattended: true }), 1, "a read-only cell reads /files/");
     assert.equal(count({ names: ["exec", "python_exec"], unattended: true }), 1, "once");
     assert.equal(count({ names: ["read_page", "agent_api_docs"] }), 0, "no code tool");

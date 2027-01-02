@@ -237,6 +237,8 @@ export interface ExportResume {
     /** What the run's Python namespace kept, as the divider says it ("Python: kept 12 names", "Python: started fresh at
      *  <ISO>, because …"). Absent when the run has no Python, or the resume was recorded before this was. */
     python?: string;
+    /** True when it resumed with no tab because its tab, still open, shows another page. Absent otherwise. */
+    tabMoved?: true;
 }
 
 /** One line the runtime said about a session, with registered secrets masked. */
@@ -343,8 +345,8 @@ export interface ExportMessage {
     /** User role only: this message is a detached call's result (its task id, docs/spec/ASYNC_CALLS.md), which the run
      *  inbox carried to the model. No person typed it. */
     task?: string;
-    /** On a message with `task`: the model was given a picture with this result that `images` does not hold, because it
-     *  is not a picture format a transcript draws ("type") or is too large ("size"). */
+    /** On a message with `task`: a picture came with this result and is left out, because it is not a picture format a
+     *  transcript draws ("type") or is too large ("size"). */
     imageRefused?: "type" | "size";
     /** User role only: this message is a line the worker said to the model (`agent-notice-say`), and which: "files" for
      *  files the run was writing that were discarded unsaved; a reader may meet a source it does not know. No person typed it. */
@@ -368,8 +370,8 @@ export interface ExportMessage {
 
 /* ------------------------------- steps ------------------------------- */
 
-/** One nested ask as an export records it: a {@link StepAsk} without its `site`, which only the sidebar's step card and the chat page draw. */
-export interface ExportedAsk extends Omit<StepAsk, "site"> {}
+/** One nested ask as an export records it: a {@link StepAsk} without its `site` and `at`, which only the sidebar's step card and the chat page draw. */
+export interface ExportedAsk extends Omit<StepAsk, "site" | "at"> {}
 
 /**
  * One agent step: either a thought, or a tool call with its arguments and result.
@@ -472,8 +474,8 @@ export interface ExportStep {
     token?: string;
 
     /** How a privileged call was approved: auto-approved by the read-only interpreter or
-     *  sandbox, consented by origin, approved by the user, denied, and so on. Absent
-     *  when the tool needed no approval. */
+     *  sandbox, consented by origin, approved by the user, denied by a person, refused with
+     *  no person's Deny (`refused`), and so on. Absent when the tool needed no approval. */
     approval?: string;
     /** Grants this step created / reused, for privileged fetches. */
     grants?: PersistGrant[];
@@ -514,6 +516,8 @@ export interface ExportStep {
     /** What was fed back into the model's context off the back of this step (a crop
      *  after a `locate`, say), and why. */
     feedback?: ToolFeedback;
+    /** A picture that came with this step is left out, and why: not a format a transcript draws ("type"), or too large ("size"). */
+    imageRefused?: "type" | "size";
 
     /**
      * Token counts for the model call that produced this step. In practice this sits on

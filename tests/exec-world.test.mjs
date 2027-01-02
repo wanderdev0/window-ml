@@ -11,7 +11,8 @@ import { join } from "node:path";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
+const PAGE_RUN = runIdOf("pagerun1");
 const { routeExec, pageGlobalHint, PAGE_GLOBAL_HINT, withoutWorld, EXEC_REASONS, surveyMayEnterPage } = await import("../src/sw/exec-routing.ts");
 const { BUILD_DEFAULT_WORLD, defaultExecWorld, DEFAULT_CONFIG } = await import("../src/contract/contract-config.ts");
 const { pageWorldRefusal, EXEC_WORLD_PARAM } = await import("../src/tools/tool-details.ts");
@@ -22,9 +23,9 @@ const ROOT = new URL("..", import.meta.url).pathname;
 
 // --- the route: every input ---
 
-const SCRIPTS = { plain: "document.title = 'x'; return 1", pointer: "return @tool:exec.length", current: "return ml.current.messages.length", settings: "return ml.settings().theme.value", sh: "return (await ml.sh.run([\"ls\"])).code", tasks: "return (await ml.tasks.wait('t1')).text", fs: "return await ml.fs.readFile(\"/files/x\", \"utf8\")", view: "return await ml.view.compile(\"({ data }) => <Text>{data.a}</Text>\", \"@tool:a1b2c3d\")", "dynamic-tools": "return await ml.dynamicTools.srv1.search({ q: 'x' })" };
+const SCRIPTS = { plain: "document.title = 'x'; return 1", pointer: "return @tool:exec.length", current: "return ml.current.messages.length", settings: "return ml.settings().theme.value", sh: "return (await ml.sh.run([\"ls\"])).code", tasks: "return (await ml.tasks.wait('t1')).text", fs: "return await ml.fs.readFile(\"/files/x\", \"utf8\")", vars: "return await ml.vars.get('rows')", view: "return await ml.view.compile(\"({ data }) => <Text>{data.a}</Text>\", \"@tool:a1b2c3d\")", "dynamic-tools": "return await ml.dynamicTools.srv1.search({ q: 'x' })" };
 /** Each policy that forces isolation, and none: [approved page, script]. */
-const FORCED = { pointer: [true, SCRIPTS.pointer], current: [true, SCRIPTS.current], sh: [true, SCRIPTS.sh], tasks: [true, SCRIPTS.tasks], view: [true, SCRIPTS.view], "unapproved-page": [false, SCRIPTS.plain], none: [true, SCRIPTS.plain] };
+const FORCED = { pointer: [true, SCRIPTS.pointer], current: [true, SCRIPTS.current], sh: [true, SCRIPTS.sh], tasks: [true, SCRIPTS.tasks], vars: [true, SCRIPTS.vars], view: [true, SCRIPTS.view], "unapproved-page": [false, SCRIPTS.plain], none: [true, SCRIPTS.plain] };
 const AVAIL = { userScripts: { userScripts: true, cdp: false }, cdp: { userScripts: false, cdp: true }, none: { userScripts: false, cdp: false } };
 
 /**
@@ -57,7 +58,7 @@ test("the route for every world asked, default world, isolation and policy", () 
         if (r.where === "refused") assert.match(r.result, /^Error: /);
         n++;
     }
-    assert.equal(n, 3 * 2 * 3 * 7);
+    assert.equal(n, 3 * 2 * 3 * 8);
 });
 
 test("the default world, given nothing: a plain exec on an approved page runs in the page's world, as before this parameter", () => {
@@ -70,7 +71,7 @@ test("each refusal of a world says why and what to do instead, and never suggest
     const none = AVAIL.none;
     const iso = routeExec(SCRIPTS.plain, true, none, { world: "isolated" }).result;
     assert.match(iso, /world "isolated" was asked for and no isolated world is available.*Settings → Advanced.*or omit world\.$/);
-    for (const [forced, why] of [["pointer", "it reads pointer values"], ["current", "it reads ml.current"], ["sh", "it runs programs through ml.sh"], ["view", "it compiles views through ml.view"], ["unapproved-page", "this site is not approved for window.ml"]]) {
+    for (const [forced, why] of [["pointer", "it reads pointer values"], ["current", "it reads ml.current"], ["sh", "it runs programs through ml.sh"], ["vars", "it uses the run's values through ml.vars"], ["view", "it compiles views through ml.view"], ["unapproved-page", "this site is not approved for window.ml"]]) {
         const [approved, js] = FORCED[forced];
         const page = routeExec(js, approved, AVAIL.userScripts, { world: "page" }).result;
         assert.equal(page, `Error: world "page" is refused here: ${why}, so this exec runs only in an isolated world. Omit world.`);
@@ -254,7 +255,7 @@ async function worldRun(calls, { us = true, approved = true, config = {}, autoRO
     });
     const panel = bg.connect("ml-devtools");
     panel.send({ type: "ml-devtools-init", tabId: 7 });
-    let hash = "pagerun1";
+    let hash = PAGE_RUN;
     if (builtBy === "worker") ({ hash } = await bg.context.__mlStartUserRunForTest(7, { task: "calls", surface: "hud" }));
     else {
         // A run the PAGE built (START_RUN): its exec is the page's own tool, run in the page's world.
@@ -424,7 +425,7 @@ test("on the default build, a world-less read-only survey still auto-answers on 
 
 /** Every reason, placed: `page` keeps the survey's page leg, `script` is read off the script and loses it, `call` is
  *  never read off the script (the page's approval, the call's `world`, the default world). An unplaced one fails. */
-const LEG = { plain: "page", sh: "script", "dynamic-tools": "script", tasks: "script", fs: "script", view: "script", current: "script", settings: "script", pointer: "script", "unapproved-page": "call", "kept-name": "call", requested: "call", default: "call" };
+const LEG = { plain: "page", sh: "script", "dynamic-tools": "script", tasks: "script", fs: "script", vars: "script", view: "script", current: "script", settings: "script", pointer: "script", "unapproved-page": "call", "kept-name": "call", requested: "call", default: "call" };
 
 test("every route reason is placed for the survey's page leg, and only a plain script keeps it", () => {
     assert.deepEqual([...EXEC_REASONS].sort(), Object.keys(LEG).sort(), `a reason is not placed: ${EXEC_REASONS.filter((r) => !(r in LEG))}`);

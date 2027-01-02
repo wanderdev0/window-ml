@@ -1083,6 +1083,7 @@ textarea.cinput { resize: none; overflow-y: auto; line-height: 1.5; font: inheri
 /* Past the per-message cap: the images that do not fit, faded with a warning edge, and the reason above the strip. */
 .cthumb.over { border-color: var(--warn); opacity: 0.45; }
 .cthumbs-why { flex-basis: 100%; color: var(--warn); font-size: 0.85em; }
+.cthumbs-why.waiting { color: var(--fg-dim); }
 /* INSIDE the top-right corner (the thumb clips overflow for its rounded image, so a negative offset was
    cut off) — a translucent backing keeps the × legible over any screenshot. */
 .cthumb-x { position: absolute; top: 2px; right: 2px; width: 15px; height: 15px; line-height: 13px; text-align: center;
@@ -2908,6 +2909,11 @@ span.md-link:hover { text-decoration-style: solid; }
    border, so a number box one visual row tall left a gap in the rule beside every wrapped line. The number
    itself still sits on the first row (block content starts at the top). */
 pre.code.numbered code.hljs { display: block; padding-left: 0; }
+/* The theme's right padding goes into the row, so a tinted row reaches the box's edge, also scrolled sideways. */
+pre.numbered:not(.dlines) code.hljs { padding-right: 0; }
+pre.code.numbered:not(.dlines) .cline .lcode { padding-right: 1em; }
+/* A margin note is no `.cline`, so it keeps the same space itself (its own font is .86em). */
+pre.code.numbered:not(.dlines) .lnote { margin-right: calc(1em / .86); }
 /* ONE LINE OF A NUMBERED CODE BLOCK — its line-number gutter cell, then the code. */
 .cline { display: flex; align-items: stretch; }
 /* WHERE LINES DO NOT WRAP (the file viewer never wraps them), every row is as wide as the longest: a sticky number
@@ -3448,17 +3454,17 @@ html[data-surface="card"] .appr-btn.no:hover {
 .card-work-trace .astep.tool { border-left: none; padding-left: 0; margin: 5px 0; }
 .card-work-trace .astep .tool-name { color: var(--fg); }
 /* Hide the noisy auto-approved/skipped badges; keep the HUMAN decisions as a small round icon
-   (green ✓ approved / red ✕ denied), explained on hover. */
+   (green ✓ approved / red ✕ denied or refused), explained on hover. */
 .card-work-trace .appr-badge { display: none; }
-.card-work-trace .appr-user, .card-work-trace .appr-denied { display: inline-flex; }
-.card-work-trace .appr-user .appr, .card-work-trace .appr-denied .appr {
+.card-work-trace .appr-user, .card-work-trace .appr-denied, .card-work-trace .appr-refused { display: inline-flex; }
+.card-work-trace .appr-user .appr, .card-work-trace .appr-denied .appr, .card-work-trace .appr-refused .appr {
     width: 15px; height: 15px; padding: 0; border-radius: 50%; font-size: 0; line-height: 0;
     background: transparent; border: 1.5px solid;   /* OUTLINED ring — contrasts better than a filled blob */
     display: inline-flex; align-items: center; justify-content: center; }
 .card-work-trace .appr-user .appr { border-color: var(--ok); }
-.card-work-trace .appr-denied .appr { border-color: var(--err); }
+.card-work-trace .appr-denied .appr, .card-work-trace .appr-refused .appr { border-color: var(--err); }
 .card-work-trace .appr-user .appr::before { content: "✓"; font: 800 8px/1 system-ui, sans-serif; color: var(--ok); }
-.card-work-trace .appr-denied .appr::before { content: "✕"; font: 800 7px/1 system-ui, sans-serif; color: var(--err); }
+.card-work-trace .appr-denied .appr::before, .card-work-trace .appr-refused .appr::before { content: "✕"; font: 800 7px/1 system-ui, sans-serif; color: var(--err); }
 /* On-demand "Explain this Python/JS" affordance in the Show-work trace. */
 .step-explain-btn { margin-top: 5px; background: transparent; border: 1px dashed var(--border); border-radius: 6px;
     color: var(--fg-dim); font: inherit; font-size: .88em; padding: 3px 9px; cursor: pointer; }
@@ -3792,6 +3798,9 @@ html[data-focus] .action-verb { font-weight: 500; }
 /* The room under such a form. */
 .pol-add { margin-bottom: 10px; }
 .pol-add select { align-self: flex-start; max-width: 100%; font-size: 0.9em; padding: 2px 4px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--fg); }
+/* The line over the manifest add form's JSON: its name, and the button that swaps tree and source at the right end. */
+.man-json-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.man-json-head .perm-label { margin-top: 0; }
 /* One session's run policies, under its hash. */
 .pol-run { margin-top: 8px; }
 /* The one-time notice that the self-approval list moved from hosts to origins, with its Dismiss. */
@@ -3959,9 +3968,10 @@ html[data-focus] .action-verb { font-weight: 500; }
 .cline.cline-paused { background: color-mix(in srgb, var(--warn) 14%, transparent); }
 .cline.cline-paused .lno { color: var(--warn); font-weight: 600; background: color-mix(in srgb, var(--warn) 14%, var(--code-surface)); }
 /* The arrow in the gutter of the line a paused cell is on (an img with its own label), drawn as a shape rather than a glyph so no
-   font's metrics place it: centred on the row, whose `.lno` is the positioned ancestor. */
-.cline-pause-arrow { position: absolute; left: 2px; top: 50%; width: 5px; height: 7px; transform: translateY(-50%); background: currentColor; clip-path: polygon(0 0, 100% 50%, 0 100%); }
-/* The exact expression a paused cell is on, boxed: drawn as adjacent pieces (the highlighter's tags split it), so only the
+   font's metrics place it: centred on the row, whose `.lno` is the positioned ancestor, in the space after the number, which
+   is there whatever the number's digits. */
+.cline-pause-arrow { position: absolute; right: 1px; top: 50%; width: 5px; height: 7px; transform: translateY(-50%); background: currentColor; clip-path: polygon(0 0, 100% 50%, 0 100%); }
+/* The exact expression a paused cell is on, or the one the read-only dialect refused (`askWhy.at`), boxed: drawn as adjacent pieces (the highlighter's tags split it), so only the
    first and last piece carry a side edge. */
 .site-box { background: color-mix(in srgb, var(--warn) 30%, transparent); box-shadow: inset 0 1px var(--warn), inset 0 -1px var(--warn); }
 /* The first piece of the box on the row the expression starts: its left edge. */

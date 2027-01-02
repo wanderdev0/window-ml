@@ -2,6 +2,7 @@
 
 import { quotedPath } from "../python/files-reader";
 import { holdsRefusedChar, NEW_NAME_SENTENCE } from "../session/new-name";
+import { toB64 } from "./plain-b64";
 
 /** The most bytes `readFile` returns whole: past it, read by range (`open` and `handle.read`). */
 export const ML_FS_READFILE_MAX = 8 * 1024 * 1024;
@@ -83,19 +84,6 @@ export function decode(b: Uint8Array, enc: Encoding): string {
     let h = "";
     for (const x of b) h += x.toString(16).padStart(2, "0");
     return h;
-}
-
-/** The base64 alphabet. Coded here rather than with `atob`/`btoa`: the world's globals are not this module's to rely on. */
-export const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-/** Bytes as base64, as Node's `Buffer.toString("base64")` writes them. */
-export function toB64(b: Uint8Array): string {
-    let s = "";
-    for (let i = 0; i < b.length; i += 3) {
-        const x = (b[i] << 16) | ((b[i + 1] ?? 0) << 8) | (b[i + 2] ?? 0);
-        s += B64[(x >> 18) & 63] + B64[(x >> 12) & 63] + (i + 1 < b.length ? B64[(x >> 6) & 63] : "=") + (i + 2 < b.length ? B64[x & 63] : "=");
-    }
-    return s;
 }
 
 /** A member's last argument is a callback: the callback form, refused at the call. */

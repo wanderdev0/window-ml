@@ -456,7 +456,9 @@ test("each why the sandbox reports reaches the model as its own sentence: an int
     const none = pyCancelText({ how: "killed", why: "no-channel" });
     assert.match(none, /no way to interrupt/);
     assert.doesNotMatch(none, /inside a C function|C call held|SIGINT/);
-    for (const t of [unread, swallowed, none]) assert.match(t, /names are lost/, `the cost stays stated: ${t}`);
+    const crashed = pyCancelText({ how: "killed", why: "crashed" });
+    assert.equal(crashed, "the Python interpreter crashed before the cell ended, so the sandbox was terminated; this run's names are lost.");
+    for (const t of [unread, swallowed, none, crashed]) assert.match(t, /names are lost/, `the cost stays stated: ${t}`);
 });
 
 // --- what a stop that is not the model's says of the run's names ---
@@ -929,7 +931,7 @@ async function nextTurn(runId) {
 const taskRecs = async (run, kind) => (await runLog.forRun(run)).filter((e) => e.subsystem === "task" && e.kind === kind);
 
 test("a detached cell is written through as a v1 row with its ref; its end, then its delivery, are written too", T, async () => {
-    const c = await detached({ carry: () => ({ image: "data:image/png;base64,AAAA" }) });
+    const c = await detached({ carry: () => ({ image: "data:image/png;base64,iVBORw0KGgo=" }) });
     let rows = stored(c.runId);
     assert.equal(rows.length, 1);
     assert.deepEqual({ v: rows[0].v, id: rows[0].id, tool: rows[0].tool, status: rows[0].status, delivered: rows[0].delivered, ref: rows[0].ref }, { v: 1, id: c.r.id, tool: "python_exec", status: "running", delivered: false, ref: { kind: "py", cell: c.id, capMs: PY_DETACHED_MAX_MS } }, "the ref carries the cap the sandbox applied (none given: the ceiling)");
@@ -939,7 +941,7 @@ test("a detached cell is written through as a v1 row with its ref; its end, then
     await until(() => stored(c.runId)[0].status === "done");
     rows = stored(c.runId);
     assert.equal(rows[0].text, "out: x");
-    assert.equal(rows[0].image, "data:image/png;base64,AAAA");
+    assert.equal(rows[0].image, "data:image/png;base64,iVBORw0KGgo=");
     assert.equal(typeof rows[0].endedMs, "number");
     assert.equal(rows[0].delivered, false, "queued, not read");
     for (const forbidden of ["exec", "waiter", "ending", "settle"]) assert.equal(forbidden in rows[0], false, `${forbidden} must never be stored`);

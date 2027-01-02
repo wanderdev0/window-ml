@@ -417,7 +417,7 @@ async function cutThenLock(cutCell) {
     process.on("unhandledRejection", onErr);
     try {
         const a = await cell(cutCell);
-        assert.match(String(a.error), /callbacks this cell queued were dropped at the spend's deadline/, "the spin was cut (else this proves nothing)");
+        assert.match(String(a.error), /callbacks this cell queued were dropped at the spend's deadline/, `the spin was cut (else this proves nothing); the cell said: ${String(a.error)}`);
         const b = await cell(LOCK_STATE);
         await new Promise((r) => realSetTimeout(r, 50));
         return { b, thrown };

@@ -12,13 +12,13 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
-const { jsonResponse, pageKey, loadBackground } = require("./helpers");
+const { jsonResponse, pageKey, loadBackground, runIdOf } = require("./helpers");
 
 const T = { timeout: 10000 };
 const CHAT = "chrome-extension://test/chat.html";
 const CARD = { url: "chrome-extension://test/sidebar.html", tab: { id: 9 }, frameId: 3 };
 const PAGE = { url: "https://evil.example/", origin: "https://evil.example", tab: { id: 9, url: "https://evil.example/" }, frameId: 0 };
-const HASH = "aaaa0001";
+const HASH = runIdOf("aaaa0001");
 const PATH = "agent/a.txt";
 const TARGET = { hash: HASH, path: PATH };
 const URL_AT = `${CHAT}#/s/local:${HASH}`;

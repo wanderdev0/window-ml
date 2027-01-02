@@ -109,8 +109,32 @@ model's call index and nothing may put a call the model never made into it.
 own text (`AskSite`: 1-based lines, 0-based UTF-16 columns, the end exclusive), which the facade reads off the cell's frame
 (`co_positions()` of the CALL instruction). The worker checks it (`askSiteOf`, a bad one is ignored, never refused), the
 member that raises the ask (`sh.*`, `fetch`, `table`'s Sheet) puts it on the ask's `site`, and the sidebar's step card (and the chat page) draws
-it on the cell's code while the ask waits: an arrow in the gutter, the rows tinted, the expression boxed. Nothing decides on
+it on the cell's code while the ask waits: the expression boxed, and an arrow at the line the cell is stopped on (next paragraph). Nothing decides on
 it, no model reads it, and neither export carries it. The chat page draws it through the same shared step view; the phone ignores it for now. JavaScript cells send none.
+
+**Where the cell is stopped (`site.at` and `ML_STOPPED`, display only).** A call and the place its cell waits are two places:
+`a = ml.sh.run(x); b = ml.sh.run(y); await asyncio.gather(a, b)` asks for lines 1 and 2 and is stopped on line 3. The runner
+awaits the cell through a small driver (`_Drive`, ml-facade.ts) that hands `send`, `throw` and `close` through unchanged, so it
+is told each stop and each resume. The driver changes nothing a cell can see: a return value, the whole text of a traceback, a
+cancel, a Stop and `close` read as they do without it. At a stop it reads the innermost frame of the cell's own file along `cr_await`, on exact
+coroutines only, and a position only: no locals. A call that waits in place (`ml.fetch`, `ml.table`) is stopped at itself. The
+place goes with a call as `site.at`, a span or null (running, or it cannot be told); an older sandbox sends none. While a call
+waits, a new place goes as `ML_STOPPED` (`client`, `run`, `at`), at most one per `STOPPED_NOTE_MS` (250 ms), the newest, and
+none once every call is answered. The offscreen document stamps the client and the run from its own record of the cell, as for a
+call; the worker takes a note only for an open client, from that client's own sender and for its run, and says nothing to any
+other. No page can send one: `ML_STOPPED` is not in the page relay's `HANDLE_MAP`, so a page's message of that type goes nowhere,
+and the worker checks the sender against the one the client was opened for. The step and the task are the worker's own record of the client.
+
+The worker holds the place to its own copy of the code (`stoppedSiteIn`): it starts on the keyword `await` as a token, ends where
+a token ends with its brackets whole, or is the ask's own checked call. Anything else is null, and no arrow is drawn. The limit: a
+cell can point the arrow at another `await` of its own code. It moves no box, raises, answers and times no ask, and is on no
+settled ask. A Stop, the time limit and the cell's own end take the arrow away with the ask it sits on. A detached cell keeps
+its arrow: its asks wait with the task, and the place is held to the task's own code. Neither export carries it, no model reads it, and `ml.__events()` and an event a page adds lose it.
+
+A debugger stops a whole thread; here the cell is stopped at one `await` while other tasks of it may still run, and the arrow is on the
+cell's own body, as VS Code's is on the selected frame. `async for` and `async with` wait with no `await` keyword on the line, so
+they draw no arrow. A cell inside the read-only dialect has no `await` and never meets the driver. The driver costs about 15
+microseconds a stop (rough: 100,000 stops, two runs each way).
 
 **What the call's variables held (`site.values`, display only).** Beside the span a Python cell may send name and text
 pairs, at most 400 UTF-16 units each, read at the call by exact type: `None`, booleans, numbers, strings, and lists, tuples
@@ -122,6 +146,20 @@ shows that argument as a fact. There are none without a kept `site`, for a run p
 cannot be read. They are the cell's own claim: they are on the ask from its first event, no fact, gate or policy holds one,
 and the model reads none. Both exports label them "values the code reported at the call, not shown to the model". A page
 gets none: `ml.__events()` carries no ask's values, and an event a page adds loses them.
+
+A name followed by at most three simple subscripts (`urls[i]`, `row["url"]`, `m[0][-1]`) gives the element's value under the
+same rule, before the names, and the container's own value is left out. An index is a bare name, a whole number or a plain quoted
+key of at most 40 characters; the pair's name is the subscript exactly as the code spells it, without spaces, and the worker
+keeps one only when the call's arguments spell it in its own copy. A container is exactly a `list`, `tuple` or `dict` and an
+index exactly an `int` or a `str` (no `bool`, no subclass), so no `__getitem__`, `__missing__`, `__index__`, `__hash__` or `__eq__`
+of the cell's runs. A list or tuple is read by position after a range check. A dict is walked for the first key of the
+index's own type that equals it, never looked up, since a lookup would compare the cell's own keys. All the subscripts of one
+call share 10,000 entries of walking; a dict longer than what is left of them gives nothing. Names are read from the frame's names as
+plain text keys, and a namespace of any other kind gives no values. A key that Python finds by equality across types (`d[1]` on a key `True` or `1.0`) gives nothing here,
+since only a key of the index's exact type is matched. A missing key, a place out of range or any other index gives nothing for the subscript, and the names
+still show. The values are as they are when the call is made, after its arguments ran, not as the call received them: `f(a[i], a.clear())`
+gives nothing for `a[i]`. A debugger evaluates any expression it is asked to (VS Code, IntelliJ); here only lookups that run
+no code of the cell are made.
 
 ## One budget a cell
 
@@ -162,6 +200,7 @@ approved; the read-only realm's members have no Python caller yet.
 | `settings` | built | served to a client bound to a run the worker built; reachable as the row above | packages, step 1 |
 | `sh.run`, `sh.read`, `sh.put` | built | served to an approved client that a running step of its run opened; never inside the dialect | none |
 | `tasks.wait`, `tasks.cancel`, `tasks.tail` | built, isolated world and (`tail` only) the worker's read-only survey ([`ONE_EXECUTOR.md`](ONE_EXECUTOR.md)); not in the JS sandbox | built, synchronous, for a cell of a run the worker built; in the dialect `tail` is served, and `wait` and `cancel` ask | none |
+| `vars.get`, `vars.set`, `vars.keys`, `vars.delete` | built, isolated world, the worker's read-only survey and the JS sandbox (which cannot read a table) ([`ONE_EXECUTOR.md`](ONE_EXECUTOR.md), section 4) | built, synchronous, for a cell of a run the worker built; served in the dialect too, where changes are kept when the cell ends | none |
 | `view.compile` | built ([`PROVENANCE_TEMPLATES.md`](PROVENANCE_TEMPLATES.md), "Where it is reachable") | served, in both realms, for a cell of a run the worker built, and named in no list of members until the facade has it; rows: `tests/ml-view-wire.test.mjs` | packages, after the worker side |
 | `names` | no member (JS has `ml.state`) | NOT built; ruling 99; not the store (`ml.vars`, [`ONE_EXECUTOR.md`](ONE_EXECUTOR.md), section 4), which is a separate member | packages, step 2 |
 | `table` | built (#2043) | built, synchronous (2026-11-24; [`ML_TABLE.md`](ML_TABLE.md), "Page callers"); red-team rows: `tests/redteam-python-table.test.mjs`, `tests/redteam-ml-table.test.mjs` | packages, step 3 |

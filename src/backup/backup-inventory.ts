@@ -157,6 +157,7 @@ export const INVENTORY: readonly InventoryEntry[] = [
     local("ml_manifests_global", "manifests", "a stored manifest's pin names a file on this machine, and an unpinned one would describe another machine's program unchecked"),
     local("ml_manifests_workspace", "manifests", "keyed by a workspace root's realpath on this machine; the same reason as ml_manifests_global"),
     local("ml_libraries_global", "manifests", "a tier 3 Python library is the person's approval of a file read on this machine; restored elsewhere it would admit an import nobody approved there"),
+    local("ml_libraries_restart_owed", "run-state", "a restart this browser's Python sandboxes still owe a removed library; another machine's sandboxes never loaded it"),
     local("ml_synthetic_traffic", "run-state", "marks this browser's requests as synthetic (a bench switch); restoring it would relabel real use"),
     local("ml_stream_end_seen", "cache", "which (endpoint, model) pairs have ended a streamed answer with its end marker; relearned from the next whole answer, and another machine's servers may differ", "never"),
     local("ml_wants_reasoning", "cache", "which (endpoint, model) pairs answered 400 until the assistant's thinking was passed back; relearned on the first refusal, and another machine's servers may differ", "never"),

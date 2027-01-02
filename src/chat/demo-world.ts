@@ -7,6 +7,7 @@
 import type { MlDebugEvent } from "../contract/contract-debug";
 import { SESSION_CONTRACT_VERSION, type Grant, type RuntimeInfo, type SessionSummary } from "../session/session-host";
 import { FakeHost } from "./fake-host";
+import { FARES_PLOT } from "./fake-png";
 
 const EVERY: Grant[] = [{ scope: "view" }, { scope: "drive" }, { scope: "approve" }, { scope: "screen" }, { scope: "admin" }];
 
@@ -163,16 +164,6 @@ export function demoHost(now = Date.now(), opts: { latencyMs?: number; streamMs?
     // the thing worth looking at is that a citation does NOT read like the prose around it: it is a transclusion of
     // something a tool actually produced, and the page says so.
     const pt = DEMO.pointers.split(":")[1];
-    const PLOT_SVG = "data:image/svg+xml;utf8," + encodeURIComponent(
-        `<svg xmlns="http://www.w3.org/2000/svg" width="420" height="220" viewBox="0 0 420 220">
-            <rect width="420" height="220" fill="#ffffff"/>
-            <line x1="52" y1="180" x2="400" y2="180" stroke="#9ca3af"/>
-            <line x1="52" y1="20" x2="52" y2="180" stroke="#9ca3af"/>
-            ${[["HV", 96, "#60a5fa"], ["TP", 118, "#818cf8"], ["KL", 131, "#f472b6"]].map(([n, v, c], i) =>
-        `<rect x="${86 + i * 100}" y="${180 - (v as number)}" width="56" height="${v}" fill="${c}"/>
-             <text x="${114 + i * 100}" y="196" font-family="system-ui" font-size="12" fill="#374151" text-anchor="middle">${n}</text>
-             <text x="${114 + i * 100}" y="${172 - (v as number)}" font-family="system-ui" font-size="12" fill="#374151" text-anchor="middle">€${v}</text>`).join("")}
-        </svg>`.replace(/\s+/g, " "));
     const POINTER_PY = "import pandas as pd\ndf = pd.DataFrame({'airline': ['TP', 'HV', 'KL'], 'price': [118, 96, 131]})\nreturn df.sort_values('price')";
     const PLOT_PY = "import matplotlib.pyplot as plt\nplt.bar(df.airline, df.price)\nreturn plt";
     const pointers: MlDebugEvent[] = [
@@ -197,7 +188,7 @@ export function demoHost(now = Date.now(), opts: { latencyMs?: number; streamMs?
             ...base(pt, now - 9 * min, 3), kind: "agent-step", step: 3, seq: 3, tool: "python_exec", approval: "sandbox", toolMs: 2100,
             token: "c3d4e5f", arguments: { code: PLOT_PY }, result: "<figure>",
             renderIn: { type: "python-in", mode: "script", code: PLOT_PY },
-            renderOut: { type: "python-out", image: PLOT_SVG },
+            renderOut: { type: "python-out", image: FARES_PLOT },
         },
         {
             ...base(pt, now - 9 * min + 2000, 3), kind: "agent-result", steps: 3, hitCap: false,

@@ -27,7 +27,7 @@ import "./stub-css.mjs";   // export.ts imports a bundled .css (hljs theme): stu
 const { serializeSession, sessionToHtml } = await import("../src/sidebar/export/export.ts");
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground, pageKey, FakeMessageChannel, FakeMessageEvent } = require("./helpers");
+const { jsonResponse, loadBackground, pageKey, FakeMessageChannel, FakeMessageEvent, runIdOf } = require("./helpers");
 const { JSDOM } = require("jsdom");
 
 const T = { timeout: 30000 };
@@ -113,14 +113,14 @@ async function pageBuiltRun(answer) {
         },
     });
     const tool = { name, description: name, parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] };
-    void bg.send({ type: "START_RUN", payload: { runId: "page-run", task: "do it", systemPrompt: "sys", tools: [tool], model: "m", think: null, maxSteps: 5, surface: "off", toolTokens: true, autoApprovePython: true,
+    void bg.send({ type: "START_RUN", payload: { runId: runIdOf("page-run"), task: "do it", systemPrompt: "sys", tools: [tool], model: "m", think: null, maxSteps: 5, surface: "off", toolTokens: true, autoApprovePython: true,
         rebuild: { toolNames: [name], model: "m", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: false } } }, PAGE_SENDER);
     for (let i = 0; i < 3000 && bodies.length < 2; i++) {
         for (const g of bg.context.__mlApprovals.list()) bg.context.__mlApprovals.resolve(g.key, true);
         await new Promise((r) => setTimeout(r, 2));
     }
     await new Promise((r) => setTimeout(r, 30));
-    return { bg, runId: "page-run", delegated, toolTexts: (bodies.at(-1)?.messages ?? []).filter((m) => m.role === "tool").map((m) => String(m.content)) };
+    return { bg, runId: runIdOf("page-run"), delegated, toolTexts: (bodies.at(-1)?.messages ?? []).filter((m) => m.role === "tool").map((m) => String(m.content)) };
 }
 /** The python_exec agent-step with a non-empty result in a page's DUMP_EVENTS answer, or undefined. */
 const dumpedStep = (r) => r?.data?.debug?.find((e) => e?.kind === "agent-step" && e.tool === "python_exec" && typeof e.result === "string" && e.result.length > 0);

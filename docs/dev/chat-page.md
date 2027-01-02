@@ -120,6 +120,8 @@ The remaining limit is memory, not time: `applied` holds every event fetched, wh
 
 **A reload draws the session once.** `store.loaded` holds the keys whose history has arrived (`backfilled`, a replayed phone copy, or a resume); `SessionPane` shows "Loading..." until the key is in it, then draws the transcript in one commit and pins it to the end in a layout effect of that same commit. Before this the pane drew the events as they came and the first painted frame sat at the top, then jumped to the end (measured: scrollTop 0 -> 12,207 of a 12,911 px transcript). A fresh subscription that never gets `backfilled` is drawn after 4 s anyway (`LOADED_CEILING_MS`). The wait applies only to a fresh subscription: a resume or a cached copy is drawn at once.
 
+**The follow and a press** (`chat-app.tsx`, `pin-glide.ts`, `press-hold.ts`). While the reader is at the bottom the transcript follows it, and the follow holds still while a pointer is down in it, so the click reaches what was pressed: neither the pin nor the glide scrolls, and a glide under way stops. The browser sends a tap's click on its own, after the finger's release and to what stands at the point by then, so a touch or pen release holds on until that click, or for `TAP_CLICK_MS` (500 ms) when none comes. On release, what arrived during the hold is followed; with nothing arrived the release scrolls nothing. A hold does not turn the follow off. A tap that OPENS something does (a step, a fold, a tree branch): the transcript leaves the bottom there, so what was opened stays in place. A tap on a link, on plain text, or on a fold it closes leaves the follow on. Which it was is asked of the pressed control itself (`watchOpen`), never judged by height, since a link can sit in the reply that is streaming: closed at the press (or Enter, or Space) and open after it. The follow goes off at the release itself when the control opened, whatever the heights, so a long press is covered; the state is drawn by then, because the click and the redraw it causes come before the release's own task. A control says its state AT ITS CLICK (a toggle that animates first says where it is going) with `aria-expanded`, as the `<summary>` of a `<details>`, or, where a press only ever adds content, with `data-discloses` (counted at its click); a control of a popup (`aria-haspopup`) opens nothing here. A new control that opens something in the transcript needs one of these. Every pointer press forgets the last tap before any handler hears it, and the last gesture is forgotten when the session changes. The reader's own scroll stops the follow whatever was tapped (`USER_SCROLL_MS`). A press on what `keepsFollow` covers (the running step, an approval card) holds nothing. The hold covers only the follow: `keep-place.ts`, the paging of earlier history, a citation's jump and a step address's jump write the scroll position as they did.
+
 **History never animates.** `justArrived` (just-arrived.ts) is a clock test, so a session whose last step is under 4 s old animated that step (and folded its streak) on a reload. Everything mounted in the first paint is now history whatever its stamp: `SessionPane` provides `HistoryPaint` (history-paint.ts) for the commit that first draws the transcript, and `AgentTurn`, `ToolStep` and `StepStreak` read it at mount. The flag flips in a LAYOUT effect of that same commit, not a frame later: a live step that lands while the history is still being drawn must not be read as history (it would never get `.fresh` / `chat-tool-in`). The DevTools panel never provides it, so it is unchanged. The reproduction is `tests/e2e/chat-scroll.spec.mjs`, which fails on the build before the change.
 
 **What a live tool call looks like arriving.** Calm gives each of the three moments its own motion (chat.css): a standalone call slides in from the left and fades (`chat-tool-in`, staggered when a turn batched several — `slot` on `ToolStep`); a group that never had rows to collapse — a "group all" pair, or two calls inside `FOLD_SEEN_MS` — arrives as one row with its head forming and washing (`chat-streak-form` / `chat-streak-wash`, `groupedInView`); a fold the reader watched (`.refolding`) collapses from the rows it replaced into a head that unfolds from nothing over the same .3 s, so the transcript under it moves once, by the difference, and the head is washed as the row they became. That collapse starts in a LAYOUT effect, before the first paint (an ordinary effect painted one frame of the group open, the head above both rows with the rail beside them, and then snapped it shut); the rail is not drawn during it; the group's own 3 px margins ease in; and only the rows the reader saw are in it (`rowsSeen`): the call that caused the fold arrives inside the head, since drawing it made the first frame a row taller than the one before. A later call joining an already-closed group pops the tally (`bumped` in `step-streak.tsx`), because that is the one of these with no other motion. Members do not self-animate when the group speaks for them (`InStreak`, `groupOwns`): the rows a refold collapses and
@@ -382,7 +384,7 @@ browser. Nothing new decides a gate, starts a loop or builds a request.
 | `session.pin` | pinning keeps the session first (`keepSession`, so the ring reaches the store), then sets `pinned` on the row, which `planEviction` never drops and a restarted worker restores. At most `MAX_PINNED` (100); unpinning leaves it saved |
 | `page.highlight` | `ML_HL_REMOTE` to the session's tab with `anyMode`, since the shell otherwise draws remote highlights only in devtools mode |
 | `side.call` | `fetchLLM` on the utility profile, `think: false`, `maxTokens` capped at 1024, the session on the hint; `unsupported` without a utility model, which `capabilities.sideCalls` also says (kept current from storage) |
-| `tab.screenshot` | `captureVisibleTab`, only for a tab in front in its window; PNG, then JPEG at falling quality until it fits `maxBytes` (ceiling 4 MB); size read from the image header |
+| `tab.screenshot` | `captureVisibleTab` for a tab in front in its window; any other tab through the debugger with our own panels masked, or refused (`shot-behind.ts`); PNG, then JPEG at falling quality until it fits `maxBytes` (ceiling 4 MB); size read from the image header |
 | `tabs.list` | `chrome.tabs.query`, http(s) tabs only, in strip order with the focused window first (`stripOrder`). Icons from each tab's `favIconUrl`, fetched by the worker without cookies, once per icon URL, images of 16 KB or less, as data URLs (`tab-favicons.ts`); a slow one is left out of this answer and cached for the next. `groups` from `chrome.tabGroups`, an OPTIONAL permission (install warning "View and manage your tab groups"), granted from Settings → DevTools; without it, `groupId` alone still groups. The `favicon` permission was not used: it carries a warning too, and `favIconUrl` needs none |
 | `chat.start` | a chat the worker hosts itself: `sw-chat.ts` (below) |
 | `agent.start` | the worker's run start (`sw-run-start.ts`), the one the HUD composer uses (below) |
@@ -435,8 +437,10 @@ another device (`PromptOrigin.remote`), on every path: a steer, a page's turn an
 the command body can say it, and a page's own `RESUME_RUN` cannot either: `hostRun` takes a resumed turn's origin as
 an argument only the worker passes. Before this, a steer carried no origin and inherited the HUD's.
 
-**A screenshot of a background tab is refused, not taken with the debugger.** CDP could capture it, but attaching
-puts the debugging banner on someone's screen for a look they did not start.
+**A screenshot of a tab that is not in front is taken through the debugger, or refused.** Attaching shows Chrome's
+debugging bar, so the debugger is let go after the last such shot of the tab, a shot given up while it was still attaching
+included, unless a run holds the debugger or is attaching it (`borrowDebugger`, `sw-cdp.ts`). With the debugger off, the
+shot is refused (SESSION_CONTRACT.md, "A one-off screenshot").
 
 ## Chats the worker hosts
 
@@ -607,9 +611,14 @@ because a tab had closed.
 
 **The start page takes images as the session composer does**: its `＋`, a paste into the box and the thumbnail strip
 are the composer's own `useImageAttach` and `ThumbStrip`, and the images ride on `agent.start` and `chat.start`
-(`images`, data URLs). An image alone is enough to start, as the backend accepts. They are kept under the `start`
+(`images`, data URLs). A picture outside PNG, JPEG, GIF and WebP is sent as PNG, and the composer says when the browser
+cannot draw it. An image alone is enough to start, as the backend accepts. They are kept under the `start`
 draft key (`drafts.ts`, written through to IndexedDB), so they survive leaving the page, a refused start and a
 reload. The `＋` is at the left of the box's bottom row, at every width.
+
+Every box refuses a send while `useImageAttach` says `holdsSend` (something is still being read or drawn, or there
+are too many pictures), and `ThumbStrip` says why. A box that serves several sessions passes the hook `box`: what is
+still being read when it turns to another session is dropped.
 
 ### The files panel's folders on disk
 
@@ -1302,6 +1311,17 @@ Guarded by the `// --- a detached task's deck moves in and out smoothly ---` row
 ## Stepping through a folder in the file preview
 
 The overlay's previous and next walk the previewable files (`canPreview`, no second rule) of the folder that DRAWS the open file, in drawn order: listing order in the tree and the grid, the list's sort in the list. The panel supplies the list (`FilesTree.stepsFor` into `previewSteps`, paths and names only) on each settled listing, each file opened and each change of view or sort; `openFilePreview` and a closing or re-scoped panel drop it, so none is carried to another folder or session. Nothing is read ahead: a held arrow takes no step, a folder with unread pages shows `of 12+` and is not paged, and a sideways scroller in the body keeps Left and Right. Arrows are taken in two phases: with focus in the panel behind (`.fp`, where the row that opened the file keeps it) on CAPTURE, before the panel's own arrow handling; anywhere else on the way up, after whatever handles the key first.
+
+The overlay's `⋮` (`file-viewer-actions.tsx`) takes its items from `rowMenu` (files-actions.tsx), the function the
+panel's rows use, and its commands, dialogs and notes from `useFileActions`. The panel may not be mounted (a sent file's
+chip), so the overlay has a `FilesTree` (files-tree.ts) of its own, filled from `previewListing`: the folders the
+opener had already read (the panel's, or the one the chip's press asked for), so opening a file asks for no listing.
+It lists for itself only after a `files-changed`, and down to the new folder after a move, and passes each settled
+listing to `noteListing`. `useFileActions`'s `onSend` tells the
+overlay before a rename, move or delete is sent: `actingOn` (file-preview.tsx) ignores a listing without the old path
+while it is out, and one without the new path until a listing has shown it, since `files-changed` and the command's
+answer arrive in either order. `FilesTree.relist` marks its folders loading in one batch for the same reason. An Escape
+a menu or dialog takes is `preventDefault`ed, which `OverlayShell` honours.
 
 ## Opening a sent file from its chip
 

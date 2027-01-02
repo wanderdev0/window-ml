@@ -128,7 +128,7 @@ export function returnedValue(result) {
  * - `onPyRun(msg)`, `pyInside(msg)`: the offscreen sandbox's answer to a PY_RUN, and to one inside the dialect (tests/helpers.js).
  * @returns the exec results the model read, the run's routing records, its hash, the worker, and the fetches' ids
  */
-export async function runOn(path, scripts, { between, onEnd, fetches = [{ url: DATA_URL, token: "orders" }], bodies = { [DATA_URL]: CSV }, types = {}, onExecute, onEvaluate, onBg, onStep, onEvent, onRender, onSurvey, onNative, onPyRun, pyInside, onApproval = () => true, configExtra = {}, localExtra = {}, ticks = 4000, alarms } = {}) {
+export async function runOn(path, scripts, { between, onEnd, fetches = [{ url: DATA_URL, token: "orders" }], bodies = { [DATA_URL]: CSV }, types = {}, onExecute, onEvaluate, onBg, onStep, onEvent, onRender, onSurvey, onNative, onFsCall, onPyRun, pyInside, onApproval = () => true, configExtra = {}, localExtra = {}, ticks = 4000, alarms } = {}) {
     const idb = new IDBFactory();
     let n = 0, bg, id, hash;
     const worlds = new Map();
@@ -150,6 +150,7 @@ export async function runOn(path, scripts, { between, onEnd, fetches = [{ url: D
         siteGate: true, indexedDB: idb, userScripts, ...(alarms ? { alarms } : {}),
         config: { ...config, autoApproveReadonly: path === "readonly", cdp: path === "cdp", ...configExtra },
         ...(onNative ? { onNative } : {}),
+        ...(onFsCall ? { onFsCall } : {}),
         ...(onPyRun ? { onPyRun } : {}),
         ...(pyInside ? { pyInside } : {}),
         local: { ml_site_always: ["https://site.example"], ...localExtra },

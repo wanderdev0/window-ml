@@ -95,7 +95,7 @@ function toOutput(r: TokenRender): AgentOutput {
     if (d?.type === "table") return { ...base, kind: "table", columns: d.columns, rows: d.rows };
     if (d?.type === "elements") return { ...base, kind: "elements", items: d.items.map(i => ({ path: i.path, ...(i.text != null ? { text: i.text } : {}) })) };
     if (d?.type === "image") return { ...base, kind: "image", dataUrl: d.src };
-    if (d?.type === "look") return { ...base, kind: "image", dataUrl: d.image };
+    if (d?.type === "look" && d.image) return { ...base, kind: "image", dataUrl: d.image };
     if (d?.type === "code") return { ...base, kind: "code", text: d.text, ...(d.lang ? { lang: d.lang } : {}) };
     return { ...base, kind: "value", value: parseMaybe(r.result ?? "") };   // no rich render → the raw result (parsed if JSON)
 }

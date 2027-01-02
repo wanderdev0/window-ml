@@ -1,5 +1,5 @@
 // iso-channel.ts — what the worker answers an isolated exec that asks for more while it runs: a re-pipe of a pointer the
-// approved source named, or a stored table's columns sent with the call; and the calls of `ml.sh`, `ml.tasks`, `ml.fs`
+// approved source named, or a stored table's columns sent with the call; and the calls of `ml.sh`, `ml.tasks`, `ml.fs`, `ml.vars`
 // and `ml.view` the worker bound to it. Pure apart from the deps it is handed.
 
 // An isolated exec (sw-isolated-exec.ts) is sent its named reads with the call (named-reads.ts). A value's `.pipe()` and
@@ -17,6 +17,7 @@ import { FS_READ_OPS, FS_WRITE_OPS, type FsOp } from "../ml/ml-fs";
 import { checkReadPlan, type StoredReadPlan } from "../table/table-plan";
 import { PAGE_BUNDLE } from "./page-tool-text";
 import type { TasksCall } from "./sw-ml-tasks";
+import { VARS_CALLS, type VarsCallName } from "../ml/ml-vars";
 
 /** How many requests one isolated exec may send. Past it every request is refused without any work. */
 export const ISO_ASK_MAX = 256;
@@ -36,6 +37,9 @@ export const ISO_VIEW_TEMPLATE_MAX = 64 * 1024, ISO_VIEW_HANDLE_MAX = 256;
 /** How many `ml.fs` reads one isolated exec may send, counted apart from the pointer reads: 4 GiB of 512 KiB chunks. */
 export const ISO_FS_ASK_MAX = 8192;
 
+/** How many `ml.vars` calls one isolated exec may send, counted apart too: a loop over every name a run may have, twice. */
+export const ISO_VARS_ASK_MAX = 512;
+
 /** The reader ops an `ml.fs` request may name: its reads, and its writes when the server was built with `fsWrites`. */
 export const ISO_FS_OPS = [...FS_READ_OPS, ...FS_WRITE_OPS] as const;
 /** The op an isolated exec's `ml.fs` request names, as the call's server checks it. */
@@ -44,6 +48,9 @@ export type IsoFsOp = FsOp;
 /** What a request is answered with: the data, or the error the world throws (with the reader's errno code for `ml.fs`,
  *  and the call's code and the task still running for `ml.tasks` and `ml.sh`). */
 export type IsoAnswer = { ok: unknown } | { error: string; code?: string; task?: string };
+
+/** An `ml.vars` answer: with `table`, a stored table this exec may read by column from now on. */
+export type VarsIsoAnswer = IsoAnswer & { table?: { key: string; like: TableLike } };
 
 /** What the server reads through: the run's pointer resolver, and the value store. */
 export interface IsoDeps {
@@ -60,6 +67,9 @@ export interface IsoDeps {
     /** `ml.tasks`' calls, bound by the worker to the run and this exec as the waiting cell (sw-ml-tasks.ts); absent for a
      *  script that does not name `ml.tasks`. The id and the option are checked there. */
     tasks?: (call: TasksCall, args: unknown[]) => Promise<IsoAnswer>;
+    /** `ml.vars`'s calls, bound by the worker to the run (sw-vars-door.ts); absent for a script that does not name
+     *  `ml.vars`. A value crosses in the ml wire's form, both ways. */
+    vars?: (call: VarsCallName, args: unknown[]) => Promise<VarsIsoAnswer>;
     /** `ml.fs`'s calls, bound by the worker to the run's session (sw-fs-call.ts); absent for a script that does not name
      *  `ml.fs`. The op and its arguments are checked here first (`fsArgsOk`). */
     fs?: (op: IsoFsOp, args: unknown[]) => Promise<IsoAnswer>;
@@ -86,6 +96,8 @@ export const ISO_REFUSED = {
     ended: "The run's pointers are gone (the turn ended), so this read was not answered.",
     noSh: "ml.sh is not available in this exec: the approved script did not name it.",
     noTasks: "ml.tasks is not available in this exec: the approved script did not name it.",
+    noVars: "ml.vars is not available in this exec: the approved script did not name it.",
+    varsBudget: `This exec called ml.vars more than ${ISO_VARS_ASK_MAX} times, so the rest are refused. Keep more under one name, or use fewer names in one exec.`,
     noFs: "ml.fs is not available in this exec: the approved script did not name it.",
     fsBudget: `This exec read the session's files more than ${ISO_FS_ASK_MAX} times through ml.fs, so the rest are refused. Read larger ranges, or fewer files in one exec.`,
     fsReadOnly: "ml.fs: the session's files are read-only in this exec.",
@@ -147,7 +159,7 @@ export function fsArgsOk(op: IsoFsOp, a: unknown[]): boolean {
  * @returns one function per request; the caller has already checked who sent it
  */
 export function isoServer(runId: string, reads: readonly PreRead[], deps: IsoDeps): (req: unknown) => Promise<IsoAnswer> {
-    let left = ISO_ASK_MAX, fsLeft = ISO_FS_ASK_MAX;
+    let left = ISO_ASK_MAX, fsLeft = ISO_FS_ASK_MAX, varsLeft = ISO_VARS_ASK_MAX;
     // The stored tables this call may read: those sent with it, and those its own re-pipes were answered with (the worker
     // handed them to this world itself). A key with the table it belongs to, whose delimiter is the worker's, never the world's.
     const tables = new Map<string, TableLike>();
@@ -166,6 +178,19 @@ export function isoServer(runId: string, reads: readonly PreRead[], deps: IsoDep
             if (!(ISO_FS_OPS as readonly unknown[]).includes(c) || !Array.isArray(a) || !fsArgsOk(c as IsoFsOp, a)) return { error: ISO_REFUSED.malformed };
             if ((FS_WRITE_OPS as readonly unknown[]).includes(c) && deps.fsWrites !== true) return { error: ISO_REFUSED.fsReadOnly, code: "EROFS" };
             try { return await deps.fs(c as IsoFsOp, a); } catch (e) { return { error: (e as Error)?.message || String(e) }; }
+        }
+        if (q && typeof q === "object" && q.op === "vars") {
+            if (varsLeft <= 0) return { error: ISO_REFUSED.varsBudget };
+            varsLeft--;
+            const c = VARS_CALLS.find((n) => n === (q as { call?: unknown }).call), a = (q as { args?: unknown }).args;
+            if (!deps.vars) return { error: ISO_REFUSED.noVars };
+            // Each call by NAME, with its own arity.
+            if (!c || !Array.isArray(a) || (c === "get" ? a.length !== 1 && a.length !== 2 : a.length !== (c === "set" ? 2 : c === "keys" ? 0 : 1))) return { error: ISO_REFUSED.malformed };
+            try {
+                const { table, ...answer } = await deps.vars(c, a);
+                if (table) tables.set(table.key, table.like);
+                return answer as IsoAnswer;
+            } catch (e) { return { error: (e as Error)?.message || String(e) }; }
         }
         if (left <= 0) return { error: ISO_REFUSED.budget };
         left--;

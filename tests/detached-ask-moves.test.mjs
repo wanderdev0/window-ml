@@ -361,7 +361,9 @@ test("move 10: both exports and the run log carry the moved ask's final answer u
         assert.deepEqual(validate(doc, buildSchema()), [], "the export validates against the generated schema");
         const { md } = serializeSession(s);
         assert.match(md, /moved to its task/, "the Markdown says the step's ask moved");
-        assert.match(md, /Task t\w+ asked \(fetch\): Approved/, "and the task ask's answer, named by its task");
+        const said = /Task t\w+ asked \(fetch: ([^)]*)\): Approved/.exec(md);
+        assert.ok(said, "and the task ask's answer, named by its task");
+        assert.equal(said[1], final.facts.url, "with the address the card showed");
         assert.equal(exportedAsks([step])[0].id, id);
         // The raw view: what the call was asked, as the step's facts, is unchanged by the move.
         assert.deepEqual(step.facts, final.facts, "the facts the person answered on are the ones the step kept");

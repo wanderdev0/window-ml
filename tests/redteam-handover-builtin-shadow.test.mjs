@@ -18,7 +18,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 
 const T = { timeout: 20000 };
 const plain = (x) => JSON.parse(JSON.stringify(x ?? null));
@@ -59,7 +59,7 @@ const REBUILD = {
  * after the render/precheck/read-only previews (answered empty). `navigate` to `onNavigate`'s URL commits there and
  * the destination re-adopts the run, as nav-handover.test.mjs plays it. Every approval card is answered yes.
  */
-function browser({ calls, page = () => undefined, local = {}, url = BUILDER, runId = "shadow-run" }) {
+function browser({ calls, page = () => undefined, local = {}, url = BUILDER, runId = runIdOf("shadow-run") }) {
     const bodies = [];
     const tab = { id: 7, windowId: 3, active: true, url, title: "Tab" };
     let bg;
@@ -122,7 +122,7 @@ async function untilCalls(b, n, cap = 1500) {
 }
 
 /** Start a page-built run on tab 7 (the approved BUILDER) with the site's `task` and `read_pages` descriptors. */
-function startPageRun(b, runId = "shadow-run") {
+function startPageRun(b, runId = runIdOf("shadow-run")) {
     return b.bg.send({ type: "START_RUN", payload: {
         runId, task: "t", systemPrompt: "S", tools: PAGE_TOOLS, model: "default-model", think: null, maxSteps: 20,
         surface: "off", crossOrigin: true, approvalRouting: "both", rebuild: REBUILD,
@@ -130,7 +130,7 @@ function startPageRun(b, runId = "shadow-run") {
 }
 
 /** A stored page-built run whose tools are the site's `task` and `read_pages`, handed to the worker (makeWorkerRun). */
-function handedSnapshot(runId = "shadow-run") {
+function handedSnapshot(runId = runIdOf("shadow-run")) {
     return {
         p: { runId, task: "t", systemPrompt: "s", tools: PAGE_TOOLS, model: "default-model", think: null, maxSteps: 10, surface: "off", crossOrigin: true,
             pageUrl: BUILDER, pageOrigin: BUILDER_ORIGIN, approvalRouting: "ui", rebuild: REBUILD },
@@ -217,11 +217,11 @@ test("RED TEAM: after a mid-turn hand-over, the worker's task builtin is not run
 test("next turn after the hand-over: task is never the page's text or function; when offered it is the worker's", T, async () => {
     const b = browser({
         url: UNAPPROVED,
-        local: { ml_site_always: [BUILDER_ORIGIN], "ml_bgrun_shadow-run": handedSnapshot(), ml_handed_to_worker: ["shadow-run"] },
+        local: { ml_site_always: [BUILDER_ORIGIN], [`ml_bgrun_${runIdOf("shadow-run")}`]: handedSnapshot(), ml_handed_to_worker: [runIdOf("shadow-run")] },
         calls: [{ name: "task", args: { op: "cancel", id: "tDEADBEEF" } }, { name: "read_pages", args: { site_arg: "POST" } }],
     });
     await sleep(30);
-    assert.equal(await b.bg.context.__mlUserRunActionForTest("shadow-run", "send", { text: "more please", surface: "hud" }), "turn", "positive control: the person's message started a turn");
+    assert.equal(await b.bg.context.__mlUserRunActionForTest(runIdOf("shadow-run"), "send", { text: "more please", surface: "hud" }), "turn", "positive control: the person's message started a turn");
     await untilCalls(b, 2);
     const shown = b.offered(b.bodies[0]);
     if (shown.task) {
@@ -237,11 +237,11 @@ test("next turn after the hand-over: task is never the page's text or function; 
 test("RED TEAM: next turn after the hand-over, read_pages is not offered with the site's text and parameters", T, async () => {
     const b = browser({
         url: UNAPPROVED,
-        local: { ml_site_always: [BUILDER_ORIGIN], "ml_bgrun_shadow-run": handedSnapshot(), ml_handed_to_worker: ["shadow-run"] },
+        local: { ml_site_always: [BUILDER_ORIGIN], [`ml_bgrun_${runIdOf("shadow-run")}`]: handedSnapshot(), ml_handed_to_worker: [runIdOf("shadow-run")] },
         calls: [{ name: "read_pages", args: { site_arg: "POST" } }],
     });
     await sleep(30);
-    assert.equal(await b.bg.context.__mlUserRunActionForTest("shadow-run", "send", { text: "more please", surface: "hud" }), "turn", "positive control: the person's message started a turn");
+    assert.equal(await b.bg.context.__mlUserRunActionForTest(runIdOf("shadow-run"), "send", { text: "more please", surface: "hud" }), "turn", "positive control: the person's message started a turn");
     await untilCalls(b, 1);
     const shown = b.offered(b.bodies[0]);
     if (shown.read_pages) {
@@ -253,11 +253,11 @@ test("RED TEAM: next turn after the hand-over, read_pages is not offered with th
 test("next turn after the hand-over: read_pages reaches neither the page's function nor a builtin: the worker answers it", T, async () => {
     const b = browser({
         url: UNAPPROVED,
-        local: { ml_site_always: [BUILDER_ORIGIN], "ml_bgrun_shadow-run": handedSnapshot(), ml_handed_to_worker: ["shadow-run"] },
+        local: { ml_site_always: [BUILDER_ORIGIN], [`ml_bgrun_${runIdOf("shadow-run")}`]: handedSnapshot(), ml_handed_to_worker: [runIdOf("shadow-run")] },
         calls: [{ name: "read_pages", args: { site_arg: "POST" } }],
     });
     await sleep(30);
-    assert.equal(await b.bg.context.__mlUserRunActionForTest("shadow-run", "send", { text: "more please", surface: "hud" }), "turn", "positive control: the person's message started a turn");
+    assert.equal(await b.bg.context.__mlUserRunActionForTest(runIdOf("shadow-run"), "send", { text: "more please", surface: "hud" }), "turn", "positive control: the person's message started a turn");
     await untilCalls(b, 1);
     assert.deepEqual(b.pageToolCalls().filter((p) => p.name === "read_pages"), [], "the page's read_pages function was called in the handed-over run");
     const results = b.toolResults();

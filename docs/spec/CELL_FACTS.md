@@ -53,6 +53,8 @@ lifted calls are computed or thrown and then dropped; no wire-call count exists.
 | `marked` | not tried inside, because the worker carries the outside mark |
 | `argument` | a tool argument was refused before the cell ran (`not-run`) |
 | `routing` | the cell had to run in another world or host than the dialect's (`ml.current`, a pointer, an unapproved page). Both languages; for Python only when the run executes its Python on the page |
+| `waited` | the cell spent its waiting time (`SURVEY_WAIT_MS`) on values that did not arrive, in the worker. One that did on the page carries no `why`, as for any refusal there |
+| `no-answer` | the page the cell was sent to did not answer in time (`PAGE_SILENCE_CAP_MS`) |
 
 **2026-11-28 (#2136): the share of `inside` JS cells is not comparable across #2136,** for two reasons. A JS cell that
 tripped a bound asked the person and was recorded `outside` with `why.kind: budget`; after #2136 the same cell is
@@ -157,6 +159,18 @@ object above: the step keeps it as its own `names`, and no page and no model is 
   Pyright) chains the notebook's cells and runs none. Jupyter's variable inspector, a JupyterLab extension, lists what the
   kernel's namespace holds now, not which cell set it. A model runs a cell again, out of order or refused, so this records
   what each run set, and the source says where in the cell.
+
+## Where the refusal is
+
+A cell that asks because it is outside the read-only dialect records where the refused code is, on the step's `askWhy`: `at?: { line, col?, endLine?, endCol? }`. It is the one record of it, for both languages: the approval card marks it in the code.
+
+- **Counting** is `AskSite`'s: lines from 1, columns from 0 in UTF-16 units, the end exclusive, in the cell's own text as the model wrote it. `col`, `endLine` and `endCol` come all three or not at all. Python gives all four numbers or no `at`; JavaScript gives the line alone until its evaluator records columns.
+- **Set from the refusal itself**, by the checker or the evaluator that refused, never by the cell or a page: a cell evaluated in the page has no `at`, as it has no `why.name`. The run's loop checks it against the call's own script (an exec's `js`, a Python cell's `code`) before the gate gets the reason, and drops it when the line is past the code's end, a column is past its line, or the end is not after the start. That loop runs in the worker; a run a page hosts has its loop in the page, which is given no reason, and the worker takes `askWhy` off every event a page sends. A surface checks the shape again, since a stored event or one from a hub can carry anything.
+- **Absent means unknown**, and nothing is drawn or guessed. There is none for a refusal with no place in the cell: a memory cap, a refusal that library code caught, a value judged after the run, a cell that asks because an earlier one ran outside the dialect, an undo that did not replay. A refusal by a step budget, a depth limit or a size cap has none either, in both languages: the place where the count ran out is not what used it up.
+- **No decision reads it**: no verdict, hold, policy or routing.
+- **On the card** the code stays whole and unchanged. While the step waits for its answer, the place is drawn as the call a paused cell is stopped on is (`StepAsk`): the line's tint and arrow, and a box around a span. The card's sentence says which of the two it is, and the arrow's label says it to a screen reader. An answered step has no mark. Where both could be drawn, the paused call is. A masked secret inside the span is drawn as the card masks it, and where the masked text no longer has the span's columns the line is marked with no box.
+- **In an editor.** VS Code underlines a range that fails. The card does not: an underline reads as an error in the code, and this is a call that waits for an answer, so it has the look VS Code gives the line a debugger is stopped on.
+- **In the exports.** The JSON export carries `askWhy.at` as stored, after the same shape check. The Markdown export prints no reason for an ask, so it gives no line either. The position of a nested ask (`AskSite`) is in neither, because no model reads that one.
 
 ## Half 2: the offline classifier
 

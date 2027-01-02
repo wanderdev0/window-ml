@@ -8,7 +8,7 @@ import type { FileListEntry } from "../session/session-host";
 import { IconEyeOff, IconEye } from "../sidebar/icons";
 import { cursorTipOn, cursorTipPlain } from "../sidebar/ui-kit";
 import { visibleControlsLine } from "../agent/security";
-import type { DirState } from "./files-panel";
+import type { DirState } from "./files-tree";
 
 /** A path joined to a name in it; `""` is the session's root. */
 export const join = (dir: string, name: string): string => (dir ? `${dir}/${name}` : name);

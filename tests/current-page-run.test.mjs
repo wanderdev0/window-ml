@@ -8,7 +8,8 @@ import { apiDocsTool } from "../src/tools/api-docs-tool.ts";
 import { defineTool } from "../src/ml/ml-tool-factories.ts";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground, loadPageWorld } = require("./helpers");
+const { jsonResponse, loadBackground, loadPageWorld, runIdOf } = require("./helpers");
+const PAGE_RUN = runIdOf("pagerun1");
 
 const T = { timeout: 10000 };
 const SITE = { id: 7, url: "https://site.example/page", title: "Site" };
@@ -45,7 +46,7 @@ function world(scripts, { cfg = {}, local } = {}) {
         execToPage: () => bg.tabMessages.filter(([, m]) => m.type === "RUN_TOOL_IN_PAGE" && m.payload.name === "exec" && !m.payload.renderOnly && !m.payload.finish),
     };
 }
-const startPageRun = (w, extra = {}) => w.bg.send({ type: "START_RUN", payload: { runId: "pagerun1", task: "t", systemPrompt: "s", tools: [EXEC], model: "m", think: null, maxSteps: 8, autoApproveReadonly: true, autoApprovePython: false, surface: "off", ...extra } }, SENDER);
+const startPageRun = (w, extra = {}) => w.bg.send({ type: "START_RUN", payload: { runId: PAGE_RUN, task: "t", systemPrompt: "s", tools: [EXEC], model: "m", think: null, maxSteps: 8, autoApproveReadonly: true, autoApprovePython: false, surface: "off", ...extra } }, SENDER);
 
 // --- a run a page built has none ---
 

@@ -13,7 +13,8 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground, loadPageWorld, pageKey } = require("./helpers");
+const { jsonResponse, loadBackground, loadPageWorld, pageKey, runIdOf } = require("./helpers");
+const PAGE_RUN = runIdOf("page-run");
 
 const T = { timeout: 30000 };
 const plain = (x) => JSON.parse(JSON.stringify(x ?? null));
@@ -232,10 +233,10 @@ test("a run a PAGE built, handed to the worker at a navigation onto a site that 
     const w = tabWorld({ url: BUILDER, local: { ml_site_always: ["https://builder.example"] }, model });
     const tool = (name) => ({ name, description: name, parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: name === "look" ? ["vision"] : [] });
     const names = ["navigate", "look", "scroll", "exec", "fetch_url", "python_exec"];
-    const started = w.bg.send({ type: "START_RUN", payload: { runId: "page-run", task: "the page's task", systemPrompt: "sys", tools: names.map(tool), model: "text-driver", think: null, maxSteps: 20, surface: "off", crossOrigin: true, approvalRouting: "both",
+    const started = w.bg.send({ type: "START_RUN", payload: { runId: PAGE_RUN, task: "the page's task", systemPrompt: "sys", tools: names.map(tool), model: "text-driver", think: null, maxSteps: 20, surface: "off", crossOrigin: true, approvalRouting: "both",
         rebuild: { toolNames: names, model: "text-driver", driverSees: false, visionModel: "reader-vl", groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: true } } }, w.sender());
-    await until(w, () => result(w, "page-run", 0));
-    assert.equal(result(w, "page-run", 0)?.event.summary, SECRET.summary, "positive control: the run ran to its answer");
+    await until(w, () => result(w, PAGE_RUN, 0));
+    assert.equal(result(w, PAGE_RUN, 0)?.event.summary, SECRET.summary, "positive control: the run ran to its answer");
     assert.match(JSON.stringify(plain(await started)), /handed to the extension/);
     const seen = JSON.stringify(model.bodies.at(-1).messages);
     for (const k of ["other", "python", "reader"]) assert.ok(seen.includes(SECRET[k]), `positive control: the model saw the ${k} secret`);
@@ -244,7 +245,7 @@ test("a run a PAGE built, handed to the worker at a navigation onto a site that 
     const from = all.findIndex((m) => m.type === "RUN_TOOL_IN_PAGE" && m.payload?.name === "navigate" && !m.payload.renderOnly && !m.payload.precheck);
     assert.ok(from >= 0);
     const after = all.slice(from + 1);
-    const found = after.flatMap((m) => problems(m, ["page-run"]).map((p) => `${m.type}: ${p}`));
+    const found = after.flatMap((m) => problems(m, [PAGE_RUN]).map((p) => `${m.type}: ${p}`));
     assert.deepEqual([...new Set(found)], [], "every message to the tab after the hand-over carries only what its type may");
 });
 

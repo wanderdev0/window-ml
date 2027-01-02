@@ -56,6 +56,24 @@ test("a resume note with kept is reduced and exported with it", () => {
     assert.deepEqual(sessionToJson(s).session.resumes[0].kept, ["fetch https://a.example/x"]);
 });
 
+// --- a resume with no tab because its tab shows another page (`tabMoved`) ---
+
+test("a resume with no tab says its tab moved when the note does, and an older note without the field reads as before", () => {
+    const { url: _url, ...noTab } = OLD_RESUME_NOTE;
+    const exported = (note) => {
+        sessionMap.clear();
+        onDebug({ kind: "agent", session: { hash: "abcd1234" }, ts: 1000, task: "t", model: "m" }, "local");
+        onDebug(note, "local");
+        const s = sessionMap.get("local:abcd1234");
+        return { md: serializeSession(s).md, json: sessionToJson(s).session.resumes[0] };
+    };
+    const old = exported(noTab), moved = exported({ ...noTab, tabMoved: true });
+    assert.match(old.md, /resumed with no tab \(was https:\/\/old\.example\/\)/);
+    assert.equal("tabMoved" in old.json, false);
+    assert.match(moved.md, /resumed with no tab: its tab is now on another page \(was https:\/\/old\.example\/\)/);
+    assert.equal(moved.json.tabMoved, true);
+});
+
 // --- what the run's Python kept (TABLESS_RUN.md, "As built, part 6") ---
 
 test("UPGRADE: a note written before `python` existed reduces and exports with no Python line", () => {

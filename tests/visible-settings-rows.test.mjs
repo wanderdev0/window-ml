@@ -130,7 +130,8 @@ test("every member of the product's own class, over 140,000 code points, is draw
     assert.equal(POINTS.length, 32);
     assert.deepEqual(POINTS.filter((p) => !members.includes(p)).map(hex), [], "each of the 32 is a member");
     const text = codeBlock(mount(TEXTS["a library's source"](members.map((p) => String.fromCodePoint(p)).join("x")))).textContent;
-    assert.ok(text === members.map((p) => `⟨U+${hex(p)}⟩`).join("x"), "each member is its marker, in order, and nothing else is there");
+    // A library is Python, which ends a line at a carriage return: what follows it is drawn on the next.
+    assert.ok(text === members.map((p) => `⟨U+${hex(p)}⟩${p === 0x0d ? "\n" : ""}`).join("x"), "each member is its marker, in order, and nothing else is there");
 });
 
 test("a manifest's tree shows such a character as a JSON escape, and its open rows still parse to the stored manifest, every key and value", async () => {

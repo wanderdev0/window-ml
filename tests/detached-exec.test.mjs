@@ -166,7 +166,7 @@ const OUTCOMES = {
     answered: exec("JSON.stringify([1, 2, 3].map((x) => x * 2))"),
     namesDocument: exec("document.title"),
     readsPage: exec("document.querySelectorAll('a').length"),
-    outsideDialect: exec("let n = 0; for (let i = 0; i < 3; i++) { n += i; } n"),
+    outsideDialect: exec("let n = 0; for (var i = 0; i < 3; i++) { n += i; } n"),
     notReadonly: exec("JSON.parse = null"),
     mutates: exec("document.body.remove()"),
     worldPage: exec("1 + 1", "page"),
@@ -176,7 +176,7 @@ const OUTCOMES = {
 };
 
 // What the model reads, as src/sw/no-tab.ts builds it (`NoTabExecOffer` = { sh, python, ar }).
-const reach = (sh) => (sh ? "the run's own context, its pointers and `ml.sh`" : "the run's own context and its pointers");
+const reach = (sh) => (sh ? "the run's own context, its pointers, files (`ml.fs`) and `ml.sh`" : "the run's own context, its pointers and files (`ml.fs`)");
 const sbx = (sh) => (sh ? "`ml.sh`, `ml.fetch` and its pointers" : "`ml.fetch` and its pointers");
 /** C1: the clause a run with no tab is told, at its start and in the tab-closed note, in both settings of autoApproveReadonly. */
 const C1 = (sh, ar = true) => (ar
@@ -327,6 +327,20 @@ test("approved, an out-of-dialect script of a run with no tab runs in the JS san
     assert.ok(r.jsEnds.length >= 1 && r.jsEnds.every((m) => m.run === r.hash), `the run's JS worker is ended with it: ${JSON.stringify(r.jsEnds)}`);
 });
 
+test("a python_exec cell of a run with no tab has the run's files as one with a tab does: the same message but for the run's id (files-mount-real.test.mjs writes through that mount)", T, async () => {
+    const sent = [];
+    for (const onTab of [true, false]) {
+        const r = await run({ onTab, calls: [{ name: "python_exec", args: { code: "open('/files/agent/a.txt', 'w').write('x')" } }], gates: APPROVE });
+        const cells = () => r.bg.pyRuns.filter((m) => m.type === "PY_RUN");
+        assert.ok(await until(() => cells().length === 1), `one cell ran, onTab ${onTab}`);
+        r.stop();
+        const { wire, cell, streamId, ...rest } = cells()[0];
+        assert.equal(rest.principal, `run:${r.hash}`);
+        sent.push({ ...rest, principal: "run", wire: wire.run === r.hash });
+    }
+    assert.deepEqual(sent[1], sent[0]);
+});
+
 // --- autoApproveReadonly off: every no-tab exec asks, and the survey classifies once after the approval ---
 
 const OFF = { autoApproveReadonly: false };
@@ -465,7 +479,7 @@ test("RED TEAM: a denied out-of-dialect script that holds a registered secret le
     // placed where a reason, a card or an echo would have carried it (a token, an identifier, a string, a for-head), and
     // the model must read no prefix of it, with nothing reaching a tab or the sandbox.
     const VALUE = "Zq9SecretValue7731";
-    const scripts = [`1 ${VALUE}`, `for (${VALUE} in x) {}`, `JSON.parse = null; return "${VALUE}"`, `let ${VALUE} = 0; for (let i = 0; i < 3; i++) { ${VALUE} += i; } return ${VALUE}`, `return eval("${VALUE}")`];
+    const scripts = [`1 ${VALUE}`, `for (${VALUE} in x) {}`, `JSON.parse = null; return "${VALUE}"`, `let ${VALUE} = 0; for (var i = 0; i < 3; i++) { ${VALUE} += i; } return ${VALUE}`, `return eval("${VALUE}")`];
     const r = await run({ local: { ml_secret_registry: [{ name: "ACME_TOKEN", value: VALUE }] }, gates: DENY, calls: scripts.map((js) => exec(js)) });
     const out = r.results();
     assert.equal(out.length, scripts.length, "every exec answered");

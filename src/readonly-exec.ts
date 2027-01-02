@@ -24,20 +24,20 @@
 // can't be honoured and throws NotInDialect → the whole survey falls back to approval).
 //
 // This file is the ENTRY (`evalReadonly`) and re-exports the public names; the pieces live in readonly-exec/:
-// limits.ts (refusals + halting bounds), tokenizer.ts, parser.ts, policy.ts (what may be read/called/built + the
+// limits.ts (refusals + halting bounds), read-script.ts (the reader), policy.ts (what may be read/called/built + the
 // `ml` facade), print.ts (the print boundary) and evaluator.ts (the evaluator + its two drivers).
 import { boundedLines } from "./agent/output-clip";
 import type { CurrentSnapshot } from "./agent/current-context";   // a TYPE: erased, so it adds nothing at runtime
-import { NotInDialect, Denied, NeedsPage } from "./readonly-exec/limits";
+import { NotInDialect, Denied, NeedsPage, SURVEY_WAIT_MS } from "./readonly-exec/limits";
+import { WaitClock } from "./readonly-exec/wait-clock";
 import { lineExcerpt } from "./tools/exec-trace";
-import { tokenize } from "./readonly-exec/tokenizer";
-import { Parser } from "./readonly-exec/parser";
+import { readScript } from "./readonly-exec/read-script";
 import { DENIED_PROPS, ReadonlyRealm, mlFacade, tokenListBrand } from "./readonly-exec/policy";
 import { PrintSwap, safeStr } from "./readonly-exec/print";
 import { Evaluator, runAsync, type CellMeter, type GivenName } from "./readonly-exec/evaluator";
 import { COPY_MAX, COPY_RUN_MAX, takeCopy, type NameCopy, type NoCopy } from "./readonly-exec/name-copy";
 
-export { NotInDialect, Denied, NeedsPage, Stopped, ResourceStop, STOP_BOUND, STEP_BUDGET, MAX_COLLECTION, MAX_STORED_CELLS, MAX_STRING, MAX_CALL_DEPTH, PIPE_CHARS_PER_STEP, riskyRegex } from "./readonly-exec/limits";
+export { NotInDialect, Denied, NeedsPage, Stopped, WaitedOut, waitedOutText, SURVEY_WAIT_MS, ResourceStop, STOP_BOUND, STEP_BUDGET, MAX_COLLECTION, MAX_STORED_CELLS, MAX_STRING, MAX_CALL_DEPTH, PIPE_CHARS_PER_STEP, riskyRegex } from "./readonly-exec/limits";
 export { ML_READONLY_METHODS } from "./readonly-exec/policy";
 export { newCellMeter, type CellMeter } from "./readonly-exec/evaluator";
 export type { ReadonlyRealm } from "./readonly-exec/policy";
@@ -104,9 +104,10 @@ function namesLeft(names: SurveyNames, top: Record<string, unknown>, kept: Recor
  *   a script detached through it as a way on.
  * @param opts.signal The run's Stop. Once it aborts the script is not resumed again, at its next await or at once if
  *   it is awaiting, and the call throws {@link Stopped} (a refusal), after the checkpoint is restored.
+ * @param opts.waitMs how long it waits, in all, for values of its own ({@link SURVEY_WAIT_MS} unless given); past it the call throws {@link WaitedOut}.
  */
 export async function evalReadonly(code: string, doc: Document | null, ml?: unknown, answerFacade?: unknown,
-    opts: { checkpoint?: () => () => void; stepBudget?: number; realm?: ReadonlyRealm; current?: CurrentSnapshot; onLog?: (line: string) => void; signal?: AbortSignal;
+    opts: { checkpoint?: () => () => void; stepBudget?: number; waitMs?: number; realm?: ReadonlyRealm; current?: CurrentSnapshot; onLog?: (line: string) => void; signal?: AbortSignal;
         globals?: Record<string, unknown>; hidden?: ReadonlyMap<string, string>; asking?: ReadonlySet<string>; shell?: boolean;
         /** Filled with what the cell spent, for its recorded facts (docs/spec/CELL_FACTS.md), whether it answers or throws. */
         meter?: CellMeter;
@@ -169,7 +170,7 @@ export async function evalReadonly(code: string, doc: Document | null, ml?: unkn
     // caller's to replace, and one that is not an identifier could not be written anyway: both are skipped.
     for (const [name, v] of Object.entries(opts.globals ?? {}))
         if (/^[A-Za-z_$][\w$]*$/.test(name) && !(name in root) && !DENIED_PROPS.has(name)) root[name] = structuredClone(v);
-    const ast = new Parser(tokenize(code)).parseProgram();
+    const ast = readScript(code);
     // THE SCRIPT GETS ITS OWN FRAME over the host's. `root` is where `document`, `ml` and `Math` live and it has a
     // null prototype, which is what marks a name as the environment's rather than the script's — so the script
     // must not declare INTO it, or its own top-level `let` would be indistinguishable from `document` and could
@@ -191,11 +192,12 @@ export async function evalReadonly(code: string, doc: Document | null, ml?: unkn
     if (opts.asking) ev.asking = opts.asking;
     if (opts.shell) ev.shell = true;
     if (opts.meter) ev.meter = opts.meter;
+    const clock = ev.waiting = new WaitClock(opts.waitMs ?? SURVEY_WAIT_MS);
     charge = (n) => ev.spend(n);
     if (opts.current && facade) facade.current = ev.adoptCurrent(opts.current);
     printable = (v, swaps, where) => ev.printable(v, swaps, where);
     try {
-        const value = await runAsync(ev.eval(ast, top), opts.signal);
+        const value = ev.listed(await runAsync(ev.eval(ast, top), clock, opts.signal));
         // Every caller serialises the value (formatReadonlyExec, a watch, the console), outside any budget: one that would
         // expand without bound is refused here, once, for all of them.
         ev.checkExpands(value);

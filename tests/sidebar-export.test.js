@@ -259,7 +259,7 @@ test("export: a grid hand-off locate step serialises both substeps + the raw ima
     const url = "data:image/png;base64," + PNG;
     const w = await loadSidebarWorld();
     await w.dispatch(agentStart("expg", "find the star", "gemma4:31b", 10));
-    const raw = "data:image/png;base64,QUJDRA==";   // a DIFFERENT but valid data-URL (so the raw sidecar is written)
+    const raw = "data:image/png;base64,iVBORw0KGgoAAAANQUJDRA==";   // a DIFFERENT but valid data-URL (so the raw sidecar is written)
     await w.dispatch(agentStep("expg", 1, { tool: "locate", arguments: { description: "star", strategy: "grid" }, elements: 1, renderOut:
         locateRender("grid", "gemma4:31b", [
             { label: "Cell pick · grid 4×4 · model chose cells 2,3", prompt: "This image is divided into a 4×4 …", output: "2,3", rawImage: raw, image: url },

@@ -95,7 +95,7 @@ Fields are the `AgentStep` (`sidebar/store.ts:37`) with transient UI state dropp
   "streamOutput": "…",          // live output, when the tool streamed
   "streamMarks": [[0, 1756890058220]],   // [offset, epochMs] per line
   "token": "@tool:a1b2c3f",     // tool-token id, when one was minted
-  "approval": "user",           // provenance: readonly | sandbox | same-origin | … | denied
+  "approval": "user",           // provenance: readonly | sandbox | same-origin | … | denied | refused
   "elements": 12,               // count only; DOM nodes cannot cross the bus
   "renderIn":  { … },           // RenderDescriptor, verbatim
   "renderOut": { … },
@@ -105,6 +105,9 @@ Fields are the `AgentStep` (`sidebar/store.ts:37`) with transient UI state dropp
   "grants": [ … ], "reused": [ … ]
 }
 ```
+
+**`approval`, the two answers that say no:** `refused` = the call did not run and no person's Deny decided it; `denied`
+= a person's or the approvals channel's answer. What refused it is in `result`.
 
 **Dropped as transient UI state:** `pending`, `awaitingApproval`, `liveStream`, `ended`,
 `endedStep`. These describe a live view, not the run. A `pending` step never appears —

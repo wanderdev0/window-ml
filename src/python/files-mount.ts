@@ -447,8 +447,9 @@ export function makeFilesMount(deps: FilesMountDeps) {
     /**
      * At a cell's start: drop what the last cell left in the mount (its nodes and stats, the read cache) and mount
      * afresh, so a change another front end made between cells is seen. Open streams keep their descriptors.
+     * @param enter make the run's home the working directory; false leaves it where it is
      */
-    function remount() {
+    function remount(enter = true) {
         dropCache();
         refusals.length = 0;
         gone.length = 0;
@@ -457,7 +458,7 @@ export function makeFilesMount(deps: FilesMountDeps) {
         FS.mkdirTree(FILES_AT);
         FS.mount(type, {}, FILES_AT);
         // Where the run writes is the working directory, so a relative path lands there (`/files/agent`).
-        if (deps.home) { try { FS.chdir(deps.home); } catch { /* the reader refused it: the cwd stays where it was */ } }
+        if (enter && deps.home) { try { FS.chdir(deps.home); } catch { /* the reader refused it: the cwd stays where it was */ } }
     }
     /**
      * The reader's message for this cell's refusal of `path` (an absolute Python path), or for the newest refusal when
