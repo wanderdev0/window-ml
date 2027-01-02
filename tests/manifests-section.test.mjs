@@ -54,12 +54,14 @@ async function show(roots = ["/w/proj"]) {
     render(h(M.ManifestsSectionBody, { roots }), host);
     // The component shows "Reading…" until the effect's setView lands. Under CI load one 40ms
     // tick is not enough, so wait for the add form (always rendered once view is set).
-    await waitFor(() => host.querySelector(".man-source"));
+    await waitFor(() => host.querySelector(".man-add"));
     return host;
 }
 const row = (host, id) => host.querySelector(`[data-manifest-id="${id}"]`);
 const type = (el, value, ev = "input") => { el.value = value; el.dispatchEvent(new window.Event(ev, { bubbles: true })); };
 const button = (host, text) => [...host.querySelectorAll("button")].find((b) => b.textContent === text);
+/** Swap the add form's tree for its textarea. */
+const edit = async (host) => { button(host, "Edit").click(); await tick(); };
 
 // --- each entry: whose, where it describes calls, its evidence, its pin ---
 
@@ -140,6 +142,7 @@ test("a script entry whose manifest lacks runs-code shows the warning with its f
 test("Add sends the manifest and where it applies, never a pin; a workspace is named by its root", async () => {
     const host = await show(["/w/proj", "/w/other"]);
     const draft = { program: "jq", version: ANY, command: READER };
+    await edit(host);
     type(host.querySelector(".man-source"), JSON.stringify(draft));
     await tick();
     button(host, "Add").click();
@@ -147,6 +150,7 @@ test("Add sends the manifest and where it applies, never a pin; a workspace is n
     assert.deepEqual(sent.at(-1).payload, { op: "add", scope: "global", manifest: draft });
     type(host.querySelector(".man-add select"), "/w/other", "change");
     await tick();
+    await edit(host);
     type(host.querySelector(".man-source"), JSON.stringify(draft));
     await tick();
     button(host, "Add").click();
@@ -156,6 +160,7 @@ test("Add sends the manifest and where it applies, never a pin; a workspace is n
 
 test("text that is not JSON is refused on the page, the worker's refusal is shown, and a forced scope is said", async () => {
     const host = await show();
+    await edit(host);
     type(host.querySelector(".man-source"), "{ program: jq");
     await tick();
     button(host, "Add").click();
@@ -183,4 +188,102 @@ test("the remove button sends the entry's id", async () => {
     row(host, "man-3").querySelector('button[aria-label="Remove the manifest for touch"]').click();
     await tick();
     assert.deepEqual(sent.at(-1).payload, { op: "remove", id: "man-3" });
+});
+
+// --- the add form: a tree, with an edit mode ---
+
+const tree = (host) => host.querySelector('.man-add [role="group"] .jt-row');
+const treeText = (host) => host.querySelector('.man-add [role="group"]').textContent;
+const noTextarea = (host) => assert.equal(host.querySelectorAll(".man-add textarea").length, 0);
+const STARTER_PROGRAM = /mytool/;
+
+test("the add form opens with the starter drawn as a tree, named by its heading, and no textarea", async () => {
+    const host = await show();
+    noTextarea(host);
+    assert.ok(tree(host), "the JSON tree");
+    assert.match(treeText(host), STARTER_PROGRAM);
+    assert.match(treeText(host), /operands/);
+    const group = host.querySelector('.man-add [role="group"]');
+    assert.equal(doc.getElementById(group.getAttribute("aria-labelledby")).textContent, "Manifest (JSON)");
+    assert.equal(host.querySelectorAll('label[for="man-add-json"]').length, 0, "no label for a missing element");
+});
+
+test("Edit shows the textarea with the same text, focused; the changed text shows in the tree, focus on the button", async () => {
+    const host = await show();
+    document.body.focus();
+    await edit(host);
+    const box = host.querySelector("#man-add-json");
+    sameNode(document.activeElement, box);
+    assert.equal(box.value, JSON.stringify(JSON.parse(box.value), null, 2));
+    assert.equal(JSON.parse(box.value).program, "mytool");
+    sameNode(host.querySelector('label[for="man-add-json"]').control, box);
+    assert.equal(host.querySelectorAll('.man-add [role="group"]').length, 0);
+
+    type(box, JSON.stringify({ program: "rg" }));
+    await tick();
+    const back = button(host, "Show as tree");
+    back.focus();
+    back.click();
+    await tick();
+    noTextarea(host);
+    assert.match(treeText(host), /rg/);
+    assert.doesNotMatch(treeText(host), STARTER_PROGRAM);
+    sameNode(document.activeElement, back);
+    assert.equal(back.textContent, "Edit");
+    await edit(host);
+    assert.equal(host.querySelector("#man-add-json").value, JSON.stringify({ program: "rg" }), "the text is kept as typed");
+});
+
+test("text that is not JSON keeps the form in edit mode with the text and Add's error, cleared once it parses", async () => {
+    const host = await show();
+    await edit(host);
+    type(host.querySelector(".man-source"), "{ program: jq");
+    await tick();
+    button(host, "Show as tree").click();
+    await tick();
+    assert.equal(host.querySelector(".man-source")?.value, "{ program: jq");
+    assert.equal(host.querySelectorAll('.man-add [role="group"]').length, 0);
+    const said = host.querySelector(".man-err")?.textContent;
+    assert.match(said ?? "", /^Not JSON: /);
+    button(host, "Add").click();
+    await tick();
+    assert.equal(host.querySelector(".man-err").textContent, said, "the same words Add says");
+    assert.equal(sent.length, 1, "nothing was sent");
+    type(host.querySelector(".man-source"), "{}");
+    await tick();
+    button(host, "Show as tree").click();
+    await tick();
+    noTextarea(host);
+    assert.equal(host.querySelectorAll(".man-err").length, 0);
+});
+
+test("Add sends the same payload from the tree as from the textarea, and a successful add draws the starter's tree", async () => {
+    const draft = { program: "jq", version: ANY, command: READER };
+    const host = await show();
+    const add = async () => { button(host, "Add").click(); await tick(); return sent.at(-1).payload; };
+    answer = () => ({ error: "no" });
+    try {
+        await edit(host);
+        type(host.querySelector(".man-source"), JSON.stringify(draft));
+        await tick();
+        const fromText = await add();
+        assert.ok(host.querySelector(".man-source"), "a refused add stays in edit mode");
+        button(host, "Show as tree").click();
+        await tick();
+        const fromTree = await add();
+        assert.deepEqual(fromTree, fromText);
+        assert.deepEqual(fromTree, { op: "add", scope: "global", manifest: draft });
+        noTextarea(host);
+        assert.match(treeText(host), /jq/, "a refused add stays a tree of the same text");
+        answer = () => ({ data: VIEW });
+        await add();
+        noTextarea(host);
+        assert.match(treeText(host), STARTER_PROGRAM);
+        assert.doesNotMatch(treeText(host), /jq/);
+        await edit(host);
+        assert.equal(JSON.parse(host.querySelector(".man-source").value).program, "mytool");
+        const again = await add();
+        assert.equal(again.manifest.program, "mytool");
+        noTextarea(host);
+    } finally { answer = () => ({ data: VIEW }); }
 });

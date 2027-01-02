@@ -588,7 +588,7 @@ function judgeAt(runId: string | undefined, consumer: PolicyConsumer, facts: Rec
     // covers it (fetch-canon.ts).
     if ((consumer === "fetch" || consumer === "act") && typeof facts.url === "string" && hostHasTrailingDot(facts.url)) return { decision: undefined, broken };
     if (allow) return { decision: "allow", by: { ...allow }, broken };
-    if (builtinFrees(facts.effects, placement)) return { decision: "allow", by: "builtin", broken };
+    if (builtinFrees(facts.effects, placement, consumer === "sh" && facts.grant === "git-worktree")) return { decision: "allow", by: "builtin", broken };
     if (undescribed) return { decision: undefined, broken, undescribed: { ...undescribed } };
     const gone = lapsedCover(runId, consumer, facts, at);
     return { decision: undefined, broken, ...(gone ? { lapsed: gone } : {}) };
@@ -603,8 +603,8 @@ const heldToDescribed = (p: Pick<StoredPolicy, "consumer"> & { origin?: PolicyOr
     p.consumer === "sh" && p.origin === "proposed" && facts.described !== true && facts.annotated !== false;
 
 /** Whether the built-in default frees a call of these effects at a placement: the last step of {@link judgeCall}, and what the session view's default rows read. */
-function builtinFrees(effects: EffectsData, placement: Parameters<typeof boundFor>[0] = "worker-survey"): boolean {
-    return free(effects, boundFor(placement));
+function builtinFrees(effects: EffectsData, placement: Parameters<typeof boundFor>[0] = "worker-survey", grant = false): boolean {
+    return free(effects, boundFor(placement, { grant }));
 }
 
 /** What a `deny` or an `ask` policy decides over a call's former facts (`fetchFacts`, `actFacts`), when it did not match the current ones. */

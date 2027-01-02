@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { SHARD_COUNT } from "../scripts/test-shards.mjs";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WORKFLOW = readFileSync(path.join(ROOT, ".github", "workflows", "tests.yml"), "utf8");
@@ -81,7 +82,7 @@ test("shard 1 runs typecheck, the build and the isolated-bundle suites after its
     ]) {
         assert.ok(job.includes(step), `unit-shard carries: ${step.split("\n")[0].trim()}`);
     }
-    const testStep = job.indexOf("--shard=${{ matrix.shard }}/3");
+    const testStep = job.indexOf(`--shard=\${{ matrix.shard }}/${SHARD_COUNT}`);
     assert.ok(testStep !== -1 && testStep < job.indexOf("name: Typecheck"), "the typecheck runs after the shard's tests");
 });
 

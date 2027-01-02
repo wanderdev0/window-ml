@@ -1110,7 +1110,7 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 /* A call WRITTEN IN FULL sends its "writing… 155 chars" readout away, to the left and out: there is no more arriving to count. */
 .chat.calm .live-call .astep-preview { transition: opacity calc(var(--calm-flow-ms) * 1ms) cubic-bezier(.4, 0, .2, 1), transform calc(var(--calm-flow-ms) * 1ms) cubic-bezier(.4, 0, .2, 1); }
 .chat.calm .live-call .astep-preview.written { opacity: 0; transform: translateX(-14px); pointer-events: none; }
-/* THE RUN'S FIGURES UNDER THE COMPOSER arrive instead of appearing: the token counts from the left, the context gauge and spend from the right. */
+/* THE RUN'S FIGURES UNDER THE COMPOSER arrive instead of appearing: the rate from the left (the calm page draws no token counts), the context gauge and spend from the right. */
 .chat.calm .run-stats { animation: chat-foot-from-left calc(var(--calm-flow-ms) * 1ms) cubic-bezier(.2, .8, .2, 1) backwards; }
 .chat.calm .usage-gauge, .chat.calm .usage-spend, .chat.calm .usage-sub { animation: chat-foot-from-right calc(var(--calm-flow-ms) * 1ms) cubic-bezier(.2, .8, .2, 1) backwards; }
 @keyframes chat-foot-from-left { from { opacity: 0; transform: translateX(-14px); } to { opacity: 1; transform: none; } }
@@ -1276,7 +1276,7 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .chat-preview-steps .hbtn { color: var(--fg); min-width: 34px; min-height: 34px; }
 .chat-preview-steps .hbtn:disabled { color: var(--fg-dim); background: transparent; opacity: .4; cursor: default; }
 .chat-preview-pos { text-align: center; white-space: nowrap; font-size: .88em; font-variant-numeric: tabular-nums; color: var(--fg-dim); }
-/* A phone has no room for the name beside the steps: it takes its own row, under them, so a longer name moves no button. */
+/* A phone has no room for the name beside the steps: it takes its own row, under the controls, so a longer name moves no button. */
 @media (max-width: 520px) {
     .chat-overlay-name { padding: 10px 0; }
     .chat-overlay-bar:has(.chat-preview-steps) { flex-wrap: wrap; align-items: center; row-gap: 4px; }
@@ -1284,6 +1284,15 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
     .chat-overlay-bar:has(.chat-preview-steps) .chat-overlay-ctl { margin-left: auto; }
 }
 .chat-preview-seg .chat-seg-opt.on { background: var(--panel-2); }
+/* The file's ⋮, the files panel's row button drawn at the bar's size; its box is there with or without it. */
+.chat-overlay-more { display: inline-flex; flex: none; width: 34px; height: 34px; }
+@media (pointer: coarse) { .chat-overlay-more { width: 40px; height: 40px; } }
+.chat-overlay-more .fp-more-btn { opacity: 1; width: 34px; height: 34px; border-radius: 6px; }
+.chat-overlay-more .fp-more-btn svg { width: 16px; height: 16px; }
+.chat-overlay-name .fdlg-rename { font-weight: 400; }
+.chat-overlay-notes { flex: none; }
+.chat-overlay-notes .fp-act-note:not(.fp-act-info) { padding: 6px 14px; color: var(--fg); background: var(--panel); }
+.chat-overlay-notes .fp-act-info { width: fit-content; max-width: calc(100% - 16px); box-sizing: border-box; margin: 6px auto 0; }
 /* A WORKBOOK (sheet-table.tsx): the sheet names stay put and the grid alone scrolls, under its own header row. */
 .chat-overlay-body:has(.chat-sheet) { display: flex; flex-direction: column; }
 .chat-sheet { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; }
@@ -1644,6 +1653,15 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
    strip with two controls rather than two things fighting for a corner. */
 .chat-main.has-waiting > .chat-more-corner { top: 2px; }
 .chat-main.has-corner > .chat-waiting { padding-right: 52px; }
+/* The messages scroll UNDER the ⋮ too, so the column keeps out from beneath it: 52px is the button's 10px offset, its 36px
+   and a 6px gap. Both sides, so the column stays centred, and on whatever stands where the composer does, so their edges
+   stay in line with it. The column and the box have a max width, so a pane with that much margin already is not moved.
+   Under 424px of pane the left inset, which has nothing to avoid, gives way down to the 18px it replaces. */
+.chat-main.has-corner { --corner-l: clamp(18px, calc((100% - 320px) / 2), 52px); --corner-r: 52px; }
+.chat-main.has-corner > .chat-transcript, .chat-main.has-corner > .composer { padding-left: var(--corner-l); padding-right: var(--corner-r); }
+.chat-main.has-corner > :is(.chat-resume, .chat-notab, .chat-readonly) {
+    width: calc(100% - var(--corner-l) - var(--corner-r)); position: relative; left: calc((var(--corner-l) - var(--corner-r)) / 2);
+}
 .chat-more-corner { position: absolute; top: 8px; right: 10px; z-index: 3; }
 .chat-more-corner .hbtn { min-width: 36px; min-height: 36px; border-radius: 50%; }
 .chat-more-float { transition: opacity .12s linear; }
@@ -3004,6 +3022,8 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .fp-lrow > td { padding: 3px 6px; vertical-align: middle; }
 .fp-lrow.fp-dir:not(.fp-shared) { cursor: pointer; }
 .fp-lrow.fp-file { cursor: pointer; }
+/* The name cell adds nothing to the column's narrowest width, so a long size takes room from the name, not from past the panel. */
+.fp-lcell { display: grid; grid-template-columns: minmax(0, auto); }
 .fp-lname { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 14em; }
 .fp-lrow > .fp-size, .fp-lrow > .fp-time, .fp-lkind { white-space: nowrap; }
 .fp-lkind { color: var(--fg-faint); font-size: .86em; }

@@ -12,6 +12,7 @@
     --accent: #6366f1; --accent-strong: #4f46e5; --accent-fg: #ffffff;
     --ok: #4ade80; --err: #f87171; --warn: #eab308; --err-border: #7f1d1d; --kind: #c7d2fe;
     --warn-text: var(--warn);   /* the warning colour as running TEXT: `--warn` itself is too pale on white */
+    --ok-text: var(--ok);       /* the same for WORDS in green; icons, dots, borders and fills keep `--ok` */
     /* HOW HARD A GROUP COLOUR LANDS IN A LOG. The palettes (`VRAM_PALETTES`) are drawn for CHART LINES, which are
        thin and want to carry across a plot; the same hue as a word in a wall of monospace is shouting. So the
        colour is blended toward the ground before it is used — toward the dark background here, toward black on a
@@ -40,6 +41,7 @@
     --accent: #6366f1; --accent-strong: #4f46e5; --accent-fg: #ffffff;
     --ok: #16a34a; --err: #dc2626; --warn: #ca8a04; --err-border: #fecaca; --kind: #4338ca;
     --warn-text: #8a5a00;
+    --ok-text: color-mix(in srgb, var(--ok) 66%, #000);   /* a mix, so a colour theme's inline --ok is followed */
     --log-g-into: #000; --log-g-strength: 70%;
     --j-key: #986801; --j-str: #50a14f; --j-lit: #0184bb; --j-base: #383a42;   /* atom-one-light, matches the code block */
 }
@@ -472,7 +474,7 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
                 background: color-mix(in srgb, var(--accent) 20%, transparent); }
 .rc-scrub-live { flex: 0 0 auto; padding: 1px 6px; font-size: 0.72em; cursor: pointer; color: var(--fg-dim);
                  background: var(--panel-2); border: 1px solid var(--border); border-radius: 3px; }
-.rc-scrub-live.on { color: var(--ok, #22c55e); border-color: color-mix(in srgb, var(--ok, #22c55e) 45%, transparent); cursor: default; }
+.rc-scrub-live.on { color: var(--ok-text, #22c55e); border-color: color-mix(in srgb, var(--ok, #22c55e) 45%, transparent); cursor: default; }
 /* The crosshair: one line, drawn in every track at the same fraction, with the instant it names. */
 /* The 1px rule STRADDLES its position rather than starting at it: `left` places the element's edge, so
    without this the line's centre sits half a pixel right of the instant it names — and half a pixel to
@@ -1557,7 +1559,7 @@ html[data-calm] .live-call-quiet { display: inline-flex; align-self: center; mar
 .astep.tool.pending > .astep-head > .tt > :not(.dot) { --busy-fade: 1; }
 @media (prefers-reduced-motion: reduce) { .astep.tool.pending { animation: none; } }
 .appr { font-size: 0.72em; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; padding: 0 6px; border-radius: 999px; border: 1px solid; flex: 0 0 auto; line-height: 1.6; }
-.appr.yes { color: var(--ok); border-color: var(--ok); }
+.appr.yes { color: var(--ok-text); border-color: var(--ok); }
 .appr.no { color: var(--err); border-color: var(--err); }
 .appr.skip { color: var(--fg-faint); border-color: var(--fg-faint); }
 
@@ -1800,7 +1802,7 @@ html[data-calm] .appr-btn.no, html[data-calm] .appr-btn.task-ask-rest { color: v
 html[data-calm] .appr-btn.no:hover, html[data-calm] .appr-btn.task-ask-rest:hover { color: var(--fg); border-color: var(--fg-dim); background: var(--panel-2); }
 .appr-btn:hover { filter: brightness(1.08); }
 /* "Keep" (approve + remember): a hollow variant of the yes button so the plain Approve stays primary. */
-.appr-btn.yes.remember { background: none; color: var(--ok); }
+.appr-btn.yes.remember { background: none; color: var(--ok-text); }
 /* `background: none` RESTATED, not inherited. `.appr-btn.yes.remember` above already clears the filled
    background, but `html[data-calm] .appr-btn.yes` outranks it (an attribute + an element), so in the focus
    view Keep kept the solid `--fg` pill and then took `color: var(--fg)` on top of it: white on white. */
@@ -3377,7 +3379,7 @@ html[data-surface="card"] ::-webkit-scrollbar-thumb:hover { background: var(--pa
     font-size: .88em; font-variant-numeric: tabular-nums; }
 .cmp-model-tag { flex: 0 0 auto; font-size: .68em; text-transform: uppercase; letter-spacing: .04em; font-weight: 700;
     color: var(--fg-faint); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
-.cmp-model-tag.ollama { color: var(--ok); }
+.cmp-model-tag.ollama { color: var(--ok-text); }
 .cmp-model-star { flex: 0 0 auto; background: transparent; border: none; color: var(--fg-faint); cursor: pointer;
     font-size: .95em; line-height: 1; padding: 2px 3px; border-radius: 4px; }
 .cmp-model-star:hover { color: var(--accent); background: var(--panel-2-hover); }
@@ -3392,7 +3394,7 @@ html[data-surface="card"] .appr-btn {
 }
 html[data-surface="card"] .appr-btn:hover { filter: none; }
 html[data-surface="card"] .appr-btn.yes {
-    color: var(--ok); background: color-mix(in srgb, var(--ok) 16%, transparent);
+    color: var(--ok-text); background: color-mix(in srgb, var(--ok) 16%, transparent);
     border-color: color-mix(in srgb, var(--ok) 30%, transparent);
 }
 html[data-surface="card"] .appr-btn.yes:hover {
@@ -3595,7 +3597,8 @@ html[data-focus] .action-verb { font-weight: 500; }
 .perm-x { background: transparent; border: none; color: var(--fg-faint); cursor: pointer; width: 18px; height: 18px;
     border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 10px; line-height: 1; }
 .perm-x:hover { background: var(--panel-2-hover); color: var(--err); }
-.perm-ok { color: var(--ok); font-weight: 600; }
+/* The green word (or tick) in Settings saying a browser permission is granted. */
+.perm-ok { color: var(--ok-text); font-weight: 600; }
 /* The add row of "Sites that may use window.ml", measured by its own width (the list's): wide, the Allow button is as tall as
    the filter field and level with it; narrow, the field takes the line and Allow sits under it at the right. */
 .perm-add.site-add { container-type: inline-size; flex-wrap: wrap; justify-content: flex-end; align-items: stretch; }
@@ -3730,7 +3733,7 @@ html[data-focus] .action-verb { font-weight: 500; }
 /* The chip saying whether a policy allows or refuses ("allows" / "asks" / "refuses"). */
 .pol-effect { font-weight: 600; border-color: currentColor; }
 /* The effect chip of an allow policy. */
-.pol-allow { color: var(--ok); }
+.pol-allow { color: var(--ok-text); }
 /* The effect chip of an ask policy. */
 .pol-ask { color: var(--notice); }
 /* The effect chip of a deny policy. */
@@ -3798,6 +3801,9 @@ html[data-focus] .action-verb { font-weight: 500; }
 /* The room under such a form. */
 .pol-add { margin-bottom: 10px; }
 .pol-add select { align-self: flex-start; max-width: 100%; font-size: 0.9em; padding: 2px 4px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--fg); }
+/* The line over the manifest add form's JSON: its name, and the button that swaps tree and source at the right end. */
+.man-json-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.man-json-head .perm-label { margin-top: 0; }
 /* One session's run policies, under its hash. */
 .pol-run { margin-top: 8px; }
 /* The one-time notice that the self-approval list moved from hosts to origins, with its Dismiss. */
@@ -4154,7 +4160,7 @@ html[data-calm] .task-ask-deck-head { top: calc(1.887em - 14px); right: .7em; }
 /* A rule section's effect word (allow, deny or ask), coloured by .rule-allow, .rule-deny and .rule-ask. */
 .rule-effect { font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
 /* The effect word of an allow rule. */
-.rule-allow { color: var(--ok); }
+.rule-allow { color: var(--ok-text); }
 /* The effect word of a deny rule. */
 .rule-deny { color: var(--err); }
 /* The effect word of an ask rule. */
@@ -4621,7 +4627,7 @@ button.ui-step-now:hover { background: var(--panel-2); color: var(--fg); }
 .code-tool.on { color: var(--kind); border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
 /* The transient confirmation a toolbar button leaves behind ('copied'), in place of a toast — the answer
    belongs where the button is, and it goes away on its own. */
-.code-tools-flash { font-size: 0.78em; color: var(--ok); }
+.code-tools-flash { font-size: 0.78em; color: var(--ok-text); }
 
 /* A margin note: its own row under the line it is about, so it survives a narrow panel and a
    horizontally scrolled block. `sticky` keeps it readable when the code is scrolled sideways. */
@@ -4667,7 +4673,7 @@ button.ui-step-now:hover { background: var(--panel-2); color: var(--fg); }
    different kind of thing here. Only the things specific to sitting in a header row are set locally. */
 .r-diff-ref { padding: 1px 8px; }
 .r-diff-stat { font-size: 0.82em; font-variant-numeric: tabular-nums; }
-.r-diff-add { color: var(--ok); }
+.r-diff-add { color: var(--ok-text); }
 .r-diff-del { color: var(--err); }
 .r-diff-same { font-size: 0.82em; color: var(--fg-faint); font-style: italic; }
 /* The model's CLAIM. It shares the HEADER's ground and its quiet grey, because it is part of the same
@@ -4691,7 +4697,7 @@ button.ui-step-now:hover { background: var(--panel-2); color: var(--fg); }
 .scell-del { background: color-mix(in srgb, var(--err) 13%, transparent); }
 .scell-add { background: color-mix(in srgb, var(--ok) 13%, transparent); }
 .scell-del .dsign { color: var(--err); }
-.scell-add .dsign { color: var(--ok); }
+.scell-add .dsign { color: var(--ok-text); }
 .scell-fill { background: color-mix(in srgb, var(--fg-faint) 8%, transparent); }
 /* One number column per side (the pair's own old/new), not the unified view's two. */
 .scell .dno { border-right: 1px solid var(--border); margin-right: 8px; }
@@ -4735,7 +4741,7 @@ pre.code.dlines > code.hljs { display: block; }
 /* The +/− column, with real air after it: butted against the code, the sign reads as part of the first
    token rather than as a marker for the line. */
 .dsign { flex: 0 0 auto; width: 1.1em; margin-right: 0.7em; text-align: center; user-select: none; opacity: 0.8; }
-.dline-add .dsign { color: var(--ok); }
+.dline-add .dsign { color: var(--ok-text); }
 .dline-del .dsign { color: var(--err); }
 /* The code itself in a diff row, beside the gutter. Inherits the block's wrap setting so a diff and the
    code under it break lines the same way. */
@@ -5356,7 +5362,7 @@ button.chat-chip.on { background: var(--accent); color: var(--accent-fg); }
 /* The scan button sits at the start, above the typed code it is the alternative to. */
 .pair-scan-go { justify-content: flex-start; margin-top: 0; }
 /* "Scanned: the keys match": said in the ok colour, since it replaces the comparison a person would have made. */
-.pair-checked { color: var(--ok); }
+.pair-checked { color: var(--ok-text); }
 
 /* ======================= THE MODAL SHELL (sidebar/dialog.tsx) ================
    HERE RATHER THAN IN chat.css, because the panel loads only this sheet and the approval card is drawn on

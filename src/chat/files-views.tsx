@@ -11,7 +11,7 @@ import type { FileListEntry } from "../session/session-host";
 import { formatBytes } from "../resource/resource-model";
 import { shortStamp, fullStamp } from "../sidebar/format";
 import { cursorTipOn, cursorTipPlain } from "../sidebar/ui-kit";
-import type { DirState } from "./files-panel";
+import type { DirState } from "./files-tree";
 import { KindIcon, KIND_LABEL, fileKindOf } from "./files-kinds";
 import { RowNotes, canPreview, dragProps, join, rowLabel, rowOf, truncated, type RowExtra, type RowExtras, IconFolderMove } from "./files-rows";
 import { fixedThumbs, type Thumb, type ThumbSource } from "./files-thumbs";
@@ -144,12 +144,12 @@ export function ListView({ d, path, readonly = false, onOpen, onMore, menuFor, t
                                 data-sel={it.sel} aria-selected={selected.has(it.sel)} tabIndex={0} aria-disabled={it.dir && it.shared ? "true" : undefined}
                                 {...(it.dir && it.shared ? cursorTipOn("Two entries share this name") : {})}
                                 {...opensWith(open)}>
-                                <td><div class="fp-lname">
+                                <td><div class="fp-lcell"><div class="fp-lname">
                                     <span class="fp-kind" aria-hidden="true"><KindIcon kind={fileKindOf(it.entry)} /></span>
                                     {x?.field ?? <span class="fp-name" {...cursorTipPlain(visibleControlsLine(label), { delayMs: 500, onlyIf: truncated })}><Name text={label} /></span>}
                                     {it.handle != null ? <span class="fp-handle" {...cursorTipPlain(visibleControlsLine(`In attached/${it.handle}/`))}><Name text={it.handle} /></span> : null}
                                     <RowNotes entry={it.entry} parentReadonly={it.parentReadonly} />
-                                </div></td>
+                                </div></div></td>
                                 <td class="fp-size">{it.dir ? "" : formatBytes(it.entry.size)}</td>
                                 <td class="fp-time" {...cursorTipPlain(it.entry.mtimeMs ? fullStamp(it.entry.mtimeMs) : "No time")}>{it.entry.mtimeMs ? shortStamp(it.entry.mtimeMs) : "—"}</td>
                                 <td class="fp-lkind">{KIND_LABEL[fileKindOf(it.entry)]}</td>

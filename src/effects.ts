@@ -266,8 +266,9 @@ export type BoundPair = { op: Op; res: BoundResource };
 export type Placement = "main-world" | "worker-survey" | "python-dialect" | "container" | "host-sandbox" | "host-plain";
 
 /** What the bound of a placement depends on: whether the dialect allows `read(entropy)`, and the network allowlist of a
- *  container or the OS sandbox. */
-export type BoundOptions = { entropy?: boolean; netAllowlist?: readonly string[] };
+ *  container or the OS sandbox. `grant`: the host holds the call to one git command's own names (SHELL.md, "A temporary
+ *  grant for one command"), so what it does to a root's top-level names is bounded too. */
+export type BoundOptions = { entropy?: boolean; netAllowlist?: readonly string[]; grant?: boolean };
 
 /** The set `B` the enforcer at a placement publishes. Nothing in the page's main world, a worker survey or on the plain
  *  host; the Python dialect's runtime gates bound owned heap (and entropy when allowed); a container and the OS sandbox
@@ -284,7 +285,7 @@ export function boundFor(placement: Placement, opts: BoundOptions = {}): readonl
                 (["read", "write"] as const).map((op) => ({ op, res: { kind: "net", host: host.toLowerCase() } })));
             return [
                 { op: "read", res: { kind: "fs", within: "roots" } },
-                { op: "write", res: { kind: "fs", within: placement === "host-sandbox" ? "roots-less-top-names" : "roots" } },
+                { op: "write", res: { kind: "fs", within: placement === "host-sandbox" && !opts.grant ? "roots-less-top-names" : "roots" } },
                 { op: "exec", res: { kind: "process" } },
                 ...net,
             ];

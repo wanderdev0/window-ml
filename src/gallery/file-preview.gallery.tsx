@@ -4,7 +4,7 @@ import { h, render } from "preact";
 import type { GalleryEntry, MountedEntry } from "./gallery-entry";
 import { ChatStore } from "../chat/chat-store";
 import { FakeHost } from "../chat/fake-host";
-import { FilePreviewOverlay, closeFilePreview, filePreviewOpen, openFilePreview, previewSteps } from "../chat/file-preview";
+import { FilePreviewOverlay, closeFilePreview, filePreviewOpen, openFilePreview, previewListing, previewSteps } from "../chat/file-preview";
 import { SESSION_CONTRACT_VERSION, type SessionKey, type SheetPreview } from "../session/session-host";
 
 /** What the entry takes: the theme, which of the four files is open, the name of the second one, and the workbook's sheet. */
@@ -37,10 +37,10 @@ type DemoFile = { name: string; text?: string; table?: SheetPreview[] };
 
 /** A store over a mock host that answers `files.preview` for the folder's files. */
 function mockStore(files: DemoFile[]): ChatStore {
-    const runtime = { id: "demo", name: "demo", kind: "browser" as const, online: true, contractVersion: SESSION_CONTRACT_VERSION, capabilities: { chat: true, agent: true, filePreview: true }, grants: [{ scope: "view" as const }, { scope: "drive" as const }] };
+    const runtime = { id: "demo", name: "demo", kind: "browser" as const, online: true, contractVersion: SESSION_CONTRACT_VERSION, capabilities: { chat: true, agent: true, filePreview: true, readFiles: true, manageFiles: true }, grants: [{ scope: "view" as const }, { scope: "drive" as const }] };
     const summary = { id: { runtime: "demo", hash: "aaaa0001" }, kind: "agent" as const, status: "running" as const, task: "demo", createdTs: 0, lastTs: 0, pendingApprovals: 0, saved: true };
     const host = new FakeHost({ runtimes: [runtime], sessions: [{ summary }] });
-    host.setFiles(KEY, files.map((f) => ({ name: f.name, size: f.text?.length ?? 48_213, mtimeMs: 1795100000000, preview: f.table ? { table: f.table } : { text: f.text } })));
+    host.setFiles(KEY, [{ name: "agent", children: files.map((f) => ({ name: f.name, size: f.text?.length ?? 48_213, mtimeMs: 1795100000000, preview: f.table ? { table: f.table } : { text: f.text } })) }]);
     const store = new ChatStore(host);
     store.start();
     return store;
@@ -50,7 +50,7 @@ function mockStore(files: DemoFile[]): ChatStore {
 export const gallery: GalleryEntry[] = [{
     id: "file-preview-demo",
     title: "File preview overlay (interactive demo)",
-    summary: "The chat page's file overlay over a folder of four files: previous and next, the arrow keys, the rendered/raw switch, a workbook's sheets.",
+    summary: "The chat page's file overlay over a folder of four files: previous and next, the arrow keys, the rendered/raw switch, the file's ⋮ menu, a workbook's sheets.",
     groups: ["chat", "custom"],
     props: BASE,
     variants: {
@@ -65,7 +65,7 @@ export const gallery: GalleryEntry[] = [{
         "middle file, light": { ...BASE, theme: "light" },
         "long name, light": { ...BASE, theme: "light", middle: LONG },
     },
-    notes: "The real `FilePreviewOverlay` over the chat page's scripted `FakeHost`. The step list is written here as the files panel would supply it. Close leaves the tile empty; change a prop to open it again.",
+    notes: "The real `FilePreviewOverlay` over the chat page's scripted `FakeHost`. The step list is written here as the files panel would supply it. The `⋮` menu is placed by the window, so inside a tile further down the page it opens away from its button. Close leaves the tile empty; change a prop to open it again.",
     mount(el: HTMLElement, props: unknown): MountedEntry {
         const host = document.createElement("div");
         host.className = "chat";
@@ -90,9 +90,11 @@ export const gallery: GalleryEntry[] = [{
             await new Promise((r) => setTimeout(r, 30));
             if (!live || store !== mine) return;
             render(h(FilePreviewOverlay, { store: mine }), host);
-            previewSteps.value = { key: KEY, items: files.map((f) => ({ path: f.name, name: f.name })) };
+            previewSteps.value = { key: KEY, items: files.map((f) => ({ path: `agent/${f.name}`, name: f.name })) };
             const f = files[p.open - 1]!;
-            openFilePreview(KEY, f.name, f.name);
+            openFilePreview(KEY, `agent/${f.name}`, f.name);
+            const listed = await mine.listFiles(KEY, "agent");
+            if (listed.ok) previewListing.value = { key: KEY, dirs: new Map([["agent", { entries: listed.data.entries, loading: false, stored: "agent", detail: listed.data.detail === true }]]) };
             for (let i = 0; i < 60; i++) {
                 await new Promise((r) => setTimeout(r, 50));
                 const body = host.querySelector(".chat-overlay-body");

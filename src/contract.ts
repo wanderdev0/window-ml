@@ -109,6 +109,10 @@ export interface MlSh {
      *  `asked` is what was sent on start, absent when nothing was. `protectedChanged` lists the protected names
      *  (`.envrc`, `.git/hooks/*`, …) that changed DURING the call, by it or by anything else, `[]` when none, or `null`
      *  when the host reported nothing (unknown, never "none"); `protectedChangedTruncated` means the list was cut.
+     *  `grant` is present for `git worktree add`, `prune` and `remove` run with the host's temporary permission: `entry`
+     *  and `folder` are what exists at the end, or `null`; `unexpected` lists other new names in `.git/worktrees` (at
+     *  most 64 names, each cut at 100 characters); `replaced` means another directory was at the path at the end, which
+     *  was left as it is. `grant: null` means the host reported nothing (unknown, never "nothing left").
      *  `hiddenSecrets` lists the files (`.env`, `.netrc`, …) the sandbox held unreadable for this call, at most 16, with
      *  `hiddenSecretsMore` the count past them: a program that loads one without naming it fails (EPERM on macOS, EACCES on
      *  Linux), and naming one as a path argument asks to read it, and always asks. Where the propose_files_rule tool is
@@ -127,6 +131,7 @@ export interface MlSh {
         envelope: { write: "today" | "roots" | "none"; exec: "any" | "program-only" } | null;
         protectedChanged: { root: string; name: string; change: "created" | "modified" | "removed" }[] | null;
         protectedChangedTruncated?: true;
+        grant?: { kind: "git-worktree"; entry: { root: string; name: string } | null; folder: { root: string; name: string } | null; unexpected: string[]; unexpectedTruncated?: true; replaced?: true } | null;
         hiddenSecretsMore?: number; hiddenSecrets?: string[];
         stdout: { token: string | null; size: number; truncated: boolean; complete: boolean; error?: string; text: string };
         stderr: { token: string | null; size: number; truncated: boolean; complete: boolean; error?: string; text: string };

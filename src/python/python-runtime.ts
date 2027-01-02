@@ -673,7 +673,7 @@ with _ml_held, ${cancel === "wrapper" ? "_ml_keep_loop(), " : ""}_ml_redir_out(_
         # A Stop held since the launch began is delivered here (launch-hold.ts), before any of the cell's code.
         # Taken out of the names as it is read; a test with no worker holds none.
         _ml_let_go(globals().pop("_ml_launched", None))
-        _ml_ctx_heal()
+        _ml_ctx_heal(${inside ? "True" : "False"})
 ${inside ? INSIDE_CELL : FULL_CELL}        if _ret is not None:
             result = _ret
     except BaseException:
