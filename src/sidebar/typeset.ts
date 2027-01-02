@@ -200,7 +200,8 @@ function draw(tex: string, display: boolean, commands: Commands, left: number): 
 
 /**
  * An inline formula's HTML with each piece KaTeX does not break across lines in a box of its own (`.tex-piece`, in
- * sidebar.css), which scrolls sideways where the piece is wider than the text. The line breaks between pieces stay.
+ * sidebar.css), which scrolls sideways where the piece is wider than the text. The line breaks between pieces stay,
+ * and none of them takes the next line up. With the boxes' styles, a formula in a sentence is drawn inside its own line.
  */
 function pieces(html: string): string {
     let out = "", at = 0, open = 0, inside = 0;
@@ -208,6 +209,10 @@ function pieces(html: string): string {
         const end = m.index + m[0].length;
         if (!m[1]) {
             open++;
+            if (!inside && m[0].includes("margin")) {   // a line break between two pieces, whatever else the element carries
+                out += html.slice(at, m.index) + m[0].replace(/style="([^"]*)"/, (_s, css: string) => `style="${css.split(";").filter((d) => !(/^\s*margin/.test(d) && parseFloat(d.slice(d.indexOf(":") + 1)) < 0)).join(";")}"`);
+                at = end;
+            }
             if (inside || m[0] !== '<span class="katex-base">') continue;
             inside = open;
             out += `${html.slice(at, m.index)}<span class="tex-piece">`;

@@ -2,6 +2,7 @@
 // It is the exporter itself with its own styles, bundled as the build bundles it. docs/dev/export.md.
 
 import { build } from "esbuild";
+import { readFileSync } from "node:fs";
 import { test, expect } from "./fake-log-fixture.mjs";
 
 /** The print document of a run that answered `summary`, citing one formula. */
@@ -45,4 +46,42 @@ test("a part too wide for the line is cut at the text's edge", async ({ page }) 
     expect(seen.past).toBeGreaterThan(20);
     expect(seen.inside).toBe(true);
     expect(seen.outside).toBe(false);
+});
+
+// guards: src/sidebar/export/export.ts PRINT_CSS
+test("a formula that begins with a line break stands below the words before it", async ({ page }) => {
+    await page.setViewportSize({ width: PAPER, height: 900 });
+    await page.emulateMedia({ media: "print" });
+    await page.setContent(await printed("The words before it.\n\n![s](@tool:abc1234:out)\n\nThe words after it.", "\\\\[-9em]\\text{first}+1"));
+    const at = await page.evaluate(() => {
+        const block = document.querySelector(".katex-display"), words = [...document.querySelectorAll("p")].filter((p) => p.textContent.startsWith("The words")).map((p) => p.getBoundingClientRect());
+        return { before: words[0].bottom, top: block.getBoundingClientRect().top, bottom: block.getBoundingClientRect().bottom, after: words[1].top };
+    });
+    expect(at.top).toBeGreaterThanOrEqual(at.before);
+    expect(at.after).toBeGreaterThanOrEqual(at.bottom);
+});
+
+// --- a formula inside a sentence ---
+
+// guards: src/sidebar/export/export.ts PRINT_CSS, src/sidebar/sidebar.css .tex-piece
+test("a letter that a negative space pulls out of its box, at the very start of a formula in a sentence or at a place to break, is cut there, in the print document and on screen", async ({ page }) => {
+    const sheet = readFileSync(new URL("../../src/sidebar/sidebar.css", import.meta.url), "utf8");
+    await page.setViewportSize({ width: PAPER, height: 900 });
+    for (const [name, tex, letter, side] of [["first", "\\negthickspace x", "x", -1], ["before a place to break", "a\\!\\allowbreak\\!b", "a", 1]]) for (const on of ["print", "screen"]) {
+        // Large type: the space is a share of the letter's size and the reach is not, so the cut is whole pixels wide.
+        const html = (await printed(`So \\(${tex}\\) here.`, "")).replace("</body>", "<style>.md { font-size: 30px !important; }</style></body>");
+        // On screen the sidebar's own styles hold the piece, and not the print document's.
+        await page.emulateMedia({ media: on });
+        await page.setContent(on === "print" ? html : html.replace(/clip-path: inset[^;]*;/, "").replace("</head>", `<style>${sheet} body { height: auto; overflow: visible; }</style></head>`));
+        const seen = await page.evaluate(([letter, side]) => {
+            const at = [...document.querySelectorAll(".tex-piece span")].findLast((e) => !e.children.length && e.textContent === letter);
+            for (const other of document.querySelectorAll(".tex-piece")) if (!other.contains(at)) other.style.pointerEvents = "none";   // the piece beside it is not what the points ask about
+            const box = at.closest(".katex-base").getBoundingClientRect(), glyph = at.getBoundingClientRect(), y = (glyph.top + glyph.bottom) / 2;
+            const edge = side < 0 ? box.left : box.right, shows = (d) => at.contains(document.elementFromPoint(edge + side * d, y));
+            return { past: side < 0 ? box.left - glyph.left : glyph.right - box.right, near: shows(1), far: [4.5, 5].some(shows) };
+        }, [letter, side]);
+        expect(seen.past, `${name}, ${on}: the letter reaches past its box`).toBeGreaterThan(5.5);
+        expect(seen.near, `${name}, ${on}: what is within the reach shows`).toBe(true);
+        expect(seen.far, `${name}, ${on}: what is past it does not`).toBe(false);
+    }
 });
