@@ -68,6 +68,46 @@ test("a bad path, another runtime, a runtime without the feature, and a throw: e
     for (const c of [DEL, REN]) assert.deepEqual((await bad(c)).error, { code: "unavailable", message: S.unavailable });
 });
 
+// --- the saved Python state (docs/spec/PYTHON_SNAPSHOT.md, "Deleting it") ---
+
+test("the saved Python state is deleted by its one spelling; every other is refused, and no rename names it", T, async () => {
+    const { run, calls } = handler();
+    assert.deepEqual(await run({ ...DEL, path: "system/python-state" }), { ok: true, data: GONE });
+    assert.deepEqual(calls.splice(0), [["delete", HASH, "system/python-state"]]);
+    for (const p of ["system", "system/", "/system/python-state", "files/system/python-state", "/files/system/python-state", "system/other", "system/python-state/", "system//python-state", "system/./python-state", "agent/../system/python-state", "System/python-state", "system\\python-state", "system/python-state\0", ["system/python-state"]])
+        assert.deepEqual((await run({ ...DEL, path: p })).error, { code: "invalid", message: S.path }, JSON.stringify(p));
+    for (const c of [{ from: "system/python-state" }, { to: "system/python-state" }, { from: "system/python-state", to: "system/b" }])
+        assert.deepEqual((await run({ ...REN, ...c })).error, { code: "invalid", message: S.path });
+    assert.equal((await run({ ...DEL, path: "system/python-state" }, { via: "hub", scopes: ["admin"] })).error.code, "unsupported");
+    assert.deepEqual(calls, []);
+});
+
+test("read, preview and thumbnail refuse system/ by the path, before anything is asked for a byte", T, async () => {
+    const asked = [];
+    const ask = (k, ok) => async (_h, path) => { asked.push([k, path]); return { ok }; };
+    const { run } = handler({ readFile: ask("read", { size: 1, version: "v", base64: "YQ==" }), previewFile: ask("preview", {}), thumbnailFile: ask("thumb", {}) });
+    const all = (path) => [{ type: "files.read", session: SESSION, path, offset: 0, length: 1 }, { type: "files.preview", session: SESSION, path }, { type: "files.thumbnail", session: SESSION, path }, { type: "files.preview", session: SESSION, path, mount: "files" }, { type: "files.thumbnail", session: SESSION, path, mount: "files" }];
+    for (const path of ["system", "system/python-state", "system/other"]) for (const c of all(path)) assert.equal((await run(c)).ok, false, `${c.type} ${path}`);
+    assert.deepEqual(asked, []);
+    for (const c of all("systematic/a.png").slice(0, 3)) await run(c);
+    assert.deepEqual(asked.map(([k]) => k), ["read", "preview", "thumb"], "positive control: a folder of a longer name is asked for");
+});
+
+test("the delete is the worker's own: no document is asked, the live turn is not told, another session's state stays, and the second finds none", T, async () => {
+    const was = globalThis.indexedDB;
+    globalThis.indexedDB = new IDBFactory();
+    runInboxes.set(HASH, { queue: [] });
+    try {
+        const files = new AgentFiles();
+        for (const s of [HASH, "other"]) await files.systemPut(s, "python-state", new Blob(["image"]), null);
+        const send = async () => assert.fail("nothing is sent");
+        assert.deepEqual(await deleteSessionFile(HASH, "system/python-state", { send }), { ok: GONE });
+        assert.deepEqual((await files.system()).map((n) => n.session), ["other"]);
+        assert.deepEqual(runInboxes.get(HASH).queue, []);
+        assert.deepEqual(await deleteSessionFile(HASH, "system/python-state", { send }), { fail: "not-found", message: S.missing });
+    } finally { runInboxes.delete(HASH); globalThis.indexedDB = was; }
+});
+
 // --- the relay ---
 
 test("the relay sends one message with the worker's session, and passes on only the fields and sentences the commands have", T, async () => {

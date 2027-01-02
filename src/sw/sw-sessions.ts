@@ -12,7 +12,7 @@ import { setOnCallEnd } from "./sw-shell-call";
 import { previewSessionFile } from "./sw-files-preview";
 import { deleteSessionFile, renameSessionFile, setFileDeleteStore } from "./sw-files-manage";
 import { fileDeletesReady, forgetFileDeletes, withDeletes } from "./sw-file-deletes";
-import { isAttachedFilePath } from "../session/files-manage";
+import { isAttachedFilePath, SAVED_STATE_PATH } from "../session/files-manage";
 import { readSessionFile } from "./sw-files-read";
 import { restoreChatRecord } from "../session/chat-record";
 import { forgetRunPolicies, runPolicies, archivedPolicyLoss } from "./sw-policies";
@@ -558,7 +558,7 @@ export function configureSessionCommands(run: RunDeps): void {
         deleteFile: async (hash, path) => {
             const r = await deleteSessionFile(hash, path);
             // Under `agent/` the offscreen document's commit says so (`filesCommitted`); an attachment's delete is the worker's own.
-            if ("ok" in r && isAttachedFilePath(path)) sessionServer.filesChanged(hash);
+            if ("ok" in r && (isAttachedFilePath(path) || path === SAVED_STATE_PATH)) sessionServer.filesChanged(hash);
             return r;
         },
         renameFile: (hash, from, to) => renameSessionFile(hash, from, to),

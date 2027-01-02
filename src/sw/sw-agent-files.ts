@@ -33,9 +33,12 @@ export async function pythonStateOf(hash: string): Promise<{ size: number; mtime
     return n && { size: n.size, mtimeMs: n.mtimeMs };
 }
 
+/** Delete a session's saved Python state, asked for by the person: whether there was one. Rejects when it could not be. */
+export async function deletePythonState(hash: string): Promise<boolean> { return !!(await agentFiles().systemDelete(hash, PYTHON_STATE)); }
+
 /** Delete a session's saved Python state: its session left the list. Asked for, so no record; a failure is one. */
 export async function forgetPythonState(hash: string): Promise<void> {
-    try { await agentFiles().systemDelete(hash, PYTHON_STATE); }
+    try { await deletePythonState(hash); }
     catch (e) { recordHousekeeping({ subsystem: "files", kind: "delete-failed", key: hash, detail: { error: String((e as Error)?.message ?? e) } }); }
 }
 

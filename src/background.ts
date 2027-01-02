@@ -49,6 +49,7 @@ import { backupAction, backupFailure } from "./sw/sw-backup";   // backup and re
 import { archiveCall, folderAction } from "./sw/sw-archive";   // the session archive's folder, for Settings
 import { startVarsSweep } from "./sw/sw-vars-life";   // the names `ml.vars` kept for a session nothing holds
 import { startFilesSweep } from "./sw/sw-agent-files";   // the sweep of run-made files no session holds
+import { startPythonStateSweep } from "./sw/sw-python-sweep";   // the saved Python states an update made useless
 import { ensureHubRuntime, hubDevices, hubLog, hubState, revokeHubDevice, stopHubRuntime } from "./sw/sw-hub";   // this browser as a runtime on a hub
 import { housekeeping, handleHousekeepingReport, handleHousekeepingDump, handleJobsDump, senderOrigin } from "./sw/sw-housekeeping";
 import { handleRunLogDump } from "./sw/sw-run-log";
@@ -175,6 +176,7 @@ startFilesSweep({
     ready: () => Promise.all([hydrationDone, sessionsLoaded]).then(([, loaded]) => loaded),
     archived: () => archiveCall("hashes"),
 });
+startPythonStateSweep();
 
 // TEST-ONLY (reachable only from the SW realm via serviceWorker.evaluate, like __mlApprovals — no page can
 // reach it, and nothing in prod calls it): simulate an MV3 eviction by dropping all in-memory run state, then

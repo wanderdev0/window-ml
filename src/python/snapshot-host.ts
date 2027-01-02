@@ -8,6 +8,7 @@ import { PYTHON_STATE, type AgentFiles, type SystemNode } from "../session/agent
 import type { LoadEntry } from "./load-record";
 import { joinSnapshot, openSnapshot, signedBytes, tagName } from "./snapshot-file";
 import { dropMark, readMark, signSnapshot, verifySnapshot, writeMark } from "./snapshot-key";
+import { sameRow } from "./snapshot-build";
 import type { NotSaved, WorkerImage } from "./snapshot-worker";
 
 /** What of the extension an image is bound to: text that differs whenever the core, its packages or our worker's own code does. */
@@ -51,12 +52,6 @@ export interface SnapshotDeps {
 
 /** An image that passed every check that needs no worker. */
 export interface OpenedSnapshot { record: SnapshotRecord; packed: Uint8Array<ArrayBuffer>; tag: string; clean: boolean; bytes: number }
-
-const sameRow = (a: unknown, b: Readonly<Record<string, string>>): boolean => {
-    if (!a || typeof a !== "object") return false;
-    const r = a as Record<string, unknown>, keys = Object.keys(b);
-    return keys.length > 0 && Object.keys(r).length === keys.length && keys.every((k) => typeof b[k] === "string" && b[k] !== "" && r[k] === b[k]);
-};
 
 /**
  * Whether a library the image holds is one the person still approves, exactly as it was loaded: its module, its source's

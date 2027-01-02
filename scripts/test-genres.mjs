@@ -762,6 +762,7 @@ const GENRES = {
         "python-reap.test.mjs",
         "python-snapshot-offscreen.test.mjs",
         "snapshot-runs.test.mjs",
+        "python-state-sweep.test.mjs",
         "snapshot-host.test.mjs",
         "snapshot-key.test.mjs",
         "python-run-namespace.test.mjs",
