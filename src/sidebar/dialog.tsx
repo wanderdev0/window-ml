@@ -96,7 +96,7 @@ function DialogShell({ onClose, labelledBy, describedBy, alert, wide, initialFoc
     // in that frame was lost, while a control the person had already moved to had its focus taken back.
     useLayoutEffect(() => {
         (initialFocus?.current ?? card.current)?.focus();
-        const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+        const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); onClose(); } };   // taken: what is under the card stays open
         document.addEventListener("keydown", onKey);
         return () => document.removeEventListener("keydown", onKey);
     }, []);

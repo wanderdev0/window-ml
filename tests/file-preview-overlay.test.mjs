@@ -84,12 +84,18 @@ test("the bar has the file's name at the left and the rendered/raw switch then C
     const d = dialog();
     assert.equal(d.getAttribute("aria-label"), "File data.csv");
     const bar = d.querySelector(".chat-overlay-bar");
-    assert.equal(bar.firstElementChild.textContent, "data.csv", "the name is the first thing in the bar");
+    assert.equal(bar.querySelector(".chat-preview-steps + .chat-overlay-name").textContent, "data.csv", "the name follows the steps");
     const ctl = bar.querySelector(".chat-overlay-ctl");
     sameNode(bar.lastElementChild, ctl);
     const kids = [...ctl.children];
     assert.ok(kids[0].classList.contains("chat-preview-seg"), "the switch comes first");
     assert.equal(kids[kids.length - 1].getAttribute("aria-label"), "Close", "Close is last");
+});
+
+test("a file with no other to step to has its name at the left of the bar", async () => {
+    await setup([file("alone.txt", { preview: { text: "one\n" } })]);
+    await openFile("alone.txt");
+    assert.equal(dialog().querySelector(".chat-overlay-bar").firstElementChild.textContent, "alone.txt", "the name is the first thing in the bar");
 });
 
 test("Esc closes the overlay", async () => {
@@ -398,7 +404,7 @@ test("previous and next walk the tree's listing order, skipping folders, hidden 
     await click(prevBtn());
     await at("2 of 3", "z.csv");
     const bar = dialog().querySelector(".chat-overlay-bar");
-    assert.deepEqual([...bar.children].map((c) => c.className), ["chat-overlay-name", "chat-preview-steps", "chat-overlay-ctl"], "between the name and the switch");
+    assert.deepEqual([...bar.children].map((c) => c.className), ["chat-preview-steps", "chat-overlay-name", "chat-overlay-ctl"], "at the left, before the name");
 });
 
 test("the room of the rendered/raw switch is held on a file that has none, so previous and next do not move", async () => {
@@ -406,10 +412,10 @@ test("the room of the rendered/raw switch is held on a file that has none, so pr
     await openStepping("m.txt");
     const ctl = () => dialog().querySelector(".chat-overlay-ctl");
     assert.equal(ctl().firstElementChild.getAttribute("aria-hidden"), "true");
-    assert.equal(ctl().children.length, 2);
+    assert.equal(ctl().children.length, 3);
     await click(nextBtn());
     await until(() => ctl().querySelector(".chat-preview-seg"));
-    assert.equal(ctl().children.length, 2, "the switch takes the same place");
+    assert.equal(ctl().children.length, 3, "the switch takes the same place");
     sameNode(ctl().querySelector(".chat-preview-segroom"), null);
 });
 
@@ -688,4 +694,87 @@ test("a folder with pages not read says so after the total, stops at the last li
     assert.equal(pages().length, 0, "the folder is not paged for the person");
     await click(root.querySelector(".fp-more"));
     await at("2 of 3", "b.txt");
+});
+
+// --- the viewer's ⋮: a rename's answer and the re-listing, in either order ---
+
+const WRITER = { ...runtime, capabilities: { ...runtime.capabilities, manageFiles: true, readFiles: true }, grants: [...runtime.grants, { scope: "admin" }] };
+/** Open `agent/a.txt`, rename it to `z.txt` from the viewer's `⋮`, and return every state the overlay passed through. */
+async function renameFromViewer(changedAfter) {
+    await setup([{ name: "agent", children: [file("a.txt", { preview: { text: "body\n" } })] }, { name: "other", children: [file("o.txt")] }], { runtime: WRITER });
+    if (changedAfter) { const say = host.filesChanged.bind(host); host.filesChanged = (...a) => setTimeout(() => say(...a), 80); }
+    // the answer is held until the listing that follows the change has settled
+    else { const send = host.send.bind(host); host.send = async (c, o) => { const r = await send(c, o); if (c.type === "files.rename") await new Promise((done) => setTimeout(done, 80)); return r; }; }
+    await click(rowOf("agent").querySelector(".tri"));
+    await until(() => rowOf("a.txt"));
+    await openFile("a.txt");
+    const seen = [], off = filePreviewOpen.subscribe((o) => seen.push(o));
+    await until(() => dialog().querySelector(".chat-overlay-more button"));
+    await click(dialog().querySelector(".chat-overlay-more button"));
+    await click([...dialog().querySelectorAll(".chat-menu-item")].find((i) => i.textContent === "Rename…"));
+    const field = dialog().querySelector(".fdlg-rename-input");
+    field.value = "z.txt";
+    field.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    await flush();
+    field.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await until(() => shownName() === "z.txt");
+    // another folder's listing settles while the old one of `agent/` is still held
+    await click(rowOf("other").querySelector(".tri"));
+    await new Promise((r) => setTimeout(r, 250));
+    await flush();
+    off();
+    return seen;
+}
+
+for (const [order, changedAfter] of [["before", false], ["after", true]]) {
+    test(`a rename from the viewer never says the file is gone, with the re-listing ${order} the answer`, async () => {
+        const seen = await renameFromViewer(changedAfter);
+        assert.deepEqual(seen.filter((o) => o?.gone).map((o) => o.path), []);
+        assert.equal(filePreviewOpen.value.path, "agent/z.txt");
+    });
+}
+
+
+/** Type `z.txt` into the viewer's rename field of `a.txt` and press Enter, with `onRename` answering the command. */
+async function startRename(onRename) {
+    await setup([{ name: "agent", children: [file("a.txt", { preview: { text: "body\n" } }), file("b.txt", { preview: { text: "other\n" } })] }], { runtime: WRITER });
+    const send = host.send.bind(host);
+    host.send = (c, o) => c.type === "files.rename" ? onRename(() => send(c, o), c, send) : send(c, o);
+    await click(rowOf("agent").querySelector(".tri"));
+    await until(() => rowOf("a.txt"));
+    await openFile("a.txt");
+    await until(() => dialog().querySelector(".chat-overlay-more button"));
+    await click(dialog().querySelector(".chat-overlay-more button"));
+    await click([...dialog().querySelectorAll(".chat-menu-item")].find((i) => i.textContent === "Rename…"));
+    const field = dialog().querySelector(".fdlg-rename-input");
+    field.value = "z.txt";
+    field.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    await flush();
+    field.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await flush();
+}
+
+test("a rename answered after the person stepped to another file leaves that file open", async () => {
+    let answer;
+    const held = new Promise((done) => { answer = done; });
+    await startRename(async (run) => { await held; return run(); });
+    await click(dialog().querySelector("[aria-label='Next file']"));
+    await until(() => shownName() === "b.txt");
+    answer();
+    await new Promise((r) => setTimeout(r, 50));
+    await flush();
+    assert.equal(filePreviewOpen.value.path, "agent/b.txt");
+});
+
+test("a refused rename of a file the listing dropped meanwhile says the file is no longer listed", async () => {
+    await startRename(async (_run, c, send) => {
+        const r = await send({ type: "files.delete", session: c.session, path: c.from });
+        assert.equal(r.ok, true);
+        await until(() => !rowOf("a.txt"));   // the listing that follows has settled, here and in the viewer
+        await new Promise((done) => setTimeout(done, 50));
+        assert.equal(filePreviewOpen.value.gone, undefined, "not judged while the rename is out");
+        return { ok: false, error: { code: "not-found", message: "no such file" } };
+    });
+    await until(() => filePreviewOpen.value?.gone);
+    assert.deepEqual([filePreviewOpen.value.path, filePreviewOpen.value.gone], ["agent/a.txt", "gone"]);
 });

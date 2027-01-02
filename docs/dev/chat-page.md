@@ -1312,6 +1312,17 @@ Guarded by the `// --- a detached task's deck moves in and out smoothly ---` row
 
 The overlay's previous and next walk the previewable files (`canPreview`, no second rule) of the folder that DRAWS the open file, in drawn order: listing order in the tree and the grid, the list's sort in the list. The panel supplies the list (`FilesTree.stepsFor` into `previewSteps`, paths and names only) on each settled listing, each file opened and each change of view or sort; `openFilePreview` and a closing or re-scoped panel drop it, so none is carried to another folder or session. Nothing is read ahead: a held arrow takes no step, a folder with unread pages shows `of 12+` and is not paged, and a sideways scroller in the body keeps Left and Right. Arrows are taken in two phases: with focus in the panel behind (`.fp`, where the row that opened the file keeps it) on CAPTURE, before the panel's own arrow handling; anywhere else on the way up, after whatever handles the key first.
 
+The overlay's `⋮` (`file-viewer-actions.tsx`) takes its items from `rowMenu` (files-actions.tsx), the function the
+panel's rows use, and its commands, dialogs and notes from `useFileActions`. The panel may not be mounted (a sent file's
+chip), so the overlay has a `FilesTree` (files-tree.ts) of its own, filled from `previewListing`: the folders the
+opener had already read (the panel's, or the one the chip's press asked for), so opening a file asks for no listing.
+It lists for itself only after a `files-changed`, and down to the new folder after a move, and passes each settled
+listing to `noteListing`. `useFileActions`'s `onSend` tells the
+overlay before a rename, move or delete is sent: `actingOn` (file-preview.tsx) ignores a listing without the old path
+while it is out, and one without the new path until a listing has shown it, since `files-changed` and the command's
+answer arrive in either order. `FilesTree.relist` marks its folders loading in one batch for the same reason. An Escape
+a menu or dialog takes is `preventDefault`ed, which `OverlayShell` honours.
+
 ## Opening a sent file from its chip
 
 A sent message's file chip is a button where the file has an `id` (only a file with a pointer has one, so a plain chat's

@@ -723,6 +723,7 @@ const FOCUSERS = {
     "print.ts": 1,                         // the print window, from a press on export
     "resource/fold-badges.tsx": 1,         // Escape in a badge's list, back to its chip
     "seg.tsx": 1,                          // an arrow, Home or End pressed in a segmented choice, to the option it moves to
+    "settings/manifests-section.tsx": 1,   // the text box of the add form, from a press on its Edit
     "settings/secrets-section.tsx": 1,     // the value box of a form a press opened
     "shell.ts": 6,                         // the ask above, the composer and "Add to current run" (hotkey, menus), and the page's element given back
     "toast.tsx": 1,                        // a press on the note's x, back to what had the focus before it
