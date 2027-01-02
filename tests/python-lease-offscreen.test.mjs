@@ -416,6 +416,23 @@ test("a detached cell that hits a fatal error is reported done with its cause an
     assert.doesNotMatch(b.error ?? "", /already fatally failed/);
 });
 
+test("a Stop whose interpreter dies: the cancel answers that the names are lost, and the next cell runs on a new worker and opens with the loss line", { timeout: 20000 }, async () => {
+    const run = `kd${++n}`;
+    const first = await leased({ run, cell: `wpy-${n}` });
+    const cancel = send({ type: "PY_CANCEL", cell: first.cell });
+    await tick();
+    assert.equal(Atomics.load(first.w.flag, 0), 2, "control: the Stop was sent to this cell");
+    answerFatal(first.w, first.post);
+    assert.deepStrictEqual(await cancel, { how: "killed", why: "crashed" });
+    assert.match((await first.answer).error, /function signature mismatch/);
+    assert.equal(first.w.terminated, true);
+    const second = await nextCell(run);
+    const b = await second.answer;
+    assert.notEqual(second.w, first.w);
+    assert.equal(typeof b.nsReset, "string", "the next cell says the names are gone");
+    assert.ok(b.stdout.startsWith(b.nsReset), b.stdout);
+});
+
 // --- the cap the worker names (the person's detachedTaskMaxMin), clamped to the ceiling ---
 
 test("the kill timer is the cap the worker's PY_RUN named; none, zero, negative, not a number or over the ceiling is the ceiling", async () => {

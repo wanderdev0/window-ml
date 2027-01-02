@@ -24,7 +24,11 @@ window-ml pins and verifies, as `scripts/fetch-hub.mjs` does for the hub binary.
   whose target holds another core, has no `.pin` or does not exist is replaced by a clone-local folder holding this
   clone's pin, with one line saying so and why. The target, which other clones on the other pin still use, is not
   touched. A real folder or an absent one is fetched in place, as before.
-- `build.mjs` copies `pyodide-core/` into `dist/pyodide/`, else the stock npm core with a warning.
+- `build.mjs` copies `pyodide-core/` into `dist/pyodide/`, else the stock npm core with a warning. The copy differs from
+  the published core by ONE statement of `pyodide.asm.mjs`, the signal check (`scripts/stop-glue.mjs`; why:
+  python-sandbox.md, "Stopping a bench script"); `pyodide-core/` keeps its pinned bytes. The build fails unless the
+  statement is there exactly once, in either core. The same condition belongs in the fork's `emscripten_signal.c`, and the
+  build step is removed at the pin bump that brings it.
 
 ## Traps
 
