@@ -1104,6 +1104,29 @@ test("type() with three arguments asks", { timeout: 60000 }, async (t) => {
     await runs(t, "type(3) is int", true);
 });
 
+// --- a function an earlier cell left, called in a later one ---
+
+test("a function an inside cell left prints when a later inside cell calls it", { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const ns = py.globals.get("dict")();
+    const cell = async (code) => {
+        for (const k of ["_ml_not_in_dialect", "_err", "_json_result"]) ns.set(k, undefined);
+        await py.runPythonAsync(wrapUserSetup(false, "run"), { globals: ns });
+        await py.runPythonAsync(wrapUserScript(code, "run", { nodes: NODES }), { globals: ns });
+        return { refused: read(ns, "_ml_not_in_dialect"), error: read(ns, "_err"), value: read(ns, "_json_result"), out: read(ns, "_out_text") };
+    };
+    const first = await cell("def show(x):\n    print('seen', x)\n    return x + 1\nshow(1)");
+    assert.deepEqual([first.refused, first.error, first.value], ["", "", "2"]);
+    for (const code of ["show(2)", "[show(x) for x in [1, 2]][-1]", "list(map(show, [1, 2]))[-1]"]) {
+        const r = await cell(code);
+        assert.deepEqual([r.refused, r.error, r.value], ["", "", "3"], code);
+    }
+    // The writer's own name stays out of reach, and out of the run's names.
+    assert.equal(ns.has("__cell_print__"), false);
+    assert.match((await cell("__cell_print__('x')")).refused, /__cell_print__/);
+    assert.match((await cell("show.__globals__")).refused, /__globals__/);
+});
+
 // --- the mounted folder and the ml facade ---
 
 test("nothing reaches the mounted folder or the ml wire before the cell asks", { timeout: 60000 }, async (t) => {
