@@ -11,7 +11,7 @@ import { wireRun } from "./ml-wire-harness.mjs";
 import { registerRun, runDelegatedTool, endRun, stopSurvey } from "../src/agent/run-delegation.ts";
 import { AnswerSet, makeAnswerFacade } from "../src/pointers/answer-set.ts";
 import { evalReadonly, SURVEY_WAIT_MS } from "../src/readonly-exec.ts";
-import { TAB_PROBE_MS } from "../src/sw/page-reachable.ts";
+import { TAB_PROBE_MS, PAGE_SILENCE_CAP_MS } from "../src/sw/page-reachable.ts";
 
 const { streamResponse, loadPageWorld } = createRequire(import.meta.url)("./helpers");
 
@@ -126,6 +126,31 @@ test("on the page, a message that names a survey ends that one and leaves the ru
         arrive(LATE);
         assert.match((await second).result, new RegExp(LATE));
     } finally { endRun("two"); for (const [k, v] of globals) globalThis[k] = v; }
+});
+
+// --- the content script between them ---
+
+test("the content script passes on which survey to end, and nothing when the name is no string", T, async () => {
+    const w = loadPageWorld({});
+    await sleep(20);
+    const posted = [];
+    w.fromContent((e) => { if (e.data?.type === "PAGE_TOOL_CANCEL") posted.push(JSON.parse(JSON.stringify(e.data))); });
+    for (const survey of ["s1", 7, null, ["s1"], {}]) await w.fireRuntimeMessage({ type: "CANCEL_TOOL_IN_PAGE", payload: { runId: "r1", survey } });
+    await sleep(20);
+    assert.deepEqual(posted, [{ type: "PAGE_TOOL_CANCEL", runId: "r1", survey: "s1" }]);
+});
+
+test("the content script waits for a survey longer than the worker does, and for another call as long as before", T, async () => {
+    const delays = [];
+    const w = loadPageWorld({});
+    await sleep(20);
+    const wait = w.context.setTimeout;
+    w.context.setTimeout = (fn, ms, ...a) => { delays.push(ms); return wait(fn, Math.min(ms ?? 0, 5), ...a); };
+    for (const readonlyTry of [true, false]) await w.fireRuntimeMessage({ type: "RUN_TOOL_IN_PAGE", payload: { runId: "r1", name: "exec", args: { js: "1" }, readonlyTry } });
+    const long = delays.filter((ms) => ms > 60000);
+    assert.equal(long.length, 2, JSON.stringify(delays));
+    assert.ok(long[0] > PAGE_SILENCE_CAP_MS, "a survey: the worker's wait ends first");
+    assert.equal(long[1], 120000);
 });
 
 // --- a run the page built ---
