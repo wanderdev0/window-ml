@@ -19,6 +19,7 @@ function page() {
     const d = new JSDOM("<!doctype html><p>hi</p>").window.document;
     d.never = new Promise(() => {});
     Object.defineProperty(d, "slow", { get: () => after(60, 1) });
+    Object.defineProperty(d, "busy", { get: () => { const t0 = performance.now(); while (performance.now() - t0 < 1.5 * WAIT); return 1; } });
     return d;
 }
 
@@ -63,6 +64,18 @@ test("the limit is a total over the script's waits, not one for each", T, async 
 
 test("control: a survey whose waits fit in the limit answers", T, async () => {
     assert.equal((await survey("await document.slow; return document.slow")).value, 1);
+});
+
+test("the time a survey computes between its waits is not counted", T, async () => {
+    const r = await survey("await document.slow; const n = document.busy; return [await document.slow, n]");
+    assert.deepEqual([r.error, r.value], [undefined, [1, 1]]);
+    assert.ok(r.ms > 1.5 * WAIT, `it took longer than the limit: ${r.ms}`);
+});
+
+test("a survey that answered leaves no timer behind", T, async () => {
+    const timers = () => process.getActiveResourcesInfo().filter((x) => x === "Timeout").length, before = timers();
+    assert.equal((await survey("await document.slow; return document.slow", { waitMs: 60_000 })).value, 1);
+    assert.equal(timers(), before);
 });
 
 // --- the time an `ml` call takes ---

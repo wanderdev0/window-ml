@@ -24,9 +24,10 @@ const LATE = "the-late-value";
 /**
  * A run whose model surveys a page value that is not there yet. `hold` keeps the worker's message to the page that long.
  * @param opts.quick the worker's probes come at once, so its wait for the page ends at the cap @param opts.stop the run is stopped instead
+ * @param opts.tab what the browser says of the tab from when the survey waits until the person is asked: a closed one (null), or its fields
  * @returns what the run did, and the means to go on
  */
-async function pageLeg({ quick, stop = false, hold = 0 }) {
+async function pageLeg({ quick, stop = false, hold = 0, tab }) {
     let hash, arrive, waited = 0, fitted = false, turns = 0;
     const late = new Promise((r) => { arrive = r; }), events = [], told = [], surveys = [], ran = [], ends = [];
     const d = new JSDOM("<!doctype html><title>T</title>", { url: "https://site.example/page" });
@@ -44,6 +45,8 @@ async function pageLeg({ quick, stop = false, hold = 0 }) {
             fitted = true;
             const wait = w.context.setTimeout, tabs = w.context.chrome.tabs, send = tabs.sendMessage;
             if (quick) w.context.setTimeout = (fn, ms, ...a) => wait(fn, ms === TAB_PROBE_MS && !told.length ? 2 : ms, ...a);   // until the survey's cap
+            const get = tabs.get;
+            if (tab !== undefined) tabs.get = async (id) => { if (!waited || events.some((e) => e.awaitingApproval)) return get.call(tabs, id); if (!tab) throw new Error(`No tab with id: ${id}.`); return { ...await get.call(tabs, id), ...tab }; };
             tabs.sendMessage = async (id, msg, ...rest) => {
                 if (msg?.type === "CANCEL_TOOL_IN_PAGE") { told.push(JSON.parse(JSON.stringify(msg.payload))); setTimeout(() => stopSurvey(msg.payload.runId, msg.payload.survey), hold); }
                 return send.call(tabs, id, msg, ...rest);
@@ -66,8 +69,8 @@ async function pageLeg({ quick, stop = false, hold = 0 }) {
     try {
         await until(() => waited > 0, "the page waits for the value");
         if (stop) { await sleep(30); void bg.send({ type: "CANCEL_RUN", payload: { runId: hash } }, { ...EXT }); }
-        await until(() => (stop || turns >= 2) && !live(), "the run ended");
-        await until(() => ends.length > 0, "the page's survey ended");
+        await until(() => (stop || turns >= 2 || events.some((e) => e.kind === "agent-result")) && !live(), "the run ended");
+        if (tab === undefined) await until(() => ends.length > 0, "the page's survey ended");
         const log = JSON.parse(JSON.stringify((await bg.context.__mlRunLog.all()).filter((r) => r.run === hash && r.subsystem === "routing"))).map((r) => [r.kind, r.reason]);
         return { hash, told, surveys, ran, ends, text: () => JSON.stringify(events), step, log, arrive, bg, asks: events.filter((e) => e.awaitingApproval).length };
     } finally {
@@ -96,6 +99,17 @@ test("the cap is recorded as a page that did not answer, and nothing of a Stop i
     assert.deepEqual([step.cell?.realm, step.cell?.why], ["page", { kind: "no-answer" }]);
     assert.deepEqual(r.log[0], ["readonly-page", "page-silent"]);
     assert.doesNotMatch(r.text(), /cancelled the run/);
+});
+
+test("a tab that was closed or crashed while it surveyed is not recorded as a page that did not answer, and is told nothing", T, async () => {
+    for (const [what, tab] of [["closed", null], ["crashed", { status: "unloaded", discarded: false }]]) {
+        const r = await pageLeg({ quick: true, tab }), step = r.step();
+        assert.deepEqual(r.told, [], what);
+        assert.equal(r.surveys.length, 1, what);
+        assert.deepEqual(r.log[0], ["readonly-page", "refused-in-page"], what);
+        assert.deepEqual([step.cell?.realm, step.cell?.why], ["page", undefined], what);
+        assert.equal(r.asks, 1, `${what}: the person is asked`);
+    }
 });
 
 test("an approved run of the same script is not ended by a message to the page that arrives after it began", T, async () => {
