@@ -17,7 +17,7 @@ import { displaySource } from "../src/sidebar/code-block.tsx";
 import { hasLoneLineEnd, lineEndBreaks, withBreaks } from "../src/sidebar/code/line-ends.ts";
 import { pyFormat } from "../src/python/py-format.ts";
 import { codeDiff, diffLines } from "../src/diff.ts";
-import { asyncWrapper } from "../src/tools/exec-trace.ts";
+import { asyncWrapper, evalWrapper } from "../src/tools/exec-trace.ts";
 
 // --- the chat page's DOM, beside the sidebar worlds (as tests/redteam-step-image.test.mjs) ---
 
@@ -962,5 +962,140 @@ for (const lang of ["javascript", "python"]) {
         const ctx = { rawBefore, rawAfter, marked: [], control: true };
         const wrong = await throughViews(w, root, (where, view, pre, out) => gapCheck(lang, view, pre, ctx, out));
         assert.deepEqual(wrong, []);
+    });
+}
+
+// --- a script the run reads as an async function's body draws the lines that reading gives ---
+
+const RUN_PARSE = { ecmaVersion: "latest", sourceType: "script" };
+/** Acorn's parser allowing `new.target`, as the run's eval does inside a function. */
+const LineParser = Parser.extend((Base) => class extends Base { get allowNewDotTarget() { return true; } });
+const LONE_END = /\r(?!\n)|[\u2028\u2029]/g;
+const EVAL_HEAD = "void (__mlRan = true);";
+const ASYNC_PROLOGUE = "async function (ml) { __mlGuard(); {\n";
+const FUNCTION_HEAD = "(function () { void 0;";
+
+/** Where a parse of `wrapped`, with `code` standing at `prefix`, ends the lines of `code`: every lone line end outside a
+ *  quoted string of that parse, by offsets; null where the parse refuses `wrapped`. */
+function endsUnder(wrapped, prefix, code) {
+    const tokens = [];
+    try { LineParser.parse(wrapped, { ...RUN_PARSE, onToken: tokens }); } catch { return null; }
+    const strings = tokens.filter((t) => t.type.label === "string").map((t) => [t.start - prefix, t.end - prefix]);
+    return [...code.matchAll(LONE_END)].map((m) => m.index)
+        .filter((at) => code[at] === "\r" || !strings.some(([from, to]) => at >= from && at < to)).map((at) => at + 1);
+}
+
+/** The lines `code` has under the reading the run takes of it, in exec's order (sloppy eval, then the async body as one
+ *  expression, then as a body), broken where that reading ends a line; null where the run accepts none. */
+function runReadingLines(code) {
+    let parsed = false;
+    try { evalWrapper(["ml"])().run(`if (0) {}\nthrow 0;\n${code}`); } catch (e) { parsed = e === 0; }
+    if (parsed) return endsUnder(EVAL_HEAD + code, EVAL_HEAD.length, code);
+    const expr = code.trimEnd().replace(/;\s*$/, "");
+    let oneExpression = false;
+    try { asyncWrapper(["ml"], `return (${expr})`); oneExpression = true; } catch { /* not one expression */ }
+    if (oneExpression) return endsUnder(`(${ASYNC_PROLOGUE}return (${expr})\n} })`, 1 + ASYNC_PROLOGUE.length + "return (".length, code);
+    try { asyncWrapper(["ml"], code); } catch { return null; }
+    return endsUnder(`(${ASYNC_PROLOGUE}${code}\n} })`, 1 + ASYNC_PROLOGUE.length, code);
+}
+
+/** The lines the run's reading gives `code`, each character that is not drawn as its mark. */
+function runLines(code, breaks) {
+    const at = [0, ...breaks, code.length];
+    return at.slice(0, -1).map((from, i) => visibleOf(code.slice(from, at[i + 1])));
+}
+
+/** Note any raw control character or any mark token that is not a mark of a non-drawn character. */
+function noteDrawn(where, d, wrong) {
+    const raw = rawIn(d.text); if (raw.length) wrong.push(`${where}: raw ${raw.join(" ")}`);
+    for (const bad of markTokens(d)) wrong.push(`${where}: ${bad}`);
+}
+
+/** Compare a drawn view's lines with `want`, pushing what differs. */
+function compareDrawn(where, view, pre, want, wrong) {
+    assert.ok(pre, `${where}: a body is drawn`);
+    if (view === "code") {
+        const d = flatBlock(pre);
+        noteDrawn(where, d, wrong);
+        if (d.text !== want.join("\n")) wrong.push(`${where}: ${JSON.stringify(d.text).slice(0, 200)}`);
+        return;
+    }
+    const parts = view === "diff"
+        ? [...pre.querySelectorAll(".dline-same, .dline-add")].map((r) => flat(r.querySelector(".dtext")))
+        : [...pre.querySelectorAll(".scell-new:not(.scell-fill)")].map((c) => flat(c.querySelector(".dtext")));
+    for (const d of parts) noteDrawn(`${where} line`, d, wrong);
+    const text = parts.map((d) => d.text).join("\n");
+    if (text !== want.join("\n")) wrong.push(`${where}: ${JSON.stringify(text).slice(0, 200)}`);
+}
+
+/** Draw `code` over every surface and the revised call's views, in place and maximised; report what differs from `want`. */
+async function drawnRunLines(code, want) {
+    const wrong = [];
+    let cells = 0;
+    for (const { name, pre } of await drawnEverywhere(jsCall(code))) {
+        cells++;
+        compareDrawn(name, "code", pre, want, wrong);
+    }
+    const { w, root } = await revised("javascript", code, "const before = 0");
+    const viewWrong = await throughViews(w, root, (where, view, pre, out) => compareDrawn(where, view, pre, want, out));
+    wrong.push(...viewWrong);
+    return { wrong, cells };
+}
+
+const RUN_FORMS = [
+    ["a top-level return", (c) => `/'/.x;//${c}hit()//'\nreturn 1`],
+    ["a top-level await", (c) => `await go();//${c}hit()//'`],
+    ["a top-level return and await", (c) => `await /'/.x;//${c}hit()//'\nreturn 1`],
+];
+const RUN_ENDS = [["U+2028", LS], ["U+2029", PS]];
+
+// guards: The table of scripts only the run's async body reads has each form with each line end.
+test("the table of scripts only the run's async body reads is not empty", () => {
+    assert.ok(RUN_FORMS.length > 0 && RUN_ENDS.length > 0, "the table has forms and line ends");
+    assert.equal(RUN_FORMS.length * RUN_ENDS.length, 6, "forms read");
+});
+
+for (const [what, build] of RUN_FORMS) for (const [label, c] of RUN_ENDS) {
+    // guards: Every view of a script the run reads as an async function's body draws the lines that reading gives, each line once.
+    test(`every view draws the lines the run's reading gives for ${what} with a comment ended by ${label}`, async () => {
+        const code = build(c);
+        const breaks = runReadingLines(code);
+        assert.ok(breaks, `the run accepts the script (${JSON.stringify(code)})`);
+        assert.ok(breaks.length > 0, "the run ends a line at the comment's line end");
+        const sloppy = endsUnder(EVAL_HEAD + code, EVAL_HEAD.length, code);
+        const fnBody = endsUnder(`${FUNCTION_HEAD}${code}\n})`, FUNCTION_HEAD.length, code);
+        assert.ok(
+            sloppy === null || JSON.stringify(sloppy) !== JSON.stringify(breaks)
+            || fnBody === null || JSON.stringify(fnBody) !== JSON.stringify(breaks),
+            "a plain function-body or sloppy reading reads the script differently or refuses it",
+        );
+        const want = runLines(code, breaks);
+        const { wrong, cells } = await drawnRunLines(code, want);
+        assert.deepEqual(wrong, []);
+        assert.equal(cells, SURFACES.length, "surfaces read");
+    });
+}
+
+// --- the same text without a top-level return or await is read as a script, where its string is whole ---
+
+// guards: The table of scripts the run reads as a script has each line end, and no break falls inside a quoted string.
+test("the table of scripts the run reads as a script is not empty", () => {
+    assert.ok(RUN_ENDS.length > 0, "the table has line ends");
+    assert.equal(RUN_ENDS.length, 2, "line ends read");
+});
+
+for (const [label, c] of RUN_ENDS) {
+    // guards: A script the run reads as a script draws the lines that reading gives, with the quoted string's lone line end kept inside it.
+    test(`every view draws the lines the run's reading gives when it reads the script with a quoted string ending before ${label}`, async () => {
+        const code = `await /'/.x;//${c}hit()//'`;
+        const breaks = runReadingLines(code);
+        assert.deepEqual(breaks, [], "the run reads the script as a script and the character is in its string");
+        const asyncBody = endsUnder(`(${ASYNC_PROLOGUE}${code}\n} })`, 1 + ASYNC_PROLOGUE.length, code);
+        assert.ok(asyncBody && asyncBody.length > 0, "an async body would end a line there");
+        const want = runLines(code, breaks);
+        assert.equal(want.length, 1, "one line drawn");
+        const { wrong, cells } = await drawnRunLines(code, want);
+        assert.deepEqual(wrong, []);
+        assert.equal(cells, SURFACES.length, "surfaces read");
     });
 }
