@@ -68,11 +68,12 @@ export function diffLines(before: string, after: string): DiffRow[] {
 /** Replace long runs of unchanged lines with a `gap`. A diff of two thirty-line scripts that differ in one
  *  place must SHOW that place, not bury it in twenty-nine rows the reader has already read once. A run only
  *  collapses when it is longer than the context it would leave behind — eliding two lines to say "2 lines
- *  skipped" is strictly worse than printing them. */
-export function collapse(rows: DiffRow[], context = DIFF_CONTEXT): DiffRow[] {
+ *  skipped" is strictly worse than printing them. A row whose text `keeps` answers true for is never elided: the
+ *  caller has something to show on it. */
+export function collapse(rows: DiffRow[], context = DIFF_CONTEXT, keeps?: (text: string) => boolean): DiffRow[] {
     const changed = rows.map((r) => r.kind === "add" || r.kind === "del");
-    const keep = rows.map((_, i) =>
-        changed.slice(Math.max(0, i - context), i + context + 1).some(Boolean));
+    const keep = rows.map((r, i) =>
+        changed.slice(Math.max(0, i - context), i + context + 1).some(Boolean) || (r.kind !== "gap" && !!keeps?.(r.text)));
     const out: DiffRow[] = [];
     let run = 0;
     for (let i = 0; i < rows.length; i++) {
@@ -99,12 +100,12 @@ export const diffStat = (rows: DiffRow[]): { added: number; removed: number } =>
 
 /** The whole thing: align, then elide. Null when there is nothing to show — identical texts, or a pair too
  *  big to be worth diffing — so a caller renders NOTHING rather than an empty panel implying it looked and
- *  found nothing when it never looked. */
-export function codeDiff(before: string, after: string, context = DIFF_CONTEXT): DiffRow[] | null {
+ *  found nothing when it never looked. `keeps` is {@link collapse}'s. */
+export function codeDiff(before: string, after: string, context = DIFF_CONTEXT, keeps?: (text: string) => boolean): DiffRow[] | null {
     if (before === after) return null;
     const a = before.split("\n").length, b = after.split("\n").length;
     if (a > DIFF_MAX_LINES || b > DIFF_MAX_LINES) return null;
-    return collapse(diffLines(before, after), context);
+    return collapse(diffLines(before, after), context, keeps);
 }
 
 /**

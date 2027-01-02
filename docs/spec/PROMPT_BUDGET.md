@@ -1082,6 +1082,11 @@ Nothing is added to a request. When the sandboxes could not be restarted after a
 sent for it answers "Not run: the Python sandbox could not be restarted after a library was removed. The next cell tries
 again." (106 characters), paid only by that call. Nothing standing. Not measured against a bench.
 
+## 2027-01-01: a stopped cell whose interpreter crashed says the names are lost (`pyCancelText`, `src/sw/sw-python-task.ts`)
+
+Nothing is added to a request. Once per such cell the model reads one sentence of 111 characters (about 27 tokens):
+"the Python interpreter crashed before the cell ended, so the sandbox was terminated; this run's names are lost."
+
 ## 2027-01-01: an approval of a package card that does not stand (`MISMATCH_TEXT`, `src/sw/sw-pkg-install.ts`)
 
 Nothing is added to a request. The result of a `python_install` call whose approval the worker turned down is one of three

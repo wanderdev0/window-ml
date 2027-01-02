@@ -35,12 +35,14 @@ const SIZED = Object.entries(NUMBERS).filter(([, at]) => at[1] === "size").map((
 
 /** The checks over a recording gate. `price(m, *args)` is [steps charged, "" or why it asks]; `Spy` records its `__index__`. */
 const HARNESS = /* python */ `
-import itertools, json, sys, types
+import collections, itertools, json, sys, types
 import numpy as np, pandas as pd
 class _Asked(Exception): pass
 _paid, _found = [], {}
 _gate = types.SimpleNamespace(charge=_paid.append, allow_kind=lambda *a: None, allow_dynamic=lambda *a: None,
                               allow_call=lambda f, fresh, check: _found.__setitem__(f, check))
+# The built-in types alone: what collections adds to the checks is left out.
+_ml_std, _ml_collections = {"collections": collections}, lambda *a: ({}, {})
 _ml_scans(_gate, types.SimpleNamespace(NotInDialect=_Asked, MUTATORS={}), {})
 RECV = {"str": "a\\tb", "bytes": b"a\\tb", "int": 7, "bool": True, "list": [1, 2, 3], "tuple": (1, 2, 3), "set": {1}, "frozenset": frozenset([1])}
 def method(m):

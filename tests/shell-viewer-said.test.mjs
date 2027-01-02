@@ -57,8 +57,10 @@ before(async () => {
 });
 after(() => win.close());
 
-/** What the app heard since the last look about one thing the shell draws over it, in order. */
-const said = async (key = "__mlLightboxOpen") => { await wait(20); return posts.splice(0).filter((m) => key in m).map((m) => m[key]); };
+/** What the app heard since the last look about one thing the shell draws over it, in order. The shell's answer is a
+ *  second timer after the app's own message: after a stall longer than 20 ms it is still queued when the first wait
+ *  ends, and a 0 ms timer set then runs behind it. */
+const said = async (key = "__mlLightboxOpen") => { await wait(20); await wait(0); return posts.splice(0).filter((m) => key in m).map((m) => m[key]); };
 const viewer = () => root.querySelector("#ml-lightbox");
 
 // --- the viewer over the frame ---

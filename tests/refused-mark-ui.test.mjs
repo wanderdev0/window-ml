@@ -127,7 +127,7 @@ test("python: a lone carriage return counts as the line break Python reads, so a
     const code = "a = 1\ros.remove('a')\nz = 3";
     const span = inBlock(await py("r6", code, why({ line: 2, col: 0, endLine: 2, endCol: 9 })));
     assert.deepEqual(marksOf(span), { span: "os.remove", tint: [2], says: [2] });
-    assert.equal(span.text, "a = 1\nos.remove('a')\nz = 3");
+    assert.equal(span.text, "a = 1⟨U+000D⟩\nos.remove('a')\nz = 3");
     assert.deepEqual(marksOf(inBlock(await py("r7", code, why({ line: 3 })))), { span: "", tint: [3], says: [3] });
 });
 
