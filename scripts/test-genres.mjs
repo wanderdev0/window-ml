@@ -396,6 +396,7 @@ const GENRES = {
             "readonly-current.test.mjs",
             "readonly-dates.test.mjs",
             "readonly-exec.test.mjs",
+            "readonly-fields.test.mjs",
             "readonly-globals.test.mjs",
             "readonly-idioms.test.mjs",
             "readonly-jsonpath.test.mjs",
@@ -763,6 +764,7 @@ const GENRES = {
         "python-stored-key.test.mjs",
         "python-table-sources.test.mjs",
         "redteam-pkg-scan-note.test.mjs",
+        "redteam-python-drawn-tokens.test.mjs",
         "redteam-python-inside-level.test.mjs",
         "redteam-python-keep.test.mjs",
         "redteam-python-lease.test.mjs",
@@ -877,7 +879,7 @@ const GENRES = {
         "tool-protocol.test.mjs",
     ] },
     stopped: { about: "a call whose turn was stopped: it does not start, writes nothing after its stop, and gives up what it was given", files: [
-        "late-subcall-spend.test.mjs", "subcall-overlap.test.mjs", "stopped-call-card.test.mjs", "stopped-call-gates.test.mjs", "stopped-call-fetch.test.mjs", "stopped-call-local-tools.test.mjs", "stopped-call-mark.test.mjs", "stopped-call-survey.test.mjs", "stopped-call-names.test.mjs", "stopped-call-turn.test.mjs", "stopped-call-order.test.mjs", "stopped-call-runs.test.mjs", "stopped-call-sheet.test.mjs", "stopped-call-slots.test.mjs", "stopped-call-writes.test.mjs", "stopped-turn-routes.test.mjs",
+        "late-subcall-spend.test.mjs", "subcall-overlap.test.mjs", "stopped-call-card.test.mjs", "stopped-call-gates.test.mjs", "stopped-call-fetch.test.mjs", "stopped-call-local-tools.test.mjs", "stopped-call-mark.test.mjs", "stopped-call-survey.test.mjs", "stopped-call-names.test.mjs", "stopped-call-return.test.mjs", "stopped-call-turn.test.mjs", "stopped-call-order.test.mjs", "stopped-call-runs.test.mjs", "stopped-call-sheet.test.mjs", "stopped-call-slots.test.mjs", "stopped-call-writes.test.mjs", "stopped-turn-routes.test.mjs",
         "redteam-stopped-call-state.test.mjs",
     ] },
     "page-tools": { about: "the tools a page offers a run: the prompt line, the listing and one tool's help, a cut answer's line, a stopped turn, how a session shows them", files: [
