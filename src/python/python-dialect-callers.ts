@@ -342,6 +342,15 @@ def _ml_callers_before(_restricted, restricted):
         return check
     restricted.entry_check = entry_check
     restricted._ml_judge, restricted._ml_parts = _judge, _parts
+    # What print() is compiled to call stays where the finished cell's own functions look names up, so one kept by a later
+    # cell still prints. The run's own names never hold it.
+    _run = restricted.run_cell
+    def run_cell(source, namespace, *args, **kwargs):
+        try:
+            return _run(source, namespace, *args, **kwargs)
+        finally:
+            namespace["__cell_print__"] = restricted.cell_print
+    restricted.run_cell = run_cell
     def _foreign(_root):
         # The name of a class a value's own storage has that was not loaded before the first cell, or None: an array class
         # of an approved cell inside a series. Pandas' own parts are gone through, their elements are not: whoever asks
