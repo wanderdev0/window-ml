@@ -197,7 +197,7 @@ export async function evalReadonly(code: string, doc: Document | null, ml?: unkn
     if (opts.current && facade) facade.current = ev.adoptCurrent(opts.current);
     printable = (v, swaps, where) => ev.printable(v, swaps, where);
     try {
-        const value = await runAsync(ev.eval(ast, top), clock, opts.signal);
+        const value = ev.listed(await runAsync(ev.eval(ast, top), clock, opts.signal));
         // Every caller serialises the value (formatReadonlyExec, a watch, the console), outside any budget: one that would
         // expand without bound is refused here, once, for all of them.
         ev.checkExpands(value);

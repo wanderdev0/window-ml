@@ -165,7 +165,7 @@ const BY_KIND: Record<MethodKind | "*", readonly string[]> = {
     // the element's attribute and stay out, so on a token list they are refused as withheld, not missing (so is `supports`,
     // a pure read no survey has asked for, and which throws on every list but `rel`'s); `value` is a
     // property (a write to it is refused as any write to a page object is). `keys`/`values`/`entries`/`forEach` are
-    // Array.prototype's own on this interface, and an iterator they return is drained (`drainIterator`).
+    // Array.prototype's own on this interface, and an iterator they return is the script's (`iteratorPlace`).
     tokenlist: ["contains", "item", "forEach", "keys", "values", "entries"],
     // CSSStyleDeclaration (getComputedStyle) — pure readers. Named property reads (`.color`) go through
     // readMember. No setProperty/removeProperty: mutation, and they throw on a computed style anyway.
@@ -524,12 +524,28 @@ export function boxWritesByIntrinsics(o: object, protos: { string: Map<object | 
     return convertsAs(NUMBER_CONVERSION, o, protos.number);
 }
 
-const ITERATOR_NEXTS = [[], new Set(), new Map()].map((c) => Object.getPrototypeOf((c as Iterable<unknown>)[Symbol.iterator]()).next as (this: unknown) => IteratorResult<unknown>);
+type IteratorNext = (this: unknown) => IteratorResult<unknown>;
+const ITERATOR_PROTOS = [[].values(), new Set().values(), new Map().entries(), "".matchAll(/x/g)].map((it) => Object.getPrototypeOf(it) as object);
+const ITERATOR_NEXTS = ITERATOR_PROTOS.map((p) => (p as { next: IteratorNext }).next);
+
+/** Where a script's walk of an iterator stands: the iterator read, and the intrinsic `next` that reads it. `of`: the collection it
+ *  walks, or a string. `shown`: how often the script had written to `of` when a print read the iterator to its end. */
+export interface IteratorPlace { at: object; next: IteratorNext; of?: unknown; shown?: number }
+/** The place of a list's own new iterator, made by the intrinsic. */
+export function listPlace(items: unknown[]): IteratorPlace { return { at: ARRAY_WALK.call(items) as object, next: ITERATOR_NEXTS[0] }; }
+/** The place of the Array, Set, Map or `matchAll` iterator a host call just built, or null when `o` is none. One of this realm is read by its
+ *  prototype alone, so nothing is used up; another realm's is read whole and walked from that list. */
+export function iteratorPlace(o: object): IteratorPlace | null {
+    const i = ITERATOR_PROTOS.indexOf(Object.getPrototypeOf(o) as object);
+    if (i >= 0) return { at: o, next: ITERATOR_NEXTS[i] };
+    const items = drainIterator(o);
+    return items && listPlace(items);
+}
 
 /** The items of a real Array, Set or Map ITERATOR of this realm, drained by BORROWING the intrinsic `next` (it throws on
  *  anything that is no such iterator, before consuming a thing), or null when `o` is not one. Never runs the object's own
  *  `next`, `Symbol.iterator` or `Symbol.toStringTag`, which a page object can all set. */
-export function drainIterator(o: object): unknown[] | null {
+function drainIterator(o: object): unknown[] | null {
     for (const next of ITERATOR_NEXTS) {
         let r: IteratorResult<unknown>;
         try { r = next.call(o); } catch { continue; }

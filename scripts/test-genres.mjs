@@ -413,6 +413,7 @@ const GENRES = {
             "readonly-soundness.test.mjs",
             "readonly-stream.test.mjs",
             "readonly-switch.test.mjs",
+            "readonly-iterators.test.mjs",
             "readonly-tokenlist.test.mjs",
             "readonly-wait-legs.test.mjs",
             "readonly-wait-limit.test.mjs",
