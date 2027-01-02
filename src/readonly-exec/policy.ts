@@ -528,6 +528,31 @@ type IteratorNext = (this: unknown) => IteratorResult<unknown>;
 const ITERATOR_PROTOS = [[].values(), new Set().values(), new Map().entries(), "".matchAll(/x/g)].map((it) => Object.getPrototypeOf(it) as object);
 const ITERATOR_NEXTS = ITERATOR_PROTOS.map((p) => (p as { next: IteratorNext }).next);
 
+const STRING_MATCH_ALL = String.prototype.matchAll, REGEXP = RegExp, FUNCTION_TEXT = Function.prototype.toString;
+const MATCH_ALL_TEXT = FUNCTION_TEXT.call(RegExp.prototype[Symbol.matchAll]);
+/** `fn.call(str, pattern)` for a string's `matchAll`, and whether the engine built the answer: a regex's own `Symbol.matchAll`, or one a page put on
+ *  a prototype, answers what it likes. The matcher is read once, as the engine reads it, so what is judged is what runs. An engine's function is
+ *  told by its source text, which no other function has, since a frame's regex brings that frame's. */
+export function matchAllOf(fn: unknown, str: unknown, pattern: unknown): { out: unknown; built: boolean } {
+    if (fn !== STRING_MATCH_ALL) return { out: (fn as typeof STRING_MATCH_ALL).call(str as string, pattern as RegExp), built: false };
+    const re = (pattern !== null && typeof pattern === "object" && isRegExpObject(pattern) ? pattern : new REGEXP(pattern === undefined ? "" : String(pattern), "g")) as RegExp;
+    let built = false;
+    // Stands in for the regex: the engine reads these of it, in its own order, and each read goes on to the regex.
+    const asked = {
+        get [Symbol.match]() { return re[Symbol.match]; },
+        get flags() { return re.flags; },
+        get [Symbol.matchAll]() {
+            const matcher = re[Symbol.matchAll] as unknown;
+            if (typeof matcher !== "function") return matcher;
+            built = FUNCTION_TEXT.call(matcher) === MATCH_ALL_TEXT;
+            return (s: string): unknown => matcher.call(re, s) as unknown;
+        },
+        toString: () => String(re),
+    };
+    const out: unknown = STRING_MATCH_ALL.call(str as string, asked as unknown as RegExp);
+    return { out, built };
+}
+
 /** Where a script's walk of an iterator stands: the iterator read, and the intrinsic `next` that reads it. `of`: the collection it
  *  walks, or a string. `shown`: how often the script had written to `of` when a print read the iterator to its end. */
 export interface IteratorPlace { at: object; next: IteratorNext; of?: unknown; shown?: number }

@@ -289,6 +289,34 @@ test("a matchAll iterator the PAGE holds is refused by each of them, and keeps i
     }
 });
 
+test("matchAll answers as the engine does for every kind of pattern, and for a regex of the page or of a frame", async () => {
+    for (const p of ["/b/g", "'b'", "'.'", "undefined", "null", "", "1", "new RegExp('B', 'gi')", "/(?:)/g"]) await same(`return [..."abc1null".matchAll(${p})].map((m) => [m[0], m.index]);`);
+    await same(`const re = /b/g; re.lastIndex = 2; return [..."abcb".matchAll(re)].map((m) => m.index);`);
+    for (const p of ["/b/", "new RegExp('b')"]) await assert.rejects(dialect(`return "abc".matchAll(${p})`), (e) => !readonlyRefused(e) && /non-global/.test(e.message), p);
+    const doc = page(), frame = new JSDOM("<p>x</p>", { runScripts: "outside-only" }).window;
+    class Sub extends RegExp {}
+    for (const re of [/b/g, new Sub("b", "g"), frame.eval("/b/g")]) { doc.re = re; assert.equal(await dialect(`return [..."abcb".matchAll(document.re)].length`, doc), 2); assert.equal(re.lastIndex, 0); }
+});
+
+test("a matcher that answers two ways is judged by the one that ran: a getter that gives the engine's once, then the page's", async () => {
+    const native = RegExp.prototype[Symbol.matchAll];
+    for (const first of [true, false]) {
+        const doc = page(), held = "a1b2".matchAll(/[a-z]/g); let reads = 0;
+        doc.re = Object.defineProperty(/x/g, Symbol.matchAll, { get() { return (reads++ === 0) === first ? native : () => held; } });
+        const ran = await dialect(`return [..."xx".matchAll(document.re)].length`, doc).then((n) => n, (e) => { assert.ok(readonlyRefused(e), String(e)); return "asked"; });
+        assert.deepEqual([ran, reads, [...held].length], [first ? 2 : "asked", 1, 2]);
+    }
+    for (const text of ["function [Symbol.matchAll]() { [native code] }"]) {
+        const doc = page(), held = "a1b2".matchAll(/[a-z]/g), fake = Object.assign(() => held, { toString: () => text });
+        Object.defineProperty(fake, "name", { value: "[Symbol.matchAll]" });
+        for (const own of [fake, fake.bind(null), new Proxy(fake, {}), new Proxy(native, { apply: () => held })]) {
+            doc.re = Object.assign(/x/g, { [Symbol.matchAll]: own });
+            await assert.rejects(dialect(`return [..."xx".matchAll(document.re)]`, doc), (e) => readonlyRefused(e));
+        }
+        assert.equal([...held].length, 2);
+    }
+});
+
 test("CHARGED: walking an iterator to a list costs at least what copying the list does", async () => {
     const cost = async (src) => {
         let low = 0, high = 1 << 22;

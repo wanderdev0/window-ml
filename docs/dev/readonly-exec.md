@@ -366,9 +366,9 @@ The curated facades are exempt, and must be: on `ml`, a missing name is a delibe
 `window.ml` has `setModel` and `chat` — so absence there escalates rather than being reported as a typo.
 
 **Ownership: what may be changed.** The `owned` set holds the containers the script created: literals, `new` instances,
-and what an admitted method BUILT (`.map`, `.filter`, `Object.entries`, `JSON.parse`). Only those can be written:
-`o[k] = v` needs an owned plain object or array, and the mutators (`push`, `sort`, `add`, `set`, `delete`, …) need an
-owned receiver. **A result is marked the script's own only when the call is listed as one that builds a new container**
+and what an admitted method BUILT (`.map`, `.filter`, `Object.entries`, `JSON.parse`). Only those can be written: `o[k]
+= v` needs an owned plain object or array, and the mutators (`push`, `sort`, `add`, `set`, `delete`, …) need an owned
+receiver. **A result is marked the script's own only when the call is listed as one that builds a new container**
 (`BUILDS` in `result-marks.ts`); every other call hands back something that already existed, or a primitive
 (`KEEPS_MARK`, with the reason per name), and its result keeps the mark it had. So `rows.at(0).seen = 1` runs unasked
 when `rows[0]` is the script's own literal and asks when it is not. Only the outer container is marked: an object inside
@@ -377,14 +377,14 @@ of the script or of the page, is not a builder for that call: `JSON.parse` with 
 did. Nor is one that hands back an argument: `new Object(o)` is `o` itself when `o` is an object. A test walks every
 admitted method, `ml` member, constructor and bare root and fails for one in neither table or in both; at run time a
 name in neither is not marked, so a write to its result asks (`tests/readonly-owned-result.test.mjs`). The limit: a page
-that replaced a listed method on its own object (`list.slice = () => other`, or a regex's own `Symbol.matchAll`) chooses
-what the call returns, and that object is marked. A page array whose `constructor[Symbol.species]` is the page's does
-the same in `concat`, `filter`, `flat`, `flatMap`, `map` and `slice`: each runs that constructor, and the array it
-answers with is marked. `Object.assign` is the one allowed static that WRITES an argument, so its target meets the same
-rule as `o[k] = v` (owned, a plain object or array, not being iterated). Until 2026-10-15 it did not: the method gate is
-scoped by RECEIVER (`Object`), never looked at the target, and an auto-approved survey could assign into `document.body`
-(`innerHTML`) or into the host's own `Math`, `JSON` and `Array`, which outlive the survey and which every later guard
-calls. Found by the red-team pass on the policy realm.
+that replaced a listed method on its own object (`list.slice = () => other`) chooses what the call returns, and that
+object is marked. A page array whose `constructor[Symbol.species]` is the page's does the same in `concat`, `filter`,
+`flat`, `flatMap`, `map` and `slice`: each runs that constructor, and the array it answers with is marked.
+`Object.assign` is the one allowed static that WRITES an argument, so its target meets the same rule as `o[k] = v`
+(owned, a plain object or array, not being iterated). Until 2026-10-15 it did not: the method gate is scoped by RECEIVER
+(`Object`), never looked at the target, and an auto-approved survey could assign into `document.body` (`innerHTML`) or
+into the host's own `Math`, `JSON` and `Array`, which outlive the survey and which every later guard calls. Found by the
+red-team pass on the policy realm.
 
 **What a name on the script's own object holds.** A written field and `Object.assign` follow one rule: a key the dialect
 withholds asks, and a page's function arrives as a reference the script cannot call. A call that builds an object from
@@ -1236,23 +1236,23 @@ serialised unwalked. It does not refuse a FUNCTION that carries one: a page's fu
 object has its `toJSON` run. `JSON.stringify({ a: f })` and `JSON.stringify([f])` with `f` read from the page by name
 run none, since such a read gives the inert reference. The `then` and the `toJSON` entries hold for a page's function as
 for any page object, also when it is an item of a list the script built or what a callback answered; the function itself
-is never called), `Symbol.iterator` in a spread, `for…of`, destructuring,
-`Promise.all` or `Promise.allSettled` over a page iterable, and a redefined prototype method, which is every built-in
-call. Accepted, as above: it is the page's world and the page leg holds nothing of the run's. A conversion is not among
-them: what a host call or an operator would convert is judged first, so a page object's `valueOf`, `toString` and
-`Symbol.toPrimitive` do not run (`converts`, below). The same judging covers a String or Number object written as JSON,
-each own field of an options object or array, and a String object that is walked. A method the script calls by name on a
-page's value (`o.toString()`, `o.join(',')`) is a call, not a conversion, and is the page's if the page redefined it. So
-is what a search calls on a page's regex: its `exec`, its `Symbol.match` and the like. The collection constructors,
-`Array.from` and `Object.fromEntries` take no iterator from a page. `tests/readonly-soundness.test.mjs` pins that a
-getter, a page object's `then` and a page function's `toJSON` run, and that the page realm has no `ml.current`. The
-worker realm reads only copies of data (`ml.current`, deep-copied; pointer values, strings and tables), and the
-expansion walk added here reads members as data, never running a getter. Network: none. In Chromium 151 a survey that
-reads computed style (background images, fonts, a `::before` URL), geometry (`offsetHeight`, `getBoundingClientRect`,
-`innerText`) and attributes of elements in a `display:none` subtree, on a `display:none` element and of a lazy image
-below the fold starts no request (`tests/e2e/readonly-loads.spec.mjs`, the dialect bundled into a real page). Settled by
-measurement, not by the specification, which does not say. A read that forces layout costs time, which is the page
-realm's DOM gap above.
+is never called), `Symbol.iterator` in a spread, `for…of`, destructuring, `Promise.all` or `Promise.allSettled` over a
+page iterable, and a redefined prototype method, which is every built-in call. Accepted, as above: it is the page's
+world and the page leg holds nothing of the run's. A conversion is not among them: what a host call or an operator would
+convert is judged first, so a page object's `valueOf`, `toString` and `Symbol.toPrimitive` do not run (`converts`,
+below). The same judging covers a String or Number object written as JSON, each own field of an options object or array,
+and a String object that is walked. A method the script calls by name on a page's value (`o.toString()`, `o.join(',')`)
+is a call, not a conversion, and is the page's if the page redefined it. So is what a search calls on a page's regex:
+its `exec`, its `Symbol.match` and the like. What a page's own `Symbol.matchAll` answers stays the page's: never walked,
+never written (`matchAllOf`). The collection constructors, `Array.from` and `Object.fromEntries` take no iterator from a
+page. `tests/readonly-soundness.test.mjs` pins that a getter, a page object's `then` and a page function's `toJSON` run,
+and that the page realm has no `ml.current`. The worker realm reads only copies of data (`ml.current`, deep-copied;
+pointer values, strings and tables), and the expansion walk added here reads members as data, never running a getter.
+Network: none. In Chromium 151 a survey that reads computed style (background images, fonts, a `::before` URL), geometry
+(`offsetHeight`, `getBoundingClientRect`, `innerText`) and attributes of elements in a `display:none` subtree, on a
+`display:none` element and of a lazy image below the fold starts no request (`tests/e2e/readonly-loads.spec.mjs`, the
+dialect bundled into a real page). Settled by measurement, not by the specification, which does not say. A read that
+forces layout costs time, which is the page realm's DOM gap above.
 
 **6. The fallback.**
 

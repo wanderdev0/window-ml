@@ -13,7 +13,7 @@ import { regexSteps } from "./regex-cost";
 import { buildsResult } from "./result-marks";
 import type { WaitClock } from "./wait-clock";
 import { replaceSize, replaceWorstCase } from "./replace-size";
-import { isSet, isMap, isError, isStringObject, isRegExpObject, regexKeepsPlace, iteratorPlace, listPlace, type IteratorPlace, walksByIntrinsic, arrayConvertsByIntrinsics, boxWritesByIntrinsics, READS_FIELDS, isWritableTarget, ReadonlyRealm, DENIED_PROPS, isDomCollection, tokenListBrand, SAFE_CONSTRUCTORS, ANSWER_METHODS, SH_READONLY_METHODS, TASKS_READONLY_METHODS, VIEW_READONLY_METHODS, VARS_READONLY_METHODS, FS_READONLY_METHODS, fsAsks, tasksAsks, methodAllowed, kindOf, MUTATING_METHODS, CALLABLE_ROOTS, INTRINSIC_CALLBACKS, INTRINSIC_ROOTS, COERCING_CALLBACKS, convertingArgs, ROOT_CONVERTS, CTOR_CONVERTS, CTOR_ITERABLES, convertsByIntrinsics, argWrites, isBoxedPrimitive } from "./policy";
+import { isSet, isMap, isError, isStringObject, isRegExpObject, regexKeepsPlace, iteratorPlace, listPlace, matchAllOf, type IteratorPlace, walksByIntrinsic, arrayConvertsByIntrinsics, boxWritesByIntrinsics, READS_FIELDS, isWritableTarget, ReadonlyRealm, DENIED_PROPS, isDomCollection, tokenListBrand, SAFE_CONSTRUCTORS, ANSWER_METHODS, SH_READONLY_METHODS, TASKS_READONLY_METHODS, VIEW_READONLY_METHODS, VARS_READONLY_METHODS, FS_READONLY_METHODS, fsAsks, tasksAsks, methodAllowed, kindOf, MUTATING_METHODS, CALLABLE_ROOTS, INTRINSIC_CALLBACKS, INTRINSIC_ROOTS, COERCING_CALLBACKS, convertingArgs, ROOT_CONVERTS, CTOR_CONVERTS, CTOR_ITERABLES, convertsByIntrinsics, argWrites, isBoxedPrimitive } from "./policy";
 import { PrintSwap, abridgeRow, asIs, diffSwap, jsonPathKey } from "./print";
 
 /** Per-frame set of names declared `const`, kept off the frame's own enumerable keys. */
@@ -1963,7 +1963,7 @@ export class Evaluator {
             const outer = this.foreseen;   // of a call this one runs inside (a replacer's own `JSON.stringify`)
             this.foreseen = 0;
             const still = this.judged.length;
-            let out: unknown;
+            let out: unknown, theirs = false;   // `theirs`: a page's own code answered in the engine's place
             try {
                 this.convertingArgsAreData(onMl ? "ml" : kind, key, args);
                 this.regexIsOurs(kind, obj, key, args);
@@ -1998,10 +1998,13 @@ export class Evaluator {
                 const given = kind === "JSON" && key === "stringify" && this.looped && !replaces(args[1]) ? [args[0], asIs, args[2]]
                     : revives ? [args[0], (k: string, v: unknown) => this.inert(revives(k, v))] : args;
                 if (key === "stringify") this.looped = false;
-                try { out = kind === "ObjectCtor" && key === "assign" ? this.assigned(given) : fn.apply(obj, given); } finally { for (const h of held) this.release(h); this.coercingAt = wasCoercing; this.coercingFor = wasFor; this.groupingAt = wasGrouping; this.replacing = wasReplacing; }
+                try {
+                    if (kind === "string" && key === "matchAll") { const all = matchAllOf(fn, obj, given[0]); out = all.out; theirs = !all.built; }
+                    else out = kind === "ObjectCtor" && key === "assign" ? this.assigned(given) : fn.apply(obj, given);
+                } finally { for (const h of held) this.release(h); this.coercingAt = wasCoercing; this.coercingFor = wasFor; this.groupingAt = wasGrouping; this.replacing = wasReplacing; }
                 // An Array, Set, Map or `matchAll` ITERATOR is kept with its place, and every walk of it goes by that (`taken`).
                 // Only one the call MADE: `[it].at(0)` hands back an iterator somebody else holds, and a walk would use it up.
-                if (out !== null && typeof out === "object" && !Array.isArray(out) && buildsResult(builder, key, args, out)) {
+                if (out !== null && typeof out === "object" && !Array.isArray(out) && !theirs && buildsResult(builder, key, args, out)) {
                     const place = iteratorPlace(out);
                     if (place) { this.iterators.set(out, { ...place, of: obj }); this.builtIterators = true; }
                 }
@@ -2019,7 +2022,7 @@ export class Evaluator {
             // The result is the script's own only when this method BUILT it (`buildsResult`, result-marks.ts), so
             // `arr.filter(…).push(x)` and the accumulator idioms work. Any other result keeps the mark it had: an
             // element `.at(0)` hands back is writable when the script built it, and is the page's when it did not.
-            const done = <T>(v: T): T => { const sized = this.sized(v); return buildsResult(builder, key, args, sized) ? this.own(sized) : sized; };
+            const done = <T>(v: T): T => { const sized = this.sized(v); return !theirs && buildsResult(builder, key, args, sized) ? this.own(sized) : sized; };
             // What `ml.vars.get` and `keys` answer is a fresh copy made for this script, so it is the script's own once it arrives.
             // It may hold more than MAX_COLLECTION elements: the read was charged by its stored size, and every later step by the list's length.
             // The promise itself is handed over, so `Promise.all(names.map((n) => ml.vars.get(n)))` works.
