@@ -103,3 +103,27 @@ test("a box that grew by itself between two draws eases from where it had got to
         render(null, host);
     } finally { delete globalThis.ResizeObserver; }
 });
+
+// --- a close that begins while an ease runs ---
+test("disabled while an ease is running (the box has begun to close): the ease stops and the close is told the height drawn", async () => {
+    const b = box();
+    const m = mount(b, "a"); await m.first;
+    b.height = 400; await m.draw("b");
+    assert.equal(b.running.length, 1, "the ease is running");
+    b.animated = 250;                                             // where the box has got to when the close begins
+    await m.draw("b", false);
+    assert.equal(b.running.length, 0, "the ease goes on over the close animation");
+    const el = host.firstChild;
+    assert.equal(el.style.getPropertyValue("--close-from"), "250px", "the close starts where the box is, not at its full height");
+    await m.draw("b", true);                                      // the close was called off
+    assert.equal(el.style.getPropertyValue("--close-from"), "", "a later close starts from the box's own height again");
+    render(null, host);
+});
+
+test("disabled with no ease running, the close is told nothing", async () => {
+    const b = box();
+    const m = mount(b, "a"); await m.first;
+    await m.draw("a", false);
+    assert.equal(host.firstChild.style.getPropertyValue("--close-from"), "");
+    render(null, host);
+});
