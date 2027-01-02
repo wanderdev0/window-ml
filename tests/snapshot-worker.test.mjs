@@ -169,6 +169,16 @@ test("time zones after a restore: one looked up before, one never looked up, a c
     assert.deepEqual(value(path2), ["/tmp/zones"]);
 });
 
+// What keeps an inside cell off such a worker is its mark (python-snapshot-offscreen.test.mjs): a restore cleans nothing.
+test("a library name an approved cell replaced is still replaced after a restore", { skip, timeout: 400_000 }, async () => {
+    const to = path.join(tmp, "replaced.img");
+    const [, s] = await worker([cell("import pandas as pd\npd.DataFrame = lambda *a: 'mine'\n1"), save(to)]);
+    assert.ok(s.saved?.bytes, JSON.stringify(s).slice(0, 300));
+    const [r, name] = await worker([restore(to), cell("import pandas as pd\npd.DataFrame()")]);
+    assert.deepEqual(r.restore, { restored: true });
+    assert.equal(value(name), "mine");
+});
+
 // --- no image --------------------------------------------------------------------------------------------------------
 
 test("no image over a limit, nor when a cell is posted meanwhile, which then runs", { skip, timeout: 400_000 }, async () => {
@@ -191,6 +201,26 @@ test("a wheel's compiled part, imported after the start, leaves the worker unsav
     assert.ok(before.saved?.bytes, JSON.stringify(before).slice(0, 300));
     assert.equal(imported.ok, true, JSON.stringify(imported).slice(0, 300));
     assert.equal(after.saved.notSaved, "loads-late", JSON.stringify(after).slice(0, 300));
+});
+
+test("no image with a task that would not be cancelled, or with one function in the table that no library exports", { skip, timeout: 400_000 }, async () => {
+    const to = path.join(tmp, "refused.img");
+    const stays = "import asyncio\nasync def f():\n    while True:\n        try: await asyncio.sleep(3600)\n        except asyncio.CancelledError: pass\nt = asyncio.ensure_future(f())\nawait asyncio.sleep(0)";
+    const [[, task], [, table, next]] = await Promise.all([
+        worker([cell(stays), save(to)]),
+        worker([cell("import ctypes\nback = ctypes.CFUNCTYPE(ctypes.c_int)(lambda: 7)"), save(to), cell("back()")]),
+    ]);
+    assert.deepEqual([task, table].map((s) => s.saved?.notSaved), ["pending-task", "layout"], JSON.stringify([task, table]).slice(0, 600));
+    assert.equal(value(next), 7, "the worker goes on");
+    assert.equal(fs.existsSync(to), false);
+});
+
+test("a task a cell left running was cancelled at its end, so it stops no image", { skip, timeout: 400_000 }, async () => {
+    const to = path.join(tmp, "left.img");
+    const [, s] = await worker([cell("import asyncio\nt = asyncio.ensure_future(asyncio.sleep(3600))\n1"), save(to)]);
+    assert.ok(s.saved?.bytes, JSON.stringify(s).slice(0, 300));
+    const [, gone] = await worker([restore(to), cell("t.cancelled()")]);
+    assert.equal(value(gone), true);
 });
 
 test("two lists are the same loads only in the same order, a library's names in any", () => {

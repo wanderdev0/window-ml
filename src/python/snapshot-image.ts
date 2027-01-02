@@ -14,6 +14,8 @@ export interface ImageModule {
     HEAP8: Int8Array; HEAPU32: Uint32Array;
     growMemory(bytes: number): unknown;
     wasmTable: { length: number; get(i: number): unknown; set(i: number, f: unknown): void; grow(n: number): number };
+    /** The linker's next slot for a function: one freed earlier, or a new one at the end. */
+    getEmptyTableSlot(): number;
     LDSO: { loadedLibsByHandle: Record<string, { name: string }>; loadedLibsByName: Record<string, { name: string; exports?: Record<string, unknown> }> };
     __hiwire_get(i: number): unknown; __hiwire_set(i: number, v: unknown): void;
     __hiwire_immortal_get(i: number): unknown; __hiwire_immortal_add(v: unknown): unknown;
@@ -54,7 +56,11 @@ export interface ImageState {
 }
 
 /** A worker at the end of its boot: kept for its life, and what both a save and a restore are measured from. */
-export interface BootState { layout: Layout; libs: ReadonlySet<object>; handles: ReadonlySet<string>; refs: readonly unknown[]; names: ReadonlyMap<string, unknown> }
+export interface BootState {
+    /** Whether a function-table slot of the boot was written since. */
+    rewritten: () => boolean;
+    layout: Layout; libs: ReadonlySet<object>; handles: ReadonlySet<string>; refs: readonly unknown[]; names: ReadonlyMap<string, unknown>;
+}
 
 /** The Python objects JS holds through a proxy since the watch began ({@link watchProxies}). */
 export interface ProxyWatch {
@@ -113,13 +119,28 @@ function placesNow(m: ImageModule): Layout["libs"] {
 }
 
 /**
+ * Make every function the run adds land past the boot's end of the table, where {@link describeImage} looks. The linker
+ * gives a slot the boot freed to the next function that needs one, so those are all taken here, and not used: both
+ * workers take the same ones. A slot the boot still held can be freed later and given again, which is noted.
+ * @returns whether a slot below the end was written since
+ */
+function closeTable(m: ImageModule): () => boolean {
+    const t = m.wasmTable, before = t.length, set = t.set;
+    while (m.getEmptyTableSlot() < before);   // with none free it grows the table, and gives the slot it added
+    const end = t.length;
+    let low = false;
+    t.set = function (this: unknown, i: number, f: unknown) { if (i < end) low = true; return set.call(t, i, f); };
+    return () => low;
+}
+
+/**
  * Note where the boot left things. Called once, after the lockdown and before any cell.
  * @param handed the addresses of the Python objects JS keeps from the boot, `__main__`'s namespace first
  * @param names the JS objects a saved reference may be bound to again, by name: nothing else is ever looked up
  */
 export function bootState(m: ImageModule, handed: number[], names: ReadonlyMap<string, unknown> = new Map()): BootState {
-    const refs = refsNow(m);
-    return { libs: librariesNow(m), handles: new Set(Object.keys(m.LDSO.loadedLibsByHandle)), layout: { table: m.wasmTable.length, libs: placesNow(m), handed, refs: refs.length, interned: internedNow(m).length }, refs, names };
+    const rewritten = closeTable(m), refs = refsNow(m);
+    return { rewritten, libs: librariesNow(m), handles: new Set(Object.keys(m.LDSO.loadedLibsByHandle)), layout: { table: m.wasmTable.length, libs: placesNow(m), handed, refs: refs.length, interned: internedNow(m).length }, refs, names };
 }
 
 /** The first difference between an image's layout and this worker's, in words for the log, or null when they are equal. */
@@ -175,9 +196,11 @@ export function lostRef(): unknown {
 
 /**
  * Describe what this worker's memory needs beside it. Reads only, and runs no Python.
- * @returns null when a function-table slot holds a function no library exports: nothing could put it back
+ * @returns null when a function-table slot holds a function no library exports, or one of the boot's was written since:
+ *   nothing could put it back
  */
 export function describeImage(m: ImageModule, boot: BootState): ImageState | null {
+    if (boot.rewritten()) return null;
     const exported = new Map<unknown, [string, string]>();
     for (const [lib, d] of Object.entries(m.LDSO.loadedLibsByName)) for (const [symbol, f] of Object.entries(d.exports ?? {})) if (typeof f === "function" && !exported.has(f)) exported.set(f, [lib, symbol]);
     const table: ImageState["table"] = [];

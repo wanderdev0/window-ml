@@ -1052,6 +1052,7 @@ function runInWorker(code: string, image: string | null, hardened: boolean, stre
     if (inside && mark) {
         const first = !mark.told;
         mark.told = true;
+        armReap(principal);   // ensureWorker stopped the idle clock, and no answer of the worker will restart it
         return Promise.resolve({ ok: false, stdout: "", notInDialect: first ? MARKED_FIRST : MARKED_AGAIN, marked: true });
     }
     const wasMarked = mark !== undefined;

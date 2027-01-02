@@ -865,6 +865,9 @@ Each of these was learned by measuring or by breaking it:
 - **With the guard off, a function-table slot can hold another function.** The call then traps, or runs the wrong one and
   the interpreter goes on with a broken type: an error far from its cause. The slots a cell added are looked up again by
   library and export name, never by number.
+- **A slot the boot freed is the next one given out.** A cell's first `ctypes` callback took one, below the place where
+  the image looks: the state was saved, and calling the callback after the restore ended the interpreter. `closeTable`
+  takes every free slot at the end of the boot, and a later write below that end stops the save.
 - **A proxy collected by JavaScript gives up a Python reference.** After a restore the count in memory is the image's, so a
   proxy of the boot that is collected later takes one too many. `watchProxies` keeps each one for the worker's life. A new
   proxy made in the boot after `bootState` must be held or destroyed.

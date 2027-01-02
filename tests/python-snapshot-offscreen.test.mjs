@@ -80,6 +80,20 @@ test("a restored worker of a marked image takes no inside cell, and no worker is
     assert.match((await finish(await cell("m"))).stdout, /^Python names restored as of \S+\. Files/, "the line waits for the cell that runs, and the refused try is not a cell since the save");
 });
 
+test("a restored worker that only refused a cell goes idle and is saved like any other, and is still marked after the second restore", async () => {
+    await savedRun("m2");
+    for (let i = 0; i < 2; i++) {
+        const c = await cell("m2", { inside: true });
+        assert.deepEqual(kinds(c.w), ["restore"]);
+        c.w.reply({ id: last(c.w).id, ok: true, stdout: "", restore: { restored: true } });
+        assert.equal((await c.answer).marked, true);
+        await idle(c.w);
+        assert.ok(c.w.terminated);
+        assert.deepEqual(kinds(c.w), ["restore", "takeDropped", "takeImage"], "no cell of this worker could have marked it again");
+    }
+    assert.match((await (async () => { const c = await cell("m2"); c.w.reply({ id: last(c.w).id, ok: true, stdout: "", restore: { restored: true } }); await settle(); return finish(c); })()).stdout, /^Python names restored as of \S+Z\. Files/);
+});
+
 test("the worker's own probe of the sandbox takes neither line, and is not a cell since the save", async () => {
     await savedRun("p1");
     const c = await cell("p1", { probe: true });

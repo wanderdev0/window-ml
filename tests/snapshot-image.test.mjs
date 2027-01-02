@@ -179,6 +179,16 @@ test("an installed wheel stops a save once its compiled part is imported: not in
     assert.strictEqual(late(), true, "Python forgetting it changes nothing");
 });
 
+test("a slot the boot freed is never given to the run, and a boot slot written later leaves the worker unsaved", { skip }, async () => {
+    const { m, boot } = await fresh();
+    assert.ok(describeImage(m, boot), "control");
+    assert.ok(m.getEmptyTableSlot() >= boot.layout.table);
+    m.wasmTable.set(boot.layout.table, null);
+    assert.ok(describeImage(m, boot), "past the boot's end is where the image looks");
+    m.wasmTable.set(boot.layout.table - 1, null);
+    assert.equal(describeImage(m, boot), null);
+});
+
 test("a function no library exports leaves the worker unsaved", { skip }, () => {
     const t = maker.m.wasmTable, real = (i) => t.get(i);
     const m = { ...maker.m, wasmTable: { length: t.length + 1, get: (i) => (i === t.length ? () => 1 : real(i)) } };

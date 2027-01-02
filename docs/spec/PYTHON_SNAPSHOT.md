@@ -236,6 +236,9 @@ Each is a test or a row a builder writes.
    | memory size; the table slots added after the loads as (library, export); the library handles opened after the boot as (address, library); the hiwire record (paths, primitives, dead markers) and its interned strings; the open descriptors | README, "What a design would have to record and guarantee" |
    | the outside mark (`py-mark.ts`) and the bridge mark (`python.bridged`, `sw-python.ts`) | the offscreen document and the service worker |
 
+   The table slots a cell adds all lie after the boot's: the linker gives a freed slot to the next function, so the boot
+   ends by taking every freed one, in both workers alike. Without that, a function in a boot slot would be in no record.
+
    Any difference: refuse, delete the image, log it, and the run cold-starts with the loss told. Never restore without
    the guard: the README's section 6 measured a crash, or `SystemError: Type does not define the tp_name field` (a
    live, corrupt interpreter), for every mismatch with the guard off.
@@ -397,7 +400,7 @@ Each is a test or a row a builder writes.
    | `build` at the restore, `build-changed` at the sweep | `refused`, `removed` | `snapshot-refused`, `snapshot-sweep` | `this version differs`, none |
    | `mac` | `refused` | `snapshot-refused` | `the file could not be verified` |
    | `layout`, at the restore | `refused` | `snapshot-refused` | `the layout differs` |
-   | `layout`, at the take: the function table holds a function that no library exports, which no real cell has been seen to cause | `not-saved` | `snapshot-skip` | `it held something that cannot be saved` |
+   | `layout`, at the take: the function table holds a function that no library exports (a `ctypes` callback a cell made), or a slot of the boot's was written since | `not-saved` | `snapshot-skip` | `it held something that cannot be saved` |
    | `loads-unsure`, at the take: a load of unknown outcome | `not-saved` | `snapshot-skip` | `a package may not have loaded completely` |
    | `loads-late`, at the take: a compiled library loaded after the start-up | `not-saved` | `snapshot-skip` | `a package with compiled code was loaded during the session` |
    | `loads`, at the restore: a library of the list is gone or differs | `refused` | `snapshot-refused` | `its library <module> was removed or changed` |
@@ -710,6 +713,8 @@ Beside the rows named in Conditions 1 and 18 and in the slices table. Each is a 
 - **Our own code.** An image whose `python-worker.js` hash differs is not restored; neither is one with the field missing.
 - **The limits.** An image stored under a lower memory limit still restores. Memory over the limit: none taken, reason
   `memory`. A file over its limit: none taken, reason `size`. In both, the image before it stays.
+- **The function table.** One `ctypes` callback: none taken, reason `layout`, and the worker goes on. After the boot no
+  freed slot is left to give out, and a boot slot written later: none taken.
 - **The probe.** After a loss, and after a restore, the service worker's empty cell takes no line; the next cell has it.
 - **The lifetimes list.** Setting on, off, and on with 0 idle minutes; the figure follows `pythonIdleMinutes`;
   `LIFETIMES_RE` matches every form and a prompt stored by an older build; no run of two spaces in any form.
@@ -752,8 +757,8 @@ A failure in items 1 to 3 resets that item's count after the repair.
 
 ## How this relates to other specs
 
-- `docs/spec/MEMORY_LIMITS.md` owns the worker's two memories and their limits; Conditions 12 applies them and adds no
-  figure.
+- `docs/spec/MEMORY_LIMITS.md` owns the worker's two memories and their limits. Conditions 12 adds the two limits of an
+  image; its "The byte cap and arrays" is why a cell's own cap does not bound one.
 - `docs/spec/SESSION_HISTORY_STORE.md` plans `/history/` as a second VOLUME of the same reader (§6b); `system/` is a
   folder of the `files` volume, so a reader front end added there inherits the person-only rule.
 - `docs/spec/ASYNC_CALLS.md`, "Stop, hold and archive" (PROPOSED): a hold holds delivery, not work, so a held session's
