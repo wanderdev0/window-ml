@@ -132,6 +132,19 @@ test("a form the run accepts is read as the run reads it: its strings are whole 
     assert.equal(shown("new.target;a=1;b=2"), "new.target;\na = 1;\nb = 2");
 });
 
+test("a script with a `return` of its own is read as a function's body, where `await` is a word", () => {
+    let seen = 0;
+    for (const c of ["\u2028", "\u2029"]) for (const end of ["return 1", "if (x) return", "{ return }"]) {
+        const code = `await /'/.x;//${c}hit()//'`, at = code.indexOf(c) + 1;
+        assert.ok(runs(`${code}\n${end}`));
+        assert.deepEqual(lineEndBreaks(`${code}\n${end}`, "javascript"), [at], `the character ends a comment's line before ${end}`);
+        assert.deepEqual(lineEndBreaks(code, "javascript"), [], "with no `return` it is in a quoted string");
+        assert.deepEqual(lineEndBreaks(`${code}\n(() => { ${end} })`, "javascript"), [], "nor is the `return` of a function inside it the script's own");
+        seen++;
+    }
+    assert.equal(seen, 6);
+});
+
 test("`await` is a name in a script and a word in an async function, and a reflow keeps both readings", () => {
     assert.ok(sameScript("await /x/g", "await /x/g\n"));
     assert.equal(sameScript("await /x /g", "await /x/g"), false, "a pattern with a blank in it is another pattern");

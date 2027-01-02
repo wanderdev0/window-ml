@@ -21,19 +21,25 @@ const HEAD = "(async function () { {\n", TAIL = "\n} })";
 /**
  * The ways `exec` reads a script, in the order it tries them (tools.ts): as a script, as the one expression an async
  * function returns, as that function's body. Each gives the text before and after, and the script itself. In none is a
- * string at its start a directive: `evalWrapper` (exec-trace.ts) puts a statement before it, in a function.
+ * string at its start a directive: `evalWrapper` (exec-trace.ts) puts a statement before it.
  */
 const READINGS: readonly ((code: string) => [head: string, body: string, tail: string])[] = [   // state: fixed
-    (code) => ["(function () { void 0;", code, "\n})"],
+    (code) => ["void 0;", code, ""],
     (code) => [`${HEAD}return (`, code.replace(/;(?=\s*$)/, " ").trimEnd(), `)${TAIL}`],
     (code) => [HEAD, code, TAIL],
 ];
+
+/** The parser of a reading. `new.target` is allowed in each, since `evalWrapper` evaluates inside a function, where a `return` is
+ *  still refused. */
+const runParser = (): ReturnType<typeof pointerParser> => pointerParser().extend((Base) => class extends (Base as unknown as new (...a: unknown[]) => object) {
+    get allowNewDotTarget(): boolean { return true; }
+} as unknown as typeof Base);
 
 /** Read a script one way, or null where that way refuses it. */
 function readAs([head, body, tail]: readonly [string, string, string]): ScriptRead | null {
     const tokens: Token[] = [], seen: Comment[] = [], semis: number[] = [];
     try {
-        pointerParser().parse(head + body + tail, { ...AS_SCRIPT, onToken: tokens, onComment: seen, onInsertedSemicolon: (at) => { semis.push(at); } });
+        runParser().parse(head + body + tail, { ...AS_SCRIPT, onToken: tokens, onComment: seen, onInsertedSemicolon: (at) => { semis.push(at); } });
     } catch { return null; }
     // The wrapper's tokens, and the end of the file, are not the script's.
     const from = head.length, to = from + body.length;
