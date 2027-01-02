@@ -79,7 +79,7 @@ const HANDS_BACK = [
     "l.at(0)", "l?.at(0)", "l.find(() => true)", "l.findLast(() => true)", "l.reduce((a, r) => r, null)", "l.reduce((a, r) => a)", "l.reduceRight((a, r) => r, null)",
     "l.slice().at(0)", "l.slice().pop()", "[...l].shift()", "[...l].splice(0, 1)[0]", "l.map((r) => r)[0]", "l.filter(() => true)[0]", "l.concat([])[0]", "[l].flat()[0]",
     "l.flatMap((r) => r)[0]", "[l].at(0)[0]", "[1].fill(l[0])[0]", "[l[0]].sort(() => 0)[0]", "[l[0]].reverse()[0]",
-    "document.pmap.get('k')", "new Map([['k', l[0]]]).get('k')", "document.pmap.values()[0]", "document.pmap.entries()[0][1]", "document.pset.values()[0]",
+    "document.pmap.get('k')", "new Map([['k', l[0]]]).get('k')", "[...document.pmap.values()][0]", "[...document.pmap.entries()][0][1]", "[...document.pset.values()][0]",
     "new Map([['k', 1]]).set('k', l[0]).get('k')", "[...new Set().add(l[0])][0]",
     "Object.values(document.holder)[0]", "Object.entries(document.holder)[0][1]", "Object.fromEntries([['a', l[0]]]).a", "Object.assign({}, document.holder).a",
     "Array.from(l)[0]", "Array.of(l[0])[0]", "new Array(l[0], 1)[0]", "new Object(l[0])", "new Object(l).at(0)",

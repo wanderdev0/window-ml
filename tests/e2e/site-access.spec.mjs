@@ -892,9 +892,10 @@ test.describe("@security attack 16: the page and the extension's own surfaces", 
             const page = await pageFor(ext, site, shown);
             const { surface } = await finishedRun(ext, page, fake, shown, [{ content: "second answer" }]);
             const card = await surface.app();
-            // The card can re-render as the run settles and swallow the first click: click until the input is open.
+            // The card can re-render as the run settles and swallow the first click: click until the input is open. The open
+            // input replaces the button, so a try that finds it open does not press.
             await expect(async () => {
-                await card.locator(".card-reply-open").click({ timeout: 2000 });
+                if (!(await card.locator(".card-reply-in").isVisible())) await card.locator(".card-reply-open").click({ timeout: 2000 });
                 await expect(card.locator(".card-reply-in")).toBeVisible({ timeout: 1000 });
             }).toPass({ timeout: 15000 });
             await card.locator(".card-reply-in").fill("my PIN is 9931");

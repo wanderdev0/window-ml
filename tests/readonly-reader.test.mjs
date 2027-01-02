@@ -25,13 +25,13 @@ async function agree(scripts, least) {
 // --- the grammar's whitelist: every node kind acorn can make is converted or refused by name ---
 
 /** Read only as a part of the node that holds it (a pattern, a property, a catch clause), never on its own. */
-const PARTS = ["ArrayPattern", "AssignmentPattern", "CatchClause", "ObjectPattern", "Property", "RestElement", "SpreadElement", "TemplateElement", "VariableDeclarator"];
+const PARTS = ["ArrayPattern", "AssignmentPattern", "CatchClause", "ObjectPattern", "Property", "RestElement", "SpreadElement", "SwitchCase", "TemplateElement", "VariableDeclarator"];
 /** Outside the dialect: a script holding one asks. */
 const REFUSED = [
     "ClassBody", "ClassDeclaration", "ClassExpression", "DebuggerStatement", "EmptyStatement", "ExportAllDeclaration", "ExportDefaultDeclaration",
     "ExportNamedDeclaration", "ExportSpecifier", "ImportAttribute", "ImportDeclaration", "ImportDefaultSpecifier", "ImportExpression",
     "ImportNamespaceSpecifier", "ImportSpecifier", "MetaProperty", "MethodDefinition", "PrivateIdentifier", "PropertyDefinition",
-    "StaticBlock", "Super", "SwitchCase", "SwitchStatement", "WithStatement", "YieldExpression",
+    "StaticBlock", "Super", "WithStatement", "YieldExpression",
 ];
 
 test("every node kind the installed acorn can make is converted, a part of one that is, or refused", () => {
@@ -45,7 +45,7 @@ test("a script holding a refused kind asks", async () => {
     const scripts = {
         ClassDeclaration: "class A {}", ClassExpression: "return (class {})", DebuggerStatement: "debugger", EmptyStatement: ";;", ImportExpression: "return import('x')",
         LabeledStatement: "l: for (const x of [1]) { }", MetaProperty: "return (function () { return new.target })()", PrivateIdentifier: "class A { #a; b() { return #a in this } }",
-        SequenceExpression: "return (1, 2)", SwitchStatement: "switch (1) { case 1: }", TaggedTemplateExpression: "return String.raw`a`", WithStatement: "with ({}) {}",
+        SequenceExpression: "return (1, 2)", TaggedTemplateExpression: "return String.raw`a`", WithStatement: "with ({}) {}",
         YieldExpression: "return (function* () { yield 1 })", Super: "return ({ a() { return super.b } })", ExportNamedDeclaration: "export const a = 1", ImportDeclaration: "import a from 'a'",
     };
     for (const [kind, src] of Object.entries(scripts)) assert.throws(() => readScript(src), NotInDialect, kind);
@@ -134,7 +134,7 @@ test("generated scripts, respaced at their token borders", async () => {
 
 // --- statements the dialect lacks: one refused statement under its condition ---
 
-const LACKING = ["throw f(1)", "throw new Error(f(1))", "switch (f(1)) { case 1: f(1) }", "with (f(1)) f(1)", "debugger", "class A { a = f(1) }", "function* g() { f(1) }", "l: f(1)", "break l", "yield f(1)"];
+const LACKING = ["throw f(1)", "throw new Error(f(1))", "with (f(1)) f(1)", "debugger", "class A { a = f(1) }", "function* g() { f(1) }", "l: f(1)", "break l", "yield f(1)"];
 const UNDER = [(s) => `if (false) ${s}`, (s) => `if (true) n = n; else ${s}`, (s) => `for (const x of []) ${s}`, (s) => `while (n > 9) ${s}`, (s) => `if (false) { ${s} }`, (s) => `const g = () => { ${s} }`];
 
 test("a statement the dialect lacks never leaves a second statement outside its condition", async () => {
@@ -177,7 +177,7 @@ test("a construct the dialect lacks is refused by a sentence that names it", () 
     const FN = "a function declaration inside a block is not supported: write `const f = (…) => …`";
     for (const [src, text] of [
         ["{ function f() {} }", FN], ["{ async function f() {} }", FN], ["if (1) function f() {}", FN], ["for (const x of [1]) { function f() {} }", FN], ["try { function f() {} } catch (e) {}", FN],
-        ["function* g() {}", "a generator function is not supported"], ["class A {}", "`class` is not supported"], ["switch (1) {}", "`switch` is not supported"],
+        ["function* g() {}", "a generator function is not supported"], ["class A {}", "`class` is not supported"],
         ["with ({}) {}", "`with` is not supported"], ["debugger", "`debugger` is not supported"], ["void 0", "`void` is not supported"], ["import('x')", "`import` is not supported"],
         ["(function (...a) {})", "a rest parameter is not supported; pass an array instead"], ["(...a) => a", "a rest parameter is not supported; pass an array instead"],
         ["(function (a = 1) {})", "a default parameter value is not supported; read the argument inside the body"], ["(function ([a]) {})", "a destructured parameter is supported only in an arrow function"],

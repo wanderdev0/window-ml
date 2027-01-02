@@ -119,6 +119,7 @@ import { fsCallFor, withDeletedSaid, withNoSpace } from "./sw-fs-call";
 import { shPut, shRead, shRun, takeInnerCuts, takeShRefusals, takeShSpans } from "./sw-shell-call";
 import { focusLineFor, namesFocus, withFocus } from "./sw-focus";
 import { delegateSend, CHANNEL_GONE, refuseIfCrashed } from "./delegate-send";
+import { PageUnreachable } from "./page-reachable";
 import { reachabilityNote } from "./page-reachable";
 import { beginTurn, crashedThisTurn, endTurn } from "./crash-latch";
 import { clearCrashed, markCrashed } from "./sw-crash-rows";
@@ -1043,7 +1044,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
     };
     /** Whether THIS turn is stopped, for its sends: never a later turn's, whose own host has its own. */
     const turnStopped: StopCheck = () => abortCtl.signal.aborted;
-    const sendTool = async (payload: { runId: string; name: string; args: Record<string, unknown>; stream?: boolean; renderOnly?: boolean; readonlyTry?: boolean; precheck?: boolean; reads?: PreRead[]; answerShape?: AnswerShapeItem[]; crossOriginWord?: true; names?: NamesToPage }, onStream?: (chunk: string, ts?: number) => void, documentId?: string, pageRouted = false): Promise<unknown> => {
+    const sendTool = async (payload: { runId: string; name: string; args: Record<string, unknown>; stream?: boolean; renderOnly?: boolean; readonlyTry?: boolean; precheck?: boolean; reads?: PreRead[]; answerShape?: AnswerShapeItem[]; crossOriginWord?: true; names?: NamesToPage; survey?: string }, onStream?: (chunk: string, ts?: number) => void, documentId?: string, pageRouted = false): Promise<unknown> => {
         // A worker-built run's REMOTE tool never goes to the page, which has no such tool. If this worker does not hold
         // it (rehydrated after an eviction, or a resumed session), it is rebuilt first.
         const tabUrl = tabUrlNow;
@@ -2019,16 +2020,25 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             // STOP reaches the survey in the page too: the loop has stopped waiting for it (agent-loop.ts
             // `orStopped`), and the page halts its interpreter at the next await. Fire-and-forget: a tab that
             // cannot be told has a survey bounded by its own budget, whose answer nothing reads.
-            const tellStop = (): void => { void chrome.tabs.sendMessage(tabId, { type: "CANCEL_TOOL_IN_PAGE", payload: { runId } }).catch(() => {}); };
+            const tell = (only?: { survey: string }): void => { void chrome.tabs.sendMessage(tabId, { type: "CANCEL_TOOL_IN_PAGE", payload: { runId, ...only } }).catch(() => {}); };
+            const tellStop = (): void => tell();
             abortCtl.signal.addEventListener("abort", tellStop, { once: true });
+            // The worker waits for this survey no longer than the silence cap (page-reachable.ts). Past it the call asks the
+            // person, as a refused one does, and the page is told to end THIS survey: nobody stopped the run.
+            const survey = crypto.randomUUID();
+            let silent = false;
             try {
                 const answerShape = workerAnswer() ? await answerShapeFor(runId) : undefined;
-                const env = await sendTool({ runId, name, args: byWorker() ? withoutWorld(args) : args, readonlyTry: true, stream: !!live, ...(answerShape ? { answerShape } : {}), ...(inPage ? { names: namesToPage(inPage) } : {}) }, live?.push, inPage?.given.size ? at?.doc : undefined)
-                    .catch(() => null) as Partial<import("../contract").PageToolEnvelope> | null;
+                const env = await sendTool({ runId, name, args: byWorker() ? withoutWorld(args) : args, readonlyTry: true, stream: !!live, survey, ...(answerShape ? { answerShape } : {}), ...(inPage ? { names: namesToPage(inPage) } : {}) }, live?.push, inPage?.given.size ? at?.doc : undefined)
+                    .catch((e: unknown) => { silent = e instanceof PageUnreachable && e.state === "silent"; return null; }) as Partial<import("../contract").PageToolEnvelope> | null;
                 // Only an answered survey's changes count: a refused try leaves nothing behind, as on the page.
                 // Nor a survey's that answered after Stop: the loop stopped reading it (agent-loop.ts `orStopped`).
                 if (answerShape && env?.readonly && env.answerOps !== undefined && !abortCtl.signal.aborted) await replayOps(env.answerOps);
-                if (!turnStopped()) recordRunLog(runId, { subsystem: "routing", kind: "readonly-page", reason: env?.readonly ? "reads-page" : "refused-in-page", detail: { tool: name } });
+                if (silent) {
+                    tell({ survey });
+                    if (!turnStopped()) noteCell(call?.seq, { realm: "page", why: { kind: "no-answer" } });
+                }
+                if (!turnStopped()) recordRunLog(runId, { subsystem: "routing", kind: "readonly-page", reason: env?.readonly ? "reads-page" : silent ? "page-silent" : "refused-in-page", detail: { tool: name } });
                 if (!env?.readonly) return null;
                 // A page that changed meanwhile: what it left is of neither place for certain.
                 const left = inPage ? readLeft(env.names, inPage) : undefined;

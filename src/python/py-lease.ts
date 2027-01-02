@@ -85,8 +85,9 @@ export type CellCancel = "interrupted" | "killed" | "ended";
  *  KEPT RUNNING (the flag had been read to 0: the KeyboardInterrupt was raised and caught by the cell's own `except`,
  *  or the script's SIGINT handling is SIG_IGN/default/a handler that returns without raising, signalmodule.c:1898 — the
  *  flag cannot tell those two apart), or there was no channel to look at (a world without SharedArrayBuffer, where the
- *  kill is the only cancel there is). */
-export type CellCancelWhy = "unread" | "kept-running" | "no-channel";
+ *  kill is the only cancel there is). `crashed` is no kill of ours: the interpreter itself died before the cell ended,
+ *  and its worker was ended for that. */
+export type CellCancelWhy = "unread" | "kept-running" | "no-channel" | "crashed";
 
 /** The sandbox's whole answer to a cancel: how it ended, and, for a kill, why. `why` is absent only when the
  *  sandbox did not say (an older answer, a test stand-in, or a cancel that was not a kill). */

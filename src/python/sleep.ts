@@ -1,4 +1,4 @@
-// sleep.ts — a `time.sleep` that a Stop can end: it waits in short slices, so the interpreter looks at the interrupt between them.
+// sleep.ts — the waits a Stop can end: a `time.sleep` that waits in short slices, and the catch for a Stop seen while `asyncio.run` waits.
 
 // Pyodide sees an interrupt at a bytecode, and there is none inside one sleep: `time.sleep(30)` answered a Stop after
 // 30 s, long past the grace (`PY_INTERRUPT_KILL_MS`), so the sandbox was ended and every variable of the run lost.
@@ -45,5 +45,32 @@ def _install():
         while (left := end - now()) > 0:
             wait(left if left < step else step)
     time.sleep = sleep
+_install()
+`;
+
+/**
+ * Python source that puts the same catch around Pyodide's `run_until_complete`, which its `asyncio.run` calls too: run
+ * once at boot, beside {@link SLEEP_INSTALL}. A Stop read while the wait is handed to JavaScript comes out as a
+ * ConversionError with the awaited coroutine or future still unfinished, and is raised as the KeyboardInterrupt it was. A
+ * ConversionError it ended with is the cell's own and stays one, as does one from an awaitable that cannot say. What is
+ * awaited is handed on as it came. This makes the fault rarer and does not repair its cause:
+ * other waits that go through Pyodide's `run_sync` are not covered.
+ */
+export const LOOP_WAIT_INSTALL = `
+def _install():
+    from functools import wraps
+    from pyodide.ffi import ConversionError
+    from pyodide.webloop import WebLoop
+    whole, garbled, stop, read = WebLoop.run_until_complete, ConversionError, KeyboardInterrupt, getattr
+    @wraps(whole)
+    def run_until_complete(self, future):
+        try:
+            return whole(self, future)
+        except garbled:
+            done = read(future, "done", None)
+            if read(future, "cr_frame", None) is None if done is None else done():
+                raise
+            raise stop from None
+    WebLoop.run_until_complete = run_until_complete
 _install()
 `;

@@ -45,8 +45,9 @@ function parse(source: string): Node {
             // `while`, `do…while` and `for (;;)` are exec-realm only (docs/dev/policies.md): a policy is a function of the call, and its
             // loops are `for…of` over what the call holds. Refused when parsed, whatever the test or the body.
             const loop = findNode(ast, (n) => n.type === "While" || n.type === "DoWhile" || n.type === "For"), jump = findNode(ast, (n) => n.type === "Break" || n.type === "Continue");
+            const choice = findNode(ast, (n) => n.type === "Switch");
             hit = loose ? { error: `not allowed in a policy: ${loose.op} coerces; compare with ${loose.op}=` }
-                : loop ? { error: LOOP_REFUSAL } : jump ? { error: JUMP_REFUSAL } : { ast };
+                : loop ? { error: LOOP_REFUSAL } : choice ? { error: SWITCH_REFUSAL } : jump ? { error: JUMP_REFUSAL } : { ast };
         } catch (e) { hit = { error: brokenReason(e) }; }
         parsed.set(source, hit);
         if (parsed.size > PARSE_CACHE_SIZE) parsed.delete(parsed.keys().next().value as string);
@@ -72,6 +73,9 @@ function findNode(node: unknown, pred: (n: Node) => boolean): Node | undefined {
 
 /** What a policy containing `break` or `continue` is broken with. */
 const JUMP_REFUSAL = "not allowed in a policy: `break` and `continue` are for scripts, not policies; leave a loop with `return`";
+
+/** What a policy containing a `switch` is broken with. Said before the `break` in it. */
+const SWITCH_REFUSAL = "not allowed in a policy: `switch` is for scripts, not policies; write `if` and `else`, and answer with `return`";
 
 /** What a policy containing `while`, `do…while` or `for (;;)` is broken with, whatever the test: the loop forms are for scripts. */
 const LOOP_REFUSAL = "not allowed in a policy: `while`, `do…while` and `for (;;)` are for scripts, not policies; loop with `for (const x of …)`";

@@ -130,7 +130,7 @@ const BY_KIND: Record<MethodKind | "*", readonly string[]> = {
     // plain data, never the realm. The `owned` gate below is what keeps them off the page's arrays.
     array: ["map", "filter", "forEach", "reduce", "reduceRight", "find", "findIndex", "findLast", "findLastIndex",
         "some", "every", "includes", "indexOf", "lastIndexOf", "slice", "concat", "join",
-        "flat", "flatMap", "sort", "reverse", "at", "fill", "push", "pop", "shift", "unshift", "splice",
+        "flat", "flatMap", "sort", "toSorted", "reverse", "at", "fill", "push", "pop", "shift", "unshift", "splice",
         "keys", "values", "entries"],
     // String, plus the string side of RegExp matching. All side-effect-free; `match`/`matchAll` return match
     // arrays, not the realm.
@@ -165,7 +165,7 @@ const BY_KIND: Record<MethodKind | "*", readonly string[]> = {
     // the element's attribute and stay out, so on a token list they are refused as withheld, not missing (so is `supports`,
     // a pure read no survey has asked for, and which throws on every list but `rel`'s); `value` is a
     // property (a write to it is refused as any write to a page object is). `keys`/`values`/`entries`/`forEach` are
-    // Array.prototype's own on this interface, and an iterator they return is drained (`drainIterator`).
+    // Array.prototype's own on this interface, and an iterator they return is the script's (`iteratorPlace`).
     tokenlist: ["contains", "item", "forEach", "keys", "values", "entries"],
     // CSSStyleDeclaration (getComputedStyle) — pure readers. Named property reads (`.color`) go through
     // readMember. No setProperty/removeProperty: mutation, and they throw on a computed style anyway.
@@ -183,7 +183,7 @@ const BY_KIND: Record<MethodKind | "*", readonly string[]> = {
     fsnode: [...FS_NODE_METHODS],
     Math: ["max", "min", "floor", "ceil", "round", "abs", "pow", "sqrt", "sign", "trunc"],
     JSON: ["stringify", "parse"],
-    ObjectCtor: ["keys", "values", "entries", "fromEntries", "assign"],
+    ObjectCtor: ["keys", "values", "entries", "fromEntries", "assign", "groupBy"],
     ArrayCtor: ["from", "isArray", "of"],
     // Promise combinators. `Promise` itself is never callable (not a CALLABLE_ROOT, and `new` isn't in the
     // dialect), so this cannot mint a promise around anything the gates did not already allow.
@@ -253,7 +253,7 @@ export const NO_CONVERSION: Readonly<Record<string, Readonly<Record<string, stri
     "*": { then: "takes a callback, judged by onlyOurFunctions", toString: NONE + " (a number's radix is under `number`)" },
     array: { map: "callback", filter: "callback", forEach: "callback", reduce: "callback", reduceRight: "callback", find: "callback",
         findIndex: "callback", findLast: "callback", findLastIndex: "callback", some: "callback", every: "callback", flatMap: "callback",
-        sort: "callback or none", join: "its separator is judged by joinsData and the string-separator check",
+        sort: "callback or none", toSorted: "as sort", join: "its separator is judged by joinsData and the string-separator check",
         concat: DATA, reverse: NONE, push: DATA, pop: NONE, shift: NONE, unshift: DATA, keys: NONE, values: NONE, entries: NONE },
     string: { toLowerCase: NONE, toUpperCase: NONE, trim: NONE, trimStart: NONE, trimEnd: NONE },
     date: { getTime: NONE, getTimezoneOffset: NONE, valueOf: NONE, toISOString: NONE, toJSON: NONE, toString: NONE, toDateString: NONE,
@@ -271,7 +271,8 @@ export const NO_CONVERSION: Readonly<Record<string, Readonly<Record<string, stri
     embedding: { dot: "arguments are validated as embeddings by preflight", rank: "as dot" },
     fsnode: { isFile: NONE, isDirectory: NONE, isSymbolicLink: NONE, isBlockDevice: NONE, isCharacterDevice: NONE, isFIFO: NONE, isSocket: NONE },
     table: { copy: NONE },
-    ObjectCtor: { keys: "property reads, not conversion", values: "as keys", entries: "as keys", fromEntries: "each pair's key is converted, judged by the evaluator's `pairs`", assign: "as keys" },
+    ObjectCtor: { keys: "property reads, not conversion", values: "as keys", entries: "as keys", fromEntries: "each pair's key is converted, judged by the evaluator's `pairs`", assign: "as keys",
+        groupBy: "its items are an iterable judged by `iterates`; what its callback answers is a key, judged by `converts`" },
     ArrayCtor: { from: "its first argument is an iterable judged by `iterates` (an array-like included), its mapper by onlyOurFunctions", isArray: DATA, of: DATA },
     PromiseCtor: { all: DATA, allSettled: DATA },
     DateCtor: { now: NONE },
@@ -523,12 +524,28 @@ export function boxWritesByIntrinsics(o: object, protos: { string: Map<object | 
     return convertsAs(NUMBER_CONVERSION, o, protos.number);
 }
 
-const ITERATOR_NEXTS = [[], new Set(), new Map()].map((c) => Object.getPrototypeOf((c as Iterable<unknown>)[Symbol.iterator]()).next as (this: unknown) => IteratorResult<unknown>);
+type IteratorNext = (this: unknown) => IteratorResult<unknown>;
+const ITERATOR_PROTOS = [[].values(), new Set().values(), new Map().entries(), "".matchAll(/x/g)].map((it) => Object.getPrototypeOf(it) as object);
+const ITERATOR_NEXTS = ITERATOR_PROTOS.map((p) => (p as { next: IteratorNext }).next);
+
+/** Where a script's walk of an iterator stands: the iterator read, and the intrinsic `next` that reads it. `of`: the collection it
+ *  walks, or a string. `shown`: how often the script had written to `of` when a print read the iterator to its end. */
+export interface IteratorPlace { at: object; next: IteratorNext; of?: unknown; shown?: number }
+/** The place of a list's own new iterator, made by the intrinsic. */
+export function listPlace(items: unknown[]): IteratorPlace { return { at: ARRAY_WALK.call(items) as object, next: ITERATOR_NEXTS[0] }; }
+/** The place of the Array, Set, Map or `matchAll` iterator a host call just built, or null when `o` is none. One of this realm is read by its
+ *  prototype alone, so nothing is used up; another realm's is read whole and walked from that list. */
+export function iteratorPlace(o: object): IteratorPlace | null {
+    const i = ITERATOR_PROTOS.indexOf(Object.getPrototypeOf(o) as object);
+    if (i >= 0) return { at: o, next: ITERATOR_NEXTS[i] };
+    const items = drainIterator(o);
+    return items && listPlace(items);
+}
 
 /** The items of a real Array, Set or Map ITERATOR of this realm, drained by BORROWING the intrinsic `next` (it throws on
  *  anything that is no such iterator, before consuming a thing), or null when `o` is not one. Never runs the object's own
  *  `next`, `Symbol.iterator` or `Symbol.toStringTag`, which a page object can all set. */
-export function drainIterator(o: object): unknown[] | null {
+function drainIterator(o: object): unknown[] | null {
     for (const next of ITERATOR_NEXTS) {
         let r: IteratorResult<unknown>;
         try { r = next.call(o); } catch { continue; }

@@ -434,7 +434,7 @@ test("E4: a page START_RUN carrying startedBy \"person\" is stripped; its survey
 // --- F. an approved exec on a page-built run runs in the page's world; there ml.current is not a worker value ---
 
 const DIALECT_ALIAS = "const m = ml; return typeof m.current + ':' + String(m.current && m.current.run.id);";
-const OUTSIDE_ALIAS = "switch (1) { case 1: { const m = ml; return typeof m.current + ':' + String(m.current && m.current.run.id); } default: return 'no'; }";
+const OUTSIDE_ALIAS = "class C { static m() { const m = ml; return typeof m.current + ':' + String(m.current && m.current.run.id); } } return C.m();";
 
 function pageWorldCtx() {
     const pw = loadPageWorld({ onRuntimeMessage: () => ({ data: null }) });
@@ -483,7 +483,7 @@ test("F2: an approved dialect alias exec on a page-built run (autoApproveReadonl
 
 test("F3: a page-hosted loop (host \"page\") outside-dialect exec goes to the page's own gate and reads undefined for ml.current", T, async () => {
     // pin: the page-hosted agent loop never had ml.current in its tool world
-    const js = "switch (1) { case 1: { const m = window.ml; return typeof m.current + ':' + String(m.current && m.current.run.id); } default: return 'no'; }";
+    const js = "class C { static m() { const m = window.ml; return typeof m.current + ':' + String(m.current && m.current.run.id); } } return C.m();";
     const turns = [
         { content: "", tool_calls: [{ id: "c1", name: "exec", arguments: { js } }] },
         { content: "done", tool_calls: [] },

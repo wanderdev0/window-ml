@@ -6,7 +6,8 @@
 // last of one name winning; a declaration beside a parameter or a var of one name; beside a let, const or catch
 // parameter refused as JavaScript refuses it; a later name read too early asking; a generator, label, class body or
 // export refused by its own text, an async declaration read; every block, branch, loop and nested block asking with
-// the block text, a bare for/while/do body refused as not JavaScript, a switch refused by its own text; a declared
+// the block text, a bare for/while/do body refused as not JavaScript, a function declared directly in a case asking
+// with the case text; a declared
 // name like the environment's, a builtin's or an earlier exec's being the script's own and changing nothing outside
 // the cell; a declared function answering every member and construction probe as the same arrow does; a policy
 // broken by a declaration anywhere but last, twice, or in a block. Scripts: the dialect answers V8's value or asks.
@@ -159,8 +160,12 @@ test("a declared function in a block, a branch or a loop asks with the block tex
     for (const src of blocks) await asks(src, BLOCK_FN);
 });
 
-test("a switch holding a declared function asks by the switch's own text, and a bare for, while or do body by its parse text", async () => {
-    await asks("switch (1) { case 1: function f() { } }", "`switch` is not supported");
+test("a function declared directly in a case asks by the case's own text, and a bare for, while or do body by its parse text", async () => {
+    const inCase = "a declaration directly in a `case` is not supported: put the case in braces, `case 1: { const x = …; break; }`";
+    await asks("switch (1) { case 1: function f() { } }", inCase);
+    await asks("switch (2) { case 1: break; case 2: function f() { } }", inCase);
+    await asks("switch (1) { default: function f() { } }", inCase);
+    await asks("switch (1) { case 1: { function f() { } } }", BLOCK_FN);
     await asks("for (const x of [1]) function f() {}", "not JavaScript: unexpected 'f' (line 1)");
     await asks("while (false) function f() {}", "not JavaScript: unexpected 'f' (line 1)");
     await asks("do function f() {} while (false)", "not JavaScript: unexpected 'f' (line 1)");

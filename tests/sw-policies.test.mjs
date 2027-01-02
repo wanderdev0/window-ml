@@ -28,6 +28,14 @@ const STORED = {
         "h-jump-allow": [
             { id: "r-jump-allow", scope: "run", consumer: "fetch", effect: "allow", source: '(c) => { for (const h of ["ok.example"]) { if (c.host === "never.example") break; if (c.host === h) return true } return false }', label: "ok.example", origin: "person", created: 1 },
         ],
+        // Written when each of these forms broke a policy, so the call was put to the person.
+        "h-forms": [
+            ["bits", '(c) => (c.host.length & 1) === 0 && c.host === "bits.example"'], ["rest", '(c) => { const { url, ...rest } = c; return rest.host === "rest.example" }'],
+            ["group", '(c) => Object.groupBy([c.host], (h) => h)["group.example"] !== undefined'], ["sorted", '(c) => [c.host, "a"].toSorted()[1] === "sorted.example"'],
+        ].map(([id, source]) => ({ id: `r-${id}`, scope: "run", consumer: "fetch", effect: "deny", source, label: `not ${id}`, origin: "person", created: 1 })),
+        "h-switch": [
+            { id: "r-switch", scope: "run", consumer: "fetch", effect: "deny", source: '(c) => { switch (c.host) { case "bad.example": return true; default: return false } }', label: "not by switch", origin: "person", created: 1 },
+        ],
         "h-junk": "not a list",
     },
 };
@@ -105,6 +113,25 @@ test("UPGRADE: a stored policy with a `break` or `continue` it never reached now
     const j = P.judgeCall("h-jump-allow", "fetch", facts("https://ok.example/"));
     assert.equal(j.decision, undefined);
     assert.deepEqual(j.broken.map((b) => [b.policy?.id ?? b.id, b.reason]), [["r-jump-allow", why]]);
+});
+
+test("UPGRADE: a stored policy with a bit operator, a rest, `Object.groupBy` or `toSorted`, broken before, now decides as written", () => {
+    assert.equal(P.runPolicies("h-forms").length, 4);
+    for (const id of ["bits", "rest", "group", "sorted"]) {
+        const j = P.judgeCall("h-forms", "fetch", facts(`https://${id}.example/`));
+        assert.deepEqual([j.decision, j.by?.label, j.brokenAsk], ["deny", `not ${id}`, undefined], id);
+    }
+    const j = P.judgeCall("h-forms", "fetch", facts("https://other.example/"));
+    assert.deepEqual([j.decision, j.brokenAsk, j.broken ?? []], [undefined, undefined, []], "none of them holds, and nothing is said to be broken");
+});
+
+test("a stored policy with a `switch` still asks, and what the person sees names it", () => {
+    for (const url of ["https://bad.example/", "https://other.example/"]) {
+        const j = P.judgeCall("h-switch", "fetch", facts(url));
+        assert.equal(j.decision, "ask");
+        const said = P.brokenPolicyWhy(j.brokenAsk.policy, j.brokenAsk.reason);
+        assert.ok(said.line.startsWith('Asking because the policy "not by switch" is broken: not allowed in a policy: `switch` is for scripts, not policies; write `if` and `else`'), said.line);
+    }
 });
 
 test("with no person's answer the built-in default decides: a fetch reaches the network, so it is never free", () => {

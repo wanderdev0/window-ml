@@ -42,6 +42,19 @@ export class NeedsPage extends NotInDialect {}
  *  which on a run that was NOT stopped (a page forging the stop) asks the human. */
 export class Stopped extends NotInDialect {}
 
+/** How long a survey waits, in all, for values of its own: one figure for the worker, the page and a page-built run. The
+ *  time an `ml` call takes is not counted (docs/dev/readonly-exec.md, "Halting"). */
+export const SURVEY_WAIT_MS = 120_000;
+
+/** What a survey that spent its waiting time did, in words: the figure is the limit it had. */
+export const waitedOutText = (ms: number): string => `waited ${ms / 1000} s in all for values that did not arrive`;
+
+/** The survey spent its waiting time: the driver stops resuming the script, as for {@link Stopped}, and the call asks the person. */
+export class WaitedOut extends NotInDialect {
+    /** @param ms the time it had, in all */
+    constructor(ms: number) { super(`the script ${waitedOutText(ms)}`, { name: "await" }); }
+}
+
 /** Why a script was stopped by a RESOURCE bound, which is not a refusal. `steps`: the step budget is spent; `steps-left`:
  *  a step that would not fit in what is left of it; `string` and `collection`: a value over {@link MAX_STRING} or
  *  {@link MAX_COLLECTION}; `expanded` and `expanded-chars`: a walk over {@link MAX_EXPANDED} or {@link MAX_EXPANDED_CHARS};
