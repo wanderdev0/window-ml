@@ -263,7 +263,10 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
       grid-auto-rows: auto auto 1fr auto; gap: 8px; margin: 0 0 2px; flex: 1 1 auto; }
 /* One rule, not two: a second `.rc-track {` later in the file made the first look like it carried the flex
    sizing when it didn't. `position: relative` so a tip escaping the plot is still contained by something sane. */
-.rc-track { position: relative; display: grid; grid-template-rows: subgrid; grid-row: span 4; row-gap: 2px; }
+.rc-track { position: relative; display: grid; grid-template-rows: subgrid; grid-row: span 4; row-gap: 2px;
+  /* The track is its column's width, never its longest legend entry's: without both of these a long name widened the
+     track past its column and drew over the next one. */
+  grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .rc-head { display: flex; align-items: baseline; gap: 6px; font-size: 0.8em; }
 .rc-name { color: var(--fg-dim); }
 .rc-total { color: var(--fg); font-variant-numeric: tabular-nums; cursor: help; }
@@ -284,7 +287,8 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 .rc-track > .rc-head { grid-row: 1; }
 .rc-track > .rc-strip { grid-row: 2; }
 .rc-track > .rc-plot { grid-row: 3; }
-.rc-track > .rc-legend { grid-row: 4; align-self: start; }
+.rc-track > .rc-legend { grid-row: 4; align-self: start; padding-right: 8px; }
+.rc-legend > .rc-key { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 /* The chart is taken OUT of the flow (absolute inside a relative segment) so it contributes no intrinsic
    height. An SVG with a viewBox has an aspect-ratio height, and as a flex item's content that became the
    automatic minimum of every ancestor — pinning the panel's floor ~50px above what it needs while .rc-plot's
@@ -760,6 +764,16 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 .rc-key[role="button"] { cursor: pointer; border-radius: 3px; padding: 0 3px; }
 .rc-key[role="button"]:hover { background: var(--panel-2); }
 .rc-key[role="button"]:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+/* A model's entry in a track's legend: swatch, name and its bytes on that pool, then its runner's overhead, fainter.
+   On a narrow track the overhead takes its own line inside the entry, then the NAME is cut (an ellipsis); the figures
+   never are. */
+.rc-key-model { flex-wrap: wrap; row-gap: 0; }
+.rc-key-own { display: inline-flex; align-items: center; gap: 3px; min-width: 0; max-width: 100%; color: var(--fg-dim); cursor: help; }
+.rc-key-own .rc-swatch { flex: none; }
+.rc-key-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-key-bytes, .rc-key-over { flex: none; white-space: nowrap; }
+.rc-key-over { cursor: help; }
+.rc-key-model .tt:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; border-radius: 3px; }
 .rc-swatch { width: 7px; height: 7px; border-radius: 2px; display: inline-block; }
 .rc-swatch-other { background: var(--fg-faint); opacity: .5; }
 .rc-swatch-free { border: 1px solid var(--border); }

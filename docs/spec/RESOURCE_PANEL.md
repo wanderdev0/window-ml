@@ -763,6 +763,11 @@ unattributed, which reads as arithmetic going wrong rather than as two clocks. T
 window now (one shared `chartWindow()`, since deriving it twice is how they drifted apart) and stamps
 the instant when it is not the present.
 
+A track's legend has one entry per model holding memory in that pool, largest first: its colour, its name and its bytes
+THERE, with its runner's overhead beside it, then the other residual bands and `free`. A model with a host reservation
+is its "… in use" entry (§4.11). A pool with no per-device figure for a model has no entry for that model (§2.5: absent
+is not zero).
+
 The model ROWS stay live, deliberately: their content is a keep-alive countdown, a busy flag and an
 evict button, and a button that acts on *now* inside a row describing two minutes ago acts on a
 different world than the one it is drawn in.

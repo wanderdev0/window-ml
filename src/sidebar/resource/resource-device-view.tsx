@@ -4,6 +4,7 @@
 // The per-card view every preset falls back to. The whole-box, utilization and overlaid views are in
 // resource-box-views.tsx, and resource-chart.tsx picks between them.
 
+import { Fragment } from "preact";
 import { useMemo } from "preact/hooks";
 import { segments } from "../../resource/resource-axis";
 import { type Band, OTHER_BAND_NOTE, MAPPED_NOTE, hostReservationLines } from "../../resource/resource-bands";
@@ -211,6 +212,12 @@ export function DeviceView({ label, samples, bandsOf, ceiling, soft, ceilingNote
     const latest = samples.at(-1);
     const bands = latest ? bandsOf(latest) : [];
     const used = bands.filter((b) => b.kind !== "free" && !(b.model && hidden.has(b.model))).reduce((n, b) => n + b.bytes, 0);
+    // The legend's parts. A runner's overhead (`ctx:`) joins its model's entry; with that model not listed (switched
+    // off, or not on this card) it keeps its own, as a load or a runner not yet attributed does.
+    const models = bands.filter((b) => b.kind === "model" && b.model && b.bytes > 0 && !hidden.has(b.model)).sort((a, b) => b.bytes - a.bytes);
+    const overheadOf = new Map(bands.filter((b) => b.key.startsWith("ctx:") && b.bytes > 0 && models.some((m) => m.model === b.of)).map((b) => [b.of!, b]));
+    const attached = new Set<Band>(overheadOf.values());
+    const others = bands.filter((b) => b.kind === "other" && b.bytes > 0 && !attached.has(b));
     // Each contiguous run is drawn separately — a gap is a gap, never interpolated across.
     // A run of ONE sample has no shape to draw — StackedArea needs two points — and giving it a 2px column
     // leaves a pale sliver where the band wash is missing, which reads as a rendering artifact rather than as
@@ -364,7 +371,52 @@ export function DeviceView({ label, samples, bandsOf, ceiling, soft, ceilingNote
                 <GapTip scope={scope} />
             </div>
             <div class="rc-legend">
-                {bands.filter((b) => b.kind === "other" && b.bytes > 0).map((b) => (
+                {/* EVERY MODEL IN THIS POOL, largest first, with its bytes HERE (a split model reads differently per card),
+                    its runner's overhead beside it rather than under its name a second time. The panel's model list is
+                    one row per model for the whole box: it cannot say which colour is which on a card, or how much. */}
+                {models.map((b) => {
+                    const lines = hostReservationLines(b), model = b.model!;
+                    // Lights the model on the plot as its row does. The keyboard's own focus is not overridden.
+                    const light = (on: boolean) => () => { if (!kbFocus.value) hoverModel.value = on ? model : null; };
+                    const lit = { onPointerEnter: light(true), onPointerLeave: light(false), onFocus: light(true), onBlur: light(false) };
+                    // A model's HOST RESERVATION on the System RAM track (§4.11): its band's own figure, "in use", with what its
+                    // mapped pages claim in the hover text; the runner's swap stays visible as a warning, only above zero.
+                    // A tap or keyboard focus opens the same tip.
+                    if (lines.length) {
+                        const mapped = lines.filter((l) => !l.warn);
+                        return (
+                            <Fragment key={b.key}>
+                                <span class={`rc-key rc-key-resv rc-key-resv-head${mapped.length ? " tt" : ""}`} tabIndex={mapped.length ? 0 : undefined} {...lit}>
+                                    <i class="rc-swatch" style={{ background: colorFor(model) }} /> {model} {formatBytes(b.bytes)} in use
+                                    {mapped.length
+                                        ? <span class="tt-pop left above wrap" role="tooltip">{mapped.map((l) => l.text).join(" ")}. {MAPPED_NOTE}</span>
+                                        : null}
+                                </span>
+                                {lines.filter((l) => l.warn).map((l) => (
+                                    <span class="rc-key rc-key-resv rc-key-resv-sub warn" key={l.text}>{l.text}</span>
+                                ))}
+                            </Fragment>
+                        );
+                    }
+                    const over = overheadOf.get(model);
+                    return (
+                        <span class="rc-key rc-key-model" key={b.key}>
+                            <span class="rc-key-own tt" tabIndex={0} {...lit}>
+                                <i class="rc-swatch" style={{ background: colorFor(model) }} />{" "}
+                                <span class="rc-key-name">{model}</span>{" "}
+                                <span class="rc-key-bytes">{formatBytes(b.bytes)}</span>
+                                {/* The name again, whole: the one on the line is cut when it does not fit. */}
+                                <span class="tt-pop left above wrap" role="tooltip">{formatShare(b.bytes, ceiling)} — {model}</span>
+                            </span>
+                            {over ? (
+                                <>{" "}<span class="rc-key-over tt" tabIndex={0}>+ {formatBytes(over.bytes)} overhead
+                                    <span class="tt-pop left above" role="tooltip">{formatShare(over.bytes, ceiling)} — {over.note ?? OTHER_BAND_NOTE}</span>
+                                </span></>
+                            ) : null}
+                        </span>
+                    );
+                })}
+                {others.map((b) => (
                     <span class="rc-key tt" tabIndex={0} key={b.key}>
                         <i class="rc-swatch rc-swatch-other" style={b.of ? { background: bandFill(b.key, undefined, b.of) } : undefined} /> {b.label} {formatBytes(b.bytes)}
                         {/* The label is kept compact, so the SHARE of the pool — the thing that says whether a
@@ -372,24 +424,6 @@ export function DeviceView({ label, samples, bandsOf, ceiling, soft, ceilingNote
                         <span class="tt-pop left above" role="tooltip">{formatShare(b.bytes, ceiling)} — {b.note ?? OTHER_BAND_NOTE}</span>
                     </span>
                 ))}
-                {/* A model's host reservation (§4.11): its band's own figure, "in use", on the legend's line, with what its mapped pages
-                    claim in the hover text; the runner's swap stays visible as a warning, only above zero. Nothing from an old server,
-                    whose track lists no model here: its models are named in the panel's model list. A tap or keyboard focus opens
-                    the same tip. */}
-                {bands.filter((b) => b.kind === "model" && b.model && !hidden.has(b.model) && hostReservationLines(b).length).flatMap((b) => {
-                    const lines = hostReservationLines(b), mapped = lines.filter((l) => !l.warn);
-                    return [
-                        <span class={`rc-key rc-key-resv rc-key-resv-head${mapped.length ? " tt" : ""}`} tabIndex={mapped.length ? 0 : undefined} key={`${b.key}:head`}>
-                            <i class="rc-swatch" style={{ background: colorFor(b.model!) }} /> {b.model} {formatBytes(b.bytes)} in use
-                            {mapped.length
-                                ? <span class="tt-pop left above wrap" role="tooltip">{mapped.map((l) => l.text).join(" ")}. {MAPPED_NOTE}</span>
-                                : null}
-                        </span>,
-                        ...lines.filter((l) => l.warn).map((l) => (
-                            <span class="rc-key rc-key-resv rc-key-resv-sub warn" key={`${b.key}:${l.text}`}>{l.text}</span>
-                        )),
-                    ];
-                })}
                 {bands.filter((b) => b.kind === "free").map((b) => (
                     <span class="rc-key tt" key={b.key}><i class="rc-swatch rc-swatch-free" /> free {formatBytes(b.bytes)}
                         <span class="tt-pop left above" role="tooltip">{formatShare(b.bytes, ceiling)} of this pool is unused.</span>

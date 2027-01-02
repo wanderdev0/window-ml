@@ -287,3 +287,115 @@ test("plot tip: a card with a partial process list names its \"other\" among the
         assert.deepEqual(holders(undefined), []);
     } finally { CI.hoverAt.value = null; }
 });
+
+// --- every track's legend names the models in its pool, with what each holds THERE ---
+
+const BIG = "qwen3.8-flash-next:vision", SMALL = "qwen3.6:35b";
+const gib = (n) => n * GiB;
+/** A `/api/ps` row split as `cards` says (card id → GiB). */
+const onCards = (model, cards) => ({ model, size: gib(Object.values(cards).reduce((a, b) => a + b, 0)),
+    size_vram: gib(Object.values(cards).reduce((a, b) => a + b, 0)),
+    gpus: Object.entries(cards).map(([gpu_id, n]) => ({ gpu_id, runner: "CUDA", size_vram: gib(n) })) });
+
+/** A two-card box whose driver lists each runner: `runners[card]` is `[model, GiB the process holds]`. */
+function twoCards(runners = {}) {
+    return C.parseInfo({ compute: { system_compute: { total_memory: gib(128), free_memory: gib(100) },
+        supported_gpus: ["0", "1"].map((id) => ({ gpu_id: id, name: `CUDA${id}`, runner: "CUDA", total_memory: gib(96), free_memory: gib(20),
+            processes_scope: "all", processes: (runners[id] ?? []).map(([model, n], i) => ({ pid: 100 + i, used_memory: gib(n), name: "llama-server", runner: { model } })) })) } });
+}
+
+/** The legend of card `id`'s track for these rows. */
+function cardLegend(rows, { id = "0", cap = twoCards(), hidden = new Set() } = {}) {
+    render(null, root);
+    const sample = { t: Date.now() - 2000, capacity: cap, models: rows.map((r) => M.residencyFrom(r)) };
+    const samples = [sample, { ...sample, t: sample.t + 2000 }];
+    CI.live.axis = { from: samples[0].t, to: samples[1].t };
+    render(h(DV.DeviceView, { label: `CUDA${id}`, samples, bandsOf: (s) => B.deviceBands(s, id), ceiling: gib(96), ceilingNote: "", hidden }), root);
+    return root.querySelector(".rc-legend");
+}
+/** Each entry of a legend as SEEN, in order: its text without its hover texts. */
+const entries = (legend) => [...legend.querySelectorAll(":scope > .rc-key")].map((e) => {
+    const seen = e.cloneNode(true);
+    for (const pop of seen.querySelectorAll(".tt-pop")) pop.remove();
+    return squash(seen.textContent);
+});
+const TWO = [onCards(SMALL, { 0: 20 }), onCards(BIG, { 0: 40, 1: 50 })];
+const RUNNERS = { 0: [[SMALL, 21.5], [BIG, 41.25]], 1: [[BIG, 50.5]] };
+
+test("legend, two models on one card: each named with its bytes there and its overhead beside it, largest first", () => {
+    const e = entries(cardLegend(TWO, { cap: twoCards(RUNNERS) }));
+    assert.deepEqual(e.slice(0, 2), [`${BIG} 40.00 GiB + 1.25 GiB overhead`, `${SMALL} 20.00 GiB + 1.50 GiB overhead`]);
+    assert.equal(e.filter((x) => x.includes(BIG)).length, 1, `the name is written once: ${e.join(" | ")}`);
+    assert.match(e.at(-1), /^free /, "the models come before 'other' and 'free'");
+});
+
+test("legend: each entry's share of the pool and the overhead's own note are in their tips", () => {
+    const entry = cardLegend(TWO, { cap: twoCards(RUNNERS) }).querySelector(".rc-key");
+    const [own, over] = [...entry.querySelectorAll(".tt")];
+    assert.equal(squash(own.querySelector(".tt-pop").textContent), `${M.formatShare(gib(40), gib(96))} — ${BIG}`);
+    assert.match(over.querySelector(".tt-pop").textContent, /CUDA context/);
+    assert.equal(own.getAttribute("tabindex"), "0");
+    assert.equal(over.getAttribute("tabindex"), "0");
+});
+
+test("legend, a model split over two cards: each card says its own figure", () => {
+    assert.deepEqual(entries(cardLegend(TWO, { id: "0" })).filter((x) => x.startsWith(BIG)), [`${BIG} 40.00 GiB`]);
+    assert.deepEqual(entries(cardLegend(TWO, { id: "1" })).filter((x) => x.startsWith(BIG)), [`${BIG} 50.00 GiB`]);
+    assert.deepEqual(entries(cardLegend(TWO, { id: "1" })).filter((x) => x.startsWith(SMALL)), [], "not on this card: no entry");
+});
+
+test("legend: a switched-off model has no entry, and its overhead keeps its own", () => {
+    const e = entries(cardLegend(TWO, { cap: twoCards(RUNNERS), hidden: new Set([BIG]) }));
+    assert.ok(!e.some((x) => x.startsWith(`${BIG} 40`)), e.join(" | "));
+    assert.ok(e.includes(`${BIG} overhead 1.25 GiB`), e.join(" | "));
+    assert.ok(e.includes(`${SMALL} 20.00 GiB + 1.50 GiB overhead`), `the model left on is named: ${e.join(" | ")}`);
+});
+
+test("legend: hovering or focusing a model's entry lights it, unless the keys own the focus", () => {
+    const own = cardLegend(TWO).querySelector(".rc-key-own");
+    const fire = (type) => own.dispatchEvent(new doc.defaultView.Event(type));
+    for (const [on, off] of [["pointerenter", "pointerleave"], ["focus", "blur"]]) {
+        fire(on); assert.equal(VF.hoverModel.value, BIG, on);
+        fire(off); assert.equal(VF.hoverModel.value, null, off);
+    }
+    VF.kbFocus.value = { model: SMALL, depth: 0 };
+    VF.hoverModel.value = SMALL;
+    fire("pointerenter");
+    assert.equal(VF.hoverModel.value, SMALL);
+});
+
+test("legend, a server with no per-device figures: a two-card track names no model", () => {
+    const row = { model: BIG, size: gib(40), size_vram: gib(40) };   // no `gpus`: which card holds it is not reported
+    for (const id of ["0", "1"]) {
+        const legend = cardLegend([row], { id });
+        assert.ok(!legend.textContent.includes(BIG), legend.textContent);
+        assert.equal(legend.querySelectorAll(".rc-key-model").length, 0);
+        // Beside one that says where it sits, only that one is named.
+        assert.deepEqual([...cardLegend([row, onCards(SMALL, { [id]: 4 })], { id }).querySelectorAll(".rc-key-name")].map((e) => e.textContent), [SMALL]);
+    }
+});
+
+test("legend: a card with no figure for a model has no entry for it, while the card that has one names it", () => {
+    const row = onCards(BIG, { 0: 40, 1: 10 });
+    delete row.gpus[1].size_vram;
+    const named = (id) => [...cardLegend([row, onCards(SMALL, { 1: 4 })], { id }).querySelectorAll(".rc-key-name")].map((e) => e.textContent);
+    assert.deepEqual(named("0"), [BIG]);
+    assert.deepEqual(named("1"), [SMALL]);
+});
+
+test("legend, System RAM: a model with a reservation is listed once; an old server's RAM share is named", () => {
+    const fresh = entries(track(PS_SPILL));
+    assert.equal(fresh.filter((x) => x.includes(MODEL)).length, 1, fresh.join(" | "));
+    assert.match(fresh[0], /in use$/);
+    const old = entries(track(PS_OLD));
+    assert.equal(old[0], `${MODEL} ${M.formatBytes(modelBand(PS_OLD).bytes)}`);
+    assert.equal(old.filter((x) => x.includes(MODEL)).length, 1, old.join(" | "));
+});
+
+test("legend: a model name with markup in it is drawn as text", () => {
+    const name = "<img src=x onerror=alert(1)>**b**";
+    const legend = cardLegend([onCards(name, { 0: 4 })]);
+    assert.equal(legend.querySelectorAll("img, strong, b").length, 0);
+    assert.equal(legend.querySelector(".rc-key-name").textContent, name);
+    assert.ok(legend.querySelector(".rc-key-own .tt-pop").textContent.endsWith(name));
+});
