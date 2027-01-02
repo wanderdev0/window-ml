@@ -80,7 +80,9 @@ and the print document.
 | elements inside one another | 400 | |
 
 On screen, a formula wider than the text scrolls sideways: one on its own lines as a whole, and one inside a sentence by
-each piece KaTeX does not break across lines (`.tex-piece`), so its line breaks stay. The print document gives the boxes no style.
+each piece KaTeX does not break across lines (`.tex-piece`), so its line breaks stay. The print document gives the
+pieces no style. A formula that stands on its own in the print document is drawn inside its own block. A part too wide
+for the line is cut at the text's edge.
 
 A formula may define commands with `\newcommand`, `\renewcommand`, `\providecommand`, `\DeclareMathOperator` (also starred)
 or a plain `\def`; one defined outside every group holds for the later formulas of the same reply. MathJax, in Jupyter and
@@ -101,10 +103,14 @@ Nothing typeset is kept: every update of a streaming reply typesets all of its f
 only for the blocks it replaces, those whose HTML changed or whose words are still fading in (`drawBlocks`,
 streaming-md.tsx).
 
-A cited formula is typeset: in the sentence when it is plain, and otherwise in a paragraph of its own. It is typeset only
-when every character is printable ASCII, so `x − y` with a typographic minus is shown as code. And one that Markdown
-could read as something else is a code block too (`citedMath`): it holds a character Markdown acts on, an address, a
-link's shape, a space at either end, or two underscores that stand as emphasis would, as in `\hat{x}_{1} + \hat{y}_{2}`.
+A cited formula stands in the sentence, as `$…$`, when it is plain (`standsInSentence`) and ASCII, also where it is
+the whole paragraph: the sidebar draws that one at display size, and the export does not, since no rule of Markdown's
+reads the `$…$` of a plain value and a `math` block for `x` is noise. Every other one stands on its own: in the
+Markdown file as a `math` code block holding its source byte for byte, which GitHub typesets and any other reader
+shows as the source, and in the print document as the typesetter's HTML, where a wide one breaks between its parts. No
+rule of Markdown's reads either, so what a formula holds does not matter. One the typesetter refuses is the value as
+code: in the sentence when it is plain, such as `a_b_c`, and in a code block of its own otherwise. The formulas one
+answer cites share the limits of a reply, and a command one defines does not hold in another (`typesetter(true)`).
 
 `tests/export-outside.test.mjs` has a row for each place and shape.
 The rows read the Markdown file with `marked` and with GitHub's own reader, cmark-gfm (`npm run fetch-gfm-reader`; the rows
