@@ -418,42 +418,155 @@ async function settles(src, p, realm, ms = 100) {
     const cap = new Promise((done) => { timer = setTimeout(() => done("unsettled"), ms); });
     try { return await Promise.race([run, cap]); } finally { clearTimeout(timer); }
 }
-/** The call, given the callback that answers the page's function under the name `name`, for each class of what becomes of the answer. */
-function answerCall(call, name) {
-    return CALLBACKS[call].as === "named"
-        ? `const r = JSON.parse(${JSON.stringify(JSON.stringify({ [name]: 1 }))}, (n, v) => n === "" ? v : p.list.at(0));`
-        : `const r = ${CALLBACKS[call].of("() => p.list.at(0)")};`;
+/** The JSON.parse call, given the reviver that answers the page's function under the name `name`. */
+function namedCall(name) {
+    return `const r = JSON.parse(${JSON.stringify(JSON.stringify({ [name]: 1 }))}, (n, v) => n === "" ? v : p.list.at(0));`;
 }
-/** Run every call of one class against every name, use and realm: the page's function runs zero times and the script settles. */
-async function answerRows(as) {
-    const calls = Object.keys(CALLBACKS).filter((c) => CALLBACKS[c].as === as);
+/** Run the JSON.parse reviver against every name, use and realm: the page's function runs zero times and the script settles. */
+async function answerRows() {
     const wrong = [];
     let cells = 0;
-    for (const call of calls) for (const realm of REALMS) for (const name of NAMES) for (const [use, op] of Object.entries(USES)) {
+    for (const realm of REALMS) for (const name of NAMES) for (const [use, op] of Object.entries(USES)) {
         const p = pageFn();
-        const out = await settles(`${answerCall(call, name)} ${op}`, p, realm);
-        if (out !== "settled") wrong.push(`${realm} ${call} ${name} ${use}: the script did not settle`);
-        if (p.ran !== 0) wrong.push(`${realm} ${call} ${name} ${use}: the page's function ran`);
+        const out = await settles(`${namedCall(name)} ${op}`, p, realm);
+        if (out !== "settled") wrong.push(`${realm} ${name} ${use}: the script did not settle`);
+        if (p.ran !== 0) wrong.push(`${realm} ${name} ${use}: the page's function ran`);
         cells++;
     }
     assert.ok(cells > 0, "fail on zero cells");
-    assert.equal(cells, calls.length * REALMS.length * NAMES.length * Object.keys(USES).length);
+    assert.equal(cells, REALMS.length * NAMES.length * Object.keys(USES).length);
     return wrong;
 }
+/** A page whose function counts its own call (`calls`) and its own `then` (`thens`) separately. */
+function pageCallGuard() {
+    const p = { calls: 0, thens: 0 };
+    const fn = function () { p.calls++; return "PWN"; };
+    fn.then = function (a) { p.thens++; if (typeof a === "function") a(7); return 7; };
+    p.list = [fn];
+    return p;
+}
+/** A page whose function counts its calls and carries only an own `toJSON`, with no own `then`. */
+function pageToJSONFn() {
+    const p = { ran: 0 };
+    const fn = function () { p.ran++; return "PWN"; };
+    fn.toJSON = function () { p.ran++; return "PWN"; };
+    p.list = [fn];
+    return p;
+}
+/** A page function with no own `then`, `toJSON` or other named method: it counts only its own call. */
+function pagePlainFn() {
+    const p = { ran: 0 };
+    p.list = [function () { p.ran++; return "PWN"; }];
+    return p;
+}
+/** The admitted calls that keep what a callback answered as an item of the list they built, with a callback that answers p.list.at(0). */
+const ITEM_CALLS = [
+    ["array.map", "[1].map(() => p.list.at(0))"],
+    ["array.flatMap", "[1].flatMap(() => p.list.at(0))"],
+    ["ArrayCtor.from", "Array.from([1], () => p.list.at(0))"],
+];
+/** The admitted calls that return what a callback answered as their own answer, with a callback that answers p.list.at(0). */
+const ANSWER_CALLS = [
+    ["array.reduce", "[1, 2].reduce(() => p.list.at(0))"],
+    ["array.reduceRight", "[1, 2].reduceRight(() => p.list.at(0))"],
+    ["*.then", "Promise.all([1]).then(() => p.list.at(0))"],
+];
 
 // guards: src/readonly-exec/evaluator.ts JSON.parse's reviver: a page's function answered under a name arrives as a reference the script cannot call
 test("a page's function that a JSON.parse reviver answers under a name is a reference the script cannot call: await, Promise.all, return, text, JSON.stringify and adding a number run it zero times", async () => {
-    assert.deepEqual(await answerRows("named"), []);
+    assert.deepEqual(await answerRows(), []);
 });
 
-// guards: src/readonly-exec/evaluator.ts a call that keeps what its callback answered as an item of the list it built: a page's function arrives as a reference the script cannot call
-test("a page's function that a callback answers into the list a call built is a reference the script cannot call: await, Promise.all, return, text, JSON.stringify and adding a number run it zero times", async () => {
-    assert.deepEqual(await answerRows("item"), []);
+// pin: item 5 of readonly-exec.md, a read runs the page's own then and toJSON
+test("PIN: the page function's own then and toJSON run on an item a callback answered into a built list as they run on the page's own array, and the script cannot call the item", async () => {
+    let cells = 0;
+    for (const [call, expr] of ITEM_CALLS) {
+        for (const [prop, direct, built] of [
+            ["then", "await Promise.all(p.list); return 1;", `const r = ${expr}; await Promise.all(r); return 1;`],
+            ["toJSON", "JSON.stringify(p.list); return 1;", `const r = ${expr}; JSON.stringify(r); return 1;`],
+        ]) {
+            const pd = pageFn();
+            await withPage(direct, pd, "page");
+            const pb = pageFn();
+            await withPage(built, pb, "page");
+            assert.ok(pd.ran > 0, `${call} ${prop}: fail on the page's own ${prop} that never runs`);
+            assert.equal(pb.ran, pd.ran, `${call} ${prop}: the built list runs the page's own ${prop} a different number of times from the page's own array`);
+            cells++;
+        }
+        // guards: src/readonly-exec/evaluator.ts a member read of an array gives a function as a reference the script cannot call, and a call's target must be a function the script wrote
+        for (const [label, src] of [
+            ["r[0]()", "return r[0]();"],
+            ["r.at(0)()", "return r.at(0)();"],
+            ["r[0] stored then called", "const f = r[0]; return f();"],
+        ]) {
+            const p = pageFn();
+            const e = await refusal(`const r = ${expr}; ${src}`, p, "page");
+            assert.ok(asked(e), `${call} ${label}: ${e ?? "no refusal"}`);
+            assert.equal(p.ran, 0, `${call} ${label}: the page's function ran`);
+            cells++;
+        }
+    }
+    assert.ok(cells > 0, "fail on zero cells");
 });
 
-// guards: src/readonly-exec/evaluator.ts a call that returns what its callback answered: a page's function arrives as a reference the script cannot call
-test("a page's function that a callback answers as a call's own answer is a reference the script cannot call: await, Promise.all, return, text, JSON.stringify and adding a number run it zero times", async () => {
-    assert.deepEqual(await answerRows("answer"), []);
+// pin: item 5 of readonly-exec.md, a read runs the page's own then and toJSON
+test("PIN: the page function's own then runs on a call's answer a callback gave as they run on the page's own item, the answer's own toJSON never runs, and the script cannot call the answer", async () => {
+    let cells = 0;
+    for (const [call, expr] of ANSWER_CALLS) {
+        const pd = pageFn();
+        await withPage("const f = p.list.at(0); await f; return 1;", pd, "page");
+        for (const [how, built] of [
+            ["await r", `const r = ${expr}; await r; return 1;`],
+            ["return r", `const r = ${expr}; return r;`],
+        ]) {
+            const p = pageFn();
+            await withPage(built, p, "page");
+            assert.ok(pd.ran > 0, `${call} ${how}: fail on the page's own then that never runs`);
+            assert.equal(p.ran, pd.ran, `${call} ${how}: runs the page's own then a different number of times from the page's own item`);
+            cells++;
+        }
+        const pj = pageToJSONFn();
+        const ej = await refusal(`const r = ${expr}; JSON.stringify(r); return 1;`, pj, "page");
+        assert.ok(ej === null || asked(ej), `${call} JSON.stringify(r): ${ej}`);
+        assert.equal(pj.ran, 0, `${call} JSON.stringify(r): the page's function ran`);
+        cells++;
+        // guards: src/readonly-exec/evaluator.ts a call's target must be a function the script wrote
+        const pc = pageCallGuard();
+        const ec = await refusal(`const r = ${expr}; return r();`, pc, "page");
+        assert.ok(asked(ec), `${call} r(): ${ec ?? "no refusal"}`);
+        assert.equal(pc.calls, 0, `${call} r(): the page's function was called`);
+        cells++;
+    }
+    assert.ok(cells > 0, "fail on zero cells");
+});
+
+// guards: src/readonly-exec/evaluator.ts a page function with no own then or toJSON that a callback answered into a built list or as a call's own answer runs zero times through every use, and the script cannot call it
+test("a plain page function that a callback answered into a built list or as a call's own answer runs zero times through every use, and the script cannot call it", async () => {
+    const wrong = [];
+    let cells = 0;
+    for (const [call, expr] of [...ITEM_CALLS, ...ANSWER_CALLS]) for (const [use, op] of Object.entries(USES)) {
+        const p = pagePlainFn();
+        const out = await settles(`const r = ${expr}; ${op}`, p, "page");
+        if (out !== "settled") wrong.push(`${call} ${use}: the script did not settle`);
+        if (p.ran !== 0) wrong.push(`${call} ${use}: the page's function ran`);
+        cells++;
+    }
+    for (const [call, expr] of ITEM_CALLS) for (const [label, src] of [["r[0]()", "return r[0]();"], ["r.at(0)()", "return r.at(0)();"]]) {
+        const p = pagePlainFn();
+        const e = await refusal(`const r = ${expr}; ${src}`, p, "page");
+        if (!asked(e)) wrong.push(`${call} ${label}: ${e ?? "no refusal"}`);
+        if (p.ran !== 0) wrong.push(`${call} ${label}: the page's function ran`);
+        cells++;
+    }
+    for (const [call, expr] of ANSWER_CALLS) {
+        const p = pagePlainFn();
+        const e = await refusal(`const r = ${expr}; return r();`, p, "page");
+        if (!asked(e)) wrong.push(`${call} r(): ${e ?? "no refusal"}`);
+        if (p.ran !== 0) wrong.push(`${call} r(): the page's function ran`);
+        cells++;
+    }
+    assert.ok(cells > 0, "fail on zero cells");
+    assert.deepEqual(wrong, []);
 });
 
 // guards: src/readonly-exec/evaluator.ts an object literal a callback answers, pairs Object.fromEntries reads, the key Object.groupBy converts and the answer a JSON.stringify replacer gives: a page's function arrives as a reference the script cannot call
