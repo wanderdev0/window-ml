@@ -23,8 +23,11 @@ defineState({
     read: ({ runId }) => runId ? readMark(runId).catch(() => undefined) : undefined,
 });
 
-/** What the age mark says of one image: `tag` is that image's MAC, in hex. */
-export interface AgeMark { state: "clean" | "cells-after"; tag: string }
+/**
+ * What the age mark says of one image: `tag` is that image's MAC, in hex. `restoring` stands while a worker is becoming
+ * it: one found later is a restore that never finished, whatever ended it.
+ */
+export interface AgeMark { state: "clean" | "cells-after"; tag: string; restoring?: true }
 
 /**
  * Run one transaction in a connection of its own.
@@ -113,7 +116,7 @@ export function readMark(session: string): Promise<AgeMark | undefined> {
         const req = s.get(session);
         req.onsuccess = () => {
             const m = req.result as Partial<AgeMark> | undefined;
-            give((m?.state === "clean" || m?.state === "cells-after") && typeof m.tag === "string" ? { state: m.state, tag: m.tag } : undefined);
+            give((m?.state === "clean" || m?.state === "cells-after") && typeof m.tag === "string" ? { state: m.state, tag: m.tag, ...(m.restoring ? { restoring: true } : {}) } : undefined);
         };
     });
 }
@@ -135,7 +138,7 @@ export async function isClean(session: string, tag: string): Promise<boolean> {
  * @param mark the mark
  */
 export function writeMark(session: string, mark: AgeMark): Promise<void> {
-    return onStore<void>(MARKS, "readwrite", (s) => { s.put({ state: mark.state, tag: mark.tag }, session); });
+    return onStore<void>(MARKS, "readwrite", (s) => { s.put({ state: mark.state, tag: mark.tag, ...(mark.restoring ? { restoring: true } : {}) }, session); });
 }
 
 /**
