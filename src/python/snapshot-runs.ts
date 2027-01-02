@@ -13,7 +13,7 @@ export interface StateWish { on: boolean; libraries: StateLibrary[]; installs: u
 export interface StateLibrary { name: string; source: string; sha256: string; names: string[] }
 
 /** What a worker answers to `takeImage` and to `restore`. */
-export interface StateAnswer { ok: boolean; saved?: { image: WorkerImage; packed: Blob } | { notSaved: NotSaved }; restore?: { restored: true } | { refused: "loads" | "layout"; why: string; library?: string } }
+export interface StateAnswer { ok: boolean; saved?: { image: WorkerImage; packed: Blob } | { notSaved: NotSaved | "time" }; restore?: { restored: true } | { refused: "loads" | "layout"; why: string; library?: string } }
 
 /** A restore that succeeded, for the line the run's next cell opens with. `cells`: how many came after the save, null when not known. */
 export interface Restored { at: number; clean: boolean; cells: number | null; bridged: boolean }

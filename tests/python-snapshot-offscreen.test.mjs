@@ -182,6 +182,31 @@ test("a worker that dies leaves the image before it: the next one is given that,
     assert.deepEqual(notes("g"), []);
 });
 
+test("a save past its time gives no image: the worker ends, a record says why, and the next one is given the image before it", async () => {
+    await savedRun("slow");
+    const c = await cell("slow");
+    c.w.reply({ id: last(c.w).id, ok: true, stdout: "", restore: { restored: true } });
+    await settle(); await finish(c);
+    mock.timers.tick(24 * 3600_000);
+    c.w.reply({ id: last(c.w).id, ok: true, stdout: "" });
+    await settle();
+    const take = last(c.w);
+    assert.ok(take.takeImage);
+    mock.timers.tick(59_999); await settle();
+    assert.equal(c.w.terminated, false, "control: it has its whole time");
+    mock.timers.tick(1); await settle();
+    assert.equal(c.w.terminated, true);
+    c.w.reply({ id: take.id, ok: true, stdout: "", saved: { image: image(), packed: new Blob(["late"]) } });
+    await settle();
+    assert.deepEqual(notes("slow"), [["snapshot-skip", "time"]]);
+    const next = await cell("slow");
+    assert.deepEqual(kinds(next.w), ["restore"]);
+    assert.equal(Buffer.from(last(next.w).restore.packed).toString(), "heap", "the image before it, never the late answer");
+    next.w.reply({ id: last(next.w).id, ok: true, stdout: "", restore: { restored: true } });
+    await settle();
+    assert.match((await finish(next)).stdout, /before your last cell/, "and the line says it is older");
+});
+
 // --- a cell or an end that crosses a save ---
 
 test("a cell that comes while the state is being taken keeps the worker, and nothing is written", async () => {

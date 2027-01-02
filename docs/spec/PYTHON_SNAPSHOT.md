@@ -393,6 +393,8 @@ Each is a test or a row a builder writes.
    | `pending-task`: a pending task, a spend queue that is not empty, or a scheduled webloop callback | `not-saved` | `snapshot-skip` | `a task was still running` |
    | `size` | `not-saved` | `snapshot-skip` | `too large` |
    | `memory` | `not-saved` | `snapshot-skip` | `not enough memory` |
+   | `time`, a save past its 60 s | `not-saved` | `snapshot-skip` | `saving it took too long` |
+   | `given-up`: the session or its file was deleted while the image was being written, or the write failed | `not-saved` | `snapshot-skip` | none |
    | `setting-off`, an image found while the setting is off | `refused` | `snapshot-refused` | `turned off in Settings` |
    | `browser`, a value absent at the take | `not-saved` | `snapshot-skip` | `this browser did not give its version or system` |
    | `browser`, at the restore | `refused` | `snapshot-refused` | `this version differs` |
@@ -599,6 +601,10 @@ Each is a test or a row a builder writes.
     1.6 GiB, where the worker is given 60 s. The memory is read in chunks into the compressor and written in chunks from
     it, so neither way makes a whole second copy of it. The renderer's peak during a restore of 1 GiB that compressed to
     195 MiB was 1.2 to 2.0 GiB above its size with no worker, the worker itself included.
+
+    **A save past its 60 s** (`SNAPSHOT_TAKE_MS`) gives no image, reason `time`: the worker is ended, an answer that comes
+    later is dropped, and the image before it stays. A slower machine than the one measured can meet this below 1 GiB.
+    The model is told what any save not made gives.
 13. **Compression.** gzip through `CompressionStream`, which the browser ships. Taking an image happens with nobody
     waiting, so a slow compressor costs CPU, not latency; the restore's decompression is what the person waits for, and
     Conditions 12 has its time. A wasm zstd would be a new dependency and is not used.
@@ -713,6 +719,7 @@ Beside the rows named in Conditions 1 and 18 and in the slices table. Each is a 
 - **Our own code.** An image whose `python-worker.js` hash differs is not restored; neither is one with the field missing.
 - **The limits.** An image stored under a lower memory limit still restores. Memory over the limit: none taken, reason
   `memory`. A file over its limit: none taken, reason `size`. In both, the image before it stays.
+  A save past its time: the same, reason `time`, and an answer after it is not written.
 - **The function table.** One `ctypes` callback: none taken, reason `layout`, and the worker goes on. After the boot no
   freed slot is left to give out, and a boot slot written later: none taken.
 - **The probe.** After a loss, and after a restore, the service worker's empty cell takes no line; the next cell has it.
@@ -797,6 +804,8 @@ A failure in items 1 to 3 resets that item's count after the repair.
     read in one browser only (2026-12-31: headless Chromium 151, arm64 Mac); other browsers and systems are not checked.
 16. Closed 2027-01-01: only an installed wheel's libraries are loaded on first import, a replay does not put them at the
     same addresses, and no image is taken then (Conditions 2, "A compiled wheel").
+17. For slice 2b: when a save is not made and an older image is there, the reap's transcript line says the names are gone,
+    and the older image may still bring some back. The line must then say which.
 
 ## Not in scope
 

@@ -30,8 +30,8 @@ export interface SnapshotRecord {
 
 /** Why an image that existed was not restored. */
 export type Refused = "mac" | "build" | "browser" | "loads" | "layout" | "restore-unfinished" | "setting-off";
-/** Why none was taken. `given-up`: the run went away, or its file was deleted, while it was being written. */
-export type Skipped = Exclude<NotSaved, "stopped"> | "browser" | "given-up";
+/** Why none was taken. `time`: the worker had not answered in the time a save has. `given-up`: the run went away, or its file was deleted, while it was being written. */
+export type Skipped = Exclude<NotSaved, "stopped"> | "time" | "browser" | "given-up";
 
 /** A housekeeping record of something done to an image that nobody asked for. */
 export type SnapshotNote = { kind: "snapshot-skip"; reason: Skipped } | { kind: "snapshot-refused"; reason: Refused; bytes: number; library?: string } | { kind: "snapshot-evict"; reason: "budget"; session: string; bytes: number };

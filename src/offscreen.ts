@@ -875,7 +875,8 @@ const snapshots = new SnapshotRuns({   // state: plumbing — saves and restores
         if (!w) return Promise.resolve(null);
         const id = nextId++;
         return new Promise((resolve) => {
-            const timer = setTimeout(() => { pending.delete(id); resolve(null); }, "restore" in msg ? PY_START_TIMEOUT_MS : SNAPSHOT_TAKE_MS);
+            const restores = "restore" in msg;
+            const timer = setTimeout(() => { pending.delete(id); resolve(restores ? null : { ok: false, saved: { notSaved: "time" } }); }, restores ? PY_START_TIMEOUT_MS : SNAPSHOT_TAKE_MS);
             pending.set(id, { resolve: (r) => { clearTimeout(timer); resolve(r as StateAnswer); }, timer, principal });
             try { w.postMessage({ id, ...msg }, transfer); }
             catch { clearTimeout(timer); pending.delete(id); resolve(null); }
