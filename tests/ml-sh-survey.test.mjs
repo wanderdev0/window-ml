@@ -84,3 +84,33 @@ test("a page read BEFORE any call keeps the fall-through: nothing started, the s
     assert.deepEqual(via(r)[0], ["readonly-worker", "script-isolated"], "the fall-through is today's: to the person's gate, then an isolated world");
     assert.equal(host.names().filter((n) => n === "start").length, 0, "the survey itself started nothing before it reached the page");
 });
+
+// --- the worker goes away while a survey's call runs ---
+
+const CUT_RESULT = "[no result: this call was in flight when the run stopped and may or may not have taken effect: check before repeating it]";
+
+/** A run whose first step is `script`; the worker goes away while it runs (`gone` resolves true), and the person's next message resumes the run from what was stored. */
+async function cutDuring(script, gone, opts) {
+    let w;
+    const before = (_i, { bg }) => {
+        w = bg;
+        void gone().then(async () => {
+            for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0));
+            const hash = Object.keys(bg.localStore).find((k) => k.startsWith("ml_bgrun_")).slice("ml_bgrun_".length);
+            await bg.context.__mlEvictForTest();
+            await bg.context.__mlUserRunActionForTest(hash, "send", { text: "go on", surface: "hud" });
+        });
+    };
+    await runOn("readonly", [script, { end: true }], { ...NO_FETCH, between: before, configExtra: ON, ...opts });
+    const chats = w.calls.filter((c) => c.url.includes("/chat/completions")).map((c) => c.body.messages);
+    assert.ok(chats.length >= 2, "the resumed turn asked the model");
+    return chats[1];
+}
+
+test("a worker gone during a survey's ml.sh.run: the resumed model reads that the call may have taken effect, and the program started once", T, async () => {
+    const host = fakeNativeHost({ done: () => ({ out: "ok\n", err: "", code: 0 }), doneDelayMs: 20000 });
+    const started = async () => { while (!host.names().includes("start")) await new Promise((r) => setTimeout(r, 5)); };
+    const sent = await cutDuring(() => `(async () => { const r = await ml.sh.run(["ls"]); return r.code; })()`, started, { onNative: host.onNative });
+    assert.deepEqual(sent.filter((m) => m.role === "tool").map((m) => m.content), [CUT_RESULT], JSON.stringify(sent.filter((m) => m.role !== "system")).slice(0, 1200));
+    assert.equal(host.names().filter((n) => n === "start").length, 1);
+});

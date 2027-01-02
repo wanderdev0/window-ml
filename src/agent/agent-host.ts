@@ -12,7 +12,7 @@
 // page-context, so a forged "it's read-only" gains nothing the page couldn't already do; it stays a
 // page-side concern of the delegated exec path. See principle-adding-a-privileged-tool.)
 import type { AuthoredMessage } from "./message-author";
-import type { InFlightCall } from "./cut-call";
+import type { InFlightCall, TryCall } from "./cut-call";
 import type { NeutralMessage, ToolCall } from "../contract/contract-chat";
 import type { AgentResult, ApprovalDecision, ReusedGrant } from "../contract/contract-agent";
 import type { DerefRead } from "../pointers/token-pipe";
@@ -91,7 +91,8 @@ export interface RunAgentHostDeps {
     subcallTokens?: AgentLoopDeps["subcallTokens"];
     // Read-only try (exec only): page-delegated attempt via the mediated interpreter. A non-null result
     // means it ran safely (no mutation) → skip the gate. Wired only when autoApproveReadonly is on.
-    tryReadonly?(name: string, args: Record<string, unknown>, live?: LiveOutput, call?: { seq: number; step: number }): Promise<ToolRunResult | null>;
+    // `call.firstEffect`: to await before the try's first effect outside itself, so a resume after a cut there says the call may have taken effect.
+    tryReadonly?(name: string, args: Record<string, unknown>, live?: LiveOutput, call?: TryCall): Promise<ToolRunResult | null>;
     /** Receives this run's pointer resolver at start, so the host can answer a page-side `ml.dereference`
      *  (the loop, and the store, live here; the tool runs in the page). See background's derefByRun. */
     tokenSink?(resolve: (ref: string, pipe?: string | string[], limits?: PipeLimits, mask?: (v: import("../pointers/token-pipe").TokenValue) => import("../pointers/token-pipe").TokenValue) => DerefRead): void;
@@ -164,9 +165,10 @@ export interface RunAgentHostDeps {
     emitTurn?: AgentLoopDeps["emitTurn"];
     // Durable resume: called with the run's live message array at the step's thought and after each tool result is in it,
     // so the background can snapshot it to storage: a re-spawned SW (MV3 evicts ~30s idle) can then rehydrate an in-flight
-    // run. Also with `inFlight` as each call starts to run, past its gate (cut-call.ts): a resume after a cut there writes
-    // that call a result saying it may or may not have taken effect.
-    checkpoint?(messages: NeutralMessage[], inFlight?: InFlightCall): void;
+    // run. Also with `inFlight` as each call starts to run, past its gate, or a read-only try has its first effect outside
+    // itself (cut-call.ts): a resume after a cut there writes that call a result saying it may or may not have taken effect.
+    // Returns the write with `inFlight`, for what waits until the mark is stored.
+    checkpoint?(messages: NeutralMessage[], inFlight?: InFlightCall): void | Promise<unknown>;
     // Mid-run steering (a.say() → INJECT_MESSAGE): the run's SW-side inbox, drained at each step boundary.
     drainInbox?: AgentLoopDeps["drainInbox"];
     signal?: AbortSignal | null;
@@ -241,13 +243,17 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
         callModel: (messages, o) => deps.callModel(messages as NeutralMessage[], { tools: o.tools, model: cfg.model, think: cfg.think, ...(cfg.sampling ? { sampling: cfg.sampling } : {}), step: o.step, ...(o.after ? { after: o.after } : {}) }),
         // Live tool output on the background path: `onStream` rides to the PAGE tool as its ctx.stream
         // (RUN_TOOL_IN_PAGE `stream` → the page posts PAGE_TOOL_STREAM chunks back, correlated by runId).
-        // The call is in flight from here: past its gate, about to run. A call at its gate, refused there, or answered by
-        // the read-only try (which changes nothing) is never named, so a cut there leaves it out as never started.
+        // The call is in flight from here: past its gate, about to run. A call at its gate, refused there, or in a read-only
+        // try that has had no effect outside itself is not named, so a cut there leaves it out as never started.
         runTool: (name, args, onStream, call) => {
             if (call) deps.checkpoint?.(built, { tool: name, step: call.step, seq: call.seq });
             return deps.delegateTool(name, args, onStream, call);
         },
-        tryReadonly: deps.tryReadonly,
+        tryReadonly: deps.tryReadonly && ((name, args, live, call) => {
+            let marked: Promise<unknown> | undefined;
+            const firstEffect = (): Promise<unknown> => marked ??= Promise.resolve(deps.checkpoint?.(built, { tool: name, step: call!.step, seq: call!.seq }));
+            return deps.tryReadonly!(name, args, live, call && { ...call, firstEffect });
+        }),
         forModel: deps.forModel,
         scrubText: deps.scrubText,
         scrubStored: deps.scrubStored,

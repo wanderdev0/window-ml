@@ -7,13 +7,23 @@ import type { NeutralMessage, ToolCall } from "../contract";
  *  so "check before repeating it" is something it can do. Model-facing: no tool name, no run detail. */
 export const CUT_RESULT = "[no result: this call was in flight when the run stopped and may or may not have taken effect: check before repeating it]";
 
-/** The call a run's snapshot names as in flight: written as the call starts to run (past its gate), cleared once its result is in the history. */
+/** The call a run's snapshot names as in flight: written as the call starts to run (past its gate), or at a read-only try's
+ *  first effect outside itself, and cleared once its result is in the history. */
 export interface InFlightCall {
     /** The tool's name. Never its arguments. */
     tool: string;
     /** The step and seq its START was emitted under, as the session's events number them. */
     step: number;
     seq: number;
+}
+
+/** The step a read-only try is made in, and the mark to await before the try's first effect outside itself (a program it starts). */
+export interface TryCall {
+    seq: number;
+    step: number;
+    /** Writes the call as in flight to the run's snapshot, once however often it is called; resolves when the write is done. Absent for a
+     *  call that is marked already: an approved exec, surveyed as it runs. */
+    firstEffect?: () => Promise<unknown>;
 }
 
 /** Whether `v` is an {@link InFlightCall} as a snapshot stores it: a non-empty tool name and non-negative integer step and seq.
