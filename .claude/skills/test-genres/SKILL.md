@@ -5,8 +5,8 @@ description: Run a subset of the test suite by genre (core/panel/ext/python/live
 
 # Test genres
 
-`npm test` is several minutes in parallel (CI runs it as four time-balanced shards, `unit (N/4)`, via
-`node scripts/test.mjs --shard=N/4`), which is usually not what you just changed.
+`npm test` is several minutes in parallel (CI runs it as six time-balanced shards, `unit (N/6)`, via
+`node scripts/test.mjs --shard=N/6`), which is usually not what you just changed.
 
 ```bash
 npm run test:core      # ~8s, 1,394 tests — pure modules. The default while iterating.
