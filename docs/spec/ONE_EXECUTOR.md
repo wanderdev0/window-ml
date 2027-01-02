@@ -384,9 +384,10 @@ refused on a page that is not approved, and what was sent is recorded on the ste
 - `fn` need not be written inside the call. A script may build it. That follows from the trust rule (section 3):
   the script was approved as a whole, and in the page's world today it may already `eval`.
 - **The wrapper is strict.** The function's `this` is `undefined`, it is called with the copied arguments, and
-  `arguments.callee` and the caller chain give it nothing. The cost: the function's own source is strict too, so
-  one that uses `with`, a legacy octal literal or `arguments.callee` ends in the page's SyntaxError or TypeError,
-  reported as a page error. A sloppy wrapper would hand a sloppy function the page's window as `this` and the
+  `arguments.callee` and the caller chain give it nothing. The cost: the function's own source is strict too. One
+  that uses `with`, a legacy octal literal or another construct strict code forbids is refused by the worker's
+  parse before the call ("How it runs"); one that reads `arguments.callee` ends in the page's TypeError, reported
+  as a page error. A sloppy wrapper would hand a sloppy function the page's window as `this` and the
   wrapper through `arguments.callee.caller`.
 - **`ml` inside the function is refused before the call.** In the same parse, the worker looks for a free `ml`:
   an identifier `ml` that no parameter and no declaration inside the function binds, `typeof ml` included. Such a
@@ -422,13 +423,25 @@ document are judged.
   build, frames, a page that replaced its built-ins, a navigation during the call.
 - **The one document that refuses is a `sandbox` without `allow-scripts`.** There a user script does not run and
   answers `null` with no error; over the debugger synchronous code runs and promises settle, but timers never
-  fire. The call is refused with a sentence of its own. How the worker tells that document apart without trusting
-  a page built-in is owed before the build: a missing envelope (below) shows it for user scripts, and the debugger
-  route has no signal yet.
+  fire. The worker reads a signal for it BEFORE the send, once per script and document, with the lookups that
+  await: `chrome.scripting.executeScript({ world: "MAIN", func: () => 7 })` on the same `documentId` answers 7
+  under every policy measured and `null` only there (the same call in the isolated world answers 7 there too, so
+  the `null` is the main world's). The function is a constant and calls nothing of the page's. Measured by the
+  build's lane on the same build and day: a page that replaced `Promise`, `JSON.stringify`, `Function.prototype`'s
+  `call`, `apply` and `toString` did not change the answer; median 0.2 to 1.3 ms a check on idle test pages. Only
+  this signal gives the sandbox sentence.
 - **The answer is an envelope.** `chrome.userScripts.execute` answers `null` alike for a throw, a rejection, a
   syntax error and `undefined`. So the wrapper catches, and answers one JSON text that says which of value,
-  `undefined` or error it carries. An answer with no envelope means nothing ran. The envelope is the page's to
-  forge, which gives it nothing: the value and the error text are the page's to choose already.
+  `undefined` or error it carries. The envelope is the page's to forge, which gives it nothing: the value and the
+  error text are the page's to choose already.
+- **A missing envelope proves nothing.** A page that replaced `JSON.stringify`, or a navigation during the call,
+  also leaves none. The call is then answered "no answer came back from the page; the function may have run",
+  recorded on the step as sent with that ending (`no-answer`), and never told as a document without scripts.
+- **The sent text must compile.** Under the strict wrapper, `with`, a legacy octal literal, `delete` of a plain
+  name, a repeated parameter and an assignment to `eval` or `arguments` are early errors: the whole text fails to
+  compile, the wrapper's catch never runs, and only a bare `null` comes back. So the worker's parse of the
+  function ("Which functions") is a strict-mode parse, and a function that fails it is refused before the call
+  by a sentence that names the construct.
 - **`eval` inside the function** obeys the page's policy with user scripts and works regardless over the debugger.
   The two mechanisms differ there and are not evened out.
 - The debugger route does not use `cdpEval`. That function is for an `exec` in the page: it adds a console binding
@@ -490,7 +503,8 @@ document are judged.
 - **Remembering.** A saved allow that covers the script covers its calls. Nothing new is remembered for `ml.page`
   itself, and a script that uses a kept name is still never remembered by its text (section 9).
 - **The step's record.** A new field beside `usesNames`: `pageCalls`, a list with, for each call in order, the
-  function's source, the arguments as the JSON that was sent, and how it ended (`ok`, `error`, `refused`, `gave-up`).
+  function's source, the arguments as the JSON that was sent, and how it ended (`ok`, `error`, `refused`, `gave-up`,
+  `no-answer`).
   It goes through the scrub. It is in the raw view, in the Markdown and PDF export and in the JSON export, whose
   schema gains the field ("Schema widening" in `docs/dev/export.md`). Bounds: 32 calls a step and 16 KiB a call
   (source and arguments together) are kept whole. A larger call keeps its first 16 KiB, its full length and the
@@ -519,7 +533,9 @@ Final strings come to the coordinator before the push; these are the drafts. Eac
 | an argument that is not data | `ml.page argument <n> cannot cross to the page: <reason>.` |
 | a result that is not data | `ml.page result cannot cross back: <reason>. Return plain data.` |
 | the page changed | `ml.page was not run: the page changed since this script started.` |
-| a sandboxed document without scripts | `ml.page was not run: this document does not allow scripts.` |
+| a sandboxed document without scripts (the signal read before the send) | `ml.page was not run: this document does not allow scripts.` |
+| no envelope came back | `ml.page: no answer came back from the page; the function may have run.` |
+| the function does not compile as strict code | `ml.page cannot send this function: <construct> is not allowed in strict code, which is how it runs in the page.` |
 | `ml` named inside the function (found by the parse, before the call) | `ml is not available inside a function given to ml.page: it runs in the page. Call ml from the script and pass the value in.` |
 | a ReferenceError inside the function | the page's own error, then: `A function given to ml.page cannot see the script's variables: pass them as arguments.` |
 
@@ -602,6 +618,14 @@ A row about what the page gets runs a real page world, in the unit harness where
 21. The record of a call over 16 KiB and of call 33: the length and both hashes are those of what the page
     received.
 
+22. Each strict-mode early error, enumerated and failing on an empty list (`with`, a legacy octal literal,
+    `delete` of a plain name, a repeated parameter, an assignment to `eval` and to `arguments`): refused by its
+    sentence before the call, the page receives nothing, and none is told as a document without scripts.
+23. No envelope: a page that replaced `JSON.stringify`, and a navigation forced during the call, each answer "no
+    answer came back", are recorded as sent with `no-answer`, and never give the sandbox sentence. The sandbox
+    signal: a page that replaced its built-ins does not change it, and the isolated-world control answers 7 in
+    a sandboxed document.
+
 Shapes probed that held end as a committed row or a one-line reason, as always.
 
 ### What the page can observe
@@ -618,7 +642,7 @@ hint is worth; they decide nothing about the design.
 
 ### Order
 
-1. The signal for a sandboxed document over the debugger ("How it runs").
+1. Our own build measured for what the probe measured ("How it runs"), dated.
 2. One PR: the channel operation, both mechanisms, the refusals, routing, the dialect entry, the card sentence,
    the step's record with the raw view, both exports and the schema, the red-team file, `agent_api_docs`. The
    record is part of the decided rule (section 3), so the member does not reach main without it. Labels `@api`,
