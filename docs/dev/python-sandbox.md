@@ -982,7 +982,8 @@ readonly cells can import it, and nothing else can.
   redirects, the body cut at the card's size and stored only when its size and sha256 are the card's.
 - **The card's rows are frozen when the card is raised** (`sw-run-host.ts`, the gate's closure) and the answer must
   carry them back (`SET_APPROVAL.files`). `judgeAnswer` compares them field by field; absent, malformed or different
-  rows turn the approval into a denial and log `python/pkg-card-mismatch`. So a surface that cannot carry the rows
+  rows make the worker refuse the call (`source: "mismatch"`, so the step reads `refused`; the model's text is
+  `MISMATCH_TEXT`'s) and log `python/pkg-card-mismatch`. So a surface that cannot carry the rows
   (`approval.answer`: the chat page, the phone, the hub) can only deny a package card.
 - **Index text is hostile.** Every string on the card goes through `shownText` (`pkg-card.ts`): text nodes only, with
   control, bidi and invisible characters replaced and listed beside their field. The export does the same.

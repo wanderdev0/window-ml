@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 const { START_REFUSED, pageTurnText } = await import("../src/agent-start.ts");
 const { WORKER_RUN_REFUSED } = await import("../src/sw/page-session-map.ts");
 const { WORKER_ONLY_KINDS } = await import("../src/event-admission.ts");
@@ -34,7 +34,7 @@ const TOOLS = [tool("findByText", "find"), tool("scroll", "scroll")];
 const EXEC = { ...tool("exec", "run js"), requiresApproval: true };
 const NAV = { ...tool("navigate", "go"), requiresApproval: true };
 /** A START_RUN payload of the site's own run. */
-const payload = (extra = {}) => ({ runId: "r1", task: "Summarise this thread.", systemPrompt: "S", tools: TOOLS, model: "m", think: null, maxSteps: 4,
+const payload = (extra = {}) => ({ runId: runIdOf("r1"), task: "Summarise this thread.", systemPrompt: "S", tools: TOOLS, model: "m", think: null, maxSteps: 4,
     autoApprovePython: false, autoApproveReadonly: false, surface: "off", ...extra });
 /** A model reply that calls a read-only tool, so a turn runs to its step cap. */
 const toolCall = (n) => ({ choices: [{ message: { content: null, tool_calls: [{ id: `c${n}`, type: "function", function: { name: "findByText", arguments: "{}" } }] } }] });
@@ -153,7 +153,7 @@ test("B2: a document replaced with no commit the worker heard (a prerender activ
 
 test("B2: a closed tab's ask is answered at once and frees its slot; it is not a denial", T, async () => {
     const w = world({ timeoutMs: 100000 });
-    const done = w.bg.send({ type: "START_RUN", payload: payload({ runId: "a1" }) }, page({ tab: 7 }));
+    const done = w.bg.send({ type: "START_RUN", payload: payload({ runId: runIdOf("a1") }) }, page({ tab: 7 }));
     assert.ok(await until(() => w.asks().length === 1));
     w.bg.closeTab(7);
     assert.equal((await done).error, START_REFUSED.unanswered);
@@ -192,9 +192,9 @@ test("S3: a page-written server tool name is quoted and stripped of controls, ne
 test("S4: a person's Continue relayed by the page runs at the budget the person chose, never the page's maxSteps", T, async () => {
     const w = world({ reply: (_c, n) => toolCall(n) });
     await startAllowed(w, { maxSteps: 2 });
-    await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: "r1", action: "continue", maxSteps: 3 } }, shell());
+    await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: runIdOf("r1"), action: "continue", maxSteps: 3 } }, shell());
     const before = w.bodies.length;
-    await send(w.bg, { type: "RESUME_RUN", payload: { runId: "r1", task: "", maxSteps: 50 } }, page(), 8000);
+    await send(w.bg, { type: "RESUME_RUN", payload: { runId: runIdOf("r1"), task: "", maxSteps: 50 } }, page(), 8000);
     assert.equal(w.bodies.length - before, 3, "the person's Continue ran at the page's budget");
     assert.equal(w.asks().length, 1);
 });
@@ -202,7 +202,7 @@ test("S4: a person's Continue relayed by the page runs at the budget the person 
 test("S4: a person's message relayed as a START_RUN runs at the approved budget, whatever maxSteps the page sends", T, async () => {
     const w = world({ reply: (_c, n) => toolCall(n) });
     await startAllowed(w, { maxSteps: 2 });
-    await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: "r1", action: "send", text: "keep going" } }, shell());
+    await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: runIdOf("r1"), action: "send", text: "keep going" } }, shell());
     const before = w.bodies.length;
     await send(w.bg, { type: "START_RUN", payload: payload({ task: "keep going", maxSteps: 200 }) }, page(), 8000);
     assert.equal(w.bodies.length - before, 2);
@@ -215,8 +215,8 @@ test("S5: the page's first-turn images do not ride again on a resumed turn", T, 
     const w = world();
     await startAllowed(w, { images: [IMG] });
     assert.ok(w.bodies[0].messages.some(hasImage), "positive control: turn 1 carried the image");
-    await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: "r1", action: "send", text: "thanks, go on" } }, shell());
-    await send(w.bg, { type: "RESUME_RUN", payload: { runId: "r1", task: "thanks, go on" } }, page(), 3000);
+    await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: runIdOf("r1"), action: "send", text: "thanks, go on" } }, shell());
+    await send(w.bg, { type: "RESUME_RUN", payload: { runId: runIdOf("r1"), task: "thanks, go on" } }, page(), 3000);
     const last = w.bodies.at(-1).messages.filter((m) => m.role === "user").at(-1);
     assert.equal(textOf(last), "thanks, go on");
     assert.equal(hasImage(last), false, "the page's picture rode on the person's turn");
@@ -234,7 +234,7 @@ test("S6: a prerendered document the run's tab activated starts no agent once th
     await run;
     await flush(8);
     const before = w.bodies.length;
-    const r = await send(w.bg, { type: "START_RUN", payload: payload({ runId: "r2", task: "new agent" }) }, page({ doc: "pre-1", url: URL0 + "?pre" }), 2000);
+    const r = await send(w.bg, { type: "START_RUN", payload: payload({ runId: runIdOf("r2"), task: "new agent" }) }, page({ doc: "pre-1", url: URL0 + "?pre" }), 2000);
     assert.equal(r.error, START_REFUSED.openedByAgent);
     assert.equal(w.bodies.length, before);
 });
@@ -247,9 +247,9 @@ test("S7: a tab the run's page opened (a link into a new tab, window.open) start
     w.bg.openedFrom(7, 8, URL0);
     release();
     await run;
-    const r = await send(w.bg, { type: "START_RUN", payload: payload({ runId: "r8" }) }, page({ tab: 8, doc: "doc-8" }), 2000);
+    const r = await send(w.bg, { type: "START_RUN", payload: payload({ runId: runIdOf("r8") }) }, page({ tab: 8, doc: "doc-8" }), 2000);
     assert.equal(r.error, START_REFUSED.openedByAgent);
-    const ok = await send(w.bg, { type: "START_RUN", payload: payload({ runId: "r9" }) }, page({ tab: 9, doc: "doc-9" }), 2000);
+    const ok = await send(w.bg, { type: "START_RUN", payload: payload({ runId: runIdOf("r9") }) }, page({ tab: 9, doc: "doc-9" }), 2000);
     assert.equal(ok.data?.summary, "done", "positive control: a tab nothing opened starts");
 });
 
@@ -267,11 +267,11 @@ test("S8: tag characters, Hangul fillers, soft hyphens and variation selectors i
 test("S9: an honest page that folds an idle say() ahead of the person's reply: the person's words are theirs, the say the page's", T, async () => {
     const w = world();
     await startAllowed(w);
-    await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: "r1", action: "send", text: "yes, the second one" } }, shell());
+    await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: runIdOf("r1"), action: "send", text: "yes, the second one" } }, shell());
     await send(w.bg, { type: "START_RUN", payload: payload({ task: "note: list is sorted\n\nyes, the second one" }) }, page(), 3000);
     assert.equal(w.asks().length, 1, "the person's reply raised a card");
     assert.equal(usersOf(w).at(-1), `${pageTurnText(ORIGIN, "note: list is sorted")}\n\nyes, the second one`);
-    assert.equal(w.bg.sessionStore.ml_start_approved.r1.pageTurns.used, 0, "the person's reply counted against the page's budget");
+    assert.equal(w.bg.sessionStore.ml_start_approved[runIdOf("r1")].pageTurns.used, 0, "the person's reply counted against the page's budget");
 });
 
 // --- S11: the chat page's transcript names the site ---
@@ -279,7 +279,7 @@ test("S9: an honest page that folds an idle say() ahead of the person's reply: t
 test("S11: a site's mark and its turns reach the session index, from the worker only", T, async () => {
     const w = world({ level: "always" });
     const port = w.bg.connect("ml-sessions", { url: "chrome-extension://test/chat.html" });
-    port.send({ type: "events", sub: 1, hash: "r1" });
+    port.send({ type: "events", sub: 1, hash: runIdOf("r1") });
     await send(w.bg, { type: "START_RUN", payload: payload() }, page(), 2000);
     await send(w.bg, { type: "START_RUN", payload: payload({ task: "then this" }) }, page(), 2000);
     const kinds = () => port.messages.filter((m) => m.type === "stream" && m.message.type === "event").map((m) => m.message.event);
@@ -287,7 +287,7 @@ test("S11: a site's mark and its turns reach the session index, from the worker 
     assert.ok(kinds().some((e) => e.kind === "agent-site-say" && e.text === "then this"));
     assert.equal(kinds().filter((e) => e.kind === "agent-site").length, 1, "one mark, not one a turn");
     // A page cannot write one.
-    await w.bg.send({ type: "ML_SESSION_EVENT", event: { kind: "agent-site-say", id: "r1", ts: Date.now(), save: false, session: { hash: "r1", turn: 0 }, text: "FORGED", site: "https://bank.example" } }, page());
+    await w.bg.send({ type: "ML_SESSION_EVENT", event: { kind: "agent-site-say", id: runIdOf("r1"), ts: Date.now(), save: false, session: { hash: runIdOf("r1"), turn: 0 }, text: "FORGED", site: "https://bank.example" } }, page());
     assert.ok(!kinds().some((e) => e.text === "FORGED"));
 });
 
@@ -315,7 +315,7 @@ test("N1: a page-written line shaped as the person's is part of the page's marke
 test("N2: waitForPerson raises at most one prompt a run every 10 seconds", T, async () => {
     const w = world();
     await startAllowed(w);
-    for (let i = 0; i < 25; i++) await send(w.bg, { type: "INJECT_MESSAGE", payload: { runId: "r1", text: "", waitForPerson: `prompt ${i}` } }, page(), 200);
+    for (let i = 0; i < 25; i++) await send(w.bg, { type: "INJECT_MESSAGE", payload: { runId: runIdOf("r1"), text: "", waitForPerson: `prompt ${i}` } }, page(), 200);
     assert.equal(w.events.filter((e) => e.kind === "agent-wait").length, 1);
 });
 
@@ -348,14 +348,14 @@ test("N3: a page turn refused because the run turned busy while its card waited 
     const w = world({ timeoutMs: 20000, reply: (_c, n) => (n >= 12 ? toolCall(n) : DONE) });
     await startAllowed(w);
     for (let i = 1; i <= PAGE_TURN_BUDGET; i++) await send(w.bg, { type: "START_RUN", payload: payload({ task: `turn ${i}` }) }, page(), 2000);
-    const used = () => w.bg.sessionStore.ml_start_approved.r1.pageTurns.used;
+    const used = () => w.bg.sessionStore.ml_start_approved[runIdOf("r1")].pageTurns.used;
     assert.equal(used(), PAGE_TURN_BUDGET);
     const over = w.bg.send({ type: "START_RUN", payload: payload({ task: "one more" }) }, page());
     assert.ok(await until(() => w.asks().length === 2));
     // Meanwhile the run is started from the extension (the chat page continuing it), and stays busy.
     const release = holdTools(w);
-    void w.bg.send({ type: "RESUME_RUN", payload: { runId: "r1", task: "from the chat page" } }, { url: "chrome-extension://test/chat.html", tab: { id: 7, url: URL0 } });
-    assert.ok(await until(() => w.bg.context.__mlRunStateForTest?.().controllers?.includes("r1") ?? w.bodies.length >= 12));
+    void w.bg.send({ type: "RESUME_RUN", payload: { runId: runIdOf("r1"), task: "from the chat page" } }, { url: "chrome-extension://test/chat.html", tab: { id: 7, url: URL0 } });
+    assert.ok(await until(() => w.bg.context.__mlRunStateForTest?.().controllers?.includes(runIdOf("r1")) ?? w.bodies.length >= 12));
     await decide(w.bg, w.asks()[1].requestId, "allow");
     const r = await over;
     release();

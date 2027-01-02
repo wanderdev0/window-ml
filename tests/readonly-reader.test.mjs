@@ -25,13 +25,13 @@ async function agree(scripts, least) {
 // --- the grammar's whitelist: every node kind acorn can make is converted or refused by name ---
 
 /** Read only as a part of the node that holds it (a pattern, a property, a catch clause), never on its own. */
-const PARTS = ["ArrayPattern", "AssignmentPattern", "CatchClause", "ObjectPattern", "Property", "RestElement", "SpreadElement", "TemplateElement", "VariableDeclarator"];
+const PARTS = ["ArrayPattern", "AssignmentPattern", "CatchClause", "ObjectPattern", "Property", "RestElement", "SpreadElement", "SwitchCase", "TemplateElement", "VariableDeclarator"];
 /** Outside the dialect: a script holding one asks. */
 const REFUSED = [
     "ClassBody", "ClassDeclaration", "ClassExpression", "DebuggerStatement", "EmptyStatement", "ExportAllDeclaration", "ExportDefaultDeclaration",
     "ExportNamedDeclaration", "ExportSpecifier", "ImportAttribute", "ImportDeclaration", "ImportDefaultSpecifier", "ImportExpression",
     "ImportNamespaceSpecifier", "ImportSpecifier", "MetaProperty", "MethodDefinition", "PrivateIdentifier", "PropertyDefinition",
-    "StaticBlock", "Super", "SwitchCase", "SwitchStatement", "WithStatement", "YieldExpression",
+    "StaticBlock", "Super", "WithStatement", "YieldExpression",
 ];
 
 test("every node kind the installed acorn can make is converted, a part of one that is, or refused", () => {
@@ -45,7 +45,7 @@ test("a script holding a refused kind asks", async () => {
     const scripts = {
         ClassDeclaration: "class A {}", ClassExpression: "return (class {})", DebuggerStatement: "debugger", EmptyStatement: ";;", ImportExpression: "return import('x')",
         LabeledStatement: "l: for (const x of [1]) { }", MetaProperty: "return (function () { return new.target })()", PrivateIdentifier: "class A { #a; b() { return #a in this } }",
-        SequenceExpression: "return (1, 2)", SwitchStatement: "switch (1) { case 1: }", TaggedTemplateExpression: "return String.raw`a`", WithStatement: "with ({}) {}",
+        SequenceExpression: "return (1, 2)", TaggedTemplateExpression: "return String.raw`a`", WithStatement: "with ({}) {}",
         YieldExpression: "return (function* () { yield 1 })", Super: "return ({ a() { return super.b } })", ExportNamedDeclaration: "export const a = 1", ImportDeclaration: "import a from 'a'",
     };
     for (const [kind, src] of Object.entries(scripts)) assert.throws(() => readScript(src), NotInDialect, kind);
@@ -134,7 +134,7 @@ test("generated scripts, respaced at their token borders", async () => {
 
 // --- statements the dialect lacks: one refused statement under its condition ---
 
-const LACKING = ["throw f(1)", "throw new Error(f(1))", "switch (f(1)) { case 1: f(1) }", "with (f(1)) f(1)", "debugger", "class A { a = f(1) }", "function* g() { f(1) }", "l: f(1)", "break", "continue", "break l", "yield f(1)"];
+const LACKING = ["throw f(1)", "throw new Error(f(1))", "with (f(1)) f(1)", "debugger", "class A { a = f(1) }", "function* g() { f(1) }", "l: f(1)", "break l", "yield f(1)"];
 const UNDER = [(s) => `if (false) ${s}`, (s) => `if (true) n = n; else ${s}`, (s) => `for (const x of []) ${s}`, (s) => `while (n > 9) ${s}`, (s) => `if (false) { ${s} }`, (s) => `const g = () => { ${s} }`];
 
 test("a statement the dialect lacks never leaves a second statement outside its condition", async () => {
@@ -152,7 +152,7 @@ test("a throw that is not reached stops nothing; one that is asks, and its expre
     assert.deepEqual(await dialectAnswer("const o = { throw: 1 }; return o.throw"), { value: "1" });
 });
 
-test("a throw, break or continue reached after a host read asks with no value and no printed line, and a throw's expression reads and calls nothing", async () => {
+test("a throw reached after a host read asks with no value and no printed line, and its expression reads and calls nothing", async () => {
     let reads = 0, late = 0;
     const page = { get title() { reads++; return "T" }, get cookie() { late++; return "c" }, querySelector() { late++; return null } };
     const run = (src) => evalReadonly(src, page, {}).then((v) => ({ v }), (e) => ({ e }));
@@ -160,7 +160,6 @@ test("a throw, break or continue reached after a host read asks with no value an
     for (const [word, src] of [
         ["throw", "const t = document.title; console.log(t); throw document.querySelector(\"a\")"], ["throw", "const t = document.title; console.log(t); throw document.cookie"],
         ["throw", "const t = document.title; try { throw document.cookie } catch (e) { return t } finally { console.log(t) } return t"],
-        ["break", "const t = document.title; for (const x of [1, 2]) { console.log(t); break } return t"], ["continue", "const t = document.title; let i = 0; while (i < 2) { i++; continue } return t"],
     ]) {
         reads = 0; late = 0;
         const { v, e } = await run(src);
@@ -178,11 +177,12 @@ test("a construct the dialect lacks is refused by a sentence that names it", () 
     const FN = "a function declaration inside a block is not supported: write `const f = (…) => …`";
     for (const [src, text] of [
         ["{ function f() {} }", FN], ["{ async function f() {} }", FN], ["if (1) function f() {}", FN], ["for (const x of [1]) { function f() {} }", FN], ["try { function f() {} } catch (e) {}", FN],
-        ["function* g() {}", "a generator function is not supported"], ["class A {}", "`class` is not supported"], ["switch (1) {}", "`switch` is not supported"],
+        ["function* g() {}", "a generator function is not supported"], ["class A {}", "`class` is not supported"],
         ["with ({}) {}", "`with` is not supported"], ["debugger", "`debugger` is not supported"], ["void 0", "`void` is not supported"], ["import('x')", "`import` is not supported"],
         ["(function (...a) {})", "a rest parameter is not supported; pass an array instead"], ["(...a) => a", "a rest parameter is not supported; pass an array instead"],
         ["(function (a = 1) {})", "a default parameter value is not supported; read the argument inside the body"], ["(function ([a]) {})", "a destructured parameter is supported only in an arrow function"],
-        ["let a", "a declaration without a value is not supported: write `let x = undefined`"], ["let a = 1, b = 2", "unexpected token ',': declare one name at a time, `const a = 1; const b = 2`"],
+        ["var a", "a declaration without a value is not supported: write `let x = undefined`"], ["var a = 1, b", "a declaration without a value is not supported: write `let x = undefined`"],
+        ["let x = 0; for (x of [1]) x", "`for…of` must declare its name: write `for (const x of iterable)`"], ["for (var i = 0; i < 1; i++) i", "a `var` inside a block or a loop is not supported: write `let` or `const`"],
         ["[1, , 2]", "unexpected token ',': an array with an empty place is not supported"], ["try {} catch ({ a }) {}", "`catch` takes a plain name: write `catch (e)`"],
         ["({ a() {} })", "expected '}': a method, a getter or a setter in an object is not supported; write `name: () => …`"],
         ...["({ 1e3: 1 })", "({ ['a']: 1 })"].map((src) => [src, "an object key must be a name, a string or plain decimal digits; for a computed key write `o[k] = v` after the object is made"]),
@@ -210,7 +210,7 @@ test("a text that is not JavaScript is refused with one character of it at most,
 test("a script too deep to read asks, and a loop with no exit is a resource stop", () => {
     for (const src of ["(".repeat(20000) + "1" + ")".repeat(20000), "[".repeat(20000), "!".repeat(20000) + "1", "1" + "+1".repeat(20000)])
         assert.throws(() => readScript(src), (e) => e instanceof NotInDialect && e.message === "the script nests too deeply");
-    assert.throws(() => readScript("while (true) { break }"), ResourceStop);
+    assert.throws(() => readScript("while (true) { continue }"), ResourceStop);
 });
 
 test("an HTML-like comment is refused wherever it stands, in a script and a policy; the same signs as operators are read", async () => {
@@ -450,6 +450,136 @@ test("recursion ends, as an arrow's does, and no catch keeps it going", async ()
     await assert.rejects(evalReadonly("function f(n) { return n === 0 ? 0 : f(n - 1) + f(n - 1) } return f(40)", null, {}, undefined, { realm: "worker" }), (e) => e instanceof ResourceStop && e.kind === "steps");
     await assert.rejects(evalReadonly("while (true) { function f() { return 1 } }", null, {}, undefined, { realm: "worker" }), NotInDialect);
     await assert.rejects(evalReadonly("while (true) { const g = () => { function f() { return 1 } return f() } }", null, {}, undefined, { realm: "worker" }), (e) => e instanceof ResourceStop);
+});
+
+// --- several names in one declaration, and `for (init; test; update)` ---
+
+test("one declaration of several names gives each its value in the order written, as V8 does", async () => {
+    const scripts = ["const a = 1, b = 2; return [a, b]", "let a = 1, b = a + 1, c = a + b; return [a, b, c]", "let a = 1, b = 2; a = b; b = 5; return [a, b]", "const [a, b] = [1, 2], { c } = { c: 3 }; return [a, b, c]",
+        "const f = () => b, b = 2; return f()", "const g = () => { const a = 1, b = 2; return a + b }; return g()", "var a = 1, b = a; return [a, b]", "const a = 1; { const a = 2, b = a; return b }",
+        "const log = [], p = (x) => { log.push(x); return x }; const a = p(1), b = p(2); return log"];
+    await agree(scripts, scripts.length);
+    for (const src of ["const a = b, b = 1; return a", "let b = 0; { const a = b, b = 1; return a }", "const a = a, b = 1; return b", "const f = () => b, r = f(), b = 2; return r"]) await asksFor(src, EARLY);
+    for (const src of ["const a = 1, b = 2; b = 3", "const a = 1, b = 2; a = 3"]) await asksFor(src, /was declared const/);
+});
+
+test("`for (init; test; update)` answers as V8 does", async () => {
+    const scripts = ["let n = 0; for (let i = 0; i < 4; i++) { n += i } return n", "const out = []; for (let i = 0, k = 3; i < k; i++) out.push([i, k]); return out", "let i = 0; for (; i < 3; i++) {} return i",
+        "let i = 9; for (i = 0; i < 3; i += 2) {} return i", "let i = 0; for (; i < 3;) { i++ } return i", "for (let i = 0; ; i++) { if (i > 4) return i }", "for (let i = 5; i > 0; i--) { if (i === 2) return 'two' } return 'none'",
+        "for (let i = 0; i < 0; i++) { return 1 } return 2", "const i = 7; for (let i = 0; i < 2; i++) {} return i", "for (const o = { n: 0 }; o.n < 3; o.n++) { if (o.n === 2) return o.n }", "const out = []; for (let [a, b] = [0, 5]; a < b; a++) { out.push(a + b); b = b - 1 } return out",
+        "const out = []; for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) out.push([i, j]); return out", "const out = []; for (let i = 0; i < 3; i++) { const i = 'inner'; out.push(i) } return out",
+        "const g = (n) => { for (let i = 0; i < n; i++) { if (i === 3) return i } return -1 }; return [g(2), g(9)]", "const out = []; for (let i = 0; i < 3; i++) { try { if (i === 1) JSON.parse('x'); out.push(i) } catch (e) { out.push('c') } finally { out.push('f') } } return out",
+        "const xs = [1, 2]; for (let i = 0; i < xs.length; i++) { if (xs.length < 6) xs.push(i) } return xs", "let s = ''; for (let i = 0; i < 3; i = i + 1) s = s + (await i); return s"];
+    await agree(scripts, scripts.length);
+});
+
+test("each turn of a `for` has its own copy of what its `let` declares, which a function made in the turn keeps", async () => {
+    const scripts = ["const f = []; for (let i = 0; i < 3; i++) f.push(() => i); return f.map((g) => g())", "const f = []; for (let i = 0; i < 3; i++) { f.push(() => i); i++ } return f.map((g) => g())",
+        "const f = []; for (let i = 0, up = () => { i++ }; i < 3; i++) { f.push(() => i); if (f.length > 5) return 'long'; up() } return f.map((g) => g())", "const f = []; for (let i = 0, g = () => i; i < 3; i++) f.push(g()); return f",
+        "const f = []; for (let i = 0; f.push(() => i), i < 2; i++) {} return f.length", "const f = []; for (let i = 0; i < 2; f.push(() => i) && i++) {} return f.map((g) => g())",
+        "let i = 0; const f = []; for (; i < 3; i++) f.push(() => i); return f.map((g) => g())", "const f = []; for (let i = 0; i < 3; i++) f.push(() => { i += 10; return i }); return f.map((g) => [g(), g()])"];
+    await agree(scripts, scripts.length - 1);   // the comma operator asks
+});
+
+test("a name a `for` declares is not read outside it, before its own value, or assigned when it is a const", async () => {
+    for (const src of ["for (let i = 0; i < 1; i++) {} return i", "for (let i = 0; i < 1; i++) { leaked = i }"]) await asksFor(src, /is not (?:available|declared)/);
+    for (const src of ["let i = 1; for (let i = i; i < 1; i++) {}", "let b = 1; for (let a = b, b = 2; a < 1; a++) {}"]) await asksFor(src, EARLY);
+    await asksFor("for (const i = 0; i < 1; i++) {}", /was declared const/);
+    await asksFor("for (const a = 0, b = 1; b < 2;) { b = 3 }", /was declared const/);
+    for (const src of ["for (document = 1; ;) { return 1 }", "for (Math = 1; ;) { return 1 }", "for (let i = 0; i < 1; Math = i) { i = 2 }"]) await asksFor(src, /cannot be assigned to|is not declared/);
+    for (const src of ["for (let i = 0; i < 1; i++) [].constructor", "for (let c = [].constructor; ;) return c", "for (let i = 0; [].constructor; i++) return i", "for (let i = 0; i < 1; [].constructor) i = 1"]) await asksFor(src, /constructor/);
+    await assert.rejects(over("for (rows = 1; ;) return rows", ["rows", 7]).then((v) => { assert.equal(v, 1); throw new Denied("ran") }), Denied);
+});
+
+test("a `for` halts: no exit is refused before it runs, every turn and every copied name spends steps, and a held list does not grow", async () => {
+    const stops = (src, kind, stepBudget = 20_000) => assert.rejects(evalReadonly(src, null, {}, undefined, { realm: "worker", stepBudget }), (e) => { assert.ok(e instanceof ResourceStop, `${src}: ${e}`); assert.equal(e.kind, kind, src); return true; });
+    for (const src of ["for (;;) {}", "for (let i = 0; ; i++) { i }", "for (; true;) {}", "for (; !0;) { const f = () => { return 1 } }"]) await stops(src, "loop");
+    for (const src of ["for (let i = 0; i < 1e9; i++) {}", "for (let i = 1; i; ) {}", "for (let i = 0; ; i++) { if (i < 0) return 1 }", "try { for (let i = 1; i;) {} } catch (e) { return 1 } finally { for (let i = 1; i;) {} }",
+        "const f = () => { for (let i = 1; i;) {} }; [1].map(f)"]) await stops(src, "steps");
+    const names = (n) => Array.from({ length: n }, (_, i) => `a${i} = 0`).join(", ");
+    const turns = `i = 0; i < 100; i++) {} return 1`;
+    await stops(`for (let ${names(500)}, ${turns}`, "steps");
+    assert.equal((await evalReadonly(`for (let ${names(5)}, ${turns}`, null, {}, undefined, { realm: "worker", stepBudget: 20_000 })).value, 1);
+    await asksFor("const xs = [1]; for (const x of xs) { for (let i = 0; i < 3; i++) xs.push(i) }", /./);
+});
+
+test("an error in a `for` is placed on the line of the part that threw", async () => {
+    for (const [src, line] of [["for (let i = JSON.parse('x');\n i < 2;\n i++) {}", 1], ["let o = { n: 1 };\nfor (let i = 0;\n o.n.toFixed();\n o = null) {\n i\n}", 3], ["for (let i = 0;\n i < 2;\n JSON.parse('x')) {\n\n i\n}", 3], ["for (let i = 0; i < 2; i++) {\n JSON.parse('x')\n}", 2]])
+        await assert.rejects(evalReadonly(src, null, {}, undefined, { realm: "worker" }), (e) => { assert.equal(e.mlLine, line, `${src}: ${e}`); return true; });
+});
+
+test("a policy may declare several constants in one declaration, and has no `for (;;)`", () => {
+    assert.equal(evalPolicy("const a = 'a', b = 'b'; function when(c) { return c.host === a || c.host === b }", { host: "b" }, "allow").decision, "allow");
+    breaks("const a = 'a', b = a + c; function when(c) { return true }", /./);
+    breaks("let a = 'a', b = 'b'; function when(c) { return true }", /./);
+    for (const [one, two] of [["const a = 'b', b = a;", "const a = 'b'; const b = a;"], ["let a, b = 'b';", "let a = undefined; let b = 'b';"], ["const a = b, b = 'b';", "const a = b; const b = 'b';"]])
+        for (const host of ["b", "x"]) for (const effect of ["allow", "deny"]) assert.deepEqual(evalPolicy(`(c) => { ${one} return !a || c.host === b }`, { host }, effect), evalPolicy(`(c) => { ${two} return !a || c.host === b }`, { host }, effect), one);
+    breaks("(c) => { const a = b, b = 'b'; return true }", EARLY);
+    for (const src of ["(c) => { for (;;) {} return true; }", "(c) => { for (let i = 0; i < 2; i++) {} return true }", "function when(c) { if (false) { for (let i = 0; i < 1; i++) {} } return true }"])
+        breaks(src, /^not allowed in a policy: .*`for \(;;\)` are for scripts, not policies/);
+});
+
+// --- `let` without a value, `break` and `continue` ---
+
+test("`let x;` holds undefined from there on; `const x;` is not JavaScript and `var x;` asks", async () => {
+    const scripts = ["let x; return x === undefined", "let a, b = 2; return [typeof a, b]", "let x; x = 3; return x", "const out = []; for (const i of [1, 2]) { let x; out.push(typeof x); x = i } return out", "let n = 0; for (let i;;) { if (n++ > 2) return typeof i; i = n }", "const out = []; for (let i, k = 0; k < 2; k++) { out.push(typeof i); i = k } return out",
+        "let k = 1; { let k; return typeof k }"];
+    await agree(scripts, scripts.length);
+    await asksFor("const x; return x", /^not JavaScript/);
+    await asksFor("var x; return x", /a declaration without a value/);
+    await asksFor("const r = x; let x; return r", EARLY);
+});
+
+test("`break` and `continue` do what V8 does in every loop, to the nearest one", async () => {
+    const heads = ["for (let i = 0; i < 5; i++)", "for (const i of [0, 1, 2, 3, 4])", "let i = -1; while (i++ < 4)", "let i = -1; do"];
+    const bodies = ["{ if (i === 2) break; out.push(i) }", "{ if (i === 2) continue; out.push(i) }", "{ out.push(i); if (i > 3) break; continue; out.push('no') }", "{ for (const j of [0, 1, 2]) { if (j === 1) break; out.push([i, j]) } }", "{ for (let j = 0; j < 3; j++) { if (j === 1) continue; out.push([i, j]) } if (i > 2) break }",
+        "{ try { if (i === 1) continue; if (i === 3) break; out.push(i) } finally { out.push('f') } }", "{ try { JSON.parse('x') } catch (e) { if (i === 1) continue; if (i === 3) break } out.push(i) }", "{ try { JSON.parse('x') } finally { out.push(i); if (i < 3) continue; break } }", "{ try { return 'lost' } finally { if (i < 3) continue; break } }", "{ { { if (i > 1) break } } out.push(i) }",
+        "{ [1, 2].map((x) => { for (const y of [x]) { if (y > 1) break; out.push(y) } }); if (i) break }"];
+    const scripts = heads.flatMap((h) => bodies.map((b) => `const out = []; ${h === "let i = -1; do" ? `let i = -1; do { i++; ${b.slice(1)} while (i < 4)` : `${h} ${b}`}; return out`));
+    const plain = ["for (;;) break; return 1", "for (;;) { break; }; return 1", "let n = 0; for (;;) { if (n++ > 3) break } return n", "let n = 0; while (true) { n++; if (n < 4) continue; break } return n", "const f = []; for (let i = 0; i < 4; i++) { if (i === 1) continue; f.push(() => i) } return f.map((g) => g())",
+        "const g = (xs) => { for (const x of xs) { if (x > 1) { return x } if (x < 0) break } return 'end' }; return [g([1, 2]), g([-1, 2]), g([])]", "let n = 0; do { n++; if (n === 2) continue } while (n < 2); return n"];
+    await agree([...scripts, ...plain], 0);
+    // An empty statement asks, so these are also run without the `;` between the loop and the return.
+    await agree([...scripts, ...plain].map((s) => s.replace(/}; return (out|1)$/, "}\nreturn $1").replace("(i < 4); return", "(i < 4)\nreturn")), scripts.length + plain.length);
+});
+
+test("`break` and `continue` outside a loop, or in a function inside one, are refused before anything runs, as JavaScript refuses them", async () => {
+    for (const word of ["break", "continue"]) for (const src of [word, `if (true) { ${word} }`, `for (const x of [1]) { [1].map(() => { ${word} }) }`, `for (;;) { const f = function () { ${word} }; return f() }`, `while (true) { const f = () => { if (true) ${word} }; return 1 }`, `{ ${word} }`]) {
+        assert.ok((await v8Answer(src)).error ?? true, src);
+        assert.throws(() => readScript(src), (e) => e instanceof NotInDialect && /^not JavaScript: /.test(e.message), src);
+    }
+});
+
+test("a refusal raised in a loop's body is never lost to a `break`, `continue` or `return` in a `finally`", async () => {
+    const refusals = ["document.cookie = 'x'", "[].constructor", "nothingDeclaresThis", "throw 1", "new Function('return 1')"];
+    const loops = [(b) => `for (const x of [1]) ${b}`, (b) => `for (let i = 0; i < 1; i++) ${b}`, (b) => `let i = 0; while (i++ < 1) ${b}`, (b) => `let i = 0; do ${b} while (i++ < 1)`];
+    for (const r of refusals) for (const loop of loops) for (const end of ["break", "continue", "return 1"]) for (const body of [
+        `{ try { ${r} } finally { ${end} } }`, `{ try { ${r} } catch (e) { ${end} } finally { ${end} } }`, `{ try { try { ${r} } finally { ${end} } } finally { ${end} } }`, `{ try { JSON.parse('x') } catch (e) { ${r} } finally { ${end} } }`, `{ try { ${end} } finally { ${r} } }`,
+    ]) {
+        const src = `${loop(body)}\nreturn 'swallowed'`;
+        await assert.rejects(evalReadonly(src, null, {}, undefined, { realm: "worker" }), (e) => { assert.ok(e instanceof Denied || e instanceof NotInDialect, `${src}: ${e}`); return true; }, src);
+    }
+    // A bound tripped in the body is not lost either, and its `finally` does not run.
+    await assert.rejects(evalReadonly("for (const x of [1]) { try { 'x'.repeat(20000000) } finally { break } }\nreturn 1", null, {}, undefined, { realm: "worker" }), ResourceStop);
+});
+
+test("an error a `break` in `finally` dropped does not place a later one", async () => {
+    const at = async (src) => { try { await evalReadonly(src, null, {}, undefined, { realm: "worker" }); } catch (e) { return e.mlLine; } return null; };
+    assert.equal(await at("for (const x of [1]) { try { JSON.parse('x') } finally { break } }\nlet a = 1;\nJSON.parse('y')"), 3);
+});
+
+test("a policy with a `break` or a `continue` is broken when it is parsed, reached or not", () => {
+    for (const src of ["(c) => { for (const x of [1]) { break } return true }", "(c) => { for (const x of [1]) { if (false) continue } return true }", "function when(c) { for (const x of [1]) { if (c.host === 'z') break } return true }"])
+        breaks(src, /^not allowed in a policy: `break` and `continue` are for scripts, not policies; leave a loop with `return`$/);
+});
+
+test("what the exec description says runs without asking does: `push` on the script's own list and `+=` on its own name; on a page object both ask", async () => {
+    const page = { title: "T", list: [1], count: 1 };
+    const run = (src) => evalReadonly(src, page, {});
+    assert.deepEqual((await run("const xs = []; xs.push(1); return xs")).value, [1]);
+    assert.equal((await run("let n = 1; n += 2; return n")).value, 3);
+    for (const src of ["document.list.push(2)", "document.count += 1", "document.title = 'x'"]) await assert.rejects(run(src), (e) => e instanceof Denied || e instanceof NotInDialect, src);
+    assert.deepEqual(page, { title: "T", list: [1], count: 1 });
 });
 
 // --- a policy written as a declared function ---

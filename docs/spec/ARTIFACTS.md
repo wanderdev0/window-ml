@@ -255,7 +255,7 @@ dialect admits `while` and `do…while`, which the language cannot prove halt. E
 spends its whole budget stops with the `ResourceStop` text ("Stopped: the script used its whole step budget (N steps)
 and nothing it computed, printed or added was kept. Bound the loop or narrow the work."), drawn by the host on the
 artifact and returned to the model. A loop whose test is always true and whose body has no `return` is refused before
-it runs ("Not run: the loop has a test that is always true…"). `for(;;)` is not in the dialect; `for…of` walks held
+it runs ("Not run: the loop has no test, or one that is always true…"). `for (;;)` is bounded the same way; `for…of` walks held
 collections; call depth is bounded. An artifact cannot hang the chat on any surface, the phone included.
 
 **Which realms have `while`** (built 2026-11-28, #2136):

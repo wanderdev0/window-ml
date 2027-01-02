@@ -12,7 +12,7 @@ import { createRequire } from "node:module";
 import { randomBytes } from "node:crypto";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 const { IDBFactory } = await import("fake-indexeddb");
 
 const SITE_URL = "https://site.example/page";
@@ -90,14 +90,14 @@ async function pageRun({ call, pageResult, local = {}, tools = [SITE_TOOL] }) {
         },
     });
     const sent = bg.send({ type: "START_RUN", payload: {
-        runId: "pagerun9", task: "do it", systemPrompt: "S", tools, model: "m", think: null, maxSteps: 4,
+        runId: runIdOf("pagerun9"), task: "do it", systemPrompt: "S", tools, model: "m", think: null, maxSteps: 4,
         autoApprovePython: false, autoApproveReadonly: false, surface: "off", pageOrigin: "https://site.example", rebuild: rebuildFor(tools),
     } }, fromPage);
     for (let i = 0; i < 800 && turns <= 1; i++) await tick();
     await Promise.race([sent, flush(60)]);
     await flush(40);
     const records = plain(await bg.context.__mlRunLog.all());
-    return { bg, bodies, records, results: toolTexts(bodies.at(-1)), scrubbed: scrubbed(records, "pagerun9") };
+    return { bg, bodies, records, results: toolTexts(bodies.at(-1)), scrubbed: scrubbed(records, runIdOf("pagerun9")) };
 }
 
 // --- the worker-built harness: the worker drives a run on tab 7, its page answering delegated calls ---
@@ -181,7 +181,7 @@ test("row 2: a page tool of a worker-built run is cut the same way: whitespace i
 
 // --- row 3: a no-tab (detached) exec keeps the exact match ---
 
-const OUTSIDE = "let n = 0; for (let i = 0; i < 3; i++) { n += i; } return n";
+const OUTSIDE = "let n = 0; for (var i = 0; i < 3; i++) { n += i; } return n";
 const cellOk = (value) => ({ ok: true, value, logs: [], droppedLogChars: 0, broken: false });
 
 /**

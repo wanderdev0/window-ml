@@ -7,7 +7,7 @@ import { JSDOM } from "jsdom";
 
 const dom = new JSDOM("<body></body>");
 globalThis.window = dom.window;
-const { holdWhilePressed } = await import("../src/sidebar/press-hold.ts");
+const { holdWhilePressed, TAP_CLICK_MS } = await import("../src/sidebar/press-hold.ts");
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const fire = (target, type, init = {}) => target.dispatchEvent(Object.assign(new dom.window.Event(type, { bubbles: type !== "blur" }), init));
@@ -99,6 +99,71 @@ for (const [what, end] of ENDINGS) {
         done();
     });
 }
+
+// --- a tap's click comes after its release, in a task of its own ---
+
+for (const pointerType of ["touch", "pen"]) {
+    test(`${pointerType}: the hold lasts from the release until the click has had its turn`, async () => {
+        const { inner, seen, hold, done } = held();
+        fire(inner, "pointerdown", { pointerType });
+        fire(inner, "pointerup", { pointerType });
+        fire(inner, "lostpointercapture", { pointerType });
+        await new Promise((r) => setTimeout(r, 60));
+        assert.deepEqual([hold.at(), seen.released], [100, 0], "released, and its click not heard yet");
+        let during;
+        inner.addEventListener("click", () => { during = hold.at(); });
+        fire(inner, "click");
+        await tick();
+        assert.deepEqual([during, hold.at(), seen.released], [100, null, 1]);
+        done();
+    });
+}
+
+test("touch: a release that no click follows ends the hold once, after TAP_CLICK_MS", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { inner, seen, hold, done } = held();
+    fire(inner, "pointerdown", { pointerType: "touch" });
+    fire(inner, "pointerup", { pointerType: "touch" });
+    t.mock.timers.tick(TAP_CLICK_MS - 1);
+    assert.deepEqual([hold.at(), seen.released], [100, 0]);
+    t.mock.timers.tick(1);
+    assert.deepEqual([hold.at(), seen.released], [null, 1]);
+    fire(inner, "click");
+    t.mock.timers.tick(TAP_CLICK_MS);
+    assert.equal(seen.released, 1, "a later click releases nothing");
+    done();
+});
+
+test("touch: a finger that scrolled (pointercancel) ends the hold at once", async () => {
+    const { inner, seen, hold, done } = held();
+    fire(inner, "pointerdown", { pointerType: "touch" });
+    fire(inner, "pointercancel", { pointerType: "touch" });
+    await tick();
+    assert.deepEqual([hold.at(), seen.released], [null, 1]);
+    done();
+});
+
+test("touch: the click of a first tap does not end the hold of a second press", async () => {
+    const { inner, seen, hold, done } = held();
+    fire(inner, "pointerdown", { pointerType: "touch" });
+    fire(inner, "pointerup", { pointerType: "touch" });
+    fire(inner, "pointerdown", { pointerType: "touch" });
+    fire(inner, "click");
+    await tick();
+    assert.deepEqual([hold.at(), seen.released], [100, 0]);
+    done();
+});
+
+test("touch: off() between the release and the click releases nothing", async () => {
+    const { inner, seen, hold, done } = held();
+    fire(inner, "pointerdown", { pointerType: "touch" });
+    fire(inner, "pointerup", { pointerType: "touch" });
+    hold.off();
+    fire(inner, "click");
+    await tick();
+    assert.deepEqual([hold.at(), seen.released], [null, 0]);
+    done();
+});
 
 test("a second press before the first is released keeps the hold", async () => {
     const { inner, seen, hold, done } = held();

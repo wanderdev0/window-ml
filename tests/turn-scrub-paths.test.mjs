@@ -12,8 +12,9 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 const { IDBFactory } = require("fake-indexeddb");
+const PAGE_RUN = runIdOf("pagerun1");
 
 // The source modules (sw-chat.ts) read the registry and the config through `chrome`, mocked here as tests/turn-scrub.test.mjs does.
 globalThis.chrome = {
@@ -184,7 +185,7 @@ test("a file sent with a later message is stored as attached and scrubbed too, a
 // --- a page's own turn: bare, no name, no note, and nothing turns it off ---
 
 const pageStart = (extra = {}) => ({ type: "START_RUN", payload: {
-    runId: "pagerun1", task: `use ${VALUE} to sign in`, systemPrompt: "sys", tools: [], model: "m", think: null,
+    runId: PAGE_RUN, task: `use ${VALUE} to sign in`, systemPrompt: "sys", tools: [], model: "m", think: null,
     maxSteps: 3, autoApprovePython: false, autoApproveReadonly: false, surface: "off", ...extra,
 } });
 
@@ -206,7 +207,7 @@ test("a page's steer into its running run is scrubbed bare as well", T, async ()
     const w = world({ hold: true, replies: ["chat_metadata"] });
     const first = w.bg.send(pageStart({ task: "watch" }), TAB);
     await w.waitChats(1);
-    const r = await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "pagerun1", text: `now ${VALUE}`, sayId: "sy1" } }, TAB);
+    const r = await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: PAGE_RUN, text: `now ${VALUE}`, sayId: "sy1" } }, TAB);
     assert.equal(r.data, true, JSON.stringify(r));
     w.gates[0]();
     await w.waitChats(2);
@@ -226,20 +227,20 @@ test("a page's task, its page's context and its steer each hold a registered val
     assert.ok(asIs[0], "control: a token exists");
     const first = w.bg.send(pageStart({ scrubInput: false, asIs, env: true }), TAB);
     await w.waitChats(1);
-    const r = await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "pagerun1", text: `now ${VALUE}`, sayId: "sy1", scrubInput: false, asIs } }, TAB);
+    const r = await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: PAGE_RUN, text: `now ${VALUE}`, sayId: "sy1", scrubInput: false, asIs } }, TAB);
     assert.equal(r.data, true, JSON.stringify(r));
     w.gates[0]();
     await w.waitChats(2);
-    const snap = JSON.stringify(w.bg.localStore["ml_bgrun_pagerun1"] ?? null);
+    const snap = JSON.stringify(w.bg.localStore[`ml_bgrun_${PAGE_RUN}`] ?? null);
     assert.ok(snap.includes("to sign in"), `control: the live run's snapshot: ${snap.slice(0, 600)}`);
     assert.ok(!snap.includes(VALUE), "the live run's snapshot");
     w.gates[1]();
     await first;
     // The dump cuts a long message short; the snapshot above and the resumed request below hold the whole of it.
-    const stored = async () => JSON.stringify(await w.state("pagerun1", "run.messages"));
+    const stored = async () => JSON.stringify(await w.state(PAGE_RUN, "run.messages"));
     assert.ok((await stored()).includes("Account [REDACTED]") && (await stored()).includes("now [REDACTED]"), `control: the task and the steer are stored: ${(await stored()).slice(0, 600)}`);
     assert.ok(!(await stored()).includes(VALUE), "the stored run");
-    const again = w.bg.send({ type: "RESUME_RUN", payload: { runId: "pagerun1", task: "go on" } }, TAB);
+    const again = w.bg.send({ type: "RESUME_RUN", payload: { runId: PAGE_RUN, task: "go on" } }, TAB);
     await w.waitChats(3);
     w.gates[2]();
     await again;

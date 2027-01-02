@@ -11,7 +11,8 @@ import { join } from "node:path";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
+const PAGE_RUN = runIdOf("pagerun1");
 const { routeExec, pageGlobalHint, PAGE_GLOBAL_HINT, withoutWorld, EXEC_REASONS, surveyMayEnterPage } = await import("../src/sw/exec-routing.ts");
 const { BUILD_DEFAULT_WORLD, defaultExecWorld, DEFAULT_CONFIG } = await import("../src/contract/contract-config.ts");
 const { pageWorldRefusal, EXEC_WORLD_PARAM } = await import("../src/tools/tool-details.ts");
@@ -254,7 +255,7 @@ async function worldRun(calls, { us = true, approved = true, config = {}, autoRO
     });
     const panel = bg.connect("ml-devtools");
     panel.send({ type: "ml-devtools-init", tabId: 7 });
-    let hash = "pagerun1";
+    let hash = PAGE_RUN;
     if (builtBy === "worker") ({ hash } = await bg.context.__mlStartUserRunForTest(7, { task: "calls", surface: "hud" }));
     else {
         // A run the PAGE built (START_RUN): its exec is the page's own tool, run in the page's world.

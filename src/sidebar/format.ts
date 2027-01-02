@@ -107,19 +107,19 @@ export function beautifyJs(code: string): string {
 }
 
 // Split highlight.js token HTML into one fragment per source line, reopening any
-// spans that straddle a newline so every line stays valid HTML (for the gutter).
-// hljs output only ever contains <span class="…">, </span>, and escaped text.
+// tags that straddle a newline so every line stays valid HTML (for the gutter).
+// The HTML holds elements with an end tag (hljs's spans, the <code> of a tip) and escaped text.
 export function htmlLines(html: string): string[] {
     const lines: string[] = [];
-    const open: string[] = [];   // stack of currently-open <span …> opening tags
+    const open: string[] = [];   // stack of currently-open opening tags
     let cur = "";
     const startLine = () => { cur = open.join(""); };
-    const pushLine = () => { lines.push(cur + "</span>".repeat(open.length)); };
+    const pushLine = () => { lines.push(cur + open.map((tag) => `</${/^<(\w+)/.exec(tag)![1]}>`).reverse().join("")); };
     startLine();
-    for (const tok of html.match(/<span [^>]*>|<\/span>|[^<]+/g) || []) {
+    for (const tok of html.match(/<\w+[^>]*>|<\/\w+>|[^<]+/g) || []) {
         if (tok[0] === "<") {                                        // a tag, not text…
-            if (tok[1] === "/") open.pop();                          // </span>
-            else open.push(tok);                                     // <span …>
+            if (tok[1] === "/") open.pop();                          // </…>
+            else open.push(tok);                                     // <…>
             cur += tok;
         } else {                                                     // text run (may span newlines)
             const parts = tok.split("\n");

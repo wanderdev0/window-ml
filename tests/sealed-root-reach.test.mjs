@@ -9,7 +9,8 @@ import { JSDOM } from "jsdom";
 import { buildClickTool, buildTypeTool, verifyInWorker } from "../src/tools/builtin-tools.ts";
 
 const require = createRequire(import.meta.url);
-const { aimAnswer, jsonResponse, loadBackground } = require("./helpers");
+const { aimAnswer, jsonResponse, loadBackground, runIdOf } = require("./helpers");
+const PAGE_RUN = runIdOf("pg");
 
 const T = { timeout: 30000 };
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -70,7 +71,7 @@ async function run(by, call, reply, { cdp = true, locate = false } = {}) {
     });
     if (by === "person") await bg.context.__mlStartUserRunForTest(SITE.id, { task: "use the form", surface: "hud" });
     else answer = await bg.send({ type: "START_RUN", payload: {
-        runId: "pg", task: "use the form", systemPrompt: "S", model: "m", think: null, maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "devtools",
+        runId: PAGE_RUN, task: "use the form", systemPrompt: "S", model: "m", think: null, maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "devtools",
         tools: [{ name: call.name, requiresApproval: call.name !== "describeElement", description: "", parameters: { type: "object", properties: { selector: { type: "string" }, index: { type: "number" }, text: { type: "string" } } }, capabilities: [] }, ...(locate ? [{ name: "locate", requiresApproval: false, description: "", parameters: { type: "object", properties: {} }, capabilities: [] }] : [])],
     } }, { tab: { id: SITE.id, url: SITE.url } });
     for (let i = 0; i < 3000 && turns < 2; i++) await tick();

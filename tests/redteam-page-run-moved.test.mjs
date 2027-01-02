@@ -41,7 +41,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { IDBFactory } from "fake-indexeddb";
-import { jsonResponse, loadBackground } from "./helpers.js";
+import { jsonResponse, loadBackground, runIdOf } from "./helpers.js";
 import { WORKER_RUN_REFUSED } from "../src/sw/page-session-map.ts";
 
 const T = { timeout: 15000 };
@@ -109,10 +109,10 @@ test("CONTROL: on its builder's origin a page-built run takes the person's text 
     // person's message have to be visible in it. The tab channel is the shell's relay (`null` = hand it to the page);
     // the panel channel is the worker's own (`ML_SESSION_TO_PAGE`).
     const { bg } = world();
-    await pageBuild(bg, "pagebuilt1");
-    const sent = await bg.send({ type: "USER_RUN_ACTION", payload: { hash: "pagebuilt1", action: "send", text: SECRET, files: [NOTES] } }, fromTab(7, A));
+    await pageBuild(bg, runIdOf("pagebuilt1"));
+    const sent = await bg.send({ type: "USER_RUN_ACTION", payload: { hash: runIdOf("pagebuilt1"), action: "send", text: SECRET, files: [NOTES] } }, fromTab(7, A));
     assert.equal(sent.data, null, "the worker did not hand this to the page's own shell");
-    void bg.send({ type: "ML_SESSION_REMOTE", tabId: 7, action: "send", hash: "pagebuilt1", text: SECRET, files: [NOTES], surface: "devtools" }, EXT);
+    void bg.send({ type: "ML_SESSION_REMOTE", tabId: 7, action: "send", hash: runIdOf("pagebuilt1"), text: SECRET, files: [NOTES], surface: "devtools" }, EXT);
     await flush();
     const relays = toPage(bg);
     assert.equal(relays.length, 1, "the panel's message did not reach the page at all");
@@ -125,9 +125,9 @@ test("CONTROL: on a site that may not use window.ml the worker drives the run it
     // The hand-over the text fix extends: `makeWorkerRun`, then the turn is the worker's. Its shape is what the text
     // half of this family has to reach on an APPROVED site that is not the builder.
     const { bg, tab } = world({ approvedB: false });
-    await pageBuild(bg, "pagebuilt2");
+    await pageBuild(bg, runIdOf("pagebuilt2"));
     tab.url = B;
-    const r = await bg.send({ type: "USER_RUN_ACTION", payload: { hash: "pagebuilt2", action: "send", text: SECRET } }, fromTab(7, B));
+    const r = await bg.send({ type: "USER_RUN_ACTION", payload: { hash: runIdOf("pagebuilt2"), action: "send", text: SECRET } }, fromTab(7, B));
     await flush();
     assert.notEqual(r.data, null, "the worker answered null, which tells the shell to hand the person's text to the page");
     assert.deepEqual(toPage(bg), [], "a message reached a page that may not use window.ml");
@@ -145,7 +145,7 @@ test("CONTROL: a subframe cannot build a run, so a page-built run's builder orig
         openTabs: [tab], onFetch: () => jsonResponse({}),
         onTabMessage: async (_t, msg) => (msg.type === "ADOPT_RUN_NOW" ? { pageInfo: "" } : undefined),
     });
-    const r = await bg.send({ type: "START_RUN", payload: { runId: "framebuilt1", task: "x", systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 2 } },
+    const r = await bg.send({ type: "START_RUN", payload: { runId: runIdOf("framebuilt1"), task: "x", systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 2 } },
         { tab: { id: 7, url: tab.url }, url: "https://widget.example/embed", origin: "https://widget.example", frameId: 1 });
     await flush();
     assert.match(String(r.error), /top frame/i, `a subframe's run was accepted: ${JSON.stringify(r)}`);
@@ -158,14 +158,14 @@ test("RED TEAM: a run a page built, its tab now on ANOTHER approved site, sends 
     // file goes. Without one the same routing refuses the file for want of a store (measured), which is a fact about
     // this harness and not about the page getting it.
     const { bg, tab } = world({ store: new IDBFactory() });
-    await pageBuild(bg, "pagebuilt3");
+    await pageBuild(bg, runIdOf("pagebuilt3"));
     assert.equal(bg.tabMessages.filter(([, m]) => m.type === "ML_SESSION_TO_PAGE").length, 0, "the page's own start already relayed something");
     tab.url = B;
     // Both channels: the tab's shell (a non-null answer means the worker drove it, so it does not relay) and the panel.
-    const sent = await bg.send({ type: "USER_RUN_ACTION", payload: { hash: "pagebuilt3", action: "send", text: SECRET, files: [NOTES] } }, fromTab(7, B));
+    const sent = await bg.send({ type: "USER_RUN_ACTION", payload: { hash: runIdOf("pagebuilt3"), action: "send", text: SECRET, files: [NOTES] } }, fromTab(7, B));
     assert.notEqual(sent.data, null, `the worker handed the message to the page that did not build the run: ${JSON.stringify(sent)}`);
     assert.ok(!sent.refused, `the worker refused the file instead of taking it: ${JSON.stringify(sent)}`);
-    void bg.send({ type: "ML_SESSION_REMOTE", tabId: 7, action: "send", hash: "pagebuilt3", text: SECRET, files: [NOTES], surface: "devtools" }, EXT);
+    void bg.send({ type: "ML_SESSION_REMOTE", tabId: 7, action: "send", hash: runIdOf("pagebuilt3"), text: SECRET, files: [NOTES], surface: "devtools" }, EXT);
     await flush();
     const relays = toPage(bg);
     for (const m of relays) {
@@ -191,16 +191,16 @@ test("RED TEAM: a run's hash sent with ANOTHER tab's id sends no file to that ta
         onTabMessage: async (_t, msg) => (msg.type === "ADOPT_RUN_NOW" ? { pageInfo: "" } : msg.type === "RUN_TOOL_IN_PAGE" && msg.payload.finish ? { result: "" } : undefined),
     });
     await bg.send({ type: "START_RUN", payload: {
-        runId: "pagebuilt5", task: "first", systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 2,
+        runId: runIdOf("pagebuilt5"), task: "first", systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 2,
         autoApprovePython: false, autoApproveReadonly: false, surface: "off",
         rebuild: { toolNames: [], model: "m", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: true },
     } }, { tab: { id: 7, url: A2 }, url: A2 });
     await flush();
-    const sent = await bg.send({ type: "USER_RUN_ACTION", payload: { hash: "pagebuilt5", action: "send", text: SECRET, files: [NOTES] } }, fromTab(9, C));
+    const sent = await bg.send({ type: "USER_RUN_ACTION", payload: { hash: runIdOf("pagebuilt5"), action: "send", text: SECRET, files: [NOTES] } }, fromTab(9, C));
     // Aimed at a tab that built nothing: no page may frame it and the worker holds no run for the hash, so the whole
     // message is refused rather than handed to that tab's page (src/sw/sw-run-start.ts `userRunAction`).
     assert.equal(sent.refused, GONE, `the tab channel was not told the message is refused: ${JSON.stringify(sent)}`);
-    void bg.send({ type: "ML_SESSION_REMOTE", tabId: 9, action: "send", hash: "pagebuilt5", text: SECRET, files: [NOTES], surface: "devtools" }, EXT);
+    void bg.send({ type: "ML_SESSION_REMOTE", tabId: 9, action: "send", hash: runIdOf("pagebuilt5"), text: SECRET, files: [NOTES], surface: "devtools" }, EXT);
     await flush();
     for (const [tid, m] of bg.tabMessages.filter(([, m]) => m.type === "ML_SESSION_TO_PAGE")) {
         assert.equal(m.files, undefined, `a file went to tab ${tid}, which built nothing: ${JSON.stringify(m.files)}`);
@@ -214,17 +214,17 @@ test("RED TEAM: after the worker is evicted, a page-built run's file still canno
     // worker that knows nothing of the hash — but the builder record is in chrome.storage.session, which survives an
     // eviction (only a browser restart loses it), so the woken worker still knows who built the run and refuses.
     const first = world();
-    await pageBuild(first.bg, "pagebuilt6");
+    await pageBuild(first.bg, runIdOf("pagebuilt6"));
     await flush();
     const saved = JSON.parse(JSON.stringify(first.bg.localStore));
     const savedSession = JSON.parse(JSON.stringify(first.bg.sessionStore));
     assert.equal(Object.keys(saved).filter((k) => k.startsWith("ml_bgrun_")).length, 0, "a settled page-built run left a snapshot, so this row's premise changed");
-    assert.ok(Object.keys(savedSession.ml_pagebuilt ?? {}).includes("pagebuilt6"), `the builder record is not in session storage, so the woken worker could not know it: ${JSON.stringify(savedSession)}`);
+    assert.ok(Object.keys(savedSession.ml_pagebuilt ?? {}).includes(runIdOf("pagebuilt6")), `the builder record is not in session storage, so the woken worker could not know it: ${JSON.stringify(savedSession)}`);
     const second = world({ restore: saved, session: savedSession });
     second.tab.url = B;
-    const sent = await second.bg.send({ type: "USER_RUN_ACTION", payload: { hash: "pagebuilt6", action: "send", text: SECRET, files: [NOTES] } }, fromTab(7, B));
+    const sent = await second.bg.send({ type: "USER_RUN_ACTION", payload: { hash: runIdOf("pagebuilt6"), action: "send", text: SECRET, files: [NOTES] } }, fromTab(7, B));
     assert.equal(sent.refused, GONE, `the tab channel was not told the message is refused: ${JSON.stringify(sent)}`);
-    void second.bg.send({ type: "ML_SESSION_REMOTE", tabId: 7, action: "send", hash: "pagebuilt6", text: SECRET, files: [NOTES], surface: "devtools" }, EXT);
+    void second.bg.send({ type: "ML_SESSION_REMOTE", tabId: 7, action: "send", hash: runIdOf("pagebuilt6"), text: SECRET, files: [NOTES], surface: "devtools" }, EXT);
     await flush();
     for (const [tid, m] of second.bg.tabMessages.filter(([, m]) => m.type === "ML_SESSION_TO_PAGE")) {
         assert.equal(m.files, undefined, `a file went to tab ${tid}, which built nothing: ${JSON.stringify(m.files)}`);
@@ -255,24 +255,24 @@ test("RED TEAM: a hash another tab or another site started cannot be started aga
         autoApprovePython: false, autoApproveReadonly: false, surface: "off",
         rebuild: { toolNames: [], model: "m", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: true },
     } }, fromTab(tabId, url));
-    await pageBuild(bg, "pagebuilt7");
+    await pageBuild(bg, runIdOf("pagebuilt7"));
     await flush();
     const before = JSON.parse(JSON.stringify(bg.sessionStore.ml_pagebuilt ?? {}));
-    assert.equal(before.pagebuilt7?.origin, "https://builder.example", `the page's own start recorded no builder: ${JSON.stringify(before)}`);
+    assert.equal(before[runIdOf("pagebuilt7")]?.origin, "https://builder.example", `the page's own start recorded no builder: ${JSON.stringify(before)}`);
     // Another tab, on another approved site, asking for the recorded hash. Every refusal of another origin's run id is the
     // one answer (docs/dev/state.md), whichever tab it comes from.
-    const elsewhere = await startAs("pagebuilt7", 9, B);
+    const elsewhere = await startAs(runIdOf("pagebuilt7"), 9, B);
     assert.equal(elsewhere.error, WORKER_RUN_REFUSED, `another tab was allowed to start the run under its hash: ${JSON.stringify(elsewhere)}`);
     // The SAME tab, now on the other site (the moved tab), asking for the hash it built.
-    const sameTab = await startAs("pagebuilt7", 7, B);
+    const sameTab = await startAs(runIdOf("pagebuilt7"), 7, B);
     assert.equal(sameTab.error, WORKER_RUN_REFUSED, `the moved tab was allowed to start the run under its hash: ${JSON.stringify(sameTab)}`);
     const after = JSON.parse(JSON.stringify(bg.sessionStore.ml_pagebuilt ?? {}));
-    assert.deepEqual(after.pagebuilt7, before.pagebuilt7, `a page's start repointed the recorded builder: ${JSON.stringify(after.pagebuilt7)}`);
+    assert.deepEqual(after[runIdOf("pagebuilt7")], before[runIdOf("pagebuilt7")], `a page's start repointed the recorded builder: ${JSON.stringify(after[runIdOf("pagebuilt7")])}`);
     // The control: a hash no one has started is the page's, and its builder is the site that started it.
-    const own = await startAs("freshHash1", 9, B);
+    const own = await startAs(runIdOf("freshHash1"), 9, B);
     assert.ok(!own.error, `a page could not start a run under a hash of its own, so nothing above proves a page's hash is refused: ${JSON.stringify(own)}`);
     const grown = JSON.parse(JSON.stringify(bg.sessionStore.ml_pagebuilt ?? {}));
-    assert.equal(grown.freshHash1?.origin, "https://other.example", `a page's own start was not recorded against it: ${JSON.stringify(grown.freshHash1)}`);
+    assert.equal(grown[runIdOf("freshHash1")]?.origin, "https://other.example", `a page's own start was not recorded against it: ${JSON.stringify(grown[runIdOf("freshHash1")])}`);
     // Every other page-started type, with every field a handler might read a session out of, aimed at the recorded hash.
     // Enumerated from the module, not a copy of it; the record must not move.
     const { HANDLE_MAP } = await import("../src/page-relay.ts");
@@ -280,27 +280,27 @@ test("RED TEAM: a hash another tab or another site started cannot be started aga
     const settles = (p) => Promise.race([p.then(() => undefined, () => undefined), new Promise((r) => setTimeout(r, 60))]);
     for (const type of Object.keys(HANDLE_MAP)) {
         await settles(bg.send({ type, payload: {
-            hash: "pagebuilt7", runId: "pagebuilt7", id: "pagebuilt7", session: "pagebuilt7", tabId: 9, kind: "run",
+            hash: runIdOf("pagebuilt7"), runId: runIdOf("pagebuilt7"), id: runIdOf("pagebuilt7"), session: runIdOf("pagebuilt7"), tabId: 9, kind: "run",
             tab: { id: 9, url: B }, url: B, origin: "https://other.example", prompt: "x", task: "x", messages: [],
         } }, fromTab(9, B)));
         await flush(2);
     }
     await flush();
     const final = JSON.parse(JSON.stringify(bg.sessionStore.ml_pagebuilt ?? {}));
-    assert.deepEqual(final.pagebuilt7, before.pagebuilt7, "a page-started message rewrote the recorded builder");
+    assert.deepEqual(final[runIdOf("pagebuilt7")], before[runIdOf("pagebuilt7")], "a page-started message rewrote the recorded builder");
 });
 
 // --- the text half: the person's message reaches the run, never the page that did not build it (after #1316) ---
 
 test("RED TEAM: a run a page built, its tab now on ANOTHER approved site, is driven by the worker: the text never reaches that page", T, async () => {
     const { bg, tab } = world();
-    await pageBuild(bg, "pagebuilt4");
+    await pageBuild(bg, runIdOf("pagebuilt4"));
     tab.url = B;
     // The tab channel first: `null` IS the relay, since the shell hands the message to the page when the worker
     // answers null. Then the panel channel, where the worker has to make the call itself.
-    const sent = await bg.send({ type: "USER_RUN_ACTION", payload: { hash: "pagebuilt4", action: "send", text: SECRET } }, fromTab(7, B));
+    const sent = await bg.send({ type: "USER_RUN_ACTION", payload: { hash: runIdOf("pagebuilt4"), action: "send", text: SECRET } }, fromTab(7, B));
     assert.notEqual(sent.data, null, "the worker answered null, which tells the shell to hand the person's text to the page that did not build the run");
-    void bg.send({ type: "ML_SESSION_REMOTE", tabId: 7, action: "send", hash: "pagebuilt4", text: SECRET, surface: "devtools" }, EXT);
+    void bg.send({ type: "ML_SESSION_REMOTE", tabId: 7, action: "send", hash: runIdOf("pagebuilt4"), text: SECRET, surface: "devtools" }, EXT);
     await flush();
     assert.ok(!toPage(bg).some((m) => JSON.stringify(m).includes(SECRET)), `the person's text reached a page that did not build the run: ${JSON.stringify(toPage(bg).map((m) => m.text))}`);
     assert.match(lastUser(bg), new RegExp(SECRET), "the message never reached the model: it was dropped rather than moved to the worker");

@@ -181,6 +181,10 @@ the original. Two invariants make that safe rather than a second source of truth
 changed** (only whitespace and newlines between tokens that were already there, so the displayed code always
 runs the same as the code that ran — the test compares the whole token stream), and **it reports what it
 did** via a line MAP, because reflowing moves line numbers and a traceback's entire content is a line number.
+The Python drawn for a cell has the cell's own tokens, or the cell is drawn as written (`drawnOrSource`).
+The tokens are read by the formatter's own tokenizer on both sides, not by CPython.
+A cell with a control character other than a tab and a line break, with a backslash outside its strings and comments, or with an f-string or t-string the formatter cannot close, is drawn as written.
+A lone carriage return is drawn as the line break Python reads.
 When it cannot account for the source it returns it untouched: a formatter that is WRONG is worse than one
 that declines, since the reader would be looking at code that is not what ran with no way to tell. It
 declines on an unterminated string, an unbalanced bracket (which otherwise JOINED the following line onto

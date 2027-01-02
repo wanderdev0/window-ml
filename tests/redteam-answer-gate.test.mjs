@@ -8,7 +8,7 @@ import { WORKER_RUN_REFUSED } from "../src/sw/page-session-map.ts";
 import { START_REFUSED } from "../src/agent-start.ts";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 
 const T = { timeout: 30000 };
 const plain = (x) => JSON.parse(JSON.stringify(x ?? null));
@@ -53,7 +53,7 @@ function session({ surface = "off", local = { ml_site_always: [SITE], ml_site_ag
     s.sent = sent;
     s.results = () => s.bg.tabMessages.filter(([, m]) => m.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-result").map(([, m]) => plain(m.event));
     s.says = () => s.bg.tabMessages.filter(([, m]) => m.type === "ML_DEBUG_TO_PAGE" && (m.event?.kind === "agent-site-say" || m.event?.kind === "agent-say")).map(([, m]) => plain(m.event));
-    s.turn = async (calls, answer, { during = null, type = "START_RUN", task = "do it", sender = s.sender(), runId = "page-run" } = {}) => {
+    s.turn = async (calls, answer, { during = null, type = "START_RUN", task = "do it", sender = s.sender(), runId = runIdOf("page-run") } = {}) => {
         script = [...calls]; final = answer; atAnswer = during; failing = false;
         let reply;
         const tools = [{ name: "site_tool", description: "site_tool", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] }];
@@ -85,7 +85,7 @@ function session({ surface = "off", local = { ml_site_always: [SITE], ml_site_ag
             return got;
         };
         let reply;
-        void s.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "page-run", text } }, s.sender()).then((r) => { reply = plain(r) ?? {}; });
+        void s.bg.send({ type: "INJECT_MESSAGE", payload: { runId: runIdOf("page-run"), text } }, s.sender()).then((r) => { reply = plain(r) ?? {}; });
         for (let i = 0; i < 5000 && !reply; i++) await sleep(1);
         assert.ok(reply, "the steer was answered");
         await sleep(20);
@@ -106,7 +106,7 @@ test("RED TEAM answer gate: a page's steer whose site's agent level goes off whi
     assert.ok(steered, "the steer was answered");
     assert.ok(saysAt >= 1, `the steer reached the run's gate and was taken in before the level changed: ${JSON.stringify(s.says())}`);
     // The sentence the agent-level gate gives a steer that arrives now.
-    const arriving = plain(await s.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "page-run", text: "x" } }, s.sender()));
+    const arriving = plain(await s.bg.send({ type: "INJECT_MESSAGE", payload: { runId: runIdOf("page-run"), text: "x" } }, s.sender()));
     assert.match(String(arriving.error), /may not start agents|not allowed|^Refused:/i, "the arriving steer is refused by the agent-level gate");
     assert.deepEqual(steered, { error: arriving.error }, `the steer's reply: ${JSON.stringify(steered)}`);
     for (const w of ["steer now", "ONE", "THE-ANSWER"]) assert.ok(!has(steered, w), w);
@@ -130,16 +130,16 @@ test("RED TEAM answer gate: a page's steer naming another site's run is answered
     s.bg.commit(8, { documentId: "doc-8", url: OTHER_HOME });
     // The other site's run is live on tab 8, held at its tool call while tab 7 asks about it.
     let release; const held = new Promise((r) => { release = r; });
-    const otherTurn = s.turn([{ name: "site_tool", args: { code: "HOLD" }, during: () => held }], "other done", { sender: sender8, runId: "other-run" });
+    const otherTurn = s.turn([{ name: "site_tool", args: { code: "HOLD" }, during: () => held }], "other done", { sender: sender8, runId: runIdOf("other-run") });
     assert.ok(await until(() => s.sent.includes("HOLD")), "the other site's run is live and held at its tool call");
     try {
         const steer = (runId) => s.bg.send({ type: "INJECT_MESSAGE", payload: { runId, text: "steer other" } }, s.sender()).then(plain);
-        const named = await steer("other-run");
-        const unknown = await steer("no-such-run-1234");
+        const named = await steer(runIdOf("other-run"));
+        const unknown = await steer(runIdOf("no-such-run-1234"));
         assert.deepEqual(named, { data: false }, `a steer naming another site's run: ${JSON.stringify(named)}`);
         assert.deepEqual(named, unknown, `another site's run answers as an unknown one: named=${JSON.stringify(named)} unknown=${JSON.stringify(unknown)}`);
-        const waitNamed = await s.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "other-run", text: "steer other", waitForPerson: "hi" } }, s.sender()).then(plain);
-        const waitUnknown = await s.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "no-such-run-1234", text: "steer other", waitForPerson: "hi" } }, s.sender()).then(plain);
+        const waitNamed = await s.bg.send({ type: "INJECT_MESSAGE", payload: { runId: runIdOf("other-run"), text: "steer other", waitForPerson: "hi" } }, s.sender()).then(plain);
+        const waitUnknown = await s.bg.send({ type: "INJECT_MESSAGE", payload: { runId: runIdOf("no-such-run-1234"), text: "steer other", waitForPerson: "hi" } }, s.sender()).then(plain);
         assert.deepEqual(waitNamed, { data: false }, `a wait naming another site's run: ${JSON.stringify(waitNamed)}`);
         assert.deepEqual(waitNamed, waitUnknown, `a wait naming another site's run answers as an unknown one: named=${JSON.stringify(waitNamed)} unknown=${JSON.stringify(waitUnknown)}`);
     } finally {
@@ -160,12 +160,12 @@ async function refusedEnd() {
     assert.deepEqual(Object.keys(reply), ["error"], "the page is refused its turn");
     assert.ok(s.results().some((e) => e.withheld === reply.error), `the worker emits its withheld end on our surfaces: ${JSON.stringify(s.results())}`);
     const port = s.bg.connect("ml-sessions", { url: "chrome-extension://test/chat.html" });
-    port.send({ type: "events", sub: 1, hash: "page-run" });
+    port.send({ type: "events", sub: 1, hash: runIdOf("page-run") });
     await sleep(30);
     const ends = () => port.messages.filter((m) => m.type === "stream" && m.message?.type === "event" && m.message.event?.kind === "agent-result").map((m) => plain(m.message.event));
     assert.ok(ends().some((e) => e.withheld === reply.error), `the session's events hold the worker's withheld end: ${JSON.stringify(ends())}`);
     const before = ends();
-    const copy = { kind: "agent-result", id: "page-run", ts: Date.now(), save: false, session: { hash: "page-run", turn: 0 }, summary: "", steps: 0, hitCap: false, error: reply.error };
+    const copy = { kind: "agent-result", id: runIdOf("page-run"), ts: Date.now(), save: false, session: { hash: runIdOf("page-run"), turn: 0 }, summary: "", steps: 0, hitCap: false, error: reply.error };
     return { s, reply, ends, before, copy };
 }
 
@@ -186,9 +186,9 @@ function panel(bg) {
 function row(bg) {
     const port = bg.connect("ml-sessions", { url: "chrome-extension://test/chat.html" });
     port.send({ type: "sessions" });
-    return () => port.messages.map((m) => (m?.type !== "index" ? null : m.update.type === "upsert" ? m.update.session : (m.update.sessions ?? []).find((x) => x.id.hash === "page-run"))).filter((x) => x?.id.hash === "page-run").at(-1);
+    return () => port.messages.map((m) => (m?.type !== "index" ? null : m.update.type === "upsert" ? m.update.session : (m.update.sessions ?? []).find((x) => x.id.hash === runIdOf("page-run")))).filter((x) => x?.id.hash === runIdOf("page-run")).at(-1);
 }
-const pageEnd = (over) => ({ kind: "agent-result", id: "page-run", ts: Date.now(), save: false, session: { hash: "page-run", turn: 1 }, summary: "the page's end", steps: 1, hitCap: false, ...over });
+const pageEnd = (over) => ({ kind: "agent-result", id: runIdOf("page-run"), ts: Date.now(), save: false, session: { hash: runIdOf("page-run"), turn: 1 }, summary: "the page's end", steps: 1, hitCap: false, ...over });
 const postEnd = async (s, event) => { for (const type of ["ML_DEBUG_EVENT", "ML_SESSION_EVENT"]) await s.bg.send({ type, event }, s.sender()); await sleep(20); };
 
 test("RED TEAM answer gate: during and after a later turn of the run, the page's end is refused whichever turn it claims", T, async () => {
@@ -198,8 +198,8 @@ test("RED TEAM answer gate: during and after a later turn of the run, the page's
     const before = ends().length;
     const during = [];
     const pageTries = async () => {
-        await postEnd(s, pageEnd({ session: { hash: "page-run", turn: 1 }, summary: "PAGE END CLAIMING THE REFUSED TURN", steps: 1, error: "" }));
-        await postEnd(s, pageEnd({ session: { hash: "page-run", turn: 2 }, summary: "PAGE END CLAIMING THE NEXT TURN", steps: 2, error: "" }));
+        await postEnd(s, pageEnd({ session: { hash: runIdOf("page-run"), turn: 1 }, summary: "PAGE END CLAIMING THE REFUSED TURN", steps: 1, error: "" }));
+        await postEnd(s, pageEnd({ session: { hash: runIdOf("page-run"), turn: 2 }, summary: "PAGE END CLAIMING THE NEXT TURN", steps: 2, error: "" }));
         during.push(...ends().slice(before).map((e) => e.summary));
     };
     const next = await s.turn([call("NEXT", { during: pageTries })], "NEXT-ANSWER");
@@ -212,7 +212,7 @@ test("RED TEAM answer gate: during and after a later turn of the run, the page's
     assert.deepEqual(during, [], `no page end was taken while the next turn ran: ${JSON.stringify(during)}`);
     const settled = ends(), rowSettled = listed();
     await postEnd(s, pageEnd({ summary: "PAGE END AFTER THE TURN", steps: 3, error: "" }));
-    await postEnd(s, pageEnd({ session: { hash: "page-run", turn: 2 }, summary: "PAGE END AFTER THE TURN", steps: 3, error: "" }));
+    await postEnd(s, pageEnd({ session: { hash: runIdOf("page-run"), turn: 2 }, summary: "PAGE END AFTER THE TURN", steps: 3, error: "" }));
     assert.deepEqual(ends(), settled, `no page end is taken after the next turn: ${JSON.stringify(ends().slice(before))}`);
     assert.deepEqual(listed(), rowSettled, "the card's row stays the worker's");
 });
@@ -229,7 +229,7 @@ test("RED TEAM answer gate: a page refused its turn's answer cannot put another 
 test("RED TEAM answer gate: a new worker over the same storage still refuses the page an end of the run it was refused, the waking event included", T, async () => {
     const { s } = await refusedEnd();
     const local = structuredClone(plain(s.bg.localStore)), kept = structuredClone(plain(s.bg.sessionStore));
-    assert.deepEqual(kept.ml_ends_withheld, ["page-run"], `the mark is in storage.session under ml_ends_withheld: ${JSON.stringify(kept.ml_ends_withheld)}`);
+    assert.deepEqual(kept.ml_ends_withheld, [runIdOf("page-run")], `the mark is in storage.session under ml_ends_withheld: ${JSON.stringify(kept.ml_ends_withheld)}`);
     const cold = (stored) => {
         const bg = loadBackground({
             config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off", cdp: false },
@@ -242,7 +242,7 @@ test("RED TEAM answer gate: a new worker over the same storage still refuses the
     const fresh = cold(kept);
     // Sent at once: nothing has let the new worker read its storage yet.
     void fresh.bg.send({ type: "ML_DEBUG_EVENT", event: pageEnd({ summary: "PAGE END AFTER EVICTION" }) }, s.sender());
-    void fresh.bg.send({ type: "ML_DEBUG_EVENT", event: pageEnd({ id: "other-run", session: { hash: "other-run", turn: 1 }, summary: "ANOTHER RUN'S PAGE END" }) }, s.sender());
+    void fresh.bg.send({ type: "ML_DEBUG_EVENT", event: pageEnd({ id: runIdOf("other-run"), session: { hash: runIdOf("other-run"), turn: 1 }, summary: "ANOTHER RUN'S PAGE END" }) }, s.sender());
     await sleep(100);
     const told = fresh.told().map((e) => e.summary);
     assert.ok(told.includes("ANOTHER RUN'S PAGE END"), `control: a run never refused takes its page's end: ${JSON.stringify(told)}`);
@@ -259,7 +259,7 @@ test("RED TEAM answer gate: a new worker over the same storage still refuses the
 test("RED TEAM answer gate: control: a refused run's page agent event is judged as before, and a run never refused takes its page's end", T, async () => {
     const { s } = await refusedEnd();
     const told = panel(s.bg);
-    const start = { kind: "agent", id: "page-run", ts: Date.now(), save: false, session: { hash: "page-run", turn: 0 }, task: "do it", model: "m", maxSteps: 3 };
+    const start = { kind: "agent", id: runIdOf("page-run"), ts: Date.now(), save: false, session: { hash: runIdOf("page-run"), turn: 0 }, task: "do it", model: "m", maxSteps: 3 };
     const before = told().filter((e) => e.kind === "agent").length;
     await s.bg.send({ type: "ML_DEBUG_EVENT", event: start }, s.sender());
     await sleep(50);
@@ -293,9 +293,9 @@ test("RED TEAM answer gate: a tab the browser reports no document for is not ref
     // A run another site's page started is still not this page's to continue.
     s.bg.localStore.ml_site_agents = { [SITE]: "always", [OTHER_SITE]: "always" };
     let release; const held = new Promise((r) => { release = r; });
-    const otherTurn = s.turn([{ name: "site_tool", args: { code: "HOLD" }, during: () => held }], "other done", { sender: sender8, runId: "other-run" });
+    const otherTurn = s.turn([{ name: "site_tool", args: { code: "HOLD" }, during: () => held }], "other done", { sender: sender8, runId: runIdOf("other-run") });
     assert.ok(await until(() => s.sent.includes("HOLD")), "the other site's run is live and held at its tool call");
-    const claim = await s.bg.send({ type: "RESUME_RUN", payload: { runId: "other-run", task: "steal" } }, s.sender()).then(plain);
+    const claim = await s.bg.send({ type: "RESUME_RUN", payload: { runId: runIdOf("other-run"), task: "steal" } }, s.sender()).then(plain);
     release();
     const done = await otherTurn;
     assert.ok(has(done, "other done"), "the other site's own run still finishes");
