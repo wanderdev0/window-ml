@@ -12,7 +12,8 @@
 // The real worker under a fake `self` (name "readonly", a message listener, a recorded postMessage) and the real
 // Pyodide in Node (dist/pyodide/; the rows skip without it, and the `after` zero-row guard fails the file when it is
 // present or in CI), as tests/redteam-python-hold.test.mjs drives it. The Stop at `started` is written in the worker's
-// started post; the mid-cell Stop comes from a Worker thread released at `started`, so no row depends on worker boot.
+// started post; the mid-cell Stop comes from a Worker thread released when the cell's first statement asks for a name in
+// a directory of the test's own, so no row depends on worker boot or a delay.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -95,10 +96,11 @@ function stockHandler() {
 const resetStock = (run) => cell("import signal\nsignal.signal(signal.SIGINT, signal.default_int_handler)\nreturn 1", { run });
 
 /**
- * A worker thread already booted, released by the `started` hook, that sets the Stop ms after started. `fired` is 1
- * once the Stop was written, so a test can fail rather than leave a late timer for the next row.
+ * A worker thread already booted, released by the test once the cell's first statement has begun, that writes the Stop
+ * on its next tick. `fired` is 1 once the Stop was written, so a test can fail rather than leave a late timer for the
+ * next row.
  */
-async function midStop(ms = 30) {
+async function midStop() {
     const go = new Int32Array(new SharedArrayBuffer(8));
     const ready = new Int32Array(new SharedArrayBuffer(8));
     const fired = new Int32Array(new SharedArrayBuffer(8));
@@ -106,8 +108,8 @@ async function midStop(ms = 30) {
         const { workerData: d } = require("node:worker_threads");
         Atomics.store(new Int32Array(d.ready), 0, 1);
         Atomics.wait(new Int32Array(d.go), 0, 0, 10000);
-        setTimeout(() => { Atomics.store(d.flag, 0, 2); Atomics.store(new Int32Array(d.fired), 0, 1); }, d.ms);
-    `, { eval: true, execArgv: [], workerData: { go: go.buffer, ready: ready.buffer, fired: fired.buffer, flag, ms } });
+        setTimeout(() => { Atomics.store(d.flag, 0, 2); Atomics.store(new Int32Array(d.fired), 0, 1); }, 0);
+    `, { eval: true, execArgv: [], workerData: { go: go.buffer, ready: ready.buffer, fired: fired.buffer, flag } });
     w.unref();
     await until(() => Atomics.load(ready, 0) === 1, 5000, "the mid-cell Stop worker to boot");
     return { start: () => { Atomics.store(go, 0, 1); Atomics.notify(go, 0); }, fired };
@@ -332,7 +334,7 @@ test("RED TEAM (launch-hold): an approved handler called after the launch of an 
             const run = `lh-mid-asym-${v.name}`;
             await resetStock(run);
             assert.equal((await cell(v.set, { run })).ok, true, v.name);
-            const timer = await midStop(0);
+            const timer = await midStop();
             let released = 0;
             onLookup = () => { released += 1; timer.start(); };
             let r;
@@ -415,25 +417,41 @@ def mine(n, f):
     hits.append(n)
 signal.signal(signal.SIGINT, mine)
 return 1`;
-    for (const timing of ["started", "30ms"]) {
-        const run = `lh-outside-handler-${timing}`;
-        await resetStock(run);
-        assert.equal((await cell(SET, { run })).ok, true, timing);
-        let timer = null;
-        if (timing === "started") {
-            const r = await cell(OUT_WAIT, { run, start: stop });
-            clearStop();
+    // The cell's first statement asks for a name in a directory of the test's own; the lookup hook on that directory
+    // releases the Stop worker with no delay, so the Stop is written after the cell's first statement has begun.
+    const SIG_DIR = "/tmp/wml-lh-sig-out";
+    const SIG_PATH = SIG_DIR + "/x";
+    py.FS.mkdirTree(SIG_DIR);
+    const dir = py.FS.lookupPath(SIG_DIR).node;
+    const ops = dir.node_ops;
+    let onLookup = null;
+    dir.node_ops = { ...ops, lookup(parent, name) { const f = onLookup; onLookup = null; f?.(); return ops.lookup(parent, name); } };
+    const MID = `import os\nos.path.exists(${JSON.stringify(SIG_PATH)})\nimport time\nend = time.monotonic() + 0.4\nwhile time.monotonic() < end: pass\nprint('ran on')`;
+    try {
+        for (const timing of ["started", "mid-cell"]) {
+            const run = `lh-outside-handler-${timing}`;
+            await resetStock(run);
+            assert.equal((await cell(SET, { run })).ok, true, timing);
+            let r;
+            if (timing === "started") {
+                r = await cell(OUT_WAIT, { run, start: stop });
+                clearStop();
+            } else {
+                const timer = await midStop();
+                let released = 0;
+                onLookup = () => { released += 1; timer.start(); };
+                try { r = await cell(MID, { run }); } finally { onLookup = null; }
+                if (!released) timer.start();
+                if (!Atomics.load(timer.fired, 0)) await until(() => Atomics.load(timer.fired, 0) === 1, 5000, `${timing}: the mid-cell Stop to be sent`);
+                clearStop();
+                assert.equal(released, 1, `${timing}: the cell's first statement asked for the name: looked up ${released}, answer ${JSON.stringify(r)}`);
+                assert.equal(Atomics.load(timer.fired, 0), 1, `${timing}: the mid-cell Stop was sent`);
+            }
             assert.deepEqual({ ok: r.ok, out: r.stdout.trim() }, { ok: true, out: "ran on" }, `${timing}: ${JSON.stringify(r)}`);
-        } else {
-            timer = await midStop(30);
-            const r = await cell(OUT_WAIT, { run, start: timer.start });
-            assert.equal(Atomics.load(timer.fired, 0), 1, "the mid-cell Stop was sent");
-            clearStop();
-            assert.deepEqual({ ok: r.ok, out: r.stdout.trim() }, { ok: true, out: "ran on" }, `${timing}: ${JSON.stringify(r)}`);
+            assert.deepEqual((await cell("return [hits, signal.getsignal(2) is mine]", { run })).value, [[2], true], `${timing}: inspect`);
+            await resetStock(run);
         }
-        assert.deepEqual((await cell("return [hits, signal.getsignal(2) is mine]", { run })).value, [[2], true], `${timing}: inspect`);
-        await resetStock(run);
-    }
+    } finally { dir.node_ops = ops; }
 });
 
 // guards: a Stop read at started before a cell that fails to launch ends a stock cell with KeyboardInterrupt and
