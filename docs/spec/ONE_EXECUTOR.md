@@ -208,7 +208,7 @@ This removes facts 2 and 3.
 | one at a time | a resource (`tab`, `kernel`) is held by one task; the cell queue is its wait list |
 | bound to the turn | exec and fetch tasks |
 | bound to its cell | an ordinary `ml.sh` process: a cancel of the cell ends it; what a Stop of the turn and a turn that ends normally do to it is the plan's to state (`ASYNC_CALLS.md` "(b)", item 3) |
-| bound to the run | an `ml.sh` process started explicitly as background; an approved Python cell's leftovers |
+| bound to the run | an `ml.sh` process started explicitly as background; what an approved Python or no-tab JavaScript cell left running |
 | parent and children | cancelling a cell cancels what it started, an ordinary `ml.sh` process included; one started explicitly as background belongs to the run |
 | a wait that cannot end | refused at the call: self-await, a cycle, awaiting the cell queued behind you |
 

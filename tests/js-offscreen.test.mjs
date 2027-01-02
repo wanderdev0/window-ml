@@ -389,3 +389,95 @@ test("control: a relay that resolves with an answer is passed to the cell unchan
         await js.answer;
     } finally { sendReply = () => undefined; }
 });
+
+// --- what a cell left running ---
+
+const keepFrom = (from = 1) => ({ capMs: 600_000, from });
+/** A cell whose script settled with a call open: its answer said `kept`. */
+async function keptCell(run, client, keep = keepFrom()) {
+    const answer = send({ type: "JS_RUN", run, script: "return 1", wire: { client, keep } });
+    await tick();
+    const w = jsWorkers().findLast((x) => x.posts.some((p) => p.script !== undefined && !p.answered));
+    const post = w.posts.findLast((p) => p.script !== undefined);
+    post.answered = true;
+    w.reply(done(post.id, { kept: true }));
+    return { answer: await answer, w, post };
+}
+const LEFT = { ok: true, answered: 1, failed: 0, logs: [], droppedLogChars: 0, broken: false };
+
+test("a kept cell's end is the answer to the service worker's own question, whether it asked before or after, and is told once", async () => {
+    for (const asksFirst of [true, false]) {
+        const c = `mlw-kept-${asksFirst}`, k = await keptCell(`k-${asksFirst}`, c);
+        assert.equal(k.answer.kept, true);
+        let asked = asksFirst ? send({ type: "JS_LEFT", client: c }) : null;
+        const before = sentToWorker.length;
+        k.w.reply({ id: k.post.id, left: LEFT });
+        await tick();
+        assert.equal(sentToWorker.length, before, "nothing is sent to the service worker unasked");
+        asked ??= send({ type: "JS_LEFT", client: c });
+        assert.deepEqual(await asked, LEFT);
+        assert.equal(await send({ type: "JS_LEFT", client: c }), null, "and read once");
+    }
+});
+
+test("a kept cell's calls still go out on its handle, its lines are read and its cancel ends it", async () => {
+    const k = await keptCell("k-live", "mlw-live");
+    k.w.reply({ id: k.post.id, mlCall: { seq: 3, call: "config", args: [] } });
+    await tick();
+    assert.deepEqual([mlCalls().at(-1).client, mlCalls().at(-1).seq], ["mlw-live", 3]);
+    k.w.reply({ id: k.post.id, late: { level: "log", text: "later" } });
+    assert.deepEqual(await send({ type: "JS_TAIL", client: "mlw-live" }), ["later"]);
+    const left = send({ type: "JS_LEFT", client: "mlw-live" });
+    assert.equal(await send({ type: "JS_CANCEL", client: "mlw-live" }), true);
+    assert.equal((await left).stop, "cancelled");
+    assert.equal(k.w.terminated, true);
+    assert.equal(await send({ type: "JS_TAIL", client: "mlw-live" }), null);
+    const calls = mlCalls().length;
+    k.w.reply({ id: k.post.id, mlCall: { seq: 4, call: "config", args: [] } });
+    assert.equal(mlCalls().length, calls, "a call after the cancel goes nowhere");
+});
+
+test("only the service worker's word reaches a kept cell: a tab's, another extension's and a page of ours are not answered", async () => {
+    const k = await keptCell("k-who", "mlw-who");
+    const others = [{ id: "test", tab: { id: 1 }, url: "https://site.example/" }, { id: "other" }, { id: "test", url: "chrome-extension://test/sidebar/chat.html" }, { id: "test", url: "chrome-extension://test/offscreen.html?x=1" }];
+    for (const sender of others) for (const type of ["JS_LEFT", "JS_TAIL", "JS_CANCEL"]) assert.equal(await send({ type, client: "mlw-who" }, sender), undefined, `${type} from ${JSON.stringify(sender)}`);
+    for (const sender of others) await send({ type: "JS_RUN", run: "k-who2", script: "return 1", wire: { client: "mlw-who2", keep: keepFrom(99) } }, sender);
+    assert.equal(k.w.terminated, false);
+    assert.deepEqual(await send({ type: "JS_TAIL", client: "mlw-who" }, { id: "test", url: "chrome-extension://test/background.js" }), [], "control: the service worker is, and the cell still runs");
+    await send({ type: "JS_CANCEL", client: "mlw-who" });
+});
+
+test("a cell of a later service worker ends what an earlier one's left, and its JS_LEFT finds nothing; the same start, an earlier one or none ends nothing", async () => {
+    const k = await keptCell("k-old", "mlw-old", keepFrom(200));
+    for (const from of [200, 150, Number.NaN]) {
+        const j = send({ type: "JS_RUN", run: `k-other-${from}`, script: "return 1", wire: { client: `mlw-o-${from}`, keep: keepFrom(from) } });
+        await tick();
+        const w = jsWorkers().at(-1);
+        w.reply(done(w.posts.at(-1).id));
+        await j;
+        assert.equal(k.w.terminated, false, String(from));
+    }
+    const j = send({ type: "JS_RUN", run: "k-new", script: "return 1", wire: { client: "mlw-new", keep: keepFrom(201) } });
+    await tick();
+    assert.equal(k.w.terminated, true);
+    assert.equal(await send({ type: "JS_LEFT", client: "mlw-old" }), null);
+    const w = jsWorkers().at(-1);
+    w.reply(done(w.posts.at(-1).id));
+    await j;
+});
+
+test("a keep whose from or capMs is not a finite number keeps nothing and drops no cell; other keys change nothing", async () => {
+    const k = await keptCell("k-num", "mlw-num", { ...keepFrom(250), more: "x" });
+    const bad = [];
+    for (const v of ["300", null, undefined, Number.NaN, Infinity, [300], true]) bad.push({ capMs: 600_000, from: v }, { capMs: v, from: 300 });
+    for (const [i, keep] of bad.entries()) {
+        const j = send({ type: "JS_RUN", run: `k-num-${i}`, script: "return 1", wire: { client: `mlw-num-${i}`, keep } });
+        await tick();
+        const w = jsWorkers().at(-1);
+        w.reply(done(w.posts.at(-1).id, { kept: true }));
+        assert.equal((await j).kept, undefined, `case ${i}: nothing of it is kept`);
+        assert.equal(await send({ type: "JS_LEFT", client: `mlw-num-${i}` }), null);
+        assert.equal(k.w.terminated, false, `case ${i}: the kept cell runs on`);
+    }
+    await send({ type: "JS_CANCEL", client: "mlw-num" });
+});

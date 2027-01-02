@@ -1063,6 +1063,25 @@ with one of two reasons in it, paid once by the call it answers. Characters, cou
 
 Not measured against a bench.
 
+## 2027-01-01: what a no-tab JavaScript cell left running (`src/agent/js-left.ts`, JS_SANDBOX.md)
+
+Nothing is added to a request: no description and no parameter changes. Each sentence is paid by the result it is in.
+Characters, counted from the strings, with a 7-character task id and single-digit counts.
+
+| Sentence | Characters | When |
+| --- | --- | --- |
+| "Still running: work this cell started is task t1a2b3c. It runs on after your answer. `task` can await or cancel it." | 115 | a cell that left `ml` calls open |
+| "Its unfinished calls were cancelled: this run already keeps 2 cells running in the background." | 94 | the same, with the run's two places taken |
+| "Everything this cell left running has ended. Calls answered after it returned: 2." | 81 | its end |
+| " 1 of them failed, the first: sh.run: Denied." | 45 | added to its end when a call answered an error |
+| "What this cell left running was ended. " and the bound's sentence | 39 and that | a bound ended it |
+| "What this cell left running was ended: the run's JavaScript sandbox had to be restarted." | 88 | its sandbox went |
+| "the cell and everything it left running have stopped. Calls it had already made are not undone." | 95 | a cancel |
+| "stopped: it reached the limit of 60 min" | 39 | the person's cap |
+| "It has printed nothing since its script returned." | 49 | a tail before any line |
+
+Not measured against a bench.
+
 ## The file-links sentence in an unattended run with `exec` (`FILE_LINKS_CLAUSE`, `src/agent/run-assembly.ts`)
 
 The read-only dialect has `ml.fs`'s reads, so an unattended run whose only code tool is `exec` can name a `/files/` path and

@@ -1379,8 +1379,10 @@ the coordinator first:
      pending, an `ml.sh` process included unless it was started explicitly as background. How far a cancel reaches depends on the engine:
      - With no page (QuickJS, `docs/spec/JS_SANDBOX.md`): everything. Each cell has a runtime of its own, so disposing it
        ends the script and every promise. The last child has ended when the runtime's job queue is empty and no wire call
-       of the cell is open. To build: the runtime is kept while children are pending, not disposed when the script
-       returns. This one is built first.
+       of the cell is open. Built: the runtime is kept while children are pending
+       ([`JS_SANDBOX.md`](JS_SANDBOX.md), "What a cell leaves running"). Its row ends `done` even when a call it made
+       failed, and counts those calls in its text. Python's row (not built) differs: a Task that
+       raised is known there, so that row ends `failed`. The QuickJS binding reports no rejection that nobody handled.
      - On a page (the browser's engine): in part. Running code is interrupted and the script's later `ml.*` calls are
        refused; a promise or timer that only touches the page may go on until the page changes, since JavaScript has no
        list of a script's pending promises. Open, for the plan: whether timers and a `fetch` of our own in the isolated
@@ -1519,8 +1521,8 @@ was not read.
   - Detached, it is a task, cancelled through the debugger at the turn's end, on a page change or at the cap, and
     every verdict refuses its later served calls.
   - Not detached: what refuses its late calls was not verified.
-- The JS sandbox (QuickJS): a fresh runtime per cell, disposed before the cell returns, so leftovers die with it.
-  This is the same guarantee as Python's (5).
+- The JS sandbox (QuickJS): a fresh runtime per cell, kept after the cell returns only while an `ml` call it
+  left open can still answer (item 3). Before item 3 was built it was disposed before the cell returned.
 
 **The recommendation the decision was made on.**
 - Build Q now: it costs little, and it is the round rule applied across turns.

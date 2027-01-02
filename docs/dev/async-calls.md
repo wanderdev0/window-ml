@@ -202,7 +202,7 @@ rules and the measurements behind them: docs/spec/ASYNC_CALLS.md, "Mode 1 on `ex
 - The lease gives the run its controls (`ExecLeaseCtl`): the console tap, present only while the run streams tool output
   (the tail ring, and the step's sink only while attached; `redteam-isolated` pins that a call opens no messaging or
   binding it would not otherwise, so with streaming off `task tail` answers `EXEC_TAIL_ABSENT`), `guard` over the call's server (every served call refused once a cancel began), `inner` around each `ml.sh`
-  call (its time is not charged), the sourceURL tag, and `onContext` for the CDP world.
+  and `ml.dynamicTools` call from its arrival (its time is not charged, so the exec does not detach during one), the sourceURL tag, and `onContext` for the CDP world.
 - The task is `pageBound` and `turnBound`. `settle` calls `endTurnTasksThenRelease`: with a turn-bound task running it
   cancels first and releases the debugger after (at most `EXEC_CANCEL_BOUND_MS`, through `releaseDebuggerAfter`, which
   leaves the attachment alone when anything called `ensureDebuggerAttached` meanwhile: a new turn's), otherwise it
@@ -220,6 +220,27 @@ rules and the measurements behind them: docs/spec/ASYNC_CALLS.md, "Mode 1 on `ex
   and `Debugger.setBreakpointsActive` are taken at once, `Debugger.disable` and `Debugger.enable` only when the thread frees.
   So a cancel that begins while the last one's domain is being enabled again waits for that (`again`, at most
   `EXEC_TERMINATE_MS`), and an arm let go of before its enable is answered leaves the domain on for a newer arm.
+
+## What a JavaScript cell of a run with no page leaves running
+
+Such a cell is never leased by time. Its script settles, its step answers, and only what it left (an `ml` call still open,
+and the code awaiting it) becomes a task ([`JS_SANDBOX.md`](../spec/JS_SANDBOX.md), "What a cell leaves running").
+
+- **js-cell.ts** decides at the settle: a call is open and the script was not stopped, so it asks `keep()`. A kept runtime
+  is pumped until no call is open, then disposed. `cancel()` ends it where it waits.
+- **js-worker.ts** holds the count bound (`JS_KEPT_MAX`) and posts a kept cell's answer before anything else about it.
+- **js-host.ts** keeps the kept cells beside the one in flight. A kill is for one cell's running time, but ends the worker,
+  so its other cells read that the sandbox went and a queued script starts on a fresh worker. The host has its own copy of
+  the cap, for a service worker that is gone.
+- **offscreen.ts** answers `JS_LEFT` when the cell has ended. The end is the reply to the service worker's own question, so
+  the service worker takes no new message for it.
+- **sw-js-left.ts** makes the task right after the stop check, with no wait between. It moves the step's waiting asks to the
+  task before the step's DONE, and marks the cell's wire client, which stays open until the end.
+- **A call still being judged when its cell detaches is that task's, for its ask and its cancel.** Its context carries a
+  reader of the client's mark (`lateTask`), asked where the ask is raised and where the call would start something.
+
+`JS_RUN` carries when the service worker started. The first cell of a later one ends what an earlier one's cells left:
+after a restart the task's row is `orphaned` and nobody could cancel them.
 
 ## A finished task starts a turn (rule 4b, slice C)
 

@@ -15,6 +15,7 @@ import { pageToolFacts, pageToolPolicy } from "./sw-policies";
 import { dropPageTools, pageToolsDropOf, pageToolsOf } from "./sw-runs";
 import { raiseAsk, noteAskOutcome } from "./sw-asks";
 import type { StopCheck } from "./sw-call-dispatch";
+import { callTaskEnded } from "./sw-tasks";
 import { recordRunLog } from "./sw-run-log";
 import { runCovered } from "./run-covered";
 import { privacyRefusal } from "./sw-privacy";
@@ -149,6 +150,7 @@ export async function pageToolCall(ctx: DynamicCallCtx, name: string, args: Reco
     const opts = { isServerTool: (n: string) => hasRemoteTool(runId, n) };
     const facts = await pageAskFacts(held, name, args, forms, {}, opts);
     if (!facts) throw refused(PAGE_REFUSAL.unshowable(name));
+    if (ctx.lateTask?.() !== undefined) throw refused(PAGE_REFUSAL.detached(name));
     const verdict = pageToolPolicy(runId, pageToolFacts(held.origin, name, await pageToolDescriptor(tool), args));
     if (verdict.decision === "deny") throw refused(verdict.text);
     let askId: string | undefined;
@@ -176,6 +178,7 @@ export async function pageToolCall(ctx: DynamicCallCtx, name: string, args: Reco
     try {
         // The person may have taken minutes: where the tab is, once more, and the document that check read is the one sent to.
         const documentId = await samePlace(runId, host, name, held.origin);
+        if (callTaskEnded(runId, ctx)) throw refused(PAGE_REFUSAL.detached(name));
         try { answer = await host.send({ runId, name, args: facts.args, offered: true, offerId: held.offerId }, documentId, ctx.stopped) as typeof answer; }
         catch (e) { undelivered = (e as Error)?.message || String(e); }
         if (undelivered !== undefined || !answer || answer.offerStale === true) {

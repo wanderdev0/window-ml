@@ -23,7 +23,7 @@ import { fetchUrlFor } from "./sw-fetch-url";
 import { fetchKey } from "../fetch-canon";
 import { recordRunLog } from "./sw-run-log";
 import type { FetchResult, WireRealm } from "../contract";
-import { taskCallEnded, taskEndedRefusal } from "./sw-tasks";
+import { callTaskEnded, taskEndedRefusal } from "./sw-tasks";
 import { clientTurnStopped } from "./sw-call-dispatch";
 
 /** The longest URL `ml.fetch` takes from a cell. */
@@ -43,6 +43,8 @@ export interface FetchCallCtx {
     site?: import("../ask-site").SiteOfCall;
     /** The detached task the call is from, when its code's client is marked: its ask is that task's. */
     task?: import("./ml-wire-serve").CallTask;
+    /** The task its code is now (sw-asks.ts `AskRequest.lateTask`): the code may detach while the call is judged. */
+    lateTask?: () => string | undefined;
     /** Whether the code's turn is stopped and the code never detached, read right before the request. */
     stopped?: () => boolean;
     /** Charge the answer's size to the code's one budget. */
@@ -61,7 +63,7 @@ export type FetchAnswer = Pick<FetchResult, "url" | "status" | "ok" | "type" | "
 export function fetchMemberFor(client: WireClient, charge: (chars: number) => void, task?: CallTask): WireMember | undefined {
     const run = client.run;
     if (!run || !isWorkerRun(run)) return undefined;
-    const ctx = (): FetchCallCtx => ({ runId: run, realm: client.realm, ...(client.step ? { step: { seq: client.step.seq } } : {}), ...(client.deadline ? { deadline: client.deadline } : {}), ...(task ? { task } : {}), stopped: () => clientTurnStopped(client), charge });
+    const ctx = (): FetchCallCtx => ({ runId: run, realm: client.realm, ...(client.step ? { step: { seq: client.step.seq } } : {}), ...(client.deadline ? { deadline: client.deadline } : {}), ...(task ? { task } : {}), lateTask: () => client.task, stopped: () => clientTurnStopped(client), charge });
     return { run: (url: unknown, opts?: unknown) => fetchCall(ctx(), [url, opts]), at: (site, url: unknown, opts?: unknown) => fetchCall({ ...ctx(), site: { ...site, call: "ml.fetch" } }, [url, opts]) };
 }
 
@@ -143,7 +145,7 @@ export async function fetchCall(ctx: FetchCallCtx, args: readonly unknown[]): Pr
         return crossing(ctx, hit);
     }
     /** Whether the code's task ended, or its turn was stopped. */
-    const ended = (): boolean => (!!ctx.task && taskCallEnded(ctx.runId, ctx.task.id)) || ctx.stopped?.() === true;
+    const ended = (): boolean => callTaskEnded(ctx.runId, ctx) || ctx.stopped?.() === true;
     const refuseEnded = (): void => { if (ended()) throw new WireError("Denied", taskEndedRefusal(`ml.fetch(${JSON.stringify(url.slice(0, 200))})`)); };
     const j = judgeCall(ctx.runId, "fetch", fetchFacts(url, { spelled }));
     if (j.decision === "deny") throw new WireError("Denied", `ml.fetch(${JSON.stringify(url.slice(0, 200))}) is refused by a policy${j.by && j.by !== "builtin" ? ` (${saidLabel(j.by.label)})` : ""}`);
@@ -151,7 +153,7 @@ export async function fetchCall(ctx: FetchCallCtx, args: readonly unknown[]): Pr
     let askedNow = false;
     if (!cellFetchCovered(ctx.runId, url, spelled)) {
         if (!ctx.step) throw new WireError("Denied", `ml.fetch(${JSON.stringify(url.slice(0, 200))}) needs the person's approval, and this code has no step to ask on`);
-        const o = await raiseAsk(ctx.runId, ctx.step.seq, { kind: "fetch", consumer: "fetch", facts: fetchFacts(url, { spelled }), ...(ctx.deadline ? { deadline: ctx.deadline } : {}), ...(ctx.site ? { site: ctx.site } : {}), ...(ctx.task ? { task: ctx.task } : {}) });
+        const o = await raiseAsk(ctx.runId, ctx.step.seq, { kind: "fetch", consumer: "fetch", facts: fetchFacts(url, { spelled }), ...(ctx.deadline ? { deadline: ctx.deadline } : {}), ...(ctx.site ? { site: ctx.site } : {}), ...(ctx.task ? { task: ctx.task } : {}), ...(ctx.lateTask ? { lateTask: ctx.lateTask } : {}) });
         if (!o.allowed) throw new WireError("Denied", `ml.fetch(${JSON.stringify(url.slice(0, 200))}) was ${unapprovedWords(o)}`);
         refuseEnded();
         grantRunFetch(ctx.runId, url, false);

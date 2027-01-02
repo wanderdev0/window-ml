@@ -6,6 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { runOn } from "./isolated-harness.mjs";
+import { fakeNativeHost } from "./fake-native-host.mjs";
 
 const { isolatedWrapper, isolatedMembers } = await import("../src/sw/sw-isolated-exec.ts");
 const { isoServer, ISO_REFUSED, ISO_ASK_MAX } = await import("../src/sw/iso-channel.ts");
@@ -273,4 +274,65 @@ test("HOST: a registered value in the tool's answer reaches the script as the se
         result: `pass=${SECRET}`, onBg: (bg) => bg.setLocal({ ml_secret_registry: [{ name: "GH", value: SECRET }] }),
     });
     assert.deepEqual(answerOf(text), { raw: false, fake: true }, text);
+});
+
+// --- an exec's lease clock stands still from a call's arrival to its answer ---
+
+/**
+ * Run `js` in an isolated exec whose lease is 150 ms. From the script's start each settings read takes 600 ms, and the
+ * person answers each card after 600 ms.
+ * @returns the exec's result text, how many reads were held, and the step asks seen
+ */
+async function leasedRun(js, extra = {}) {
+    const asked = [];
+    let started = false, held = 0;
+    const slow = (f) => new Promise((r) => setTimeout(r, 600)).then(f);
+    const r = await runOn("userScripts", [{ name: "exec", args: { js, world: "isolated", expect_ms: 150 } }], {
+        ticks: 12_000,
+        fetches: [],
+        bodies: { [TOOLS_URL]: JSON.stringify(SPECS), [execUrl("srv1")]: JSON.stringify({ tool_id: "srv1", name: "search", result: "R" }) },
+        types: { [TOOLS_URL]: "application/json", [execUrl("srv1")]: "application/json" },
+        configExtra: { commanderServerTools: ["srv1"], functionSurface: true },
+        onExecute: () => { started = true; },
+        onBg: (bg) => {
+            const sync = bg.context.chrome.storage.sync, get = sync.get;
+            sync.get = (...a) => {
+                if (!started) return get.apply(sync, a);
+                held++;
+                const cb = typeof a.at(-1) === "function" ? a.pop() : null;
+                const p = slow(() => get.apply(sync, a));
+                if (cb) { void p.then(cb); return undefined; }
+                return p;
+            };
+        },
+        onStep: (bg, ev) => {
+            for (const a of ev.asks ?? []) {
+                if (a.state !== "pending" || asked.some((x) => x.id === a.id)) continue;
+                asked.push(a);
+                void slow(() => bg.send({ type: "SET_APPROVAL", payload: { runId: ev.id, seq: ev.seq, ask: a.id, decision: true } }));
+            }
+        },
+        ...extra,
+    });
+    return { text: r.results[0], held, asked };
+}
+
+test("HOST: an ml.dynamicTools call whose settings read and card each outlast the exec's lease: the exec stays attached, the card is the step's, and the answer is the step's result", HT, async () => {
+    const { text, held, asked } = await leasedRun(`return await ml.dynamicTools.srv1.search({ q: "x" });`);
+    assert.ok(held > 0, "control: a settings read was held past the lease");
+    assert.equal(answerOf(text), "R", text);
+    assert.equal(asked.length, 1, "one card, on the step");
+});
+
+test("HOST: an ml.sh call whose settings reads and card each outlast the exec's lease: the exec stays attached, the card is the step's, and the answer is the step's result", HT, async () => {
+    const host = fakeNativeHost({ done: () => ({ out: "built\n", err: "", code: 0 }) });
+    const { text, held, asked } = await leasedRun(`return (await ml.sh.run(["make", "all"])).code;`, { onNative: host.onNative, configExtra: { shellEnabled: true, shellRoots: ["/w/proj"] } });
+    assert.ok(held > 0, "control: a settings read was held past the lease");
+    assert.equal(answerOf(text), 0, text);
+    assert.equal(asked.length, 1, "one card, on the step");
+});
+
+test("HOST: the same exec waiting on its own code past the lease is detached, its call's answer not awaited: the lease is in force", HT, async () => {
+    const { text } = await leasedRun(`await ml.tasks.wait("t000000").catch(() => {}); await new Promise(() => {});`);
+    assert.match(String(text), /^Detached: exec detached as task t[0-9a-f]{6}/, text);
 });

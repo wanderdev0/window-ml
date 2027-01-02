@@ -75,9 +75,9 @@ table.
 - **A dedicated worker, `js-worker.ts`, started by the offscreen document** on the first approved cell, as the Python
   worker is (`offscreen.ts`). It is chrome-free. The offscreen document relays its `ML_CALL`s to the service worker, the
   path Python's ride.
-- **One QuickJS runtime per cell, thrown away after it.** An exec on a page keeps no namespace across calls either (the
-  page's own globals aside), and a fresh runtime means nothing a cell leaves behind can meet the next one. Keeping
-  state across cells, as Python's worker-hosted namespace does, is an open question below, not part of this spec.
+- **One QuickJS runtime per cell.** It is thrown away when the cell has ended: its script has settled, no job is queued
+  and no `ml` call of it is open. Nothing a cell leaves behind can meet the next one, which has a runtime of its own.
+  Keeping state across cells, as Python's worker-hosted namespace does, is an open question below, not part of this spec.
 - **The realm's globals are QuickJS's own intrinsics and two names:** `ml` and `console` (whose `log`, `warn`, `error`
   write to the cell's output). The engine's `std` and `os` modules are not loaded. There is no `fetch`, `XMLHttpRequest`,
   `WebSocket`, `importScripts`, `Worker`, `setTimeout`, `setInterval`, dynamic `import()` of anything (the module
@@ -247,12 +247,12 @@ every deep native path tried (the row "the stack bound"). The cost: plain JS rec
   worker, as data.
 
 **A cell waiting on the person.** `JS_CELL_MS` does not count time spent in an `ml` call, so a nested ask (an `ml.sh`
-call or an `ml.fetch` no policy decides) is bounded by its own deadline, not by the cell's. The cell holds a lease as a
-worker-hosted Python cell does ([`ASYNC_CALLS.md`](ASYNC_CALLS.md), mode 1), and a nested ask raised from it ends a
-margin before the cell's kill, counted from the cell's start: the rule #2318 builds for Python (the ask's deadline in
-`sw-asks.ts`, the lease in `py-lease.ts`; #2318 was not merged when this was written). An ask that reaches its deadline
-is answered as declined, and the call throws `Denied` in the script. Row: a cell whose `ml.sh` call asks and is never
-answered ends by the ask's deadline, before the cell's kill, with the call thrown as `Denied` and nothing started.
+call or an `ml.fetch` no policy decides) is bounded by its own deadline, not by the cell's. A nested ask ends after
+`ASK_WAIT_MS`, or 5 s before the person's `detachedTaskMaxMin` cap if that comes first. It does not end at
+`JS_CELL_MS`, which counts running time only: an ask held to 15 s of wall time ended under a cell that was still
+alive. An ask that reaches its deadline is answered as declined, and the call throws `Denied` in the script. Row: a
+cell whose `ml.sh` call asks and is never answered ends by the ask's deadline, before the cell's kill, with the call
+thrown as `Denied` and nothing started.
 
 **A cell's wall time is bounded (ruled 2026-12-09).** The offscreen document counts a cell's ENGINE time from the
 worker's marks (`run` while QuickJS executes, `wait` while it waits on an `ml` answer) and ends the worker once that
@@ -262,8 +262,23 @@ but each is bounded by its call's own end (an ask's deadline, a wire call's answ
 waits, each within its ask's deadline. The marks are posted by the worker's own code around the engine, never by
 anything the realm can call (red-team part B).
 
-A cell's pending jobs end with it: when the script's promise settles, or a bound stops it, the runtime is disposed, so
-a callback the script scheduled never runs after its result is sent.
+**What a cell leaves running.** The engine has no timers, so a promise left behind can move only when an open `ml` call
+answers. When the script settles with a call open, the step answers at once with the script's value or error, and the
+runtime is kept as one task of the run ([`ASYNC_CALLS.md`](ASYNC_CALLS.md) "(b)", item 3).
+
+- The row ends when no call is open and no job is queued. A promise still pending then can never settle.
+- It ends `done`, and its text counts the calls that answered an error: the engine's binding does not report a rejection
+  nobody handled. It ends `failed` at a bound, or when its sandbox is lost.
+- A kept cell spends what is left of its own `JS_CELL_MS`. Waiting is free. The cap is the person's `detachedTaskMaxMin`,
+  from the cell's start.
+- At most `JS_KEPT_MAX` (2: a placeholder with no measurement behind it, and no setting yet) runtimes are kept a run. Past
+  it, what the cell left is cancelled at its return and the result says so.
+- Its calls stay on its own client, with the same step budget, and are judged when made. An ask of one is the task's.
+- A turn's end and its Stop leave a kept cell running. A cancel, the cap, the session's release and a service worker
+  restart end it. A cancel disposes the runtime, so it reaches every promise of the cell, and undoes no call already made.
+- A script stopped by a bound keeps nothing.
+- In Jupyter a promise or task left by a cell runs on in the kernel and belongs to no cell. Here it stays a task of the
+  cell, because a row, a cancel and an approval need an owner.
 
 ## What the red-team pass must show
 

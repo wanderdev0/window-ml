@@ -196,7 +196,7 @@ export function shContextFor(client: WireClient, task?: CallTask): ShCallContext
     const ctl = runControllers.get(client.run);
     if (!ctl) return undefined;
     const run = client.run;
-    return { runId: run, seq: client.step.seq, local: { ...client.step.local }, signal: ctl.signal, tokens: sessionTokens(run), origin: () => turnByRun.get(run)?.()?.origin, ...(client.deadline ? { deadline: client.deadline } : {}), ...(task ? { task } : {}) };
+    return { runId: run, seq: client.step.seq, local: { ...client.step.local }, signal: ctl.signal, tokens: sessionTokens(run), origin: () => turnByRun.get(run)?.()?.origin, ...(client.deadline ? { deadline: client.deadline } : {}), ...(task ? { task } : {}), lateTask: () => client.task };
 }
 
 /**

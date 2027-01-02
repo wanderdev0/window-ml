@@ -565,7 +565,8 @@ test("guard: a no-tab exec's JS_RUN has exactly the keys type/run/script/wire, n
         await r.wait();
         assert.equal(msgs.length, 1, "control: the cell ran in the sandbox");
         assert.deepEqual(Object.keys(msgs[0]).sort(), ["run", "script", "type", "wire"]);
-        assert.deepEqual(Object.keys(msgs[0].wire), ["client"]);
+        assert.deepEqual(Object.keys(msgs[0].wire).sort(), ["client", "keep"]);
+        assert.deepEqual(Object.entries(msgs[0].wire.keep).map(([k, v]) => [k, typeof v]).sort(), [["capMs", "number"], ["from", "number"]], "what it may leave running: the cap and the worker's start, two numbers");
         const text = JSON.stringify(msgs[0]);
         assert.ok(!text.includes("http") && !text.includes("site.example"), `no URL, not even the former tab's: ${text}`);
     });

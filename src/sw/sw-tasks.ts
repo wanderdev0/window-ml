@@ -1560,6 +1560,17 @@ export function taskCallEnded(runId: string, id: string): boolean {
 }
 
 /**
+ * {@link taskCallEnded} for a call being judged: of the task it came from, else of the one its code has become since the
+ * call arrived. False while its code is still attached.
+ * @param runId the run
+ * @param call the task as the call arrived, and the reader of the code's own mark now
+ */
+export function callTaskEnded(runId: string, call: { task?: { id: string }; lateTask?: () => string | undefined }): boolean {
+    const id = call.task?.id ?? call.lateTask?.();
+    return id !== undefined && taskCallEnded(runId, id);
+}
+
+/**
  * The person pressed Stop on one task in the task list. Its executor's cancel runs, as `task cancel` does, and the task is
  * CLAIMED, so the executor's own end is dropped; it ends `cancelled`, or `orphaned` when the cancel was not confirmed. It
  * starts no turn: the model reads {@link PERSON_STOPPED} at its next one (or at the next step of the turn running now, or

@@ -206,6 +206,9 @@ export type AskRequest = { kind: string; placement?: Placement; why?: import("..
      *  at detach, never one a frame named) and when its call reached the worker (epoch ms), from which its wait counts.
      *  Set: the ask goes to the run's task asks ({@link hostTaskAsks}), not to a running step. */
     task?: { id: string; arrivedAt: number };
+    /** The task the call's code is NOW, read from the worker's mark on that code: a call that arrived attached is still
+     *  being judged when its code detaches, and its ask is then the task's. Worker code sets it, no frame. */
+    lateTask?: () => string | undefined;
     /** The ask may be answered after the step it was raised under has ended: only the arrival cards (sw-run-host.ts), which
      *  the next call's step waits on, set it, as a literal. Any other ask approved once its step is no longer running
      *  settles `ended` with {@link STEP_NOT_RUNNING} and its call is not made (docs/spec/ML_WIRE.md, "Per-call asking"). */
@@ -247,7 +250,10 @@ export const STEP_NOT_RUNNING = "no step of this run is running under that seq";
  * @returns the outcome
  */
 export function raiseAsk(runId: string, seq: number, ask: AskRequest): Promise<AskOutcome> {
-    if (ask.task) return raiseTaskAsk(runId, seq, ask, ask.task);
+    // Its code may have detached since the call arrived.
+    const late = ask.task ? undefined : ask.lateTask?.();
+    const task = ask.task ?? (late !== undefined ? { id: late, arrivedAt: Date.now() } : undefined);
+    if (task) return raiseTaskAsk(runId, seq, ask, task);
     const facts = plainCopy(ask.facts);
     // First: what the step's event keeps of the facts and of why it asks. Synchronous when the run keeps them as given.
     return withValues(runs.get(runId), ask, (values) => withKept(runs.get(runId), { facts, why: ask.why ? { ...ask.why } : undefined }, { facts: FACTS_WITHHELD, why: undefined },
@@ -310,6 +316,9 @@ function withValues<R>(run: Pick<AskRun, "values"> | undefined, ask: AskRequest,
  */
 function raiseKept(runId: string, seq: number, ask: AskRequest, facts: Record<string, unknown>, kept: Record<string, unknown>, why: AskRequest["why"], values?: readonly AskValue[]): Promise<AskOutcome> {
     const raisedAt = Date.now();
+    // Detached while the facts were being kept: there was no waiting ask to move yet ({@link moveStepAsks}).
+    const late = ask.lateTask?.();
+    if (late !== undefined) return raiseTaskKept(runId, seq, ask, { id: late, arrivedAt: raisedAt }, facts, kept, why, values)!;
     const run = runs.get(runId);
     const ended = (state: AskOutcome["state"], note: string): AskOutcome => ({ allowed: false, state, note, raisedAt, answeredAt: raisedAt, waitedMs: 0 });
     if (!run || run.signal.aborted) return Promise.resolve(ended("ended", "the run is not running here"));

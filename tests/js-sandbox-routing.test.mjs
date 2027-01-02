@@ -43,6 +43,8 @@ const OPEN_END = "open until P3 calls endJsRun at the run's end (the coordinator
 
 /** The value a played cell returns, so a row can tell the sandbox's answer from any other. */
 const SANDBOX_VALUE = "sandbox-answered-4417";
+/** The same answer with fields of its own. */
+const ok2 = (extra) => ({ ...ok(), ...extra });
 const ok = (value = SANDBOX_VALUE) => ({ ok: true, value, logs: [], droppedLogChars: 0, broken: false });
 
 /** What the played server and config hold for the plain `ml` members, each a value nothing else in the harness says. */
@@ -70,6 +72,7 @@ function servedAnswer(call) {
  * @param o.asks `({ seq, id, kind }) => boolean | null`: how the person answers a nested ask; absent, none is answered
  * @param o.sandbox `(msg, bg) => answer`: the offscreen document's answer to a JS_RUN; absent, the cell returns
  *  {@link SANDBOX_VALUE}
+ * @param o.left `(msg, bg) => answer`: the document's answer about a kept cell (`JS_LEFT`, `JS_CANCEL`, `JS_TAIL`)
  * @param o.wait false to return as soon as the run starts (a row that stops it itself)
  * @param o.onNative the native host, played (tests/fake-native-host.mjs)
  * @param o.indexedDB the store the worker starts with
@@ -80,7 +83,7 @@ function servedAnswer(call) {
  *  (every step gate shown), `asks` (every nested ask seen), `jsRuns`, `jsEnds`, `bodies()` (every request to the model),
  *  `tabSends()`, `injected()`, `port`, `live()`, `cancel()`, `stop()`
  */
-async function run({ calls = [], cfg = {}, local, gates, asks: askGate, sandbox, wait = true, onNative, indexedDB, resume, session, served = false } = {}) {
+async function run({ calls = [], cfg = {}, local, gates, asks: askGate, sandbox, wait = true, onNative, indexedDB, resume, session, served = false, left } = {}) {
     const script = [...calls];
     const cards = [], asks = [], jsRuns = [], jsEnds = [];
     const bg = loadBackground({
@@ -99,7 +102,7 @@ async function run({ calls = [], cfg = {}, local, gates, asks: askGate, sandbox,
             if (!call.url.includes("/chat/completions")) return jsonResponse({});
             const step = script.shift();
             if (!step) return jsonResponse({ choices: [{ message: { content: "done" } }] });
-            return jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: `c${Math.random()}`, type: "function", function: { name: step.name, arguments: JSON.stringify(step.args) } }] } }] });
+            return jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: `c${Math.random()}`, type: "function", function: { name: step.name, arguments: JSON.stringify(typeof step.args === "function" ? step.args(call.body.messages) : step.args) } }] } }] });
         },
         onTabMessage: async (_t, msg) => {
             if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
@@ -114,6 +117,7 @@ async function run({ calls = [], cfg = {}, local, gates, asks: askGate, sandbox,
     const send = bg.context.chrome.runtime.sendMessage;
     bg.context.chrome.runtime.sendMessage = async (msg, ...rest) => {
         if (msg?.type === "JS_RUN") { jsRuns.push(structuredClone(msg)); return sandbox ? sandbox(msg, bg) : ok(); }
+        if (left && ["JS_LEFT", "JS_CANCEL", "JS_TAIL"].includes(msg?.type)) return left(msg, bg);
         if (msg?.type === "JS_END_RUN") { jsEnds.push(structuredClone(msg)); return undefined; }
         return send(msg, ...rest);
     };
@@ -683,24 +687,168 @@ test("control for the rows that answer a nested ask: the harness answers one bot
     }
 });
 
-test("a cell whose ml.sh call asks and is never answered ends by the ask's deadline, before the cell's kill: Denied, nobody declined, nothing started", { timeout: 90000 }, async () => {
+test("a cell whose ml.sh call asks and is never answered waits to 5 s before the person's cap, past the cell's engine time: Denied, nobody declined, nothing started", { timeout: 90000 }, async () => {
     const host = fakeNativeHost();
     const seen = [];
-    let sentAt = 0, answeredAt = 0;
+    const waits = [];
     // `python3 x.py` under the root is decided by no policy, so the call asks (tests/ask-deadline-wire.test.mjs).
-    const r = await run({ calls: [exec(OUTSIDE[0])], gates: ALWAYS, onNative: host.onNative, cfg: { shellEnabled: true, shellRoots: ["/w/proj"] },
+    const r = await run({ calls: [exec(OUTSIDE[0])], gates: ALWAYS, onNative: host.onNative, cfg: { shellEnabled: true, shellRoots: ["/w/proj"], detachedTaskMaxMin: 1 },
         sandbox: async (msg, bg) => {
-            sentAt = Date.now();
+            // The ask's own timer is the one just under the cap; it is played at once and its length kept.
+            const real = bg.context.setTimeout;
+            bg.context.setTimeout = (f, ms, ...rest) => (ms > 50_000 && ms <= 55_000 ? (waits.push(ms), real(f, 50, ...rest)) : real(f, ms, ...rest));
             seen.push(await call(bg, msg.wire.client, msg.run, "sh.run", [["python3", "x.py"]]));
-            answeredAt = Date.now();
+            bg.context.setTimeout = real;
             return ok();
         } });
     assert.equal(r.jsRuns.length, 1, "control: the cell ran");
     const [a] = seen;
     assert.equal(a?.error?.code, "Denied", JSON.stringify(a));
-    assert.match(a.error.message, /not answered before this cell's time limit \(.*\) was near; nobody declined it/, `the deadline's text (${deadlineNote(JS_CELL_MS, true)})`);
-    assert.ok(answeredAt - sentAt < JS_CELL_MS + JS_KILL_MS, `the ask ended before the cell's kill: ${answeredAt - sentAt} ms`);
+    assert.match(a.error.message, /not answered before this cell's time limit \(.*\) was near; nobody declined it/, `the deadline's text (${deadlineNote(60_000, true)})`);
+    assert.equal(waits.length, 1, "one timer, of the cap less 5 s");
+    assert.ok(waits[0] > JS_CELL_MS + JS_KILL_MS);
     assert.ok(!host.calls.some((c) => c.call === "start"), "nothing was started");
+});
+
+// --- what a cell left running ---
+
+/** A played document that keeps every cell: `end(client, x)` ends one, `got` is what was asked about them. */
+function keeper() {
+    const got = [], ends = new Map();
+    const end = (client, x) => ends.get(client)?.({ ok: true, answered: 1, failed: 0, logs: [], droppedLogChars: 0, broken: false, ...x });
+    return { got, end, left: (msg) => {
+        got.push([msg.type, msg.client]);
+        if (msg.type === "JS_LEFT") return new Promise((res) => ends.set(msg.client, res));
+        if (msg.type === "JS_CANCEL") { end(msg.client, { ok: false, stop: "cancelled", message: "" }); return true; }
+        return ["printed later"];
+    } };
+}
+const task = (op, which = 0) => ({ name: "task", args: (messages) => ({ op, id: taskIds(messages)[which], ...(op === "await" ? { timeout_ms: 5000 } : {}) }) });
+/** The Tasks tab's rows, as plain objects of this realm. */
+const taskRows = async (bg) => JSON.parse(JSON.stringify((await bg.send({ type: "TASK_LIST" }, { url: PAGE.url, origin: "chrome-extension://test" })).data.rows));
+/** The ids of the tasks the model was told of, in order. */
+const taskIds = (messages) => messages.filter((m) => m.role === "tool").flatMap((m) => [...String(m.content).matchAll(/work this cell started is task (t[0-9a-f]+)/g)].map((x) => x[1]));
+const STILL = /\n\nStill running: work this cell started is task t[0-9a-f]{6}\. It runs on after your answer\. `task` can await or cancel it\.$/;
+
+test("a cell that left calls open answers with its value and the task's id; the model tails it, awaits it and reads its end and its lines", T, async () => {
+    const k = keeper();
+    const r = await run({ calls: [exec(OUTSIDE[0]), task("tail"), task("await")], gates: ALWAYS, sandbox: () => ok2({ kept: true }), left: (m) => {
+        if (m.type === "JS_TAIL") setTimeout(() => k.end(m.client, { answered: 2, failed: 1, first: { member: "sh.run", code: "Denied" }, logs: [{ level: "log", text: "printed later" }] }), 50);
+        return k.left(m);
+    } });
+    const [cell, tail, end] = r.results();
+    assert.ok(cell.startsWith(SANDBOX_VALUE), cell);
+    assert.match(cell, STILL);
+    assert.match(tail, /printed later/);
+    assert.match(end, /Everything this cell left running has ended\. Calls answered after it returned: 2\. 1 of them failed, the first: sh\.run: Denied\.\n\nconsole:\nprinted later/);
+    assert.match(end, /^task t[0-9a-f]{6} done/);
+});
+
+test("a script that threw with a call open reads its error, then that the rest still runs", T, async () => {
+    const k = keeper();
+    const r = await run({ calls: [exec(OUTSIDE[0]), task("cancel")], gates: ALWAYS, sandbox: () => ok2({ ok: false, stop: "threw", message: "Error: boom", kept: true }), left: k.left });
+    assert.match(r.results()[0], /^Error: Error: boom/);
+    assert.match(r.results()[0], STILL);
+});
+
+test("at the count bound the cell's answer says its calls were cancelled, and no task is made", T, async () => {
+    const r = await run({ calls: [exec(OUTSIDE[0])], gates: ALWAYS, sandbox: () => ok2({ leftCancelled: true }) });
+    assert.equal(r.results()[0], `${SANDBOX_VALUE}\n\nIts unfinished calls were cancelled: this run already keeps 2 cells running in the background.`);
+});
+
+test("the model's cancel ends the cell in the document, and a call of it after that is refused", T, async () => {
+    const k = keeper();
+    const r = await run({ calls: [exec(OUTSIDE[0]), task("cancel")], gates: ALWAYS, sandbox: () => ok2({ kept: true }), left: k.left });
+    const { client } = r.jsRuns[0].wire;
+    assert.deepEqual(k.got, [["JS_LEFT", client], ["JS_CANCEL", client]]);
+    assert.match(r.results()[1], /^task t[0-9a-f]{6}: the cell and everything it left running have stopped\. Calls it had already made are not undone\.$/);
+    assert.ok((await call(r.bg, client, r.hash, "config")).error, "its wire is closed");
+});
+
+test("the turn's end leaves a kept cell running and its calls served; its end is then a finished task of the run", T, async () => {
+    const k = keeper();
+    const r = await run({ calls: [exec(OUTSIDE[0])], gates: ALWAYS, sandbox: () => ok2({ kept: true }), left: k.left });
+    const { client } = r.jsRuns[0].wire;
+    assert.ok(!r.live(), "the turn is over");
+    assert.deepEqual(k.got, [["JS_LEFT", client]], "nothing cancelled it");
+    const served = await call(r.bg, client, r.hash, "config");
+    assert.ok(served && !served.error, JSON.stringify(served));
+    const rows = () => taskRows(r.bg);
+    assert.deepEqual((await rows()).map((t) => [t.kind, t.status, t.owner.run]), [["exec", "running", r.hash]]);
+    k.end(client);
+    let row;
+    for (let i = 0; i < 500 && row?.status !== "done"; i++) { await tick(); [row] = await rows(); }
+    assert.equal(row.status, "done");
+    assert.ok((await call(r.bg, client, r.hash, "config")).error, "and its wire is closed");
+});
+
+test("a cell that was stopped while it ran keeps nothing: what it left is cancelled, and the run gets no task", T, async () => {
+    const k = keeper();
+    let release;
+    const r = await run({ calls: [exec(OUTSIDE[0])], gates: ALWAYS, wait: false, sandbox: () => new Promise((res) => { release = () => res(ok2({ kept: true })); }), left: k.left });
+    try {
+        assert.ok(await until(() => r.jsRuns.length === 1, 8000), "the cell started");
+        r.cancel();
+        assert.ok(await until(() => r.jsEnds.length > 0, 8000), "the Stop reached the document");
+        release();
+        assert.ok(await until(() => k.got.some(([t]) => t === "JS_CANCEL"), 8000), "what it left is cancelled");
+    } finally { r.stop(); release?.(); }
+    assert.deepEqual(await taskRows(r.bg), []);
+});
+
+// The call is made, and the cell returns that many turns later: before its ask is raised, while its facts are kept, after.
+for (const ticks of [0, 1, 3, 10, 30, 200]) test(`an ask of a cell's call waits as its task's, and the approval starts the call, when the cell returned ${ticks} turns after the call`, T, async () => {
+    const host = fakeNativeHost(), k = keeper();
+    let answered;
+    const r = await run({ calls: [exec(OUTSIDE[0]), task("await")], gates: ALWAYS, asks: () => null, onNative: host.onNative, cfg: { shellEnabled: true, shellRoots: ["/w/proj"] }, left: k.left, wait: false,
+        sandbox: async (msg, bg) => {
+            answered = call(bg, msg.wire.client, msg.run, "sh.run", [["python3", "x.py"]]);
+            for (let i = 0; i < ticks; i++) await tick();
+            return ok2({ kept: true });
+        } });
+    try {
+        assert.ok(await until(() => r.results().length >= 1 || r.script.length === 0, 8000), "the cell's answer reached the model while its ask waits");
+        const events = () => r.port.messages.map((m) => m.message?.event).filter((e) => e?.kind === "agent-task-ask");
+        assert.ok(await until(() => events().length > 0, 8000), "the ask is the task's now");
+        const ev = events().at(-1);
+        assert.ok(!host.calls.some((c) => c.call === "start"), "control: nothing started before the answer");
+        r.port.send({ type: "cmd", id: 7001, command: { type: "approval.answer", session: { runtime: "local", hash: r.hash }, seq: ev.ask.task.seq, decision: "approve", ask: ev.ask.id } });
+        assert.ok(await until(() => host.calls.some((c) => c.call === "start"), 8000), `approved, the process starts: ${JSON.stringify(ev).slice(0, 300)}`);
+        k.end(r.jsRuns[0].wire.client);
+        await until(() => r.script.length === 0 && !r.live(), 20000);
+        assert.equal(answered === undefined, false);
+    } finally { r.stop(); r.cancel(); }
+});
+
+test("a call still being judged when its cell returned starts nothing once the cell's task is cancelled, a policy's allow included", T, async () => {
+    const started = {};
+    for (const cancel of [false, true]) {
+        const host = fakeNativeHost(), k = keeper();
+        let go, asked = false;
+        const gate = new Promise((res) => { go = res; });
+        // The first thing the host is asked of the call waits, answer and all, until the gate opens.
+        const onNative = (name, e) => {
+            const to = host.onNative(name, e);
+            return to && ((msg) => { if (!asked && JSON.stringify(msg).includes("x.py")) { asked = true; void gate.then(() => to(msg)); } else to(msg); });
+        };
+        const r = await run({ calls: [exec(OUTSIDE[0]), task("await")], gates: ALWAYS, asks: () => null, onNative, cfg: { shellEnabled: true, shellRoots: ["/w/proj"] }, left: k.left, wait: false,
+            sandbox: async (msg, bg) => {
+                await bg.send({ type: "POLICIES", payload: { op: "add", consumer: "sh", effect: "allow", source: "() => true", label: "sh" } }, { url: "chrome-extension://test/chat.html", origin: "chrome-extension://test" });
+                void call(bg, msg.wire.client, msg.run, "sh.run", [["python3", "x.py"]]);
+                assert.ok(await until(() => asked, 8000), "the host was asked about the call");
+                return ok2({ kept: true });
+            } });
+        try {
+            let row;
+            for (let i = 0; i < 2000 && !row; i++) { await tick(); row = (await taskRows(r.bg))[0]; }
+            assert.ok(row, "the cell is a task");
+            if (cancel) await r.bg.send({ type: "TASK_CANCEL", payload: { session: `local:${r.hash}`, run: r.hash, id: row.id } }, { url: "chrome-extension://test/chat.html", origin: "chrome-extension://test" });
+            go();
+            started[cancel] = await until(() => host.calls.some((c) => c.call === "start"), cancel ? 1500 : 8000);
+            k.end(r.jsRuns[0].wire.client);
+        } finally { r.stop(); r.cancel(); }
+    }
+    assert.deepEqual(started, { false: true, true: false }, "control: not cancelled, it starts");
 });
 
 // --- the cell's wire is bound to its run and its cell ---

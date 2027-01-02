@@ -41,15 +41,16 @@ test("JS_RUN carries the run, the script and the handle of one open client: full
     const c = seen.client;
     assert.ok(c, "the client was open while the cell ran");
     assert.deepEqual([c.run, c.realm, c.from.kind, c.step, c.budget.left], ["r1", "full", "offscreen", STEP, STEP_BUDGET]);
-    // The cell's own bound (P3, ruling B): a JS cell is killed at JS_CELL_MS + JS_KILL_MS, so no ask outlives it.
-    assert.equal(c.deadline.limitMs, Math.min(clampDetachedMs(120_000), JS_CELL_MS));
+    // JS_CELL_MS counts the engine's time, so a cell waiting on the person is alive past it: the person's cap ends its asks.
+    assert.equal(c.deadline.limitMs, clampDetachedMs(120_000));
     assert.ok(c.deadline.at >= t0 + c.deadline.limitMs && c.deadline.at <= Date.now() + c.deadline.limitMs);
 });
 
-test("the ask deadline is the cell's own bound: a cap above the detached ceiling, none, or nonsense read JS_CELL_MS, and only a shorter cap is kept", async () => {
+test("the ask deadline is the person's cap, never the cell's engine time: past the ceiling reads the ceiling, none or nonsense the default", async () => {
     const { PY_DETACHED_MAX_MS } = await import("../src/python/py-lease.ts");
-    const cases = [[PY_DETACHED_MAX_MS + 60_000, JS_CELL_MS], [Number.MAX_SAFE_INTEGER, JS_CELL_MS], [undefined, JS_CELL_MS], [-1, JS_CELL_MS], [Number.NaN, JS_CELL_MS], ["600000", JS_CELL_MS],
-        [JS_CELL_MS + 1, JS_CELL_MS], [JS_CELL_MS - 1, JS_CELL_MS - 1], [5_000, 5_000]];
+    const cases = [[PY_DETACHED_MAX_MS + 60_000, PY_DETACHED_MAX_MS], [Number.MAX_SAFE_INTEGER, PY_DETACHED_MAX_MS],
+        ...[undefined, -1, Number.NaN, "600000"].map((v) => [v, clampDetachedMs(undefined)]),
+        [JS_CELL_MS + 1, JS_CELL_MS + 1], [JS_CELL_MS - 1, JS_CELL_MS - 1], [120_000, 120_000]];
     for (const [detachedMaxMs, want] of cases) {
         let limitMs;
         onSend = async (m) => { limitMs = wireClient(m.wire.client)?.deadline.limitMs; return ok(); };
@@ -153,6 +154,68 @@ test("the result carries the cell's calls by member, read from its client", asyn
     };
     const r = await runJsCell({ run: "r7", script: "x" });
     assert.deepEqual(r.wire, [{ member: "config", calls: 2 }, { member: "sh.run", calls: 1 }]);
+});
+
+// --- what a cell left running ---
+
+/** A kept cell on a played document: `left(x)` answers its JS_LEFT, `got` is every message sent about it. */
+async function keptCell(o = {}) {
+    const got = [];
+    let left, gone;
+    const ended = new Promise((r, x) => { left = r; gone = x; });
+    const deps = { ensure: async () => {}, forget() {}, open: openWireClient, send: async (m) => {
+        if (m.type === "JS_RUN") return ok({ kept: true });
+        got.push([m.type, m.client, !!wireClient(m.client)]);
+        if (m.type === "JS_LEFT") return ended;
+        return o[m.type]?.();
+    } };
+    const r = await runJsCell({ run: "r-kept", script: "x" }, deps);
+    return { r, got, left, gone };
+}
+const END = { ok: true, answered: 1, failed: 0, logs: [], droppedLogChars: 0, broken: false };
+
+test("a kept cell's client stays open until the document answers how it ended, and is closed by then", async () => {
+    const k = await keptCell();
+    assert.equal(k.r.value, 1);
+    assert.ok(wireClient(k.r.left.handle), "open while it is kept");
+    assert.deepEqual(k.got, [["JS_LEFT", k.r.left.handle, true]], "its end is asked for at once, by its handle");
+    k.left(END);
+    assert.deepEqual(await k.r.left.ended, END);
+    assert.equal(wireClient(k.r.left.handle), undefined);
+});
+
+test("a kept cell whose document is gone, or answers nothing a cell's end is, ended with its sandbox, and its client is closed", async () => {
+    for (const end of [(k) => k.gone(new Error("The message port closed before a response was received.")), (k) => k.left(null), (k) => k.left({ data: 1 })]) {
+        const k = await keptCell();
+        end(k);
+        const e = await k.r.left.ended;
+        assert.deepEqual([e.ok, e.stop], [false, "lost"]);
+        assert.equal(wireClient(k.r.left.handle), undefined);
+    }
+});
+
+test("a kept cell's cancel closes its client before the document hears of it, and a document that is gone is no error", async () => {
+    for (const JS_CANCEL of [async () => true, () => Promise.reject(new Error("Receiving end does not exist"))]) {
+        const k = await keptCell({ JS_CANCEL });
+        await k.r.left.cancel();
+        assert.deepEqual(k.got.at(-1), ["JS_CANCEL", k.r.left.handle, false]);
+    }
+});
+
+test("a kept cell's lines are the document's, and null when it has none or is gone", async () => {
+    for (const [JS_TAIL, want] of [[async () => ["a", "b"], ["a", "b"]], [async () => null, null], [() => Promise.reject(new Error("gone")), null]]) {
+        const k = await keptCell({ JS_TAIL });
+        assert.deepEqual(await k.r.left.lines(), want);
+    }
+});
+
+test("every cell of one service worker names the same start, and the person's cap within the ceiling", async () => {
+    const keeps = [];
+    onSend = async (m) => { keeps.push(m.wire.keep); return ok(); };
+    for (const detachedMaxMs of [60_000, Number.MAX_SAFE_INTEGER, undefined]) await runJsCell({ run: "rk", script: "x", detachedMaxMs });
+    assert.deepEqual(keeps.map((k) => k.capMs), [60_000, clampDetachedMs(Number.MAX_SAFE_INTEGER), clampDetachedMs(undefined)]);
+    assert.equal(new Set(keeps.map((k) => k.from)).size, 1);
+    assert.ok(keeps[0].from > 0 && keeps[0].from <= Date.now());
 });
 
 // --- the run's end ---

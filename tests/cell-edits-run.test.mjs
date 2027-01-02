@@ -83,5 +83,6 @@ test("guard: a no-tab sandbox cell and a python_exec cell cross with no ml.curre
         assert.ok(!/current/i.test(Object.keys(msg).join(",")), `${kind}: no current-like key: ${Object.keys(msg)}`);
     }
     assert.deepEqual(Object.keys(seen[1].msg).sort(), ["run", "script", "type", "wire"], "the JS_RUN's keys are exactly these");
-    assert.deepEqual(Object.keys(seen[1].msg.wire), ["client"], "and its wire carries only the client handle");
+    assert.deepEqual(Object.keys(seen[1].msg.wire).sort(), ["client", "keep"], "and its wire carries only the client handle and what the cell may leave running");
+    assert.deepEqual(Object.entries(seen[1].msg.wire.keep).map(([k, v]) => [k, typeof v]).sort(), [["capMs", "number"], ["from", "number"]], "which is the cap and the worker's start, two numbers");
 });

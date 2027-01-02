@@ -173,6 +173,139 @@ test("a second cell sees nothing the first left: not a global, not one set by br
     assert.deepEqual(r.logs, []);
 });
 
+// --- what a cell leaves running: its runtime is kept while an `ml` call is open ---
+
+/** A cell whose `ml` calls are answered by hand: `answer(i, fields)` answers the i-th call made, in any order. */
+function wired(script, opts = {}) {
+    const calls = [], late = [], marks = [], control = {};
+    let ended;
+    const end = new Promise((r) => { ended = r; });
+    const ml = (json) => new Promise((res) => { const q = JSON.parse(json); calls.push({ ...q, answer: (f) => res(JSON.stringify({ seq: q.seq, ...f })) }); });
+    const ends = [];
+    const out = run(script, { ml, keep: () => true, onLeftEnd: (e) => { ends.push(e); ended(e); }, onLateLine: (l) => late.push(l), onEngine: (s) => marks.push(s), control, ...opts });
+    return { out, end, ends, calls, late, marks, control, answer: (i, f) => calls[i].answer(f) };
+}
+const turns = async (n = 20) => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
+
+test("a script that settles with an ml call open answers at once with its value, and what it left runs to its end, its lines told as written", async () => {
+    const c = wired("ml.sh.run('a').then(async (v) => { console.log('got', v); console.log('then', await ml.sh.run('b')) }); console.log('first'); return 7");
+    assert.deepEqual(await c.out, { ok: true, value: 7, logs: [{ level: "log", text: "first" }], droppedLogChars: 0, broken: false });
+    assert.deepEqual([c.ends, c.late], [[], []], "nothing ended, nothing written yet");
+    c.answer(0, { value: "A" });
+    await turns();
+    assert.deepEqual(c.late, [{ level: "log", text: "got A" }], "the first line, while the second call is open");
+    assert.deepEqual(c.ends, []);
+    assert.equal(c.calls[1].args[0], "b");
+    c.answer(1, { value: "B" });
+    const lines = [{ level: "log", text: "got A" }, { level: "log", text: "then B" }];
+    assert.deepEqual(await c.end, { ok: true, answered: 2, failed: 0, logs: lines, droppedLogChars: 0, broken: false });
+    await turns();
+    assert.equal(c.ends.length, 1, "told once");
+});
+
+test("a script that throws with a call open keeps what it left as well, and its error is the cell's end", async () => {
+    const c = wired("ml.sh.run('a').then(() => console.log('ran on')); throw new Error('bad')");
+    const r = await c.out;
+    assert.deepEqual([r.ok, r.stop, r.message, r.leftCancelled], [false, "threw", "Error: bad", undefined]);
+    c.answer(0, { value: 1 });
+    assert.deepEqual((await c.end).logs.map((l) => l.text), ["ran on"]);
+});
+
+test("the end counts the answers that were errors and names the first by member and code only, never by its message", async () => {
+    const c = wired("for (const f of ['a', 'b', 'c']) ml.sh.run(f).catch(() => {}); return 1");
+    await c.out;
+    c.answer(1, { error: { code: "Denied", message: "SECRET-MESSAGE" } });
+    c.answer(0, { value: 1 });
+    c.answer(2, { error: { code: "Failed", message: "other" } });
+    const e = await c.end;
+    assert.deepEqual([e.ok, e.answered, e.failed, e.first], [true, 3, 2, { member: "sh.run", code: "Denied" }]);
+    assert.ok(!JSON.stringify(e).includes("SECRET-MESSAGE"));
+    // The script chooses the member's name: one that is no plain dotted name is not repeated.
+    const odd = wired("ml['x y\\n\"<b>'](1).catch(() => {}); ml['q'.repeat(500)](1).catch(() => {}); return 1");
+    await odd.out;
+    odd.answer(0, { error: { code: "No <b>", message: "m" } });
+    odd.answer(1, { value: 1 });
+    assert.deepEqual((await odd.end).first, { member: "a call", code: "Failed" });
+});
+
+test("a cell with nothing open when its script settles is not kept: keep is not asked and nothing is told", async () => {
+    let asked = 0;
+    const c = wired("await ml.sh.run('a'); new Promise(() => {}); return 1", { keep: () => { asked++; return true; } });
+    await turns();
+    c.answer(0, { value: 1 });
+    const r = await c.out;
+    await turns();
+    assert.deepEqual([r.value, r.leftCancelled, asked, c.ends], [1, undefined, 0, []]);
+});
+
+test("a cell its time bound stopped with an ml call open is not kept: keep is not asked", async () => {
+    let asked = 0, t = 0;
+    const c = wired("ml.sh.run('a'); for (;;) {}", { now: () => (t += 1), cellMs: 5000, keep: () => { asked++; return true; } });
+    const r = await c.out;
+    await turns();
+    assert.deepEqual([r.ok, r.stop, asked, c.calls.length, c.ends], [false, "time", 0, 1, []]);
+});
+
+test("with no room to be kept, what the cell left ends at its return and the outcome says so", async () => {
+    const c = wired("ml.sh.run('a').then(() => console.log('ran on')); return 1", { keep: () => false });
+    const r = await c.out;
+    assert.deepEqual([r.value, r.leftCancelled], [1, true]);
+    c.answer(0, { value: 1 });
+    await turns();
+    assert.deepEqual([c.late, c.ends], [[], []], "no job of it ran after the return");
+});
+
+test("a kept cell spends what is left of its own running time, waiting is free, and the bound ends it with the bound's words", async () => {
+    let t = 0;
+    const c = wired("ml.sh.run('a').then(() => { for (;;) {} }); return 1", { now: () => (t += 1), cellMs: 5000 });
+    await c.out;
+    t += 1_000_000;   // a long wait
+    c.answer(0, { value: 1 });
+    const e = await c.end;
+    assert.deepEqual([e.ok, e.stop, e.message], [false, "time", L.JS_BOUND_TEXT.time]);
+    assert.ok(t > 1_004_000, `the wait was not charged to it: it ran on to ${t}`);
+    assert.equal((await run("return 1")).value, 1, "the module runs the next cell");
+});
+
+test("a cancel ends a kept cell where it waits: an answer that arrived with it, or comes later, reaches no code", async () => {
+    const c = wired("ml.sh.run('a').then(() => console.log('ran on')); ml.sh.run('b').then(() => console.log('ran on')); return 1");
+    await c.out;
+    c.answer(0, { value: 1 });
+    c.control.cancel();
+    const e = await c.end;
+    c.answer(1, { value: 1 });
+    await turns();
+    assert.deepEqual([e.ok, e.stop, e.logs, c.late, c.ends.length], [false, "cancelled", [], [], 1]);
+});
+
+test("a cancel ends a cell whose script still waits, and it keeps nothing", async () => {
+    const c = wired("ml.sh.run('b').then(() => console.log('left')); await ml.sh.run('a'); return 1");
+    await turns();
+    c.control.cancel();
+    const r = await c.out;
+    c.answer(0, { value: 1 }); c.answer(1, { value: 1 });
+    await turns();
+    assert.deepEqual([r.ok, r.stop, r.leftCancelled, c.ends, c.late], [false, "cancelled", undefined, [], []]);
+});
+
+test("kept cells and a later cell share no global, and each cell's answers and lines are its own", async () => {
+    const a = wired("globalThis.mark = 'A'; Object.prototype.seen = 'A'; ml.sh.run('a').then((v) => console.log(mark, v)); return 1");
+    const b = wired("globalThis.mark = 'B'; ml.sh.run('b').then((v) => console.log(mark, v, ({}).seen)); return typeof seen");
+    assert.deepEqual([(await a.out).value, (await b.out).value], [1, "undefined"]);
+    assert.deepEqual((await run("return [typeof mark, typeof ({}).seen]")).value, ["undefined", "undefined"]);
+    b.answer(0, { value: "for B" }); a.answer(0, { value: "for A" });
+    assert.deepEqual((await a.end).logs.map((l) => l.text), ["A for A"]);
+    assert.deepEqual((await b.end).logs.map((l) => l.text), ["B for B undefined"]);
+});
+
+test("what a kept cell prints counts with what it printed before against one console bound", async () => {
+    const c = wired("ml.sh.run('a').then(() => { console.log('12345'); console.log('x') }); console.log('1234567'); return 1", { logChars: 10 });
+    assert.equal((await c.out).logs.length, 1);
+    c.answer(0, { value: 1 });
+    const e = await c.end;
+    assert.deepEqual([e.logs.map((l) => l.text), e.droppedLogChars], [["x"], 5]);
+});
+
 // --- the dependency, the wasm shipped, and that no run reaches it yet ---
 
 test("the two packages are pinned exactly, and the lockfile holds them with their integrity", () => {
@@ -288,7 +421,8 @@ test("only the sandbox's host and its sender import it, and only the run host's 
     };
     scan("src");
     assert.deepEqual(senders, [join("src", "sw", "sw-js-run.ts")], "only the sender sends a cell");
-    assert.deepEqual(callers, [join("src", "sw", "sw-run-host.ts")], "only the run host imports the sender");
+    assert.deepEqual(callers.sort(), [join("src", "sw", "sw-js-left.ts"), join("src", "sw", "sw-run-host.ts")], "only the run host and the kept cell's task import the sender");
+    assert.match(readFileSync(join("src", "sw", "sw-js-left.ts"), "utf8"), /import type \{[^}]*\} from "\.\/sw-js-run"/, "and the task its types only");
     // In the run host, one call, inside the no-tab exec route (`noTabExec`): a second call site is a second route in.
     const host = readFileSync(join("src", "sw", "sw-run-host.ts"), "utf8");
     const calls = [...host.matchAll(/\brunJsCell\(/g)].map((m) => m.index);

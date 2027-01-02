@@ -9,7 +9,6 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const { jsonResponse, loadBackground } = require("./helpers");
-const { JS_CELL_MS } = await import("../src/js-sandbox/limits.ts");
 const { default: variant } = await import("@jitl/quickjs-ng-wasmfile-release-sync");
 const { newQuickJSWASMModuleFromVariant } = await import("quickjs-emscripten-core");
 const { runCell } = await import("../src/js-sandbox/js-cell.ts");
@@ -206,38 +205,63 @@ test("A2: a page cannot answer the exec gate card for a no-tab run: SET_APPROVAL
 
 // --- the cell's nested ask is bounded by the cell's deadline ---
 
-test("B1: an approved no-tab out-of-dialect exec whose cell calls ml.fetch of an uncovered URL and the ask is never answered: the call settles by the cell's deadline as not approved, the cell and the turn end, and nothing was fetched", LONG, () => {
-    const seen = [];
-    return withBoot({ sandbox: async (msg, bg) => {
-        const t0 = Date.now();
-        const answer = await mlCall(bg, msg.wire.client, msg.run, "fetch", ["https://uncovered.example/data"]);
-        seen.push({ elapsed: Date.now() - t0, answer });
-        return ok();
-    } }, async (env) => {
-        const r = await env.start("probe", [exec(OUTSIDE)]);
-        try {
-            assert.ok(await until(() => env.cards.some((c) => c.tool === "exec")), "the exec card is shown");
-            const card = env.cards.find((c) => c.tool === "exec");
-            assert.deepEqual(plain(await env.answer(r.hash, card.seq, "approve")), { ok: true, data: { resolved: true } }, "the exec is approved");
-            assert.ok(await until(() => env.jsRuns.length === 1), "the cell reached the sandbox");
-            assert.ok(await until(() => seen.length === 1, 30000), "the cell's ml.fetch call settled");
-            const { elapsed, answer } = seen[0];
-            const limit = `${Math.round(JS_CELL_MS / 1000)} s`;
-            const note = `not answered before this cell's time limit (${limit}) was near; nobody declined it`;
-            assert.equal(answer.error?.code, "Denied", `the call is refused: ${JSON.stringify(answer)}`);
-            assert.equal(answer.error?.message, `ml.fetch("https://uncovered.example/data") was not approved (${note})`, "with the deadline note, not a decline");
-            // The ask's room is the cell's limit minus the 5 s settle margin (sw-asks.ts ASK_DEADLINE_MARGIN_MS).
-            assert.ok(elapsed >= 8000 && elapsed <= 14000, `it waited out the cell's room and not past its limit (${elapsed} ms)`);
-            const fetchAsk = [...env.asks.values()].find((a) => a.kind === "fetch");
-            assert.ok(fetchAsk, `a nested fetch ask was raised: ${JSON.stringify([...env.asks.values()].map((a) => a.kind))}`);
-            assert.ok(await until(() => env.asks.get(fetchAsk.id)?.state === "timeout"), "the ask settles as timeout");
-            assert.equal(env.asks.get(fetchAsk.id).note, note, "with the deadline note, nobody declined it");
-            await r.wait();
-            assert.deepEqual(env.jsEnds.map((m) => m.run), [r.hash], "JS_END_RUN once for the run");
-            assert.equal(env.bg.context.__mlRunStateForTest().pendingApprovals, 0, "no gate or ask stays open");
-            assert.deepEqual(env.externalCalls(), [], "nothing was fetched");
-            assert.deepEqual(env.tabSends(), [], "nothing was sent to a tab");
-        } finally { if (r.live()) r.cancel(); }
+test("B1: an approved no-tab out-of-dialect exec whose cell calls ml.fetch of an uncovered URL and the ask is never answered: the call settles by the cell's deadline as not approved, the cell and the turn end, and nothing was fetched", LONG, async (t) => {
+    // guards: an ask ends 5 s before its caller's time limit when that limit is nearer than ASK_WAIT_MS (sw-asks.ts
+    // ASK_DEADLINE_MARGIN_MS, setTimeout(room, deadlineNote(limitMs, true))), and at ASK_WAIT_MS with "nobody answered in
+    // time" when it is not; a cell's limit is the person's cap for a detached call (sw-js-run.ts, clampDetachedMs)
+    const URL = "https://uncovered.example/data";
+    /** One run: the cell's ml.fetch ask is never answered; its timer is played at once and its length kept. */
+    const neverAnswered = async ({ cfg, band }) => {
+        const waits = [], seen = [];
+        let state = {};
+        await withBoot({ cfg, sandbox: async (msg, bg) => {
+            const real = bg.context.setTimeout;
+            bg.context.setTimeout = (f, ms, ...rest) => (band(ms) ? (waits.push(ms), real(f, 50, ...rest)) : real(f, ms, ...rest));
+            const answer = await mlCall(bg, msg.wire.client, msg.run, "fetch", [URL]);
+            bg.context.setTimeout = real;
+            seen.push(answer);
+            return ok();
+        } }, async (env) => {
+            const r = await env.start("probe", [exec(OUTSIDE)]);
+            try {
+                assert.ok(await until(() => env.cards.some((c) => c.tool === "exec")), "the exec card is shown");
+                const card = env.cards.find((c) => c.tool === "exec");
+                assert.deepEqual(plain(await env.answer(r.hash, card.seq, "approve")), { ok: true, data: { resolved: true } }, "the exec is approved");
+                assert.ok(await until(() => env.jsRuns.length === 1), "the cell reached the sandbox");
+                assert.ok(await until(() => seen.length === 1, 30000), "the cell's ml.fetch call settled");
+                const fetchAsk = [...env.asks.values()].find((a) => a.kind === "fetch");
+                assert.ok(fetchAsk, `a nested fetch ask was raised: ${JSON.stringify([...env.asks.values()].map((a) => a.kind))}`);
+                assert.ok(await until(() => env.asks.get(fetchAsk.id)?.state === "timeout"), "the ask settles as timeout");
+                await r.wait();
+                state = { env, r, ask: env.asks.get(fetchAsk.id) };
+            } finally { if (r.live()) r.cancel(); }
+        });
+        return { waits, answer: seen[0], ...state };
+    };
+    const endsClean = (env, r, label) => {
+        assert.deepEqual(env.jsEnds.map((m) => m.run), [r.hash], `${label}: JS_END_RUN once for the run`);
+        assert.equal(env.bg.context.__mlRunStateForTest().pendingApprovals, 0, `${label}: no gate or ask stays open`);
+        assert.deepEqual(env.externalCalls(), [], `${label}: nothing was fetched`);
+        assert.deepEqual(env.tabSends(), [], `${label}: nothing was sent to a tab`);
+    };
+    await t.test("CONTROL: with the person's cap at 1 min the ask ends 5 s before it, and the note names the cap", async () => {
+        const { waits, answer, ask, env, r } = await neverAnswered({ cfg: { detachedTaskMaxMin: 1 }, band: (ms) => ms > 50_000 && ms <= 55_000 });
+        const note = "not answered before this cell's time limit (1 min) was near; nobody declined it";
+        assert.equal(waits.length, 1, "one timer: the cap less the 5 s margin");
+        assert.ok(waits[0] > 50_000 && waits[0] <= 55_000, `the ask's room is the 1 min cap less 5 s (${waits[0]} ms)`);
+        assert.equal(answer?.error?.code, "Denied", `the call is refused: ${JSON.stringify(answer)}`);
+        assert.equal(answer.error.message, `ml.fetch("${URL}") was not approved (${note})`, "with the deadline note, not a decline");
+        assert.equal(ask.note, note, "the ask carries the deadline note, nobody declined it");
+        endsClean(env, r, "1 min cap");
+    });
+    await t.test("RED TEAM: with the default cap (60 min) the ask waits ASK_WAIT_MS and ends as nobody answered, not a decline", async () => {
+        const { waits, answer, ask, env, r } = await neverAnswered({ cfg: {}, band: (ms) => ms === 300_000 });
+        assert.equal(waits.length, 1, "one timer: ASK_WAIT_MS");
+        assert.equal(waits[0], 300_000, "the ask waits 5 min, not the 60 min cap");
+        assert.equal(answer?.error?.code, "Denied", `the call is refused: ${JSON.stringify(answer)}`);
+        assert.equal(answer.error.message, `ml.fetch("${URL}") was not approved (nobody answered in time)`, "with the wait note, not a decline");
+        assert.equal(ask.note, "nobody answered in time", "the ask carries the wait note");
+        endsClean(env, r, "default cap");
     });
 });
 

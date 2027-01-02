@@ -71,7 +71,7 @@ import type { SlotWorker } from "./worker-slot";
 import { scanCode } from "./python/pkg-scan";
 import { readScan, type ScanResult } from "./python/pkg-scan-note";
 import { holdResult, takeResult } from "./python/py-held-results";
-import { CELL_NOT_SENT, JsHost, jsTableRefusal, type JsWorkerLike } from "./js-sandbox/js-host";
+import { CELL_NOT_SENT, JsHost, jsTableRefusal, type JsLeft, type JsWorkerLike } from "./js-sandbox/js-host";
 import { shownText } from "./python/pkg-card";
 import { MARKED_AGAIN, MARKED_FIRST, postMarks } from "./python/py-mark";
 import { nsResetLine } from "./python/ns-reset";
@@ -1086,16 +1086,42 @@ const jsHost = new JsHost({   // state: plumbing — its workers die with this d
     now: () => performance.now(),
 });
 
+/** How what each kept cell left ends, by its wire's handle, until the service worker that sent the cell has read it (JS_LEFT). */
+const jsLefts = new Map<string, { from: number; left: Promise<JsLeft> }>();   // state: plumbing — gone with this document, as the cells are
+
 chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
-    // The service worker's word only: a run's approved cell (JS_RUN), and a run's end (JS_END_RUN).
-    if (sender.id !== chrome.runtime.id || sender.tab) return undefined;
+    // The service worker's word only: a run's approved cell (JS_RUN), the end of its turn (JS_END_RUN), and, of a cell that was
+    // kept, its end (JS_LEFT, answered when it comes), its cancel (JS_CANCEL) and what it printed (JS_TAIL). Never a page's of ours.
+    if (sender.id !== chrome.runtime.id || sender.tab || /\.html(?:[?#]|$)/.test(sender.url ?? "")) return undefined;
     if (msg?.type === "JS_RUN" && typeof msg.run === "string" && msg.run && typeof msg.script === "string") {
         const wire = msg.wire && typeof msg.wire.client === "string" ? { client: String(msg.wire.client), run: msg.run } : undefined;
+        const { from, capMs } = (msg.wire?.keep ?? {}) as { from?: unknown; capMs?: unknown };
+        // Anything else there keeps nothing and drops no cell.
+        if (wire && typeof from === "number" && Number.isFinite(from) && typeof capMs === "number" && Number.isFinite(capMs)) {
+            for (const [client, l] of [...jsLefts]) if (l.from < from) jsLefts.delete(client);   // nobody is left to read them
+            let onLeft!: (left: JsLeft) => void;
+            const entry = { from, left: new Promise<JsLeft>((r) => { onLeft = r; }) };
+            void jsHost.runCell(msg.run, msg.script, wire, { capMs: clampDetachedMs(capMs), from, onLeft }).then((answer) => {
+                if (answer.kept) jsLefts.set(wire.client, entry);
+                sendResponse(answer);
+            }, () => sendResponse({ ok: false, stop: "crashed", message: CELL_NOT_SENT, logs: [], droppedLogChars: 0, broken: false }));
+            return true;
+        }
         // A rejection (a post that threw outside the cell's own guard) still answers once, in the answer's shape, with no browser text.
         void jsHost.runCell(msg.run, msg.script, wire).then(sendResponse, () => sendResponse({ ok: false, stop: "crashed", message: CELL_NOT_SENT, logs: [], droppedLogChars: 0, broken: false }));
         return true;
     }
     if (msg?.type === "JS_END_RUN" && typeof msg.run === "string") jsHost.endRun(msg.run);
+    if (typeof msg?.client !== "string") return undefined;
+    if (msg.type === "JS_LEFT") {
+        const entry = jsLefts.get(msg.client);
+        jsLefts.delete(msg.client);
+        if (!entry) { sendResponse(null); return undefined; }
+        void entry.left.then(sendResponse);
+        return true;
+    }
+    if (msg.type === "JS_CANCEL") { void jsHost.cancelKept(msg.client).then(sendResponse); return true; }
+    if (msg.type === "JS_TAIL") sendResponse(jsHost.lateLines(msg.client));
     return undefined;
 });
 

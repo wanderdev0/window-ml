@@ -17,7 +17,7 @@ import { bytesOf, HostError, hostTakesEnvelope, READ_CHUNK, type HostClient, typ
 import { credentialFor, envelopeFor, GRANT_ENVELOPE, grantNotes, ignoredNames, removesWorktree, isShipped, factsFlavour, flavourReplan, envelopeMismatch, envelopeText, manifestFor, manifestsFor, parseShRun, planSpawn, protectedChangesText, shFacts, shOut, shOutcome, shResult, wireCodeOf, REVEALS_CAUSE, revealsAllowOf, revealsListed, ShRefused, SH_HEAD_BYTES, SH_LEASE_MS, type ShFacts, type ShOut, type ShPlan, type ShResult, type ShRunRequest, utf8CutTail } from "../shell/sh-call";
 import { SH_HOST_TIMEOUT_MS } from "../shell/sh-limits";
 import { OUTPUT_CAP } from "../contract/contract-pointers";
-import { detachedCapMs, detachTask, SIGN_IN_HINT, TASK_AWAIT_MAX_MS, taskCallEnded, taskEndedRefusal, wakeLead, wakesOnFinish, type TailAnswer, type TaskOutcome } from "./sw-tasks";
+import { callTaskEnded, detachedCapMs, detachTask, SIGN_IN_HINT, TASK_AWAIT_MAX_MS, taskEndedRefusal, wakeLead, wakesOnFinish, type TailAnswer, type TaskOutcome } from "./sw-tasks";
 import { toolToken } from "../util";
 import { defineState } from "../state-registry";
 import { binaryKind } from "./body-read";
@@ -66,6 +66,8 @@ export interface ShCallContext {
     /** The call comes from a detached task's code: the task, as the worker marked the code at the detach, and when the
      *  call reached the worker. Its ask is that task's (sw-asks.ts `AskRequest.task`). Set by worker code only. */
     task?: { id: string; arrivedAt: number };
+    /** The task its code is now (sw-asks.ts `AskRequest.lateTask`): the code may detach while the call is judged. */
+    lateTask?: () => string | undefined;
 }
 
 /** What a call answers the script: its value, or the error it throws, with the `ml` wire's code. */
@@ -659,7 +661,7 @@ export async function decide(ctx: ShCallContext, f: ShFacts): Promise<{ by: stri
     // A call that asks only because its program reveals other processes says so, and its card offers "Always allow".
     const why = askWhyOf(j) ?? revealsAskWhy(j, ctx.runId, "sh", asPolicyFacts(f), f.placement);
     if (why) recordRunLog(ctx.runId, { subsystem: "policy", kind: why.cause === BROKEN_POLICY_CAUSE ? BROKEN_POLICY_CAUSE : askedByPolicy(why) ? "ask" : why.cause === REVEALS_CAUSE ? "reveals" : why.cause === UNDESCRIBED_CAUSE ? "undescribed" : "lapsed", reason: why.cause, detail: { tool: "sh", policy: why.policy ?? "" } });
-    const o = await raiseAsk(ctx.runId, ctx.seq, { kind: "sh", consumer: "sh", facts: asPolicyFacts(f), placement: f.placement, ...(why ? { why } : {}), ...(ctx.deadline ? { deadline: ctx.deadline } : {}), ...(ctx.site ? { site: ctx.site } : {}), ...(ctx.task ? { task: ctx.task } : {}) });
+    const o = await raiseAsk(ctx.runId, ctx.seq, { kind: "sh", consumer: "sh", facts: asPolicyFacts(f), placement: f.placement, ...(why ? { why } : {}), ...(ctx.deadline ? { deadline: ctx.deadline } : {}), ...(ctx.site ? { site: ctx.site } : {}), ...(ctx.task ? { task: ctx.task } : {}), ...(ctx.lateTask ? { lateTask: ctx.lateTask } : {}) });
     if (!o.allowed) return { refused: `${refusalText("ml.sh", o)}${why ? `. ${why.detail}` : ""}` };
     return { by: o.answeredBy ?? "person", waitedMs: o.waitedMs, ...(o.askId ? { askId: o.askId } : {}) };
 }
@@ -691,8 +693,8 @@ export async function revealsAllowList(): Promise<readonly string[]> {
  * Whether the call is a task's whose end came while the call was judged: then nothing of it starts or is written.
  * @param ctx the call
  */
-function taskOver(ctx: Pick<ShCallContext, "runId" | "task">): boolean {
-    return ctx.task !== undefined && taskCallEnded(ctx.runId, ctx.task.id);
+function taskOver(ctx: Pick<ShCallContext, "runId" | "task" | "lateTask">): boolean {
+    return callTaskEnded(ctx.runId, ctx);
 }
 
 /**
@@ -708,7 +710,7 @@ function taskOver(ctx: Pick<ShCallContext, "runId" | "task">): boolean {
  *  (ruling 31), so it starts only once the program is listed
  * @returns the version, null when it was not read, or null too for a manifest that reads none
  */
-export async function versionOf(ctx: Pick<ShCallContext, "runId" | "seq" | "signal" | "task">, h: ShellHost, facts: HostFacts, manifests?: readonly ProgramManifest[], revealsAllow: readonly string[] = []): Promise<string | null> {
+export async function versionOf(ctx: Pick<ShCallContext, "runId" | "seq" | "signal" | "task" | "lateTask">, h: ShellHost, facts: HostFacts, manifests?: readonly ProgramManifest[], revealsAllow: readonly string[] = []): Promise<string | null> {
     const m = manifestFor(facts.argv, undefined, manifests);
     // A flavoured manifest reads its gnu probe, and only when nothing cheaper told the flavour (an in-root program, a
     // file of another name, the macOS system program: flavourOf); any other manifest reads its version range's.
@@ -1024,7 +1026,7 @@ export async function decidePut(ctx: ShCallContext, f: PutFacts, ref: string): P
         return { by: `policy "${policy}"`, policy, ...judgedNow(j) };
     }
     const why = askWhyOf(j);
-    const o = await raiseAsk(ctx.runId, ctx.seq, { kind: "put", consumer: "sh", facts: c, placement: f.placement, ...(why ? { why } : {}), ...(ctx.deadline ? { deadline: ctx.deadline } : {}), ...(ctx.site ? { site: ctx.site } : {}), ...(ctx.task ? { task: ctx.task } : {}) });
+    const o = await raiseAsk(ctx.runId, ctx.seq, { kind: "put", consumer: "sh", facts: c, placement: f.placement, ...(why ? { why } : {}), ...(ctx.deadline ? { deadline: ctx.deadline } : {}), ...(ctx.site ? { site: ctx.site } : {}), ...(ctx.task ? { task: ctx.task } : {}), ...(ctx.lateTask ? { lateTask: ctx.lateTask } : {}) });
     if (!o.allowed) return { refused: refusalText("ml.sh.put", o) };
     // Judged again: a deny saved while the card waited still holds.
     const again = judgeCall(ctx.runId, "sh", c, f.placement);

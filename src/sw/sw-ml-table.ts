@@ -81,6 +81,6 @@ export function tableMemberFor(client: WireClient, task?: CallTask): WireMember 
 export async function sheetAsk(client: WireClient, run: string, id: string, url: string, site?: SiteOfCall, task?: CallTask): Promise<void> {
     if (client.realm !== "full") throw new WireError("Asks", `it reads the Google Sheet ${id} with the person's login, which needs their approval`);
     if (!client.step) throw new WireError("Denied", `ml.table reads the Google Sheet ${id} with the person's login, and this cell has no step to ask on`);
-    const o = await raiseAsk(run, client.step.seq, { kind: "sheet", facts: { sheet: url, id }, ...(client.deadline ? { deadline: client.deadline } : {}), ...(site ? { site } : {}), ...(task ? { task } : {}) });
+    const o = await raiseAsk(run, client.step.seq, { kind: "sheet", facts: { sheet: url, id }, ...(client.deadline ? { deadline: client.deadline } : {}), ...(site ? { site } : {}), ...(task ? { task } : {}), lateTask: () => client.task });
     if (!o.allowed) throw new WireError("Denied", `ml.table: reading the Google Sheet ${id} was ${unapprovedWords(o)}`);
 }
