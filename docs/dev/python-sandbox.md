@@ -535,7 +535,7 @@ a Stop; before, it queued behind a runaway run on the worker's chain.
   loses none either, but it cuts off every `finally` or `except KeyboardInterrupt` block of 10 ms and more.
   Three things can still go wrong: a Stop Python reads where it cannot raise (a finalizer, a callback) goes to
   `sys.unraisablehook` and the cell runs on; a Stop during an `ml.table` wait can end the Python worker; and so can a
-  later cell, after hundreds of Stops in waits of `asyncio.run`. The next cell then starts a new worker and says its
+  later cell, after many Stops in waits of `asyncio.run`. The next cell then starts a new worker and says its
   names are gone. A Stop whose interpreter dies is answered as one that lost the run's names (`crashed`, py-lease.ts).
 - **Who may stop what.** `PYTHON_INTERRUPT` is answered for extension pages only (`isExtensionSender`), is not in
   `HANDLE_MAP`, and names no request: the offscreen document interrupts only the started bench run (`persist`) of the

@@ -1086,7 +1086,6 @@ again." (106 characters), paid only by that call. Nothing standing. Not measured
 
 Nothing is added to a request. Once per such cell the model reads one sentence of 111 characters (about 27 tokens):
 "the Python interpreter crashed before the cell ended, so the sandbox was terminated; this run's names are lost."
-Before, it read that the names were kept, which was wrong.
 
 ## 2027-01-01: an approval of a package card that does not stand (`MISMATCH_TEXT`, `src/sw/sw-pkg-install.ts`)
 
