@@ -64,7 +64,7 @@ const clickSite = async (before, find, then) => {
 /** The SITE_ACCESS payloads that carry an edit. */
 const siteEdits = (p) => p.payloads("SITE_ACCESS").filter((pl) => pl.edit);
 
-test("popup: Allow this session allows this site until the browser restarts, and the line says so", async () => {
+test("popup: Allow until browser restarts allows this site until the browser restarts, and the line says so", async () => {
     const p = await clickSite("unknown", (p) => radio(p, "access", "session"), "session");
     assert.deepEqual(siteEdits(p), [{ origin: ORIGIN, edit: { op: "allow", origin: ORIGIN, scope: "session" } }]);
     assert.deepEqual([siteShows(p).pill, siteShows(p).access, siteShows(p).note], ["This session", "session", "Until the browser restarts."]);
@@ -104,7 +104,7 @@ test("popup: answering a site's request for access redraws This site with what t
         answers: { SITE_ACCESS: siteAnswers("unknown", () => (answered ? "session" : null)) },
     });
     assert.equal(siteShows(p).pill, "Off");
-    [...p.doc.querySelectorAll(".req-buttons button")].find((b) => b.textContent === "Allow this session").click();
+    [...p.doc.querySelectorAll(".req-buttons button")].find((b) => b.textContent === "Allow until browser restarts").click();
     await p.flush();
     assert.deepEqual(p.payloads("SITE_ACCESS"), [{ origin: ORIGIN }, { origin: ORIGIN }], "read again after the answer");
     assert.deepEqual([siteShows(p).pill, siteShows(p).access], ["This session", "session"]);

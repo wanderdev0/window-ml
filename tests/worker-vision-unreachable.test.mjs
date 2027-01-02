@@ -78,3 +78,22 @@ test("a layout question that fails another way is still refused with the fixed s
     assert.ok(r === GEOMETRY_UNREACHABLE || r === GEOMETRY_MOVED, String(r));
     assert.doesNotMatch(String(r), /SECRET/);
 });
+
+// --- what the call had spent when it failed ---
+
+test("a call that asked its reader and then could not reach the page: the spend is passed on, since no report carries it", async () => {
+    const { runOnWorkerVision } = await import("../src/sw/worker-look.ts");
+    const realFetch = globalThis.fetch, late = [];
+    await chrome.storage.sync.set({ chatUrl: "http://llm.test/api/chat/completions", apiKey: "sk-test", model: "vl", apiFormat: "openai" });
+    globalThis.fetch = async () => new Response(JSON.stringify({ choices: [{ message: { content: "seen" } }], usage: { prompt_tokens: 700, completion_tokens: 30, total_tokens: 730 } }), { headers: { "content-type": "application/json" } });
+    try {
+        const thrown = new PageUnreachable("gone", 0);
+        onSend = async () => { throw thrown; };
+        const build = (host) => ({ name: "look", description: "", parameters: { type: "object", properties: {} }, run: async () => {
+            await host.chat("what", { images: [], model: "vl", maxTokens: 8, numCtx: null });
+            await host.geo.view(); return "never";
+        } });
+        await assert.rejects(runOnWorkerVision("run-spent", 5, "doc-1", {}, build, () => "https://site.example/", { opMs: 500, late: (s) => late.push([s.prompt, s.completion, s.calls]) }), (e) => e === thrown);
+        assert.deepEqual(late, [[700, 30, 1]]);
+    } finally { globalThis.fetch = realFetch; }
+});

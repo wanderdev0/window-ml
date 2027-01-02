@@ -26,6 +26,10 @@ export const EXEC_ARM_MS = 1000;   // state: fixed
 /** How long a cancel waits for its pause to land. None by then: our script was idle at an await (measured M3). */
 export const EXEC_PAUSE_WAIT_MS = 200;   // state: fixed
 
+/** How long a cancel then waits, with breakpoints on the call's own scripts, for their next step. A PLACEHOLDER: a script
+ *  that waits longer than this for its next step is not ended. */
+export const EXEC_STEP_WINDOW_MS = 2000;   // state: fixed
+
 /** How long a cancel waits for the terminate's answer, and then for a fresh evaluate that confirms the thread is free. */
 export const EXEC_TERMINATE_MS = 1000;   // state: fixed
 

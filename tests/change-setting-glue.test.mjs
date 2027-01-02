@@ -18,7 +18,7 @@ const { runAgentLoop } = await import("../src/agent/agent-loop.ts");
 const { pendingApprovals } = await import("../src/sw/sw-consent.ts");
 const { addGlobalPolicy, removePolicy } = await import("../src/sw/sw-policies.ts");
 const { serializeSession } = await import("../src/sidebar/export/export.ts");
-const { changeSettingApproved, holdSettingChange, settingChangedElsewhere } = await import("../src/sw/sw-change-setting.ts");
+const { changeSettingApproved, holdSettingChange, settingBeforeCard, settingChangedElsewhere } = await import("../src/sw/sw-change-setting.ts");
 const { runLog, recordRunLog } = await import("../src/sw/sw-run-log.ts");
 
 // --- agent-host: autoApprove for change_setting (what the worker says before any card) ---
@@ -44,7 +44,7 @@ test("settingPolicy {refused} denies the call with no card, and the reason is wh
     const o = await hostCall(async () => ({ refused: "X" }));
     assert.equal(o.approvals.length, 0, "no card");
     assert.deepEqual(o.delegated, [], "the tool never ran");
-    assert.equal(o.done?.approval, "denied");
+    assert.equal(o.done?.approval, "refused");
     assert.match(o.result.transcript[0].result, /X/);
 });
 
@@ -62,6 +62,21 @@ test("settingPolicy undefined, or no settingPolicy dep at all, leaves the call t
         assert.equal(o.approvals.length, 1, "the person is asked");
         assert.deepEqual(o.delegated, ["change_setting"], "and the approval let it run");
     }
+});
+
+// --- agent-host: the instant a policy that reads the time was judged at, through `settingBeforeCard` ---
+
+test("a setting change a policy that reads the time allows: the run log's record and the step's grant carry the instant it was judged at", async (t) => {
+    const AT = "2027-03-04T05:06:07Z";
+    t.mock.method(Date, "now", () => Date.parse(AT));
+    const p = addGlobalPolicy({ consumer: "setting", effect: "allow", source: `(c) => c.key === "theme" && c.now >= "${AT}" && c.now <= "${AT}"`, label: "theme now" });
+    try {
+        const o = await hostCall((args) => settingBeforeCard("glue-at", args));
+        assert.equal(o.approvals.length, 0, "the policy allowed it");
+        assert.deepEqual(o.done?.reused, [{ kind: "policy", detail: "theme now", now: AT }], "the step's grant");
+        const rows = (await runLog.forRun("glue-at")).filter((e) => e.subsystem === "policy" && e.kind === "allow");
+        assert.deepEqual(rows.map((e) => e.detail), [{ tool: "change_setting", key: "theme", now: AT }], "the run log's record");
+    } finally { removePolicy(p.id); }
 });
 
 // --- agent-loop: a decision from the worker is a denial ---
@@ -135,6 +150,30 @@ test("the same allow leaves a pending GUARDED setting card for the person", asyn
         assert.equal(card.get(), "pending");
         assert.equal(pendingApprovals.has(card.key), true);
     } finally { removePolicy(p.id); pendingApprovals.delete(card.key); }
+});
+
+test("a card a changed policy answers leaves a run log record naming the policy, its verdict and the instant it was judged at; one it leaves alone leaves none", async () => {
+    const rows = async (id) => (await runLog.forRun(id)).filter((e) => e.kind === "answered-card");
+    for (const [effect, source, timed] of [["allow", '(c) => c.key === "theme" && c.now > "2001-01-01T00:00:00Z"', true], ["deny", "(c) => true", false]]) {
+        const card = await settingCard("ordinary", `glue-log-${effect}`);
+        const p = addGlobalPolicy({ consumer: "setting", effect, source, label: `timed ${effect}` });
+        try {
+            await new Promise((r) => setTimeout(r, 0));
+            assert.equal(card.get().source, "policy", effect);
+            const [row, ...more] = await rows(`glue-log-${effect}`);
+            assert.deepEqual(more, []);
+            const { now, ...said } = row.detail;
+            assert.deepEqual(said, { policy: p.id, label: `timed ${effect}`, scope: "global", decision: effect, tool: "change_setting" });
+            if (timed) assert.match(now, /^20\d\d-\d\d-\d\dT\d\d:\d\d:\d\dZ$/); else assert.equal(now, undefined, "a rule that reads no time records none");
+        } finally { removePolicy(p.id); pendingApprovals.delete(card.key); }
+    }
+    const held = await settingCard("guarded", "glue-log-held");
+    const p = addGlobalPolicy({ consumer: "setting", effect: "allow", source: "(c) => true", label: "every setting" });
+    try {
+        await new Promise((r) => setTimeout(r, 0));
+        assert.equal(held.get(), "pending");
+        assert.deepEqual(await rows("glue-log-held"), []);
+    } finally { removePolicy(p.id); pendingApprovals.delete(held.key); }
 });
 
 // --- export: a setting step and a denied step's result ---

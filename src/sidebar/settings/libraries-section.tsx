@@ -9,11 +9,12 @@ import type { StoredLibrary } from "../../shell/stored-libraries";
 import { Code, cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { VisibleText } from "../visible-text";
 import { visibleControlsLine } from "../../agent/security";
+import { Disclosure } from "../disclosure";
 import { saysMade } from "../made";
 import { RowHead } from "./settings-row";
 
-/** What the worker's `LIBRARIES` answers: the stored libraries, and after a remove how many sandboxes it restarted. */
-export interface LibrariesView { libraries: StoredLibrary[]; restarted?: number }
+/** What the worker's `LIBRARIES` answers: the stored libraries, and after a remove how many sandboxes it restarted, or that the restart could not be sent. */
+export interface LibrariesView { libraries: StoredLibrary[]; restarted?: number; restartFailed?: true }
 /** The storage key the store lives under, re-read on change. Defined as LIBRARIES_KEY in src/sw/sw-libraries.ts (worker code, not imported into this bundle). */
 const LIBRARIES_STORAGE_KEY = "ml_libraries_global";
 
@@ -27,7 +28,7 @@ function askLibraries(payload: Record<string, unknown>): Promise<{ view?: Librar
         try {
             chrome.runtime.sendMessage({ type: "LIBRARIES", payload, ...saysMade() }, (res: { data?: LibrariesView; error?: string } | undefined) => {
                 void chrome.runtime.lastError;
-                if (res?.data) resolve({ view: { libraries: res.data.libraries ?? [], restarted: res.data.restarted } });
+                if (res?.data) resolve({ view: { libraries: res.data.libraries ?? [], restarted: res.data.restarted, ...(res.data.restartFailed ? { restartFailed: true as const } : {}) } });
                 else resolve(res?.error ? { error: res.error } : null);
             });
         } catch { resolve(null); }
@@ -87,12 +88,15 @@ export function LibrariesSectionBody({ initial }: { initial?: LibrariesView }) {
             setView(r.view);
             setErr("");
             const n = r.view.restarted ?? 0;
-            setNote(`Removed ${s.module}. ${n ? `${n} Python sandbox${n === 1 ? "" : "es"} restarted, so no cell can still import it.` : "No Python sandbox had loaded a library, so none restarted."}`);
+            setNote(`Removed ${s.module}. ${r.view.restartFailed ? "The Python sandboxes could not be restarted. The extension tries again before the next Python cell and when it next starts; until then no new cell runs." : n ? `${n} Python sandbox${n === 1 ? "" : "es"} restarted, so no cell can still import it.` : "No Python sandbox had loaded a library, so none restarted."}`);
         });
     };
     return (
         <>
-            <div class="set-note">A pure-Python module the model proposed and you approved, which a cell inside the read-only Python dialect may <code>import</code>. Its code runs under the same gate as the cell's, so it adds an import, never a permission. Each is the source as you saw it on the card, for every workspace. <b>Removing one restarts the Python sandboxes that loaded a library</b>, since a loaded module stays importable until its sandbox restarts: a run's kept Python names in those sandboxes are lost, and its next cell says so.</div>
+            <div class="set-note">A pure-Python module the model proposed and you approved, which a cell inside the read-only Python dialect may <code>import</code>. <b>Removing one restarts the Python sandboxes that loaded a library</b>: a run's kept Python names in those sandboxes are lost.</div>
+            <Disclosure label="Details">
+                <div class="set-note">Its code runs under the same gate as the cell's, so it adds an import, never a permission. Each is the source as you saw it on the card, for every workspace. A restart is needed because a loaded module stays importable until its sandbox restarts; after one, the run's next cell says so.</div>
+            </Disclosure>
             {err ? <div class="set-err lib-err">{err}</div> : null}
             {note ? <div class="set-hint lib-note">{note}</div> : null}
             {view.libraries.length

@@ -141,6 +141,34 @@ The read follows evaluation order: `c.argv[0] === "git" || c.repoConfigRunsCode 
 the fact; the same terms the other way round ask. Tested by `tests/readonly-policy.test.mjs`, "a fact that is null is
 unknown", including a red-team pass's routes; the tree evaluator obeys the same rule (`treeVerdict`, "The lifter").
 
+## A policy that reads the time
+
+The time is the one input of a policy that is not a fact of the call: `c.now`, and `Date` for the same instant (`readonly-exec.md`, "The policy realm") (`POLICIES.md`, "A rule that reads the time"). To the
+code it is a string; what follows is what the machinery does with it.
+
+- **Read by name, off the call only.** The evaluator answers `now` in its two member reads (`prop`, `readMember`) when the
+  object is the call itself, and notes that it did (`nowRead`). It is no own property of the facade, so nothing that
+  walks the call carries it. A fact named `now` in a consumer's facts is dropped when the facade is built: a call must
+  not be able to say what time it is.
+- **One reading.** `judgeCall` reads the clock once per call, and every policy judged for that call gets the same
+  instant (`evalPolicy`'s `now`). The realm has no clock of its own: with no instant given, `c.now` is a field the call
+  does not have, `Date.now()` and `new Date()` are refused, and the policy is broken either way; `evalTree` answers "cannot be judged".
+- **Recorded.** When a policy read the time, the verdict carries the instant (`now`), and so do the run log's `policy`
+  records, a step's `reused` answers and the shell's refusals: a verdict is only reproducible with it.
+- **Analysis is for display.** `src/readonly-exec/policy-time.ts` reads the source, never the evaluation: which compares
+  with a literal instant it holds, and whether it reads the time in any other way, which every mention of `Date` is but
+  `Date.parse(…)`, `Date.UTC(…)` and `new Date(x)` with one written argument. Every measure of a proposal takes its
+  times from `timesOf` and shows the union, or, when the times cannot be derived or are more than `laterMax`, measures at
+  the card's time and shows the fixed line that says so. A new consumer's measure does the same; one that measures at the
+  card's time and says nothing understates a rule that starts later. `laterMax` is set by the cost of the `setting`
+  measure, which `tests/policy-time-breadth.test.mjs` pins.
+- **An ended rule stays stored.** Nothing removes it: `policyEnds` finds the bound the whole condition needs, and the
+  policy page says "No longer holds". A bound inside an `||` or a `?:` is not one, and no line is shown for it.
+
+Two traps. The scan must fail toward "not derived": a form it does not recognise as a compare with a literal instant is
+another read of the time, a computed key that could be `now` included. And the tree holds a compare with the time only
+outside a quantifier, on which `treeAt` and `treeClocks` rely.
+
 ## The `ask` answer
 
 `ask` is the third effect (`PolicyEffect`): across policies `deny` > `ask` > `allow` > nothing (`POLICIES.md`, "What a
@@ -192,7 +220,7 @@ bind nothing, so neither consults a policy (`tests/redteam-policy-ask-free-tiers
 `fetch_url` is the consumer. In `autoApprove` (`agent-host.ts`) the policy is consulted FIRST, through `deps.fetchPolicy`,
 which `sw-run-host.ts` builds over `judgeCall`:
 
-- A `deny` refuses the call without a card: the loop sets approval `"denied"` and the model's result names the policy
+- A `deny` refuses the call without a card: the loop sets approval `"refused"` and the model's result names the policy
   and says not to retry. It wins over the free tiers below it (same origin as the run, the current page, self-source).
 - An `allow` covers an UNCREDENTIALED fetch only (the credentialed branch always asks), and only for a run whose
   `fetch_url` the worker itself runs (`byWorker() && runsInWorker(p, "fetch_url")`). The call then goes through as
@@ -241,11 +269,16 @@ reached the tab's ledger for a worker-hosted run. The remember button never help
 
 ## Traps
 
-- A policy has no `while` or `do…while`: the loop forms are for exec scripts only (docs/dev/readonly-exec.md), and a
-  policy containing one is broken when it is parsed (`not allowed in a policy`). They will stay out of policies when
-  `break`, `continue` and the classic `for` join the exec dialect. A policy loops with `for (const x of …)`.
+- A policy has no `while`, `do…while`, `for (;;)`, `break`, `continue` or `switch`: they are for exec scripts only
+  (docs/dev/readonly-exec.md), and a policy containing one, reached or not, is broken when it is parsed (`not allowed in a
+  policy`). A policy loops with `for (const x of …)`. A bit operator, a rest in an object pattern, `Object.groupBy` and `toSorted` are read in a
+  policy. A rest there takes every field and names none, as `{ ...c }` does, so it does not count as reading `c.credential` by name.
+  A rest taken from `c` has no `now`, as a copy by `{ ...c }` has none. The scan for the times a rule names does not
+  rely on that: after either, a read by a key computed at run time (`o[k]`) counts as another read of the time.
 - A string in a script or a policy is read as JavaScript reads it, or the script asks and the policy is broken
-  (docs/dev/readonly-exec.md, "Tokenizer and parser"). The same holds for a number: write `1000000`, not `1e6`.
+  (docs/dev/readonly-exec.md, "The reader").
+- A policy is a function expression, `const` declarations and then one, or `const` declarations and then exactly one
+  function declaration, last (`const hosts = […]; function when(c) { … }`); no other source with a declared function is one.
 - A page-built run's "remember" does not skip its later cards. Its fetch runs in the page, and skipping the card would
   mean lending a run policy to the tab. It is still stored; a `deny` still applies to it.
 - Never lend a run policy to the tab (`consentFetch`, `fetchConsent`, `credFetchGrants`). The tab's grants belong to

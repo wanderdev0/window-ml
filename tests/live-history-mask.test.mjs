@@ -528,7 +528,7 @@ test("a task's result, a notice and a tool's images carry the mark; what a perso
     const inbox = [{ text: "task done", task: "t1" }, { text: "two writes were lost", notice: "files" }, { text: "typed on the way", origin: { surface: "hud" } }, "a plain line"];
     await runBackgroundAgent({ task: "typed first", systemPrompt: "SYS", tools: [{ name: "look", capabilities: ["vision"] }] }, {
         callModel: async (messages) => { seen = structuredClone(messages); return step++ ? { content: "done", tool_calls: [] } : { content: "", tool_calls: [{ id: "c1", name: "look", arguments: {} }] }; },
-        delegateTool: async () => ({ result: "captured", image: PIXEL, imageLabel: "viewport" }),
+        delegateTool: async () => ({ result: "captured", image: "data:image/png;base64,iVBORw0KGgoAAAAN", imageLabel: "viewport" }),
         approve: async () => true,
         drainInbox: () => inbox.splice(0),
     });

@@ -461,6 +461,11 @@ measure, and the measure has a budget of its own (coordinator, 2026-11-19):
   refused at check time, before any card, for `allow`, `deny` and `ask` alike: "this rule takes too long to measure over
   every setting; a setting policy is a short predicate. It is not proposed." Shared rather than per row, so a call of
   `PROPOSAL_ROWS_MAX` rows costs no more than one.
+- **Later times have a second budget of the same size, shared the same way.** A rule that compares `c.now` is measured
+  at each later time out of it. One it does not reach is measured at the card's time alone, out of the first budget, and
+  its card says "This rule reads the time in a way this card does not measure. What it covers was counted now only, and
+  may be more or less later." It is refused only when the card's time alone spends the first budget, as any rule is. A
+  call spends at most the two.
 - **The measure is taken once, at the precheck, and travels with that call to its card**, so the card shows exactly the
   measure that passed the refusals. It is held by the call's own arguments, never looked up by the rule's text: the same
   rule proposed again is a new call, measured again over fresh samples, so re-proposing until a draw misses redraws each

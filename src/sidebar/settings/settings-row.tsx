@@ -11,16 +11,16 @@ const EFFECT_CHIP = { allow: ["allows", "allow"], ask: ["asks", "ask"], deny: ["
  * @group settings
  * @gallery refuses {"effect": "deny"}
  */
-export function EffectChip({ effect }: { effect: keyof typeof EFFECT_CHIP }) {
+export function EffectChip({ effect, ended }: { effect: keyof typeof EFFECT_CHIP; /** it does so no longer: the word stays, grey */ ended?: boolean }) {
     const [word, tone] = EFFECT_CHIP[effect];
-    return <span class={`pol-effect pol-${tone}`}>{word}</span>;
+    return <span class={`pol-effect pol-${ended ? "past" : tone}`}>{word}</span>;
 }
 
 /**
  * The top of a stored entry's row: the name on a line of its own that wraps, the buttons fixed at its top right so a long
  * name never moves them, and the chips together on the line below.
  * @group settings
- * @gallery {"name": "node scripts/a-very-long-generator-name/with/many/folders/gen.mjs", "chips": [{"$h": ["span", {"class": "pol-effect pol-deny"}, "under the sandbox only"]}, {"$h": ["span", {"class": "pol-tag"}, "proposed by the model"]}], "actions": {"$h": ["button", {"class": "perm-x"}, "✕"]}}
+ * @gallery {"name": "node scripts/a-very-long-generator-name/with/many/folders/gen.mjs", "chips": [{"$h": ["span", {"class": "pol-effect pol-deny"}, "Applies under the sandbox only"]}, {"$h": ["span", {"class": "pol-tag"}, "proposed by the model"]}], "actions": {"$h": ["button", {"class": "perm-x"}, "✕"]}}
  * @param name what the entry is called; outside text comes already marked (`VisibleText`)
  * @param actions its buttons
  * @param chips its chips; with none, no chip line is drawn

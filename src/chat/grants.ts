@@ -22,6 +22,18 @@ export function holds(runtime: RuntimeInfo | undefined, scope: Scope, session?: 
 export const mayCommand = (runtime: RuntimeInfo | undefined, type: CommandType, session?: { key: SessionKey; summary?: SessionSummary }, self?: Principal): boolean =>
     holds(runtime, COMMAND_SCOPE[type], session, self);
 
+/** How many of a session's waiting approvals are THIS DEVICE'S to answer: the summary's count, or 0 where its grants
+ *  only let it watch. The one rule for "Needs you", the waiting bar, notifications and the phone's header. */
+export const approvalsToAnswer = (runtime: RuntimeInfo | undefined, key: SessionKey, summary: SessionSummary | undefined, self?: Principal): number =>
+    summary && mayCommand(runtime, "approval.answer", { key, summary }, self) ? summary.pendingApprovals : 0;
+
+/** A client's index as what notifies this device is to count it: every session, its `pendingApprovals` replaced by
+ *  {@link approvalsToAnswer}. */
+export function answerableIndex(index: Iterable<readonly [SessionKey, SessionSummary]>, runtimes: readonly RuntimeInfo[], self?: Principal): [SessionKey, SessionSummary][] {
+    const rtOf = new Map(runtimes.map((rt) => [rt.id, rt]));
+    return Array.from(index, ([key, s]) => [key, { ...s, pendingApprovals: approvalsToAnswer(rtOf.get(s.id.runtime), key, s, self) }]);
+}
+
 /** A runtime this client can render: it speaks a contract major version the client knows. Anything else is listed
  *  and explained, never rendered half-understood. */
 export const speaksOurContract = (runtime: RuntimeInfo): boolean => runtime.contractVersion === SESSION_CONTRACT_VERSION;

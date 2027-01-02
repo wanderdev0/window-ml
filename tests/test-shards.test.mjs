@@ -1,5 +1,5 @@
 // tests/test-shards.test.mjs — the CI unit-shard split (scripts/test-shards.mjs): the partition covers every test
-// file once, weights and artifacts carry only what they need, and tests.yml runs three shards behind a gate that
+// file once, weights and artifacts carry only what they need, and tests.yml runs four shards behind a gate that
 // still reports the required `test (node 26)` check.
 
 import test from "node:test";
@@ -11,7 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ALL, GENRES } from "../scripts/test-genres.mjs";
 import {
-    DEFAULT_MS, SHARD_COUNT, WEIGHT_MIN_MS, WEIGHTS_PATH, buildWeights, fileSums, loadWeights, parseShard, partition, slimTimings, slowestFirst, weightOf,
+    DEFAULT_MS, SHARD_COUNT, SHARD_EXTRA_MS, WEIGHT_MIN_MS, WEIGHTS_PATH, buildWeights, fileSums, loadWeights, parseShard, partition, shardStart, slimTimings, slowestFirst, weightOf,
 } from "../scripts/test-shards.mjs";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -80,9 +80,30 @@ test("a genre run with --shard covers the genre exactly once, and only its files
 test("heaviest first: a shard's total is within one heaviest file of the lightest shard's", () => {
     const w = loadWeights();
     const bins = partition(ALL, SHARD_COUNT, w);
-    const sums = bins.map((b) => b.reduce((s, f) => s + weightOf(f, w), 0));
+    const sums = bins.map((b, i) => b.reduce((s, f) => s + weightOf(f, w), SHARD_EXTRA_MS[i]));
     const heaviest = Math.max(...ALL.map((f) => weightOf(f, w)));
     assert.ok(Math.max(...sums) - Math.min(...sums) <= heaviest, `shard sums ${sums.join(", ")} differ by more than ${heaviest} ms`);
+});
+
+test("the shards of ALL are even once shard 1's other steps are counted", () => {
+    const w = loadWeights();
+    const sums = partition(ALL, SHARD_COUNT, w).map((b, i) => b.reduce((s, f) => s + weightOf(f, w), SHARD_EXTRA_MS[i]));
+    assert.ok(Math.max(...sums) <= Math.min(...sums) * 1.02, `shard totals ${sums.join(", ")} differ by more than 2%`);
+});
+
+test("only CI's split of a long list counts the extra steps: a short list or another shard count starts even", () => {
+    const most = Math.max(...SHARD_EXTRA_MS);
+    assert.deepEqual(shardStart(most * SHARD_COUNT + SHARD_COUNT, SHARD_COUNT), [...SHARD_EXTRA_MS]);
+    assert.deepEqual(shardStart(most * SHARD_COUNT, SHARD_COUNT), new Array(SHARD_COUNT).fill(0), "an even share no larger than the extra");
+    assert.deepEqual(shardStart(most * 100, SHARD_COUNT + 1), new Array(SHARD_COUNT + 1).fill(0));
+    const few = partition(["a.test.mjs", "b.test.mjs", "c.test.mjs", "d.test.mjs"], SHARD_COUNT, { default: 2000, files: {} });
+    assert.deepEqual(few, [["a.test.mjs"], ["b.test.mjs"], ["c.test.mjs"], ["d.test.mjs"]], "no shard of a short list is left empty");
+});
+
+test("the shard with extra time is the one whose job has steps of its own", () => {
+    const own = [...jobBlock("unit-shard").matchAll(/if: .*matrix\.shard == (\d+)/g)].map((m) => Number(m[1]));
+    assert.deepEqual([...new Set(own)], SHARD_EXTRA_MS.flatMap((ms, i) => (ms > 0 ? [i + 1] : [])));
+    assert.equal(SHARD_EXTRA_MS.length, SHARD_COUNT);
 });
 
 test("slowestFirst: by measured weight, a file without one by the default, equal weights by name", () => {
@@ -196,13 +217,13 @@ test("the gate test (node 26) needs the unit work and requires success from it, 
 
 // --- the CLI and test.mjs's refusal paths, before any queue slot is taken ---
 
-test("`test-shards.mjs list 1/3` prints exactly shard 1's files", () => {
-    const out = execFileSync(process.execPath, [path.join(ROOT, "scripts", "test-shards.mjs"), "list", "1/3"], { cwd: ROOT, encoding: "utf8" });
+test("`test-shards.mjs list 1/4` prints exactly shard 1's files", () => {
+    const out = execFileSync(process.execPath, [path.join(ROOT, "scripts", "test-shards.mjs"), "list", "1/4"], { cwd: ROOT, encoding: "utf8" });
     const printed = out.trim().split("\n").filter(Boolean).sort();
     assert.deepEqual(printed, [...partition(ALL, SHARD_COUNT, loadWeights())[0]].sort());
 });
 
-test("`test.mjs --shard=k/3` runs shard k's files and no other, for every k", () => {
+test("`test.mjs --shard=k/4` runs shard k's files and no other, for every k", () => {
     const bins = partition(ALL, SHARD_COUNT, loadWeights());
     const dir = mkdtempSync(path.join(os.tmpdir(), "wml-shard-probe-"));
     const probe = path.join(dir, "probe.cjs");

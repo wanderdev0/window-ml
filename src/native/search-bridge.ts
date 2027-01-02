@@ -11,6 +11,8 @@ import type { ListedSession, RuntimeId, RuntimeInfo, SessionKey } from "../sessi
 import type { ChatStore } from "../chat/chat-store";
 import { mayCommand } from "../chat/grants";
 import { matches } from "../chat/search-page";
+import { COULD_NOT_ANSWER, leftOutLines, lineText, NO_MATCHES_ANSWERED } from "../chat/search-notes";
+import { truncate } from "../sidebar/format";
 import type { ToNative, ToWeb } from "./bridge";
 
 /** How many rows a runtime is asked for at a time, as the web page asks. */
@@ -19,8 +21,8 @@ const PAGE = 40;
 /** One runtime's place in a search: where its next page starts (a `lastTs`, exclusive) and whether it has one. */
 interface Cursor { before?: number; more: boolean }
 
-/** What a search knows between pages: what was asked, of whom, who is still answering, and what has been sent. */
-interface Search { query: string; runtime?: RuntimeId; cursors: Map<RuntimeId, Cursor>; sent: Set<string> }
+/** What a search knows between pages: what was asked, of whom, who is still answering, who could not, and what has been sent. */
+interface Search { query: string; runtime?: RuntimeId; cursors: Map<RuntimeId, Cursor>; failed: Set<RuntimeId>; sent: Set<string> }
 
 /** The rows a search has answered with, for as long as the app can still open one of them. */
 export interface SearchMemory { row(key: SessionKey): ListedSession | undefined }
@@ -50,6 +52,23 @@ export function searchBridge(store: ChatStore, post: (m: ToNative) => void): {
             .sort((a, b) => b.lastTs - a.lastTs);
     };
 
+    /** What the search says of the devices it did not hear from: a line each for those left out or failed, and, when
+     *  there are any, the words for an empty list ("" for none: nobody could be asked). The chat page's rules. */
+    const said = (s: Search): { notes?: string[]; empty?: string } => {
+        const q = s.query.toLowerCase();
+        const skipped = store.runtimes.value.filter((rt) => (s.runtime ? rt.id === s.runtime : !!q) && !(rt.online && mayCommand(rt, q ? "sessions.search" : "sessions.list")));
+        // A device that failed and is left out by now is named once, as left out.
+        const failed = store.runtimes.value.filter((rt) => s.failed.has(rt.id) && !skipped.includes(rt));
+        const notes = [
+            ...failed.map((rt) => `${rt.name} ${COULD_NOT_ANSWER}`),
+            ...leftOutLines(skipped.map((rt) => ({ name: rt.name, offline: !rt.online }))).map(lineText),
+        ];
+        if (!notes.length) return {};
+        if (s.failed.size === s.cursors.size) return { notes, empty: "" };
+        if (!q) return { notes };
+        return { notes, empty: s.failed.size ? NO_MATCHES_ANSWERED : `Nothing matches “${truncate(s.query, 40)}”.` };
+    };
+
     /** Send one page of rows, remembering them so an archived one can be opened later. */
     const answer = (rows: ListedSession[], more: boolean, error?: string): void => {
         const fresh = rows.filter((r) => current && !current.sent.has(`${r.id.runtime}:${r.id.hash}`));
@@ -57,7 +76,7 @@ export function searchBridge(store: ChatStore, post: (m: ToNative) => void): {
             current?.sent.add(`${r.id.runtime}:${r.id.hash}`);
             seen.set(`${r.id.runtime}:${r.id.hash}` as SessionKey, r);
         }
-        post({ type: "searchResult", id, rows: fresh, more, ...(error ? { error } : {}) });
+        post({ type: "searchResult", id, rows: fresh, more, ...(error ? { error } : {}), ...(current ? said(current) : {}) });
     };
 
     /** Ask every runtime that still has a page for one, and answer with what comes back. */
@@ -67,7 +86,7 @@ export function searchBridge(store: ChatStore, post: (m: ToNative) => void): {
                 ? { type: "sessions.search", runtime, query: s.query, before: c.before, limit: PAGE }
                 : { type: "sessions.list", runtime, before: c.before, limit: PAGE }, { quiet: true });
             if (s !== current) return [];   // the query changed while this page was on its way
-            if (!r.ok) { s.cursors.set(runtime, { ...c, more: false }); return []; }
+            if (!r.ok) { s.cursors.set(runtime, { ...c, more: false }); s.failed.add(runtime); return []; }
             const rows = r.data.sessions;
             s.cursors.set(runtime, { before: rows.at(-1)?.lastTs ?? c.before, more: r.data.more && rows.length > 0 });
             return rows;
@@ -85,7 +104,7 @@ export function searchBridge(store: ChatStore, post: (m: ToNative) => void): {
                 seen = new Map();
                 current = {
                     query: m.query.trim(), runtime: m.runtime,
-                    cursors: new Map(askable(m.query.trim(), m.runtime).map((rt) => [rt.id, { more: true }])), sent: new Set(),
+                    cursors: new Map(askable(m.query.trim(), m.runtime).map((rt) => [rt.id, { more: true }])), failed: new Set(), sent: new Set(),
                 };
                 answer(held(m.query, m.runtime), current.cursors.size > 0);
             } else {

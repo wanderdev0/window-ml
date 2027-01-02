@@ -14,6 +14,7 @@
 
 /** One piece of a split answer: literal markdown, or a resolved-later token reference. `embed` = image form
  *  (`![…]`, expand in place); else the link form (`[…]`, a clickable jump to the output). */
+import { CITABLE_BUILTINS } from "../tools/tool-registry";
 import { TOKEN_HEX_SRC, TOOL_NAME_SRC, isTokenShape } from "./token-id";
 import { drawnCitations } from "./citation-mention";
 import { isViewRef, VIEW_REF_SRC } from "../view/view-name";
@@ -144,6 +145,37 @@ export function resolveTokenStep<T extends { token?: string; tool?: string }>(id
     return resolveToken(id, steps, s => s.token, s => s.tool, aliasScope);
 }
 
+/** What the citations in one text of a run stand for: which tool names count as citations, and the call each id or name means. */
+export interface CitedCalls<T> {
+    /** Whether a tool name written `@tool:<name>` is a citation: the tool ran in reach of the text, or it is a citable builtin of ours. */
+    isAlias: (name: string) => boolean;
+    /** The call an id or a name means, or null when none does. */
+    resolve: (id: string) => T | null;
+}
+
+/** The one rule for a tool NAME cited in a run's text, which every reader of an answer uses: it means that tool's last
+ *  tokened call at or before the text's own step (`atStep`), so a later turn's call never changes what an earlier text
+ *  shows. A minted id means its one call, in any turn. A citable builtin with no such call is still a citation, an
+ *  unresolved one; a site's own tool with none is text as written, since the name alone says nothing about it.
+ *  @param atStep the step the text arrived at (`answers[].atStep`); omitted, the whole run is in reach */
+export function citedCalls<T extends { token?: string; tool?: string; step?: number }>(steps: readonly T[], atStep?: number): CitedCalls<T> {
+    const reach = atStep === undefined ? steps : steps.filter((s) => (s.step ?? 0) <= atStep);
+    return {
+        isAlias: (name) => CITABLE_BUILTINS.has(name) || reach.some((s) => s.tool === name && !!s.token),
+        resolve: (id) => resolveTokenStep(id, steps, reach),
+    };
+}
+
+/** The last step in reach of what the call `seq` wrote (its code, its claim about a revision): the one before the call's own, since a reply is written before its calls run. Undefined, so the whole run, when no step has that `seq`. */
+export function stepBefore(steps: readonly { seq?: number; step?: number }[], seq?: number): number | undefined {
+    const own = seq === undefined ? undefined : steps.find((s) => s.seq === seq)?.step;
+    return own === undefined ? undefined : own - 1;
+}
+
+/** Each tool NAME `md` cites, once and in order, with the minted id of the call it means (null: none). A citation by id is not listed: it names its call itself. */
+export function citedNames<T extends { token?: string; tool?: string; step?: number }>(md: string, calls: CitedCalls<T>): { name: string; token: string | null }[] {
+    return [...tokenIdsIn(md, calls.isAlias)].filter((id) => !isHex6(id)).map((name) => ({ name, token: calls.resolve(name)?.token ?? null }));
+}
 
 /** Remove from an ANSWER SET anything the model already showed inline in its prose.
  *

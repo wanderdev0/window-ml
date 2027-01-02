@@ -24,7 +24,7 @@ import { benchOpen, openBench, rev, sessionMap, view } from "../sidebar/store";
 import { truncate } from "../sidebar/format";
 import { announceGone, scrollToStepSeq, STEP_JUMP_EVENT, STEP_GONE_EVENT } from "../sidebar/transcript/step-scroll";
 import { WAIT_SILENT_MS, type ChatStore } from "./chat-store";
-import { mayCommand, resumableHere } from "./grants";
+import { approvalsToAnswer, mayCommand, resumableHere } from "./grants";
 import { noTabText, mayBringHere } from "./no-tab";
 import { pagePickState } from "./page-pick-state";
 import { ResumeSession, startableOn, type StartKind } from "./new-session";
@@ -58,7 +58,8 @@ import { SessionList } from "./session-list";
 import { OverlayShell } from "./overlay-shell";
 import { FilePreviewOverlay } from "./file-preview";
 import { useLayout, type Layout } from "./narrow";
-import { keepsFollow, pinGlide } from "./pin-glide";
+import { keepsFollow, pinGlide, watchOpen } from "./pin-glide";
+import { holdWhilePressed } from "../sidebar/press-hold";
 import { SessionWaiting } from "./session-waiting";
 import { Notices } from "./notices";
 
@@ -257,8 +258,8 @@ function EarlierEdge({ store, sessionKey, scroller, rtName, truncated }: {
 }) {
     const at = store.earlier.value.get(sessionKey);
     const sentinel = useRef<HTMLDivElement>(null);
-    // Where the reader was when a page was asked for: its distance from the BOTTOM of the content, which is what a
-    // page landing above leaves unchanged.
+    // Where the reader is while a page is on its way: the distance from the BOTTOM of the content, which is what a page
+    // landing above leaves unchanged. Kept up as they scroll on, or the page would put them back where they asked for it.
     const anchor = useRef<number | null>(null);
     // The window draws what is HELD before the store is asked for anything older: a page landing while the window is
     // still growing would have two holders of the reading position, each right about a different moment.
@@ -277,6 +278,13 @@ function EarlierEdge({ store, sessionKey, scroller, rtName, truncated }: {
         io.observe(el);
         return () => io.disconnect();
     }, [sessionKey, more, at?.loading, at?.from, drained]);
+    useEffect(() => {
+        const el = scroller.current;
+        if (!el || !at?.loading) return;
+        const moved = (): void => { if (anchor.current != null) anchor.current = el.scrollHeight - el.scrollTop; };
+        el.addEventListener("scroll", moved, { passive: true });
+        return () => el.removeEventListener("scroll", moved);
+    }, [at?.loading]);
     // A page landed: put the reader back where they were, measured from the bottom.
     useLayoutEffect(() => {
         const el = scroller.current;
@@ -343,8 +351,7 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
     const [paintedKey, setPaintedKey] = useState<string | null>(null);
     const firstPaint = ready && paintedKey !== sessionKey;
     useLayoutEffect(() => {
-        if (!ready) return;
-        setPaintedKey(sessionKey);
+        setPaintedKey(ready ? sessionKey : null);   // a chat still waiting for its history has been painted nowhere
     }, [ready, sessionKey]);
     // Pin to the end BEFORE paint, in the commit that first draws the transcript.
     useLayoutEffect(() => {
@@ -356,6 +363,9 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
     useEffect(() => {
         stuck.current = true;
         jumped.current = false;
+        // The last gesture was on the session being left: it says nothing about this one.
+        byUser.current = byTap.current = lastTop.current = 0;
+        userKeeps.current = false;
         const el = scroller.current;
         if (el) el.scrollTop = el.scrollHeight;
     }, [sessionKey]);
@@ -366,20 +376,41 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
         // (pin-glide.ts says why). The reader scrolling away stops a glide where it is.
         const pin = pinGlide(el, { still: () => answerWaits(el) });
         glide.current = pin;
-        // A GROWTH just after a TAP that does not keep the follow (onScroll, below) leaves the bottom HERE, before the
-        // follow moves: a jump lands exactly on the bottom, where onScroll re-sticks, and carried a tapped step's head off
-        // the top of a phone with its tip. Only a tap: a wheel or flick that reached the bottom must keep following, and a
-        // shrink (a tap closing a step) has nothing to follow.
+        // A GROWTH just after a TAP that OPENED something (`watchOpen`) leaves the bottom HERE, before the follow moves: a
+        // jump lands exactly on the bottom, where onScroll re-sticks, and carried a tapped step's head off the top of a
+        // phone with its tip. Only a tap: a wheel or flick that reached the bottom must keep following.
         let lastH = inner.offsetHeight;
+        // THE FOLLOW HOLDS STILL WHILE A POINTER IS DOWN (press-hold.ts): neither the pin nor a glide moves the transcript,
+        // so the click reaches what was pressed. Only the follow is held: the other writers of the scroll position
+        // (keep-place.ts, the earlier pages, a jump) are not. Not under a press on what `keepsFollow` covers.
+        // `owed`: something arrived during the hold. A release owing nothing scrolls nothing, so a person who moved the
+        // scrollbar is left there. A press that opened something leaves the follow off, and the release scrolls nothing.
+        // The release JUMPS: a glide's first frames are short of the bottom just after a gesture, which `onScroll` reads
+        // as the reader leaving.
+        let owed = false;
+        const hold = holdWhilePressed(el, () => {
+            if (!userKeeps.current && tapped.current?.()) stuck.current = false;
+            const catchUp = owed && stuck.current;
+            owed = false;
+            if (catchUp) el.scrollTop = el.scrollHeight;
+        }, (t) => t instanceof Element && keepsFollow(t));
+        // Registered after the hold's own listeners, so `at()` already answers for this press.
+        // Every press forgets the last tap here: a control may stop the press before `markTap` hears it (a column grip).
+        const pressed = (): void => { tapped.current = null; if (hold.at() !== null && pin.stop()) owed = true; };
+        el.addEventListener("pointerdown", pressed, true);
         const ro = new ResizeObserver(() => {
+            if (hold.at() !== null) { owed = true; return; }
             const h = inner.offsetHeight, grew = h > lastH;
             lastH = h;
             if (!stuck.current) return;
-            if (grew && Date.now() - byTap.current < USER_SCROLL_MS && !userKeeps.current) { stuck.current = false; pin.stop(); return; }
+            if (grew && Date.now() - byTap.current < USER_SCROLL_MS && !userKeeps.current && tapped.current?.()) { stuck.current = false; pin.stop(); return; }
             pin.follow();
         });
         ro.observe(inner);
-        return () => { ro.disconnect(); pin.stop(); glide.current = null; };
+        return () => {
+            hold.off(); el.removeEventListener("pointerdown", pressed, true);
+            ro.disconnect(); pin.stop(); glide.current = null;
+        };
     }, [sessionKey]);
     // ONLY A PERSON'S OWN GESTURE STOPS THE TRANSCRIPT FOLLOWING THE NEWEST TURN. Reading `scroll` alone could not
     // tell the two apart, and they look identical: content arriving under the reader moves the bottom away exactly as
@@ -401,14 +432,19 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
     // slop, is a scroll and clears it.
     // state: ui (the last tap's time and where the finger went down)
     const byTap = useRef(0), tapY = useRef(0);
+    // state: ui (asks the control last tapped whether that tap opened it)
+    const tapped = useRef<(() => boolean) | null>(null);
     const markTap = (e: PointerEvent | KeyboardEvent) => {
         markUser(e);
         // A person moving through the transcript gives up a step address's jump still waiting, so it cannot move them later:
         // a scroll key, or a press on the scroller itself (its scrollbar). `markScroll` is the wheel and the finger.
         if ("key" in e ? SCROLL_KEYS.has(e.key) : e.target === scroller.current) pendingJump.value = null;
         if (e.target === scroller.current) return;
-        if ("key" in e) { if (e.key === "Enter" || e.key === " ") byTap.current = Date.now(); return; }
+        if ("key" in e && e.key !== "Enter" && e.key !== " ") return;
         byTap.current = Date.now();
+        // Asked now, before the activation changes the control's state.
+        tapped.current = watchOpen(e.target instanceof Element ? e.target : null);
+        if ("key" in e) return;
         tapY.current = e.clientY;
     };
     const markScroll = (e: WheelEvent | TouchEvent) => {
@@ -439,7 +475,7 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
         return () => { document.removeEventListener("visibilitychange", hide); window.removeEventListener("pagehide", flushReadMarks); flushReadMarks(); };
     }, [sessionKey]);
     useEffect(() => { flushReadMarks(); }, [status]);
-    // A gesture that GROWS the page leaves the bottom too: a tap opening an earlier step is someone about to read it,
+    // A tap that OPENS something leaves the bottom too: one opening an earlier step is someone about to read it,
     // and following the bottom would carry the step they tapped off the screen. Except the RUNNING step: its output is
     // the bottom, so opening it keeps the follow, and only a scroll UP leaves. Without that exception the glide down to
     // the new bottom landed short of it within the gesture's window and stopped the follow just as the output began.
@@ -480,7 +516,7 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
     // WHERE IT RUNS, for the header's sub-line and the transcript's first line: the device only when there are several, and the page pick.
     // The phone app draws the page chip and its sheet natively: the embed gets no pick (a second "Pick a tab" control there is dead).
     const where = sessionWhere(store, rt, id, summary, sessionKey, native ? undefined : () => setAttaching(true));
-    const waiting = (summary?.pendingApprovals ?? 0) > 0 && !!rt && mayCommand(rt, "approval.answer", { key: sessionKey, summary }, store.host.self);
+    const waiting = approvalsToAnswer(rt, sessionKey, summary, store.host.self) > 0;
     const jumpToApproval = () => (scroller.current?.querySelector(".astep-approve") as HTMLElement | null)?.scrollIntoView({ block: "center", behavior: "smooth" });
     // The bar at the top exists for a gate several screens down a long run. When the gate is ON SCREEN it says,
     // in the loudest colour the page has, what the card right there already says with buttons — so in calm it
@@ -606,9 +642,11 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
                 <div ref={content}>
                     {bare ? <Lede title={title} where={where} rt={rt} summary={summary} id={id} store={store} sessionKey={sessionKey} native={native || modelBelow} /> : null}
                     <EarlierEdge store={store} sessionKey={sessionKey} scroller={scroller} rtName={rt?.name} truncated={truncated} />
-                    {s && ready ? <HistoryPaint.Provider value={firstPaint}><DetailView hash={sessionKey} /></HistoryPaint.Provider>
+                    {s && ready ? <HistoryPaint.Provider value={firstPaint}><DetailView key={sessionKey} hash={sessionKey} /></HistoryPaint.Provider>
                         : s ? <SessionWaiting wait={wait} name={rt?.name} onRetry={() => store.retry(sessionKey)} />
                         : !summary && !rt ? <div class="empty">Session not found.</div>
+                        // Older events exist, so what is missing is not lost: the edge above says it is loading them, or why it could not.
+                        : store.empty.value.has(sessionKey) && partial === "more" ? null
                         : store.empty.value.has(sessionKey) ? <div class="empty">This session's start was not recorded, so there is nothing to show.</div>
                             : <SessionWaiting wait={wait} name={rt?.name} onRetry={() => store.retry(sessionKey)} />}
                 </div>
@@ -635,8 +673,8 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
                     : <button class="chat-resume" onClick={() => setResuming(true)}>
                         <span class="chat-resume-what">The tab this run worked in has closed.</span><span class="chat-resume-go">Resume on a page</span>
                     </button>
-            ) : s && canDrive && !(noTab && canResume) ? <Composer s={s} multiline keys={{ learned: knowsKeys(keyUse.value), used: noteKeyUse }}
-                tools={composerTools(store, rt, summary, sessionKey, modelBelow)} />
+            ) : s && canDrive && !(noTab && canResume) ? <HistoryPaint.Provider value={!ready || firstPaint}><Composer s={s} multiline keys={{ learned: knowsKeys(keyUse.value), used: noteKeyUse }}
+                tools={composerTools(store, rt, summary, sessionKey, modelBelow)} /></HistoryPaint.Provider>
                 : s && rt && !(noTab && canDrive) ? <div class="chat-readonly">{!rt.online ? `${rt.name} is offline. You can read this session, and send to it once it is back.` : `This device may watch sessions on ${rt.name}, not drive them.`}</div>
                     : null}
             {/* The attach form is a dialog OVER the composer, beside it rather than in its place: in its place, opening
@@ -833,7 +871,7 @@ export function ChatApp({ store, platform, extras }: { store: ChatStore; platfor
     const att = useAttention(store, extras, cert);
     // WHAT REACHES SOMEONE WHO IS NOT LOOKING AT THIS PAGE: the certificate's deadlines while the page is alive, and
     // an approval arriving while they are elsewhere. Silent until the Settings row has been pressed (notify.ts).
-    useNotifications(cert, store.index);
+    useNotifications(cert, store);
     // THE SAME COUNT, ON THE ICON, where this page is installed as an app: the badge is what the inbox says, so a
     // phone or an iPad on a home screen shows a run waiting without being opened. A tab and a packaged app are both
     // left alone (app-badge.ts).

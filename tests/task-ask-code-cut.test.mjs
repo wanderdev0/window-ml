@@ -77,3 +77,10 @@ test("JS: a template literal and a block comment opened above a row keep their c
     assert.equal(plainOf(inCom), "…" + "still in the comment & <x>".slice(6, 26));
     for (const c of [inTpl, inCom]) assert.equal(spans(c).open, spans(c).close);
 });
+
+// --- a block split into its lines ---
+
+test("a block split into lines keeps every tag, closed at each line's end and opened again on the next", () => {
+    const html = '<span class="a">x <code>y\nz</code> &lt;b&gt;</span>\nw';
+    assert.deepEqual(await_format.htmlLines(html), ['<span class="a">x <code>y</code></span>', '<span class="a"><code>z</code> &lt;b&gt;</span>', "w"]);
+});

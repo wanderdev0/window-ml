@@ -108,3 +108,62 @@ test("two calls started on one line each carry their own span", { skip }, async 
     assert.equal(sent.length, 2);
     assert.deepEqual(sent.map((r) => r.site), [spanOf(code, `ml.sh.run(["one"])`), spanOf(code, `ml.sh.run(["two"])`)]);
 });
+
+// --- what the call's variables held ---
+
+/** The values the only call of `code` reported, as an object. */
+const valuesOf = async (code) => Object.fromEntries((await run(code)).at(-1).site.values?.map((v) => [v.name, v.text]) ?? []);
+
+test("plain values are reported as they are at the call, and a container by its first three items, one level", { skip }, async () => {
+    const code = `i, f, s, no, yes = 3, 1.5, 'a "b"\\né', None, True
+urls = ["u0", "u1", "u2", "u3", "u4"]
+d, t, one, deep, empty = {"k": 1}, (1, 2), (1,), [[1], {}, {"a": 1}], []
+await ml.sh.run([i, f, s, no, yes, urls, d, t, one, deep, empty, gone if False else 1])
+i = 9`;
+    assert.deepEqual(await valuesOf(code), {
+        i: "3", f: "1.5", s: '"a \\"b\\"\\né"', no: "None", yes: "True", urls: '["u0", "u1", "u2", … 2 more]',
+        d: '{"k": 1}', t: "(1, 2)", one: "(1,)", deep: "[[…], {}, {…}]", empty: "[]",
+    });
+});
+
+test("nothing of the cell's runs to report a value: an object is its type's name", { skip }, async () => {
+    const code = `ran = []
+class Meta(type):
+    @property
+    def __name__(cls): ran.append("name"); return "no"
+class Odd(metaclass=Meta):
+    def __repr__(self): ran.append("repr"); return "no"
+    def __str__(self): ran.append("str"); return "no"
+    def __len__(self): ran.append("len"); return 1
+    def __iter__(self): ran.append("iter"); return iter([])
+    def __class__(self): ran.append("class")
+class Kid(list):
+    def __iter__(self): ran.append("iter"); return iter([])
+class Word(str):
+    def __getitem__(self, k): ran.append("item"); return "no"
+odd, kid, word, items = Odd(), Kid([1]), Word("w"), [Odd()]
+await ml.sh.run([1 if odd is kid is word is items else 2])
+await ml.sh.run([len(ran), type(odd) is None, kid is None, word is None, items is None])`;
+    const sent = await run(code);
+    assert.deepEqual(Object.fromEntries(sent[0].site.values.map((v) => [v.name, v.text])), { odd: "Odd", kid: "Kid", word: "Word", items: "[Odd]" });
+    assert.equal(sent[1].args[0][0], 0, "no method ran");
+});
+
+test("a function's own variables come before the cell's, and a comprehension's is read", { skip }, async () => {
+    assert.deepEqual(await valuesOf(`x = 1\nasync def go(y):\n    x = 2\n    return await ml.sh.run([x, y])\nawait go(5)`), { x: "2", y: "5" });
+    assert.equal((await valuesOf(`xs = [4]\nr = [await ml.sh.run([q]) for q in xs]`)).q, "4");
+});
+
+test("a long value stops at 400 UTF-16 units with no closing quote, and a name with no value is left out", { skip }, async () => {
+    const v = await valuesOf(`long, wide = "x" * 1000, "\\U0001F600" * 300\nawait ml.sh.run([long, wide, print is None])`);
+    assert.equal(v.long, `"${"x".repeat(399)}`);
+    assert.ok(v.wide.length === 399 && !v.wide.endsWith('"'), String(v.wide.length));
+    assert.deepEqual(Object.keys(v), ["long", "wide"]);
+});
+
+test("only the call's own names are read, and a call with none says nothing of values", { skip }, async () => {
+    const [r] = await run(`secret, a = "s", 1\nb = secret; await ml.sh.run([a]); c = b`);
+    assert.deepEqual(r.site.values, [{ name: "a", text: "1" }]);
+    const [q] = await run(`await ml.sh.run(["echo"])`);
+    assert.equal("values" in q.site, false);
+});

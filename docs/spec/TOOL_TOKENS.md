@@ -54,18 +54,32 @@ deterministic output instead of hallucinated re-typing.
     - AUTO: a python_exec that returns a sympy expression / a `sympy.latex(...)` string / an image already renders typeset (or as an image) with NO pipe — the descriptor carries a `latex:true` / an image, and a plain `:out` cite honors it. A pipe only OVERRIDES.
 - A token resolves **only within its own run**. Unknown/foreign/garbled → an "unresolved ref" chip,
   never a crash.
-- **Tool-name alias.** An id that is a **tool name** instead of a 6-hex id — `@tool:python_exec:out` —
-  resolves to **that tool's LAST tokened step** in the run. Models routinely reference "the last
-  python_exec output" by name (they never saw the hidden hex id — a citable builtin mints its token
-  without the model opting in), so this accommodates the natural idiom. Two anchoring granularities: the
-  **hex id** is a permanent anchor to **one specific call**; the **alias** is a coarser anchor to **the
-  tool's most recent call** — and it lets the model cite an output *after the fact*, without having set
-  `token: true` beforehand. Grammar-gated: a non-hex id is treated as a token ONLY when the surface
-  confirms a step of that tool actually ran (`isAlias`), so a genuinely garbled `@tool:nothex` still
-  stays prose. Resolution: `resolveToken` tries an exact minted-id match first, then the alias
-  (`resolveTokenStep` / the `res.outputs` resolver both use it). Works for the 5 citable **builtins**
-  always; a **custom** tool's alias resolves only if the model opted in with `token: true` (only then is
-  its token minted).
+- **Tool-name alias.** An id that is a **tool name** instead of a minted id (`@tool:python_exec:out`) means **that
+  tool's last tokened call at or before the answer's own step**, in every reader: the panel, the Markdown and JSON
+  exports, the result block and `res.outputs`. A later turn's call never changes what an earlier answer names. Models
+  cite "the last python_exec output" by name because they never saw the id (a citable builtin mints one without being
+  asked), and the name lets them cite an output they set no `token: true` for. A **minted id** stays a permanent anchor to
+  one call, in any turn.
+  - Code a call ran, and the claim it wrote about a revision, were written before that step's calls, so a name in them
+    means a call of an EARLIER step.
+  - The call a name means does not change when its value is no longer held (evicted, or a worker restarted since):
+    `res.outputs` leaves that citation out, and never answers with an older or a later call.
+  - **When a name is a citation at all.** One of our citable builtins (`CITABLE_BUILTINS`, the tool registry) always is:
+    with no such call it is shown as unresolved. A site's own tool is a citation only when it made a tokened output by the
+    answer's step; otherwise the text stays as written. Limit: in a session that lost the earlier step, a builtin's name
+    therefore reads as unresolved, and a site tool's name as the text it was written as. This is about the written
+    `@tool:` form only, never a tool name in prose.
+  - **The Result block does not repeat what the reply cites.** A reference in the answer set that the reply also cites is
+    shown in the reply alone, and a citable builtin's name the reply shows as unresolved is one of them. The `answer`
+    call that added it keeps it as the model wrote it, in the step's raw view and in both exports.
+  - **What a page is handed.** An answer that cites an earlier turn's call hands the page that call's render alone, and
+    only when the page answered is on the origin the call ran for, still approved and not covered by privacy mode. A
+    call cited by its minted id follows the same rule. When the test fails the citation is left out, and nothing in
+    the outputs says why, or that one was left out.
+  - Limit: a name a script adds with `ml.answer.add("@tool:<name>")` is known to the page alone, and a page never names
+    the call it is handed. For a run the worker hosts, `res.outputs` leaves such a citation of an earlier turn out.
+  - One rule, `citedCalls` (`src/pointers/answer-tokens.ts`); `earlierRenders` (`src/pointers/answer-set.ts`) applies it
+    to the outputs of earlier turns.
 - **A citation that is mentioned stays prose.** One rule for every token form (`@tool:` embeds and links, `| view:`,
   `@view:`). A form is mentioned, and stays the text it was written as, when it stands:
   - inside code, a fence (one that nothing closes runs to the end) or an inline span; or

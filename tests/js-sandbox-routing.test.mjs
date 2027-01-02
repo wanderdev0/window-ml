@@ -80,7 +80,7 @@ function servedAnswer(call) {
  *  (every step gate shown), `asks` (every nested ask seen), `jsRuns`, `jsEnds`, `bodies()` (every request to the model),
  *  `tabSends()`, `injected()`, `port`, `live()`, `cancel()`, `stop()`
  */
-async function run({ calls = [], cfg = {}, local, gates, asks: askGate, sandbox, wait = true, onNative, indexedDB, resume, served = false } = {}) {
+async function run({ calls = [], cfg = {}, local, gates, asks: askGate, sandbox, wait = true, onNative, indexedDB, resume, session, served = false } = {}) {
     const script = [...calls];
     const cards = [], asks = [], jsRuns = [], jsEnds = [];
     const bg = loadBackground({
@@ -108,6 +108,7 @@ async function run({ calls = [], cfg = {}, local, gates, asks: askGate, sandbox,
             return { result: "ran on the tab" };
         },
     });
+    if (session) await bg.context.chrome.storage.session.set(session);
     bg.commit?.(7, { documentId: "doc-7", url: SITE_URL });
     // The offscreen document's JS host, played: the cell's message is kept, and answered by `sandbox`.
     const send = bg.context.chrome.runtime.sendMessage;
@@ -202,7 +203,7 @@ const SETTING = SETTING_TEXT.autoApproveReadonly.name;
 const INSIDE = "JSON.stringify([1, 2, 3].map((x) => x * 2))";
 const NEEDS_PAGE = ["document.title", "document.querySelectorAll('a').length", "document.body.remove()"];
 const OUTSIDE = [
-    "let n = 0; for (let i = 0; i < 3; i++) { n += i; } return n",
+    "let n = 0; for (var i = 0; i < 3; i++) { n += i; } return n",
     "JSON.parse = null; return 1",
     "return eval('1')",
     "return new Function('return 1')()",
@@ -328,6 +329,67 @@ test("a script that needs the page, or asks for the page's world, reads C2 befor
     assert.deepEqual(r.cards.map((c) => c.key), [], "no person is asked about a script that cannot work with no page");
     assert.deepEqual(r.jsRuns, []);
     reachedNoTab(r, "needs-page");
+});
+
+// --- a script that uses a name the sandbox lacks ---
+
+const LACKS_HEAD = "Error: this run has no tab, so this script would run in a sandbox that has no ";
+const LACKING = ["class A {} return new URL('https://a.example/').host", "let n = 0; for (var i = 0; i < 3; i++) { n += i; } return new Intl.NumberFormat().format(n)"];
+
+test("a script outside the dialect that uses a name the sandbox lacks is refused before any gate: no card, no sandbox", T, async () => {
+    const r = await run({ calls: LACKING.map((js) => exec(js)), gates: ALWAYS });
+    const out = r.results();
+    assert.equal(out.length, LACKING.length, "every exec answered");
+    assert.ok(out[0].startsWith(`${LACKS_HEAD}\`URL\`. Nothing ran.`), out[0]);
+    assert.ok(out[1].startsWith(`${LACKS_HEAD}\`Intl\`. Nothing ran.`), out[1]);
+    assert.deepEqual(r.cards.map((c) => c.key), [], "no person is asked about a script that cannot work");
+    assert.deepEqual(r.jsRuns, []);
+    reachedNoTab(r, "missing name");
+});
+
+test("a read-only script holding such a name is still the survey's, and one that tests for it still asks", T, async () => {
+    const tests = "class A {} return typeof URL === 'undefined' ? 'none' : new URL('https://a.example/').host";
+    const r = await run({ calls: [exec("({ URL: 'URL' }).URL"), exec(tests)], gates: ALWAYS });
+    assert.equal(r.results()[0], "URL");
+    assert.deepEqual(r.jsRuns.map((m) => m.script), [tests]);
+    assert.equal(r.cards.length, 1);
+});
+
+test("with autoApproveReadonly off, such a script is refused after its approval and reaches no sandbox", T, async () => {
+    const r = await run({ cfg: { autoApproveReadonly: false }, calls: [exec(LACKING[0])], gates: ALWAYS });
+    assert.equal(r.cards.length, 1, "every exec asks with the setting off");
+    assert.ok(r.results()[0].startsWith(LACKS_HEAD), r.results()[0]);
+    assert.deepEqual(r.jsRuns, []);
+});
+
+// --- a script outside the dialect that uses a page name ---
+
+const PAGE_USES = ["document.title", "window.name", "location.href"].map((e) => `class A {} return ${e}`);
+const BOTH = "class A {} return new URL(location.href).host";
+
+test("a script outside the dialect that uses document, window or location reads C2 before any gate, alone when it also uses a lacking name", T, async () => {
+    const r = await run({ calls: [...PAGE_USES, BOTH].map((js) => exec(js)), gates: ALWAYS });
+    const out = r.results();
+    assert.equal(out.length, PAGE_USES.length + 1, "every exec answered");
+    for (const t of out) assert.ok(t.startsWith(C2_HEAD) && !t.includes("sandbox"), t);
+    assert.deepEqual(r.cards.map((c) => c.key), [], "no person is asked about a script that cannot work");
+    assert.deepEqual(r.jsRuns, []);
+    reachedNoTab(r, "page name");
+});
+
+test("a page name declared, assigned, a property, a key, a string, a comment or tested with typeof still asks and runs", T, async () => {
+    const fine = ["const location = 'a'; return location", "location = 'a'; return location", "return ({ a: 1 }).window", "return { document: 1 }",
+        "return 'document'", "return 1 // window", "return typeof document === 'undefined' ? 0 : document.title"].map((s) => `class A {} ${s}`);
+    const r = await run({ calls: fine.map((js) => exec(js)), gates: ALWAYS });
+    assert.deepEqual(r.jsRuns.map((m) => m.script), fine);
+    assert.equal(r.cards.length, fine.length);
+});
+
+test("with autoApproveReadonly off, such a script reads C2 after its approval and reaches no sandbox", T, async () => {
+    const r = await run({ cfg: { autoApproveReadonly: false }, calls: [exec(PAGE_USES[0])], gates: ALWAYS });
+    assert.equal(r.cards.length, 1, "every exec asks with the setting off");
+    assert.ok(r.results()[0].startsWith(C2_HEAD), r.results()[0]);
+    assert.deepEqual(r.jsRuns, []);
 });
 
 // --- autoApproveReadonly on: a script outside the dialect asks, then runs in the sandbox ---
@@ -692,13 +754,17 @@ async function tier1Store() {
 
 test("UPGRADE: a session tier 1 saved with a C3 refusal in its history resumes with no tab, and its next out-of-dialect exec asks and runs in the sandbox", T, async () => {
     const t1 = await tier1Store();
-    const r = await run({ indexedDB: t1.idb, local: t1.local, resume: t1.hash, calls: [exec(t1.script)], gates: ALWAYS });
+    // The stored script loops with `for (let …)`, which the dialect has read since; with `var` it is still outside.
+    const script = t1.script.replace("for (let", "for (var");
+    assert.notEqual(script, t1.script);
+    const r = await run({ indexedDB: t1.idb, local: t1.local, resume: t1.hash, calls: [exec(script), exec(t1.script)], gates: ALWAYS });
     const read = (r.bg.calls.filter((c) => c.url.includes("/chat/completions")).at(-1)?.body.messages ?? []).map((m) => String(m.content ?? ""));
     assert.ok(read.some((t) => t.startsWith(C3_HEAD)), "control: the model reads the old refusal, as it was stored");
-    assert.equal(r.cards.length, 1, "the same script now asks");
-    assert.deepEqual(r.jsRuns.map((m) => m.script), [t1.script], "and once approved runs in the sandbox");
+    assert.equal(r.cards.length, 1, "the script outside the dialect asks; the stored one runs with no card");
+    assert.deepEqual(r.jsRuns.map((m) => m.script), [script], "and once approved runs in the sandbox");
     assert.equal(r.jsRuns[0].run, t1.hash, "for the resumed run");
-    assert.ok(r.results().at(-1)?.includes(SANDBOX_VALUE), `the model reads the cell's value: ${r.results().at(-1)?.slice(0, 120)}`);
+    assert.equal(r.results().at(-1), "3", "the stored script's own value, from the read-only survey, with no card and no sandbox");
+    assert.ok(r.results().at(-2)?.includes(SANDBOX_VALUE), `the model reads the cell's value: ${r.results().at(-2)?.slice(0, 120)}`);
     reachedNoTab(r, "upgrade");
 });
 
@@ -712,4 +778,16 @@ test("with no tab, read-only execs share their names, and an approved one that u
     assert.equal(said[2], "Error: `rows` is from an earlier exec, and an approved exec in a run with no tab has no such names. Nothing ran. Declare it again.");
     assert.equal(r.jsRuns.length, 1, "only the script that uses no name reached the sandbox");
     assert.match(said[3], new RegExp(SANDBOX_VALUE));
+});
+
+test("with no tab, a script that uses an earlier exec's name and the page or a lacking name reads the name's refusal, asking nobody", T, async () => {
+    const scripts = ["class A {} return [rows, document.title]", "class A {} return [rows, new URL('https://a.example/')]"];
+    const kept = await run({ calls: [exec("const rows = [1, 2]; rows.length"), ...scripts.map((js) => exec(js))], gates: ALWAYS });
+    for (const t of kept.results().slice(1)) assert.equal(t, "Error: `rows` is from an earlier exec, and an approved exec in a run with no tab has no such names. Nothing ran. Declare it again.");
+    // The same for a name that is gone, held as its run lost it.
+    const t1 = await tier1Store();
+    const lost = { v: 1, names: {}, lost: { rows: "page" }, untold: [], page: [], unkept: [], stale: [] };
+    const gone = await run({ indexedDB: t1.idb, local: t1.local, resume: t1.hash, session: { [`ml_js_names:${t1.hash}`]: lost }, calls: scripts.map((js) => exec(js)), gates: ALWAYS });
+    assert.deepEqual(gone.results().slice(-2), scripts.map(() => "Error: `rows` from an earlier exec is gone: the page changed. Nothing ran. Declare it again."));
+    for (const r of [kept, gone]) { assert.deepEqual(r.cards.map((c) => c.key), []); assert.deepEqual(r.jsRuns, []); }
 });

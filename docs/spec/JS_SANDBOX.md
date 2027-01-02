@@ -294,18 +294,30 @@ prompt-budget item ([`PROMPT_BUDGET.md`](PROMPT_BUDGET.md)).
 - **The model, a run with no tab** (`NO_TAB_CONTEXT`, sw-run-start.ts), replacing tier 1's clause (`noTabExecClause`,
   no-tab.ts), and in the resumed-with-no-tab note where tier 1 puts that clause, in both `autoApproveReadonly` settings.
   As built (P3; it supersedes the draft this section first proposed), with `ml.sh` named only when the run is offered it:
-  - on: " `exec` runs with no `document`: a read-only script that reads the run's own context, its pointers and `ml.sh`
-    runs without asking; anything else that needs no page runs once the person approves, in a sandbox whose `ml` has
-    `ml.sh`, `ml.fetch` and its pointers."
+  - on: " `exec` runs with no `document`: a read-only script that reads the run's own context, its pointers, files
+    (`ml.fs`) and `ml.sh` runs without asking; anything else that needs no page runs once the person approves, in a
+    sandbox whose `ml` has `ml.sh`, `ml.fetch` and its pointers."
   - off: " `exec` runs with no `document`, once the person approves: a read-only script reads the run's own context, its
-    pointers and `ml.sh`; anything else that needs no page runs in a sandbox whose `ml` has `ml.sh`, `ml.fetch` and its
+    pointers, files (`ml.fs`) and `ml.sh`; anything else that needs no page runs in a sandbox whose `ml` has `ml.sh`, `ml.fetch` and its
     pointers."
   - "that needs no page" is there because a script that reaches for the page runs nowhere: it reads C2, below, approved
     or not.
-- **C2**, for a script that needs a page (before any gate): "Error: this run has no tab, so a script here has no
+- **C2**, for a script that needs a page (before any gate; one outside the dialect counts when it uses `document`,
+  `window` or `location`, `PAGE_NAMES` in no-tab.ts): "Error: this run has no tab, so a script here has no
   `document` or page, and `exec` runs only scripts that use neither. Use `python_exec` for anything else. The person can
   bring this session to a tab." (the `python_exec` sentence only for a run that has it). A cell that stops reads its fixed
   sentence (`JS_BOUND_TEXT`), its printed lines first under `console:`.
+- **A script that uses a name the sandbox lacks** (`SANDBOX_LACKS`, no-tab.ts: `URL`, `Intl`, `setTimeout`, `atob` and the
+  rest of what a page has and QuickJS does not), when it is outside the dialect: "Error: this run has no tab, so this
+  script would run in a sandbox that has no `URL`. Nothing ran. Write it without `URL`. Or use `python_exec`." (the last
+  sentence only for a run that has it). Several names are listed, five at most and the rest counted, and it then says
+  "Write it without them." It reads this before the gate, since the approved script would fail; with
+  `autoApproveReadonly` off it reads it after the approval, as C2 does. A read-only script never runs in the sandbox and
+  is unaffected. The names, and C2's three, are read from a parse: one the script declares or assigns, a property, a
+  string and a comment do not count, nor does a name whose `typeof` the script asks (test for it with `typeof`). A name
+  reached through `globalThis` (`globalThis["URL"]`, `globalThis.document`) is not seen: that script asks and then fails
+  in the sandbox. A use inside `try` counts. A script that uses both a page name and a lacking name reads C2 alone. A
+  script that uses a name kept by an earlier exec reads that name's own refusal first.
 - **exec's description** is unchanged. It speaks of the page; the start line above is what tells a run with no page.
 - **The person's card** for an exec in a run with no page is the exec card as today, showing the script. The start
   card's line "Run code on this page" (tool-registry.ts `cardLine`) is not changed: only a page-started run's start card
@@ -319,14 +331,16 @@ Tier 1 as built (`detached-exec`, move-run's branch at e9ce3147, not merged when
 | Outcome | Tier 1 | With this built |
 | --- | --- | --- |
 | answered (inside the dialect, no page read) | the survey's value | unchanged: the sandbox never sees it |
-| needs-page (the script reaches `document` or another page member), or `world: "page"` | C2, "this run has no tab, so a script here has no `document` or page …" | unchanged, BEFORE the gate (ruled by the coordinator, 2026-12-09): no realm without a page has a `document`, so asking the person would ask about a script that cannot work |
-| out-of-dialect (not read-only, reaches no page: `JSON.parse = null`, `eval`, a C-style `for`) | C3, "… and this one is not: <reason>. Use `python_exec` …" | goes to the approval gate; approved, it runs here; denied, nothing runs |
+| needs-page (the script reaches `document` or another page member, or is outside the dialect and uses `document`, `window` or `location`), or `world: "page"` | C2, "this run has no tab, so a script here has no `document` or page …" | unchanged, BEFORE the gate (ruled by the coordinator, 2026-12-09): no realm without a page has a `document`, so asking the person would ask about a script that cannot work |
+| out-of-dialect (not read-only, reaches no page name: `JSON.parse = null`, `eval`, a C-style `for`) | C3, "… and this one is not: <reason>. Use `python_exec` …" | goes to the approval gate; approved, it runs here; denied, nothing runs |
+| out-of-dialect, reaches no page name, and it uses a name the sandbox lacks (`new URL(…)`) | C3 | refused BEFORE the gate, naming the names ("The text", above) |
 | any exec with `autoApproveReadonly` off | C4, "… \"Auto-approve read-only exec calls\" is off in Settings …" | every exec goes to the gate; approved, a script inside the dialect is still answered by the survey, anything else runs here |
 | held, threw, declined | C2 | unchanged, before the gate (the same ruling); held and threw are not reachable with no tab today (pinned on the pure row only) |
 
 **With `autoApproveReadonly` off** (ruled 2026-12-09), every exec asks first, and after the person approves, the survey's
 classification still runs: a script inside the dialect is answered by the survey, a needs-page script gets C2 without
-running, and anything else runs in the sandbox. A row pins the approved needs-page case.
+running, one that uses a name the sandbox lacks is refused without running, and anything else runs in the sandbox. A row
+pins the approved needs-page case.
 
 C3 and C4 are retired in the same PR, with the tier 1 rows that pin them replaced by rows pinning the gate and the
 sandbox. C2 stays, and its pointer to `python_exec` stays true. The start clause (`noTabExecClause`, which names `ml.sh`

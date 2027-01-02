@@ -235,6 +235,16 @@ test("an isolated exec over CDP whose evaluate rejects still releases its hold",
     assert.deepEqual(detaches, [110]);
 });
 
+test("an isolated exec over CDP whose page navigates while it runs says so, and not what the debugger said", async () => {
+    const { evals, fails, runInCdpWorld } = await setup(117);
+    const p = runInCdpWorld(117, "doc-7", "r1", "1+1", {});
+    await flush();
+    assert.equal(evals.length, 1, "it had started");
+    globalThis.chrome.webNavigation.getFrame = async () => ({ documentId: "doc-8", frameId: 0 });
+    fails[0](new Error("Cannot find context with specified id"));
+    assert.equal((await p).error, "The exec stopped before it finished: the page navigated.");
+});
+
 // --- what releases a hold ---
 
 test("a cdpEval that returns early because the main world is not found releases its hold: the idle detach follows 20 s later, not before", async () => {
@@ -298,4 +308,22 @@ test("a new turn that uses the debugger inside the release's wait keeps it: the 
     await tick(2500);
     assert.deepEqual(detaches, [], "the old turn's release left the new turn's debugger alone");
     release();
+});
+
+// --- a borrower that gives the debugger back while something else holds it ---
+
+test("a borrower leaves the debugger attached under a hold whose attach is not counted as a use, and it goes when idle", async () => {
+    const { attaches, detaches, borrowDebugger, cdpScreenshot, ensureDebuggerAttached, holdDebugger, touchDebugger } = await setup(116);
+    const giveBack = borrowDebugger(116);
+    await cdpScreenshot(116, true, null);
+    assert.deepEqual(attaches, [116], "the borrower's own attach");
+    const release = holdDebugger(116);   // a stopped call's script being ended (armExecTask)
+    assert.deepEqual(await ensureDebuggerAttached(116, { stopped: () => false, counts: false }), { ok: true });
+    giveBack();
+    await flush();
+    assert.deepEqual(detaches, [], "held");
+    release();
+    touchDebugger(116);
+    await tick(20_000);
+    assert.deepEqual(detaches, [116]);
 });

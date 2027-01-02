@@ -105,6 +105,8 @@ function kleene(t: PolicyTree, env: Env, elem?: Witness["elem"], elemType?: Fiel
             return null;
         }
         case "has": case "uses": case "unknown": return null;
+        // It may hold: the breadth covers every time by itself.
+        case "time": return null;
         default: return null;
     }
 }

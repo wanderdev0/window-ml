@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground, ownRepo } = require("./helpers");
+const { jsonResponse, loadBackground, ownRepo, runIdOf } = require("./helpers");
 const { WORKER_RUN_REFUSED } = await import("../src/sw/page-session-map.ts");
 
 const T = { timeout: 10000 };
@@ -58,7 +58,7 @@ async function pageRun(extra, calls, { approve = true, cfg = {} } = {}) {
         },
     });
     const done = bg.send({ type: "START_RUN", payload: {
-        runId: "pagerun9", task: "do it", systemPrompt: "S", tools: TOOLS, model: "m", think: null, maxSteps: 4,
+        runId: runIdOf("pagerun9"), task: "do it", systemPrompt: "S", tools: TOOLS, model: "m", think: null, maxSteps: 4,
         autoApprovePython: false, autoApproveReadonly: false, surface: "off", pageOrigin: "https://site.example", rebuild: { ...REBUILD }, ...extra,
     } }, fromPage);
     for (let i = 0; i < 400 && turns <= calls.length; i++) await new Promise((r) => setTimeout(r, 0));
@@ -71,7 +71,7 @@ async function pageRun(extra, calls, { approve = true, cfg = {} } = {}) {
 
 /** Whether the page may start another turn in the run it built: refused only for a run the worker drives. */
 async function pageCanResume(bg) {
-    const r = await Promise.race([bg.send({ type: "RESUME_RUN", payload: { runId: "pagerun9", task: "again" } }, fromPage), flush(40).then(() => ({ pending: true }))]);
+    const r = await Promise.race([bg.send({ type: "RESUME_RUN", payload: { runId: runIdOf("pagerun9"), task: "again" } }, fromPage), flush(40).then(() => ({ pending: true }))]);
     return !/Refused/.test(r?.error || "");
 }
 
@@ -132,7 +132,7 @@ test("ADVERSARIAL: a page START_RUN with `files` (and builtBy \"worker\") gets n
     });
     const told = () => bg.calls.filter((c) => c.url.includes("/chat/completions") && /^S(\n|$)/.test(c.body.messages[0]?.content ?? "")).flatMap((c) => c.body.messages).filter((m) => m.role === "tool").map((m) => String(m.content));
     void bg.send({ type: "START_RUN", payload: {
-        runId: "pagerun9", task: "do it", systemPrompt: "S", tools: [...TOOLS, DEREF], model: "m", think: null, maxSteps: 4, toolTokens: true,
+        runId: runIdOf("pagerun9"), task: "do it", systemPrompt: "S", tools: [...TOOLS, DEREF], model: "m", think: null, maxSteps: 4, toolTokens: true,
         autoApprovePython: false, autoApproveReadonly: false, surface: "off", rebuild: { ...REBUILD }, builtBy: "worker", files: [forged],
     } }, fromPage);
     for (let i = 0; i < 200 && !told().length; i++) await flush(4);
@@ -141,7 +141,7 @@ test("ADVERSARIAL: a page START_RUN with `files` (and builtBy \"worker\") gets n
     for (let n = 0; n < 24; n++) await bg.context.__mlStartUserRunForTest(7, { task: `other ${n}`, surface: "hud" });
     await flush(20);
     const before = told().length;
-    void bg.send({ type: "RESUME_RUN", payload: { runId: "pagerun9", task: "again" } }, fromPage);
+    void bg.send({ type: "RESUME_RUN", payload: { runId: runIdOf("pagerun9"), task: "again" } }, fromPage);
     for (let i = 0; i < 200 && told().length <= before; i++) await flush(4);
     assert.ok(told().length > before, "the resumed turn read the pointer again");
     assert.match(told().at(-1), /is not a file attached to this session\.\nThe person has attached no file here\./);
@@ -179,7 +179,7 @@ test("a page START_RUN naming another page as pageUrl gets no free as-you fetch_
 /** Every type a page can post, each with a payload aimed at the gate `g` of run pagerun9. */
 async function pageTriesToResolve(bg, g) {
     const { PAGE_STARTED_TYPES } = require("../src/page-relay.ts");
-    const payload = { runId: "pagerun9", seq: g.seq, decision: true, approved: true, key: `pagerun9:${g.seq}`, hash: "pagerun9" };
+    const payload = { runId: runIdOf("pagerun9"), seq: g.seq, decision: true, approved: true, key: `${runIdOf("pagerun9")}:${g.seq}`, hash: runIdOf("pagerun9") };
     for (const type of PAGE_STARTED_TYPES) {
         // A new turn, or the page stopping its own run (which it may): neither is an answer to this turn's gate.
         if (type === "START_RUN" || type === "RESUME_RUN" || type === "PAGE_CANCEL_RUN") continue;
@@ -197,7 +197,7 @@ test("a page run with approvalRouting \"external\": its gate still blocks, nothi
     await pageTriesToResolve(r.bg, r.gates[0]);
     assert.equal(ran(), false, "a page-posted message resolved the gate");
     const listed = JSON.parse(JSON.stringify(r.bg.context.__mlApprovals.list()));   // the worker realm's array, by value
-    assert.deepEqual(listed.map((d) => d.key), [`pagerun9:${r.gates[0].seq}`], "the gate waits on the worker-realm channel");
+    assert.deepEqual(listed.map((d) => d.key), [`${runIdOf("pagerun9")}:${r.gates[0].seq}`], "the gate waits on the worker-realm channel");
     assert.equal(r.bg.context.__mlApprovals.resolve(listed[0].key, true), true);
     await flush(60);
     assert.equal(ran(), true, "positive control: the channel's approval runs it");
@@ -301,7 +301,7 @@ const EXT = { id: "ext", url: "chrome-extension://ext/sidebar.html", origin: "ch
  *  the run is held at an unanswered gate. */
 async function liveRunInput(extra) {
     const r = await pageRun(extra, [{ name: "navigate", args: { url: "https://other.example/" } }], { approve: false });
-    const dump = await r.bg.send({ type: "DUMP_RUN_STATE", payload: { run: "pagerun9" } }, EXT);
+    const dump = await r.bg.send({ type: "DUMP_RUN_STATE", payload: { run: runIdOf("pagerun9") } }, EXT);
     return { r, input: dump.data.entries.find((e) => e.id === "run.input")?.value };
 }
 
@@ -340,12 +340,12 @@ test("a page RESUME_RUN with an origin carries the run's own: its follow-up is n
         onTabMessage: async (_t, msg) => (msg.type === "RUN_TOOL_IN_PAGE" && msg.payload.finish ? { result: "" } : undefined),
     });
     await bg.send({ type: "START_RUN", payload: {
-        runId: "pagerun9", task: "do it", systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 2,
+        runId: runIdOf("pagerun9"), task: "do it", systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 2,
         autoApprovePython: false, autoApproveReadonly: false, surface: "off",
     } }, fromPage);
-    void bg.send({ type: "RESUME_RUN", payload: { runId: "pagerun9", task: "FORGED TURN", origin: { surface: "chat", remote: true } } }, fromPage);
+    void bg.send({ type: "RESUME_RUN", payload: { runId: runIdOf("pagerun9"), task: "FORGED TURN", origin: { surface: "chat", remote: true } } }, fromPage);
     await flush(20);
-    const dump = await bg.send({ type: "DUMP_RUN_STATE", payload: { run: "pagerun9" } }, EXT);
+    const dump = await bg.send({ type: "DUMP_RUN_STATE", payload: { run: runIdOf("pagerun9") } }, EXT);
     const input = dump.data.entries.find((e) => e.id === "run.input")?.value;
     release();
     assert.equal(input?.task, "FORGED TURN", "positive control: the page's own run resumed with its follow-up");
@@ -368,7 +368,7 @@ test("a page cannot start a run under the id of another tab's run, live or settl
         onTabMessage: async (_t, msg) => (msg.type === "RUN_TOOL_IN_PAGE" && msg.payload.finish ? { result: "" } : undefined),
     });
     const start = (tab, url, task) => bg.send({ type: "START_RUN", payload: {
-        runId: "shared1", task, systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 2,
+        runId: runIdOf("shared1"), task, systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 2,
         autoApprovePython: false, autoApproveReadonly: false, surface: "off",
     } }, { tab: { id: tab, url }, url, origin: new URL(url).origin, frameId: 0 });
     void start(7, SITE, "tab 7's task");
@@ -383,7 +383,7 @@ test("a page cannot start a run under the id of another tab's run, live or settl
     const settled = await Promise.race([start(8, "https://other.example/", "tab 8 settled"), flush(40).then(() => ({ pending: true }))]);
     assert.equal(settled?.error, WORKER_RUN_REFUSED, `a settled run of tab 7 was taken over from tab 8; got ${JSON.stringify(settled)}`);
     await flush(20);
-    const resume = await Promise.race([bg.send({ type: "RESUME_RUN", payload: { runId: "shared1", task: "more" } }, fromPage), flush(40).then(() => ({ pending: true }))]);
+    const resume = await Promise.race([bg.send({ type: "RESUME_RUN", payload: { runId: runIdOf("shared1"), task: "more" } }, fromPage), flush(40).then(() => ({ pending: true }))]);
     assert.doesNotMatch(resume?.error || "", /another tab/, "tab 7 lost its own run");
     assert.ok(!JSON.stringify(bg.calls).includes("tab 8"), "a model call carried tab 8's task under tab 7's run");
 });

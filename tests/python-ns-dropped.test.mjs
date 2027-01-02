@@ -9,6 +9,7 @@ import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { PY_INTERRUPT_KILL_MS } from "../src/python/py-lease.ts";
 import { REAP_SETTLED_MS, REAP_LIVE_MS, DEFAULT_REAP_BETWEEN_MS } from "../src/python/py-reap.ts";
+import { assertUnanswered } from "./offscreen-unanswered.mjs";
 
 mock.timers.enable({ apis: ["setTimeout"] });
 
@@ -253,7 +254,7 @@ test("the document's own loss wins over a worker-supplied one: one line, the doc
 
 test("a worker-supplied loss is taken from the run's own cell sent by the service worker only", async () => {
     // A sender with a tab.
-    assert.equal((await cellAnswer("w-tab", { loss: LOSS }, {}, { id: "test", tab: { id: 3 } }))?.nsReset, undefined, "a tab sender");
+    await assertUnanswered({ send, workers, msg: { type: "PY_RUN", code: "pass", hardened: true, tables: null, principal: "run:w-tab", wire: { client: "c-w-tab", run: "w-tab" }, loss: LOSS }, sender: { id: "test", tab: { id: 3 } }, what: "a tab sender" });
     assert.equal((await cellAnswer("w-tab")).nsReset, undefined, "and nothing was kept for the next cell");
     // A principal that is not `run:<id>` of the stamped run.
     for (const principal of ["own", "run:someone-else", "full"]) {

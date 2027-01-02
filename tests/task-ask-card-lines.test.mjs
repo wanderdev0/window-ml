@@ -6,8 +6,12 @@ import assert from "node:assert/strict";
 import "./stub-css.mjs";
 const {
     taskSeqOf, taskCardLook, taskClock, taskAskSubline, taskAskExpiryLine, taskRefusedLines, armTaskExpiry,
-    MAX_ASKS_PER_STEP, MAX_WAITING_TASK_ASKS, TASK_ASK_HEADER, TASK_ASK_TIPS,
+    MAX_ASKS_PER_STEP, MAX_WAITING_TASK_ASKS, TASK_ASK_HEADER, TASK_ASK_TIPS, TASK_ASK_LOST, TASK_ASK_ELSEWHERE,
 } = await import("../src/task-asks.ts");
+const { TaskAskStepLines } = await import("../src/sidebar/transcript/task-ask-card.tsx");
+const { ChatStore } = await import("../src/chat/chat-store.ts");
+const { FakeHost } = await import("../src/chat/fake-host.ts");
+const { hostServices } = await import("../src/chat/host-services.ts");
 const { dayLabel, hhmmss } = await import("../src/sidebar/timestamps.ts");
 
 // Every number in task differs from the others, so a card that mixes them up fails here (the coordinator's ruling: seq
@@ -48,6 +52,48 @@ test("a settled ask reads settled from the worker's own state, and a state this 
     assert.equal(taskCardLook(ask({ state: "ended", taskEnd: "finished" }), { live: true, now: T0, expired: false }), "settled");
     assert.equal(taskCardLook(ask({ state: "ended", taskEnd: "vanished" }), { live: true, now: T0, expired: false }), "ended");
     assert.equal(taskCardLook(ask({ state: "withdrawn" }), { live: true, now: T0, expired: false }), "ended");
+});
+
+// --- the line on a surface with no card: whether the question still waits ---
+
+/** The text a vnode tree draws. */
+const textOf = (v) => v == null || typeof v === "boolean" ? "" : Array.isArray(v) ? v.map(textOf).join("") : typeof v === "object" ? textOf(v.props?.children) : String(v);
+const drawn = (over = {}, at = {}) => textOf(TaskAskStepLines({ asks: [ask({ expiresAt: Date.now() + 300_000, ...over })], live: false, tasksRun: true, ...at }));
+
+test("the turn ended and the cell still waits on its question: the line says it waits and where it is answered", () => {
+    assert.equal(drawn(), TASK_ASK_ELSEWHERE);
+    assert.equal(TASK_ASK_ELSEWHERE, "Still waiting for approval. Answer it in the browser that runs this session.");
+    assert.equal(drawn({ expiresAt: undefined }), TASK_ASK_ELSEWHERE, "no expiresAt: the worker's own timeout settles it");
+});
+
+test("the question is gone: no task of the run is running, or its time has passed, or it is settled", () => {
+    assert.equal(drawn({}, { tasksRun: false }), TASK_ASK_LOST);
+    assert.equal(drawn({}, { tasksRun: undefined }), TASK_ASK_LOST, "a surface that cannot say");
+    assert.equal(drawn({ expiresAt: Date.now() - 1 }), TASK_ASK_LOST);
+    assert.equal(drawn({ expiresAt: "soon" }), TASK_ASK_LOST, "a malformed time promises nothing");
+    assert.equal(drawn({ state: "ended", taskEnd: "cancelled" }), "The cell ended before you answered: it was cancelled.");
+    assert.equal(drawn({ state: "allowed" }), "Approved.");
+});
+
+test("a live run draws no line for a waiting question, whatever its tasks do", () => {
+    for (const tasksRun of [true, false, undefined]) assert.equal(drawn({}, { live: true, tasksRun }), "");
+});
+
+test("the chat page reads whether a task runs from the runtime's summary, not from the session's status", async () => {
+    const fake = new FakeHost({ runtimes: [{ id: "laptop", name: "laptop", kind: "browser", online: true, contractVersion: 1, capabilities: {}, grants: [{ scope: "view" }] }] });
+    const store = new ChatStore(fake);
+    store.start();
+    try {
+        const svc = hostServices(store, { kind: "web", prefs: { get: () => undefined, set() {} }, openImage() {}, saveFile() {}, copyText: async () => true });
+        const add = (hash, over) => fake.addSession({ id: { runtime: "laptop", hash }, kind: "agent", status: "done", task: "t", createdTs: 1, lastTs: 1, pendingApprovals: 0, saved: true, ...over }, []);
+        add("runs0001", { background: { running: 1, waiting: 0 } });
+        add("read0001", { background: { running: 0, waiting: 1 } });
+        add("none0001", {});
+        add("live0001", { status: "running" });
+        for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0));
+        assert.equal(svc.stillLive("laptop:runs0001"), false, "control: its turn has ended");
+        assert.deepEqual(["runs0001", "read0001", "none0001", "live0001", "nosuch01"].map((h) => svc.tasksRun(`laptop:${h}`)), [true, false, false, false, false]);
+    } finally { store.dispose(); }
 });
 
 // --- the times on the card ---

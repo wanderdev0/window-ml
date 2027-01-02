@@ -109,7 +109,7 @@ export function RequestRow({ r, onDecide }: { r: WaitingRequest; onDecide?: (dec
                             <button class="test-btn" {...denyTip} onClick={deny}>Deny</button>
                           </>
                         : <>
-                            <button class="test-btn" {...cursorTipOn("Allowed until the browser restarts")} onClick={() => decide({ kind: "access", answer: "session", agents })}>Allow this session</button>
+                            <button class="test-btn" onClick={() => decide({ kind: "access", answer: "session", agents })}>Allow until browser restarts</button>
                             <button class="test-btn" onClick={() => decide({ kind: "access", answer: "always", agents })}>Always allow</button>
                             <button class="test-btn" {...denyTip} onClick={deny}>Deny</button>
                           </>}

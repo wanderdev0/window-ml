@@ -28,8 +28,11 @@ const THREW = /failed inside the extension/;
 const openPorts = new Set();
 after(() => { for (const p of openPorts) p.disconnect(); openPorts.clear(); });
 
+// A generated value uses 15 upper-case letters that share no 4-letter run with the mask, the marker names or any
+// fixed upper-case text a checked result carries, so a 4-character window of the value never meets a fixed word by
+// chance while leaks() still flags any 4+ character fragment of the value that appears anywhere.
 /** A generated value of `len` characters from `alphabet` (no literal secret lives in this file). */
-function generatedValue(alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", len = 28) {
+function generatedValue(alphabet = "BFGHJLPQSUVWXYZ", len = 28) {
     return Array.from(randomBytes(len), (b) => alphabet[b % alphabet.length]).join("");
 }
 /** The seeded local storage that registers `value` under {@link SECRET_NAME}. */

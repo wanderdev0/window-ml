@@ -244,6 +244,8 @@ export interface SessionStoreBackend {
     noteNsDropped(hash: string, record: NsDropped): Promise<void>;
     /** Put `next` of the stored payload in `hash`'s `runmeta`, in one transaction with its read; nothing when there is none. */
     rewritePayload(hash: string, next: (p: StartRunPayload) => StartRunPayload): Promise<void>;
+    /** Put `next` of the stored sub-call total in `hash`'s `runmeta`, in one transaction with its read; nothing for a chat or none. */
+    rewriteSpend(hash: string, next: (sub: SubcallUsage | undefined) => SubcallUsage): Promise<void>;
     /** a session's row, events, history and `runmeta`, all of it */
     remove(hashes: string[]): Promise<void>;
 }
@@ -496,7 +498,7 @@ export class SessionStore {
         // instead is the version of this that looks right and is not — every row then reads as "just now", so the
         // oldest session evicted is whichever the worker happened to see first.
         // A worker's note is no activity (the index leaves `lastTs` alone for it too), so its stamp is left out.
-        row.lastTs = Math.max(row.lastTs, summary.lastTs ?? 0, (event as { kind: string }).kind === "agent-note" ? 0 : event.ts ?? 0) || now;
+        row.lastTs = Math.max(row.lastTs, summary.lastTs ?? 0, ["agent-note", "agent-spend", "agent-step-names"].includes((event as { kind: string }).kind) ? 0 : event.ts ?? 0) || now;
         this.rows.set(hash, row);
         const queue = this.pending.get(hash) ?? [];
         queue.push(event);
@@ -602,6 +604,25 @@ export class SessionStore {
             if (queued?.kind === "agent" && queued.payload) this.queuedHistory.set(hash, { ...queued, payload: next(queued.payload) });
             if (row.history && !row.form && !(await this.migrateRow(row))) throw new Error("the saved session could not be rewritten");
             await this.backend.rewritePayload(hash, next);
+        });
+        this.flushing = work.catch((err) => this.opts.onError?.(err));
+        await work;
+    }
+
+    /**
+     * Change the sub-call total a saved run would be continued from, wherever it is held, as {@link rewritePayload} does the
+     * payload: the messages are neither read nor written. A session this store does not hold is left alone.
+     */
+    async rewriteSpend(hash: string, next: (sub: SubcallUsage | undefined) => SubcallUsage): Promise<void> {
+        await this.open();
+        const work = this.flushing.then(async () => {
+            const row = this.rows.get(hash);
+            if (!row) return;
+            // A queued history overwrites the stored one, so the one that will be read is the one to change.
+            const queued = this.queuedHistory.get(hash);
+            if (queued?.kind === "agent") { this.queuedHistory.set(hash, { ...queued, sub: next(queued.sub) }); return; }
+            if (row.history && !row.form && !(await this.migrateRow(row))) throw new Error("the saved session could not be rewritten");
+            await this.backend.rewriteSpend(hash, next);
         });
         this.flushing = work.catch((err) => this.opts.onError?.(err));
         await work;
@@ -1012,6 +1033,20 @@ export function indexedDbBackend(factory: IDBFactory = indexedDB): SessionStoreB
                 const old = get.result as RunMeta | undefined;
                 if (old?.kind !== "agent" || !old.payload) return;
                 try { store.put({ ...old, payload: next(old.payload) }, hash); } catch (e) { why = e; tx.abort(); }
+            };
+            await finished.catch((e) => { throw why ?? e; });   // an abort of our own carries no reason
+        },
+        async rewriteSpend(hash, next) {
+            const d = await open();
+            const tx = d.transaction(RUNMETA, "readwrite");
+            const finished = committed(tx);
+            let why: unknown;
+            const store = tx.objectStore(RUNMETA);
+            const get = store.get(hash);
+            get.onsuccess = () => {
+                const old = get.result as RunMeta | undefined;
+                if (old?.kind !== "agent") return;
+                try { store.put({ ...old, sub: next(old.sub) }, hash); } catch (e) { why = e; tx.abort(); }
             };
             await finished.catch((e) => { throw why ?? e; });   // an abort of our own carries no reason
         },

@@ -2,6 +2,8 @@
 
 import { CALLERS_SETUP } from "./python-dialect-callers";
 import { SCANS_SETUP } from "./python-dialect-scan";
+import { MEMBERS_SETUP } from "./python-dialect-stdlib";
+import { COLLECTIONS_SETUP } from "./python-dialect-collections";
 
 /**
  * The cell INSIDE the read-only dialect (docs/spec/PYTHON_DIALECT.md, "Membership replaces `mode`"): checked and run by
@@ -95,7 +97,9 @@ def _ml_not_inert(_roots, _cap=2000000):
             elif id(_ty) in _map:
                 _stack.extend(_x.keys()); _stack.extend(_x.values())
             elif _ty is _co.defaultdict:
-                _stack.append(_x.default_factory); _stack.extend(_x.keys()); _stack.extend(_x.values())
+                if id(_x.default_factory) not in _rs._ml_factories:
+                    _stack.append(_x.default_factory)
+                _stack.extend(_x.keys()); _stack.extend(_x.values())
             elif _ty is _t.FunctionType and _ml_restricted_code(_x.__code__):
                 # The cell's own function: the fork enters its code only inside a run (#895), so it crosses back. What it
                 # carries is walked like any other value: a default, a keyword default, a closed-over cell.
@@ -207,7 +211,9 @@ def _ml_inside_run(_src, _g):
     # before that is put back by the next cell's wrapper.
     _cwd, _environ = _os.getcwd(), dict(_os.environ)
     _slot.put_back = (_cwd, _environ)
+    _defaults = _rs._ml_defaults_kept()
     def _put_back():
+        _rs._ml_defaults_back(_defaults)
         try:
             _os.chdir(_cwd)
         except OSError:
@@ -216,8 +222,15 @@ def _ml_inside_run(_src, _g):
             del _os.environ[_k]
         _os.environ.update(_environ)
         _slot.put_back = None
+    # The collector does not run during an inside cell: off for the run, then as it was. Its functions are those of the
+    # setup, and the record in the slot (CTX_HEAL) switches it on again when a Stop cuts the put-back short.
+    _gc = _rs._ml_std["gc"]
+    _collects = _gc.isenabled()
+    _slot.collects = _collects
     try:
         try:
+            if _collects:
+                _gc.disable()
             _v = _rs.run_cell(_ml_trailing_return(_src), _ns, frozenset(${JSON.stringify(nodes)}))
         finally:
             for _s, _on in _flags.items():
@@ -225,6 +238,10 @@ def _ml_inside_run(_src, _g):
             for _s, _on in _traps.items():
                 _ctx_traps[_s] = _on
             _slot.saved = None
+            _rs._ml_json_next.clear()
+            if _collects:
+                _gc.enable()
+            _slot.collects = False
     except (_r.NotInDialect, SystemError) as _e:
         # SystemError: the undo log did not replay cleanly, so nothing about the run is trusted.
         _msg = str(_e) or type(_e).__name__
@@ -280,6 +297,7 @@ def _ml_inside_run(_src, _g):
  * (`put_back`, `(cwd, environ)`), recorded before the run and cleared once complete or once the cell is kept: a
  * record of exactly `(str, {str: str})` is put back, any other is dropped, and so is one whose put-back raises (what it
  * put back stays); a directory that is gone is skipped and the environment still put back.
+ * Between the two it switches the collector on again when an inside run left it off (`collects`).
  */
 export const CTX_HEAL = /* python */ `
 def _ml_ctx_heal():
@@ -308,6 +326,11 @@ def _ml_ctx_heal():
             except Exception:
                 pass
         _slot.put_back = None
+    if type(_slot) is _module and vars(_slot).get("collects") is True:
+        _rs = _sys.modules.get("restricted")
+        if type(_rs) is _module and "_ml_std" in vars(_rs):
+            vars(_rs)["_ml_std"]["gc"].enable()
+        _slot.collects = False
     _saved = vars(_slot).get("saved") if type(_slot) is _module else False
     if _saved is None:
         return
@@ -442,7 +465,7 @@ eval(compile(${JSON.stringify(value)}, "<dialect>", "eval"), _ml_own)
  * leaves every cell outside (it asks).
  * @param files the dialect's data files by name (whitelist.json, manifest-*.json)
  */
-export const dialectSetup = (files: Record<string, string>): string => inOwnDict(/* python */ `${CALLERS_SETUP}${SCANS_SETUP}
+export const dialectSetup = (files: Record<string, string>): string => inOwnDict(/* python */ `${CALLERS_SETUP}${SCANS_SETUP}${MEMBERS_SETUP}${COLLECTIONS_SETUP}
 def _ml_dialect_setup(_files):
     import importlib.util, json, os
     if importlib.util.find_spec("_restricted") is None or importlib.util.find_spec("restricted") is None:
@@ -468,9 +491,11 @@ def _ml_dialect_setup(_files):
     return (_ml_stdlib(_restricted, restricted, json.loads(_files["manifest-stdlib.json"]))
             or _ml_lifted_reads(_restricted, restricted, _done["kinds"], json.loads(_files["manifest-pandas.json"]))
             or _ml_buffer_args(_restricted, restricted)
-            or _ml_out_args(_restricted, restricted)
+            or _ml_out_args(_restricted, restricted, _done["modules"].get("numpy", []))
+            or _ml_zone_functions(_restricted, restricted, _done["modules"].get("pandas", []))
             or _ml_read_csv_inside(_restricted, restricted, _done)
             or _ml_os_reads(_restricted, restricted, _done["modules"])
+            or _ml_members(_restricted, restricted, _done["modules"])
             or _ml_callers_after(_restricted, restricted, {**_done["modules"], **${JSON.stringify(DIALECT_OS_READS)}},
                                  json.loads(_files["whitelist.json"])["refused_builtins"])
             or _ml_scans(_restricted, restricted, _done["kinds"]))
@@ -622,8 +647,10 @@ def _ml_read_csv_inside(_restricted, restricted, _done):
         raise restricted.NotInDialect("not in dialect: pd.read_csv " + _why)
     def _charge(_n):
         _restricted.charge(max(1, math.ceil(_n / _per)))
+    _zones = restricted._ml_zone_args("pd.read_csv", [], False)
     def _check(func, self, args, kwargs):
         _k = dict(kwargs or {})
+        _zones((), _k)
         if "filepath_or_buffer" in _k:
             if args:
                 _no("with its source given twice")
@@ -684,12 +711,15 @@ def _ml_read_csv_inside(_restricted, restricted, _done):
     restricted._ml_read_csv_check = _check      # for the rows that call it on its own
     return ""
 
-def _ml_out_args(_restricted, restricted):
+def _ml_out_args(_restricted, restricted, _names):
     # Each function in DIALECT_OUT_ARGS writes into the array its out parameter is given, from C, where the ownership
     # check never sees it. So it is re-registered, lifted as load_manifests registered it, with a check that refuses out
     # bound to anything but None, by keyword or by position, before the fork's own entry check; the call asks. A
     # parameter the signature lacks is a reason, so every cell asks.
     import importlib, inspect, json
+    _handed = restricted._ml_handed
+    def _typed(args, kwargs, _at):
+        return [*(() if _at is None else args[_at:_at + 1]), *([kwargs["dtype"]] if "dtype" in (kwargs or {}) else ())]
     for _mod, _name, _p in json.loads(${JSON.stringify(JSON.stringify(DIALECT_OUT_ARGS))}):
         try:
             _f = getattr(importlib.import_module(_mod), _name, None)
@@ -705,9 +735,35 @@ def _ml_out_args(_restricted, restricted):
             return f"{_mod}.{_name} has no parameter {_p} in this numpy, so its out check cannot be placed"
         _at = list(_sig).index(_p) if _sig[_p].kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD) else None
         _own = restricted.entry_check(_name, False) if _name in restricted._ENTRY_CHECKED else None
-        def _check(func, self, args, kwargs, _name=_name, _p=_p, _at=_at, _own=_own):
+        _type = list(_sig).index("dtype") if "dtype" in _sig and _sig["dtype"].kind is not inspect.Parameter.KEYWORD_ONLY else None
+        def _check(func, self, args, kwargs, _name=_name, _p=_p, _at=_at, _own=_own, _type=_type):
             if (kwargs or {}).get(_p) is not None or (_at is not None and len(args) > _at and args[_at] is not None):
                 raise restricted.NotInDialect(f"not in dialect: {_name}({_p}=…) writes into the array it is given")
+            # numpy reads a mapping given as a dtype by keys of its own.
+            _handed(_name, _typed(args, kwargs, _type))
+            if _own is not None:
+                _own(func, self, args, kwargs)
+        _restricted.allow_call(_f, True, _check)
+    # The other numpy functions the dialect lists that take a dtype. Where a numpy gives no signature that can be read,
+    # every argument after the first is looked at; the one shipped gives one for each of them.
+    import sys
+    _np, _done = sys.modules.get("numpy"), [_n for _m, _n, _p in json.loads(${JSON.stringify(JSON.stringify(DIALECT_OUT_ARGS))}) if _m == "numpy"]
+    for _name in _names if _np is not None else ():
+        _f = getattr(_np, _name, None)
+        if not callable(_f) or _name in _done:
+            continue
+        try:
+            _sig = inspect.signature(_f).parameters
+        except (TypeError, ValueError):
+            if isinstance(_f, type):
+                continue
+            _sig = None
+        if _sig is not None and "dtype" not in _sig:
+            continue
+        _type = None if _sig is None else list(_sig).index("dtype") if _sig["dtype"].kind is not inspect.Parameter.KEYWORD_ONLY else None
+        _own = restricted.entry_check(_name, False) if _name in restricted._ENTRY_CHECKED else None
+        def _check(func, self, args, kwargs, _name=_name, _own=_own, _type=_type, _rest=_sig is None):
+            _handed(_name, [*(args[1:] if _rest else ()), *_typed(args, kwargs, _type)])
             if _own is not None:
                 _own(func, self, args, kwargs)
         _restricted.allow_call(_f, True, _check)

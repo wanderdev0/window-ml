@@ -265,7 +265,7 @@ const reviewing = async () => {
     return u;
 };
 for (const [name, world, label, kind, answer] of [
-    ["Allow this session", () => requesting(), "Allow this session", "access", "session"],
+    ["Allow until browser restarts", () => requesting(), "Allow until browser restarts", "access", "session"],
     ["Deny", () => requesting(), "Deny", "access", "deny"],
     ["Let it start agents, for an allowed site", () => requesting({ agents: true, allowed: true }), "Let it start agents", "access", "agents"],
     ["Deny, for an allowed site", () => requesting({ agents: true, allowed: true }), "Deny", "access", "deny"],

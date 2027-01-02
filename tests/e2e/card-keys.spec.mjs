@@ -52,8 +52,11 @@ test("Enter with the chevron beside Deny focused opens the note and answers noth
     await expect(c.foot.locator(".card-deny-note textarea")).toBeVisible();
     expect(c.asked()).toBe(1);
     expect(await c.ran()).toBe("");
-    await c.foot.getByRole("button", { name: /deny with this/i }).click();
-    await expect.poll(c.asked, { timeout: 20000 }).toBe(2);
+    // The note moved the answers, and moved answers ignore a press for a moment: press until one is taken.
+    await expect(async () => {
+        if (c.asked() < 2) await c.foot.getByRole("button", { name: /deny with this/i }).click({ timeout: 1000 });
+        expect(c.asked()).toBe(2);
+    }).toPass({ timeout: 20000 });
     expect(await c.ran()).toBe("");
     await c.page.close();
 });

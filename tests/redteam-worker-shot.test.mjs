@@ -139,7 +139,7 @@ test("a shell that is mounted but does not say where the extension's UI is in ti
             onDebuggerCommand: (m) => { if (m === "Page.captureScreenshot") { order.push("capture"); return { data: RUN_PNG.split(",")[1] }; } },
         });
         const r = await wv.workerShot(3).then(() => "shot", (e) => e.message);
-        assert.match(r, /too busy/, `cdp=${cdp}: ${order.join(" → ")}`);
+        assert.match(r, /could not locate its own panels on it in time/, `cdp=${cdp}: ${order.join(" → ")}`);
         assert.ok(!order.includes("capture"), `cdp=${cdp}: a capture was taken without knowing where the UI is`);
     }
 });
@@ -160,7 +160,7 @@ test("every step of a worker shot is bounded: a page stalling every one of them 
     // And a shell that never answers at all is a refusal at the first bound.
     const silent = world({ onTabMessage: () => new Promise(() => {}) });
     const t1 = Date.now();
-    await assert.rejects(silent.wv.workerShot(3), /too busy/);
+    await assert.rejects(silent.wv.workerShot(3), /could not locate its own panels on it in time/);
     assert.ok(Date.now() - t1 < SHOT_RECTS_MS + 500);
 });
 

@@ -110,7 +110,7 @@ const IN_FIELDS = [
     ["setting.from/to — the config values shown in full", (v) => ({ type: "setting", key: "server", name: "Server", class: "ordinary", from: `http://${v}/`, to: `http://${v}:8080/`, synced: false })],
     ["packages.request.name — the requested package, echoed", (v) => ({ type: "packages", ecosystem: "pypi", request: { name: v }, verdict: { ok: false, reason: "not-on-index", at: "x" } })],
     ["packages.verdict.at — the index's own text in a refusal", (v) => ({ type: "packages", ecosystem: "pypi", request: { name: "x" }, verdict: { ok: false, reason: "not-on-index", at: `project ${v}` } })],
-    ["image.label — a screenshot's caption", (v) => ({ type: "image", src: "data:image/png;base64,AAAA", label: v })],
+    ["image.label — a screenshot's caption", (v) => ({ type: "image", src: "data:image/png;base64,iVBORw0KGgoAAAANAAAA", label: v })],
 ];
 
 /** What a stored step must look like after the scrub: no value, the marker where it stood. */

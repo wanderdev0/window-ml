@@ -247,7 +247,7 @@ export function JsonNode({ k, v, depth = 0, defaultOpen, opened, schema, desc, u
     let lastReal = entries.length - 1;
     while (lastReal >= 0 && (entries[lastReal][1] === JT_CUT || entries[lastReal][1] === JT_SEEN)) lastReal--;
     return <div class={`jt-node${dimCls}`}>
-        <div class={`jt-row jt-branch${collapsible ? " jt-clickable" : ""}`} style={pad} role={collapsible ? "button" : undefined} onClick={collapsible ? () => setOpen(o => !o) : undefined} onContextMenu={menu}>
+        <div class={`jt-row jt-branch${collapsible ? " jt-clickable" : ""}`} style={pad} role={collapsible ? "button" : undefined} aria-expanded={collapsible ? open : undefined} onClick={collapsible ? () => setOpen(o => !o) : undefined} onContextMenu={menu}>
             {collapsible ? <span class={`tri${open ? " open" : ""}`} aria-hidden="true"><IconChevron /></span> : null}
             {label ?? (k != null ? <JtKey name={k} desc={desc} unknown={unknown} /> : null)}
             {!open && closedName ? <span class="jt-name"><VisibleText text={closedName} line /></span> : null}
@@ -266,7 +266,7 @@ export function JsonNode({ k, v, depth = 0, defaultOpen, opened, schema, desc, u
                     unsent={unsent} dim={from != null && i >= from} path={path != null && !mark ? childPath(path, ek, arr) : undefined} times={times} menuExtra={menuExtra} comma={!mark && i < lastReal} />;
             })}
             {!allOpen && entries.length > shown
-                ? <div class="jt-row" style={{ paddingLeft: `${(depth + 1) * 13}px` }}><button class="jt-more" onClick={() => setShown(n => n + JT_PAGE)}>show {Math.min(JT_PAGE, entries.length - shown)} more of {entries.length - shown}</button></div>
+                ? <div class="jt-row" style={{ paddingLeft: `${(depth + 1) * 13}px` }}><button class="jt-more" data-discloses onClick={() => setShown(n => n + JT_PAGE)}>show {Math.min(JT_PAGE, entries.length - shown)} more of {entries.length - shown}</button></div>
                 : null}
             <div class="jt-row" style={pad}><span class="jt-brace">{arr ? "]" : "}"}</span>{sep}</div>
         </> : null}

@@ -394,7 +394,7 @@ test("a chat turn's live previews wait for the batch, as an agent's do", T, asyn
 
 // --- what counts as activity, for the order and the expiry ---
 
-test("a worker's note is kept with an idle session and does not count as activity: its place and its expiry stay", T, async () => {
+test("a worker's note, or a detached cell's names, is kept with an idle session and does not count as activity: its place and its expiry stay", T, async () => {
     const DAY = 86_400_000, be = backend();
     let now = 2000;
     const store = new SessionStore(be, { flushMs: 60_000, now: () => now, retainMs: () => 30 * DAY });
@@ -410,7 +410,12 @@ test("a worker's note is kept with an idle session and does not count as activit
     assert.equal(be._rows.get("idle0001").lastTs, 1000);
     assert.deepEqual(planEviction(rows, { maxSessions: 1 }), ["idle0001"], "still the oldest, so the first to go");
     assert.deepEqual(planExpiry(rows, { now: 30 * DAY + 3000, retainMs: 30 * DAY }), ["idle0001"], "expires from its last activity, not from the note");
-    // The rule is about a note only: any other event of the session is activity.
+    // Nor is the record of which names a detached cell set: its step was final before.
+    store.put(summary("idle0001"), { kind: "agent-step-names", id: "idle0001", ts: now, save: false, session: { hash: "idle0001", turn: 0 }, step: 1, names: { ns: "n", order: 0, set: ["x"], gone: [] } });
+    await store.flush();
+    assert.equal((await store.read("idle0001")).at(-1).kind, "agent-step-names", "the record itself is stored");
+    assert.equal(be._rows.get("idle0001").lastTs, 1000);
+    // The rule is about these two only: any other event of the session is activity.
     store.put(summary("idle0001"), ev("idle0001", 1, { ts: now }));
     await store.flush();
     assert.equal(be._rows.get("idle0001").lastTs, now);

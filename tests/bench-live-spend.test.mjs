@@ -43,6 +43,16 @@ test("a delegated call counts once however many later steps repeat it, each step
     assert.equal(s.summary().total.calls, 4, "two that finish in the same millisecond");
 });
 
+test("a delegated call that arrives outside a step (agent-spend) counts, and the calls its total repeats do not", () => {
+    const s = liveSpend({ bodyOf: (h) => BY_HASH.get(h) ?? null });
+    const rec = (ts) => ({ model: "gemma4:31b", ts, ms: 5, prompt: 5, completion: 1 });
+    s.add(0, { kind: "agent-step", step: 1, seq: 3, tool: "look", subUsage: { calls_: [rec(1)] } }, "x");
+    const late = { kind: "agent-spend", subUsage: { prompt: 10, completion: 2, calls: 2, calls_: [rec(1), rec(2)] } };
+    assert.equal(s.add(0, late, "x"), true);
+    assert.equal(s.add(0, late, "x"), false, "its replay");
+    assert.equal(s.summary().total.calls, 2);
+});
+
 test("the same event seen twice counts once, and the same step in another run counts again", () => {
     const s = liveSpend({ bodyOf: (h) => BY_HASH.get(h) ?? null });
     const ev = turn(1, { promptTokens: 1000, completionTokens: 100 });

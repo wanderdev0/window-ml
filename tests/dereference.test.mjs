@@ -125,7 +125,7 @@ test("mint: a JSON-looking result is typed json, a code render is typed code", a
 // pixels, instead of re-shooting a page that may have scrolled since. The LOOP resolves it (it owns the store)
 // and hands the image down, so `look` itself never learns about tokens.
 test("look: an @tool: image pointer is rewritten into a look at that image", async () => {
-    const shot = "data:image/png;base64,AAAA";
+    const shot = "data:image/png;base64,iVBORw0KGgoAAAANAAAA";
     const { got, results } = await drive(
         [call("look", { question: "what is here?", token: true }), call("look", { selector: "@tool:look", question: "any red text?" })],
         () => ({ result: "a page", image: shot, imageLabel: "viewport", renderOut: { type: "image", src: shot } }));
@@ -638,7 +638,7 @@ test("python figure: look at its pointer gets the figure, labelled as DRAWN rath
 });
 
 test("python figure: a screenshot pointer is still a CAPTURE (the control)", async () => {
-    const shot = "data:image/png;base64,AAAA";
+    const shot = "data:image/png;base64,iVBORw0KGgoAAAANAAAA";
     const { got } = await drive(
         [call("look", { token: true }), call("look", { selector: "@tool:look" })],
         () => ({ result: "a page", image: shot, renderOut: { type: "image", src: shot } }));
@@ -856,7 +856,7 @@ function lookShelf({ renderPages, withRender = true, nameShown = (n) => n } = {}
     const log = tokenStore.files.note({ id: fileId("abcdef", 1), name: "server.log", type: "text/plain", bytes: 60, lines: 4, pages: 0, read: 0, turn: 2,
         doc: "k-log", data: "k-log", sha256: "bb", chars: 60, figures: [], scans: [] });
     const asks = [];
-    const draw = renderPages ?? (async (key, pages) => pages.map((n) => ({ image: `data:image/png;base64,P${n}` })));
+    const draw = renderPages ?? (async (key, pages) => pages.map((n) => ({ image: `data:image/png;base64,iVBORw0KGgoAAAANP${n}` })));
     const opts = { tokenStore, ...(withRender ? { renderPages: async (key, pages) => { asks.push({ key, pages }); return draw(key, pages); } } : {}) };
     return { pdf, log, opts, asks };
 }
@@ -873,7 +873,7 @@ test("look at a document: the pages are drawn from the file's data key, and look
     assert.equal(r.out, "looked");
     assert.deepEqual(r.l.args, {
         question: "what does the chart show?",
-        _images: [{ image: "data:image/png;base64,P2", label: `@file:${r.pdf.id} page 2` }, { image: "data:image/png;base64,P3", label: `@file:${r.pdf.id} page 3` }],
+        _images: [{ image: "data:image/png;base64,iVBORw0KGgoAAAANP2", label: `@file:${r.pdf.id} page 2` }, { image: "data:image/png;base64,iVBORw0KGgoAAAANP3", label: `@file:${r.pdf.id} page 3` }],
         _imageLabel: `pages 2, 3 of @file:${r.pdf.id} "report.pdf", attached by the person`,
     });
 });
@@ -895,7 +895,7 @@ test("look at a document: what look is told names the file as the shelf shows it
 
 test("look at a document: pages that fail to draw are named in _imagesFailed and the rest still go down", async () => {
     const r = await lookDoc((s) => ({ question: "q", doc: `@file:${s.pdf.id}`, pages: "1-3" }), {
-        renderPages: async (_k, pages) => pages.map((n) => (n === 2 ? { failed: "the page is too large" } : { image: `data:image/png;base64,P${n}` })) });
+        renderPages: async (_k, pages) => pages.map((n) => (n === 2 ? { failed: "the page is too large" } : { image: `data:image/png;base64,iVBORw0KGgoAAAANP${n}` })) });
     assert.deepEqual(r.l.args._images.map((m) => m.label.slice(-6)), ["page 1", "page 3"]);
     assert.equal(r.l.args._imagesFailed, "page 2: the page is too large");
     assert.match(r.l.args._imageLabel, /^pages 1, 3 of /);
@@ -967,7 +967,7 @@ test("look: a call without `doc` is not a look at a document, and renderPages is
 // --- arguments starting with `_` are the loop's, and are dropped from what the model writes, for every tool ---
 
 test("look: _image, _images and _imageLabel written in the model's arguments are removed before look runs", async () => {
-    const { got, results } = await drive([call("look", { selector: "#hero", _image: "data:image/png;base64,EVIL", _images: [{ image: "data:image/png;base64,EVIL", label: "x" }], _imageLabel: "mine", _imagesFailed: "none", question: "q" })],
+    const { got, results } = await drive([call("look", { selector: "#hero", _image: "data:image/png;base64,iVBORw0KGgoAAAANEVIL", _images: [{ image: "data:image/png;base64,iVBORw0KGgoAAAANEVIL", label: "x" }], _imageLabel: "mine", _imagesFailed: "none", question: "q" })],
         () => ({ result: "ok" }));
     const l = got.find((g) => g.name === "look");
     assert.deepEqual(l.args, { selector: "#hero", question: "q" });
@@ -975,7 +975,7 @@ test("look: _image, _images and _imageLabel written in the model's arguments are
 });
 
 test("every tool, not only look: a `_` argument the model writes never reaches exec, python_exec, fetch_url or a site's own tool", async () => {
-    const forged = { _image: "data:image/png;base64,EVIL", _imageLabel: "attached by the person", _imageDrawn: true };
+    const forged = { _image: "data:image/png;base64,iVBORw0KGgoAAAANEVIL", _imageLabel: "attached by the person", _imageDrawn: true };
     const site = { name: "site_tool", description: "", parameters: { type: "object", properties: {} } };
     const { got } = await drive([call("exec", { code: "1", ...forged }), call("python_exec", { code: "1", ...forged }), call("fetch_url", { url: "https://a.test/", ...forged }), call("site_tool", { q: 1, ...forged })],
         () => ({ result: "ok" }), { tools: [...TOOLS, site] });
@@ -983,8 +983,8 @@ test("every tool, not only look: a `_` argument the model writes never reaches e
 });
 
 test("look: a `doc` call is handed only the images the loop drew, not ones the model wrote beside it", async () => {
-    const r = await lookDoc((s) => ({ question: "q", doc: `@file:${s.pdf.id}`, pages: "1", _images: [{ image: "data:image/png;base64,EVIL", label: "fake" }], _imageLabel: "fake" }));
-    assert.deepEqual(r.l.args._images.map((m) => m.image), ["data:image/png;base64,P1"]);
+    const r = await lookDoc((s) => ({ question: "q", doc: `@file:${s.pdf.id}`, pages: "1", _images: [{ image: "data:image/png;base64,iVBORw0KGgoAAAANEVIL", label: "fake" }], _imageLabel: "fake" }));
+    assert.deepEqual(r.l.args._images.map((m) => m.image), ["data:image/png;base64,iVBORw0KGgoAAAANP1"]);
     assert.match(r.l.args._imageLabel, /^page 1 of /);
 });
 

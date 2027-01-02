@@ -13,7 +13,8 @@ import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
+const PAGE_RUN = runIdOf("pagerun1");
 
 const T = { timeout: 30000 };
 const SALT = "0123456789abcdef0123456789abcdef0123";
@@ -1055,7 +1056,7 @@ function scriptsOf(w) {
 async function pageBuilt(opts = {}) {
     const { IDBFactory } = require("fake-indexeddb");
     const indexedDB = new IDBFactory(), tabs = SITE_TABS(), w = world({ tabs, indexedDB, ...opts });
-    const hash = "pagerun1", names = ["pageInfo", "exec", SITE_TOOL];
+    const hash = PAGE_RUN, names = ["pageInfo", "exec", SITE_TOOL];
     const tools = names.map((name) => ({ name, description: name, parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [], gated: false, observe: true }));
     const rebuild = { toolNames: names, model: DRIVER, driverSees: true, visionModel: EYES, groundingModel: AIM, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: false };
     const say = (event) => { void w.bg.send({ type: "ML_SESSION_EVENT", event: { id: hash, ts: Date.now(), save: true, session: { hash, turn: 0 }, ...event } }, { ...shellOn(7, VAULT), documentId: "doc-7" }); return flush(10); };

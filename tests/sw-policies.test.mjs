@@ -18,6 +18,24 @@ const STORED = {
     ],
     ml_policies_run: {
         "h-old": [{ id: "r-ok", scope: "run", consumer: "fetch", effect: "allow", source: '(c) => c.url === "https://a.example/x"', label: "fetch https://a.example/x", origin: "card", created: 1 }],
+        // Written when a `break` or a `continue` broke a policy only once it was reached; these three never reach theirs.
+        "h-jump": [
+            { id: "r-jump-deny", scope: "run", consumer: "fetch", effect: "deny", source: '(c) => { for (const h of ["bad.example"]) { if (c.host === "never.example") break; if (c.host === h) return true } return false }', label: "not bad.example", origin: "person", created: 1 },
+        ],
+        "h-jump-ask": [
+            { id: "r-jump-ask", scope: "run", consumer: "fetch", effect: "ask", source: '(c) => { for (const h of ["look.example"]) { if (c.host === "never.example") continue; if (c.host === h) return true } return false }', label: "look first", origin: "person", created: 1 },
+        ],
+        "h-jump-allow": [
+            { id: "r-jump-allow", scope: "run", consumer: "fetch", effect: "allow", source: '(c) => { for (const h of ["ok.example"]) { if (c.host === "never.example") break; if (c.host === h) return true } return false }', label: "ok.example", origin: "person", created: 1 },
+        ],
+        // Written when each of these forms broke a policy, so the call was put to the person.
+        "h-forms": [
+            ["bits", '(c) => (c.host.length & 1) === 0 && c.host === "bits.example"'], ["rest", '(c) => { const { url, ...rest } = c; return rest.host === "rest.example" }'],
+            ["group", '(c) => Object.groupBy([c.host], (h) => h)["group.example"] !== undefined'], ["sorted", '(c) => [c.host, "a"].toSorted()[1] === "sorted.example"'],
+        ].map(([id, source]) => ({ id: `r-${id}`, scope: "run", consumer: "fetch", effect: "deny", source, label: `not ${id}`, origin: "person", created: 1 })),
+        "h-switch": [
+            { id: "r-switch", scope: "run", consumer: "fetch", effect: "deny", source: '(c) => { switch (c.host) { case "bad.example": return true; default: return false } }', label: "not by switch", origin: "person", created: 1 },
+        ],
         "h-junk": "not a list",
     },
 };
@@ -75,6 +93,45 @@ test("a broken DENY does not refuse and does not allow: the call asks, naming th
     assert.equal(j.broken.length, 1);
     assert.equal(j.brokenAsk.policy.label, "typo deny");
     assert.match(j.brokenAsk.reason, /no field 'hots'/);
+});
+
+test("UPGRADE: a stored policy with a `break` or `continue` it never reached now asks, and what the person sees names it", () => {
+    const why = "not allowed in a policy: `break` and `continue` are for scripts, not policies; leave a loop with `return`";
+    for (const [hash, id, label] of [["h-jump", "r-jump-deny", "not bad.example"], ["h-jump-ask", "r-jump-ask", "look first"]]) {
+        assert.deepEqual(P.runPolicies(hash).map((p) => p.id), [id], "kept in the store, not dropped");
+        for (const url of ["https://bad.example/", "https://look.example/", "https://other.example/"]) {
+            const j = P.judgeCall(hash, "fetch", facts(url));
+            assert.equal(j.decision, "ask", `${id} ${url}`);
+            assert.equal(j.brokenAsk.policy.id, id);
+            assert.equal(j.brokenAsk.reason, why);
+            const said = P.brokenPolicyWhy(j.brokenAsk.policy, j.brokenAsk.reason);
+            assert.ok(said.line.startsWith(`Asking because the policy "${label}" is broken: not allowed in a policy: \`break\` and \`continue\` are for scripts`), said.line);
+            assert.equal(said.policyId, id);
+        }
+    }
+    // A broken allow has no opinion (ruling 108): the default decides, and a fetch asks by default.
+    const j = P.judgeCall("h-jump-allow", "fetch", facts("https://ok.example/"));
+    assert.equal(j.decision, undefined);
+    assert.deepEqual(j.broken.map((b) => [b.policy?.id ?? b.id, b.reason]), [["r-jump-allow", why]]);
+});
+
+test("UPGRADE: a stored policy with a bit operator, a rest, `Object.groupBy` or `toSorted`, broken before, now decides as written", () => {
+    assert.equal(P.runPolicies("h-forms").length, 4);
+    for (const id of ["bits", "rest", "group", "sorted"]) {
+        const j = P.judgeCall("h-forms", "fetch", facts(`https://${id}.example/`));
+        assert.deepEqual([j.decision, j.by?.label, j.brokenAsk], ["deny", `not ${id}`, undefined], id);
+    }
+    const j = P.judgeCall("h-forms", "fetch", facts("https://other.example/"));
+    assert.deepEqual([j.decision, j.brokenAsk, j.broken ?? []], [undefined, undefined, []], "none of them holds, and nothing is said to be broken");
+});
+
+test("a stored policy with a `switch` still asks, and what the person sees names it", () => {
+    for (const url of ["https://bad.example/", "https://other.example/"]) {
+        const j = P.judgeCall("h-switch", "fetch", facts(url));
+        assert.equal(j.decision, "ask");
+        const said = P.brokenPolicyWhy(j.brokenAsk.policy, j.brokenAsk.reason);
+        assert.ok(said.line.startsWith('Asking because the policy "not by switch" is broken: not allowed in a policy: `switch` is for scripts, not policies; write `if` and `else`'), said.line);
+    }
 });
 
 test("with no person's answer the built-in default decides: a fetch reaches the network, so it is never free", () => {
@@ -190,6 +247,17 @@ test("the policy page's view lists the global policies, each session's, the buil
     assert.match(v.broken[run.policies[0].id], /no field 'nope'/);
     assert.match(v.builtin.source, /free/);
     assert.ok(v.global.length >= 1);
+});
+
+test("the policy page's view says when a rule bounded by the time ends, and nothing of one that reads the time in another way", () => {
+    const add = (source, label) => P.addRunPolicy("h-ends", { consumer: "fetch", effect: "allow", source, label, origin: "person" });
+    const other = add('(c) => c.host === "a.example" && c.now.slice(0, 10) === "2026-01-31"', "other"), until = add('(c) => c.host === "a.example" && c.now < "2026-01-31T18:00:00Z"', "until"), plain = add("(c) => true", "plain");
+    const v = P.policyView();
+    assert.equal(v.ends[until.id], "2026-01-31T18:00:00Z");
+    for (const p of [other, plain]) assert.ok(!(p.id in v.ends), p.label);
+    for (const p of [other, until, plain]) assert.ok(!(p.id in v.broken), p.label);
+    const rows = P.sessionPolicies("h-ends").rows;
+    assert.ok(rows.every((r) => r.entry.broken === undefined), "the session's own view too");
 });
 
 test("what the model reads lists the global and the run's policies, as written", () => {
@@ -341,6 +409,25 @@ test("a call a REMOVED policy would have allowed asks with the cause removed, an
     assert.match(P.lapsedSentence(j.lapsed), /removed by the person/);
     assert.equal(P.judgeCall("h-lap-rm", "fetch", facts("https://rm.example/other")).lapsed, undefined, "a call it would not have covered gets no reason");
     assert.equal(P.judgeCall("h-lap-other", "fetch", facts("https://rm.example/a")).lapsed, undefined, "another run is not told about this one's policy");
+});
+
+test("a REMOVED policy that read the time puts a time on no decision: it is read only where nothing decided, for the reason", () => {
+    const run = "h-lap-now", later = '(c) => c.host === "lap.example" && c.now < "2999-01-01T00:00:00Z"';
+    for (const scope of ["global", "run"]) {
+        const add = (p) => scope === "global" ? P.addGlobalPolicy(p) : P.addRunPolicy(run, p);
+        const p = add({ consumer: "fetch", effect: "allow", source: later, label: "until then", origin: "person" });
+        assert.ok(P.judgeCall(run, "fetch", facts("https://lap.example/a")).now, "control: while it stands, the verdict holds for its instant");
+        P.removePolicy(p.id);
+        const asked = P.judgeCall(run, "fetch", facts("https://lap.example/a"));
+        // Its instant is on this judgement, and every record of a time is made for a decision: there is none here.
+        assert.deepEqual([asked.decision, asked.by, asked.lapsed.cause], [undefined, undefined, "removed"], scope);
+        for (const effect of ["allow", "deny", "ask"]) {
+            const live = add({ consumer: "fetch", effect, source: '(c) => c.host === "lap.example"', label: effect, origin: "person" });
+            const j = P.judgeCall(run, "fetch", facts("https://lap.example/a"));
+            assert.deepEqual([j.decision, "now" in j], [effect, false], `${scope}, ${effect}`);
+            P.removePolicy(live.id);
+        }
+    }
 });
 
 test("an ARCHIVED session's call asks with the cause archived; deleting the session drops the reason", () => {
@@ -582,7 +669,7 @@ test("brokenPhrase says each reason evalPolicy gives in a few plain words", () =
     assert.equal(say("(c)=>c.argv.length"), "it returned something that is not true or false");
     assert.equal(say("(c)=>null"), "it returned something that is not true or false");
     assert.equal(say("(c)=>1+"), "its source does not parse");
-    assert.equal(say("(c)=>Date.now()>1"), "not allowed in a policy: 'Date' is not available");
+    assert.equal(say("(c)=>Promise.all([])"), "not allowed in a policy: 'Promise' is not available");
     assert.equal(say("(c)=>c.argv.foo()"), "it fails when it runs");
 });
 
@@ -631,7 +718,7 @@ test("every resource stop, stored as evalPolicy stores it, reads as its own phra
     // Enumerated from STOP_BOUND, which is keyed by every StopKind: a new kind, or a reworded stop, reddens a row here.
     const want = {
         steps: "it ran out of steps", "steps-left": "it ran out of steps", depth: "it is nested too deep",
-        loop: P.brokenPhrase("not allowed in a policy: `while` and `do…while` are for scripts, not policies; loop with `for (const x of …)`"),
+        loop: P.brokenPhrase("not allowed in a policy: `while`, `do…while` and `for (;;)` are for scripts, not policies; loop with `for (const x of …)`"),
         string: "it fails when it runs", collection: "it fails when it runs", expanded: "it fails when it runs",
         "expanded-chars": "it fails when it runs", cells: "it fails when it runs",
     };
@@ -689,4 +776,27 @@ test("an ask never allows: no combination with a matching ask returns allow, wha
         P.addRunPolicy(run, { ...precPolicy(eff), source: `(c) => c.url === ${JSON.stringify(PREC_URL)} && true` });
         assert.notEqual(P.judgeCall(run, "fetch", free ? FREE_FETCH : facts(PREC_URL)).decision, "allow", `${eff}, free ${free}`);
     }
+});
+
+// --- a policy that reads the time ---
+
+test("one judgement reads the clock once: two rules that meet at an instant are never both on or both off", (t) => {
+    const T = "2026-06-30T12:00:00Z", ms = Date.parse(T);
+    const run = "policy-now-1", url = "https://a.example/x";
+    P.addRunPolicy(run, { consumer: "fetch", effect: "allow", source: `(c) => c.now < "${T}"`, label: "until noon", origin: "person" });
+    P.addRunPolicy(run, { consumer: "fetch", effect: "deny", source: `(c) => c.now >= "${T}"`, label: "from noon", origin: "person" });
+    let reads = 0;
+    // Each reading of the clock is a second later than the one before, across the instant.
+    t.mock.method(Date, "now", () => ms - 1000 + 1000 * reads++);
+    const before = P.judgeCall(run, "fetch", P.fetchFacts(url));
+    assert.equal(before.decision, "allow");
+    assert.equal(before.now, "2026-06-30T11:59:59Z");
+    const after = P.judgeCall(run, "fetch", P.fetchFacts(url));
+    assert.equal(after.decision, "deny");
+    assert.equal(after.now, T, "the second judgement reads the clock again");
+});
+
+test("a judgement carries its instant only when a policy read the time", () => {
+    P.addRunPolicy("policy-now-2", { consumer: "fetch", effect: "allow", source: `(c) => c.host === "b.example"`, label: "b", origin: "person" });
+    assert.equal("now" in P.judgeCall("policy-now-2", "fetch", P.fetchFacts("https://b.example/")), false);
 });

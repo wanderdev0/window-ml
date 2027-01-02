@@ -21,13 +21,14 @@ import { taskTool } from "../tools/task-tool";
 import { cellDetached, cellEnded, detachedCapMs, notRunText, taskAction } from "./sw-tasks";
 import { proposalOutcome } from "./sw-manifest-proposal";
 import { isLibraryDraft, libraryOutcome } from "./sw-library-proposal";
-import type { FetchLlmPayload, FetchResult, MlApi, MlTool, ShotBox, SubcallUsage, TokenUsage, ToolContext, ToolResult } from "../contract";
+import type { FetchLlmPayload, FetchResult, MlApi, MlTool, ShotBox, CallSpend, SubcallUsage, TokenUsage, ToolContext, ToolResult } from "../contract";
 import { withFetchLease } from "../agent/fetch-lease";
 import { fetchExpectMs, leaseFetch } from "./sw-fetch-task";
 import { refuseIfStopped, turnSignal, type StopCheck } from "./sw-call-dispatch";
 import type { TaskOutcome } from "./sw-tasks";
 import type { MintToken } from "../python/python-tool";
 import { spendOf } from "../contract/contract-chat";
+import { callSpend } from "./subcall-tally";
 import { fetchTool, defineTool, pythonTool, type KeepText } from "../ml/ml-tool-factories";
 import { storeText } from "./sw-values";
 import { sitePathUrl } from "../ml/ml-python";
@@ -43,7 +44,8 @@ import type { CellEdits } from "../session/cell-edits";
 import { stepEdits } from "../session/step-edits";
 import { leaseCell, pyQueueFull, takeKernel, type PyDetached } from "./sw-python-task";
 import { runCovered } from "./run-covered";
-import { privacyRefusal } from "./sw-privacy";
+import { runPageUrls } from "./run-covered";
+import { coveredNow, privacyRefusal } from "./sw-privacy";
 import { pythonCellInDialect } from "../agent/python-dialect";
 import { markWireTask, WIRE_VALUE_CAP, wireCell } from "./ml-wire-serve";
 import type { CodeCell } from "./task-waits";
@@ -75,6 +77,7 @@ import { isNoTab } from "./no-tab";
 import { forModelMessages, headCutRead } from "./sw-scrub";
 import { withOnAsk } from "./sw-on-ask";
 import type { PageTableData } from "./worker-page-read";
+import { asPerson, credentialsRefusal } from "../fetch-credentials";
 
 /** The builtin tools a worker-built run executes in the worker rather than the page. `look` and `locate` are built per
  *  call, over a vision host pinned to the call's document (worker-look.ts, worker-locate.ts); naming them here gives a
@@ -100,7 +103,9 @@ interface RunCtx {
     runId: string; tabId: number; tabUrl: () => string; python: boolean;
     /** The run was started with the shell (its payload's `shell`): propose_policy then accepts an "sh" rule. */
     shell?: boolean;
-    cache: Map<string, FetchResult>; spent: SubcallUsage;
+    cache: Map<string, FetchResult>;
+    /** Every model call its worker tools made, beside each call's own count: what the reports add up to. */
+    meter: CallSpend;
     /** URLs the person approved this run's fetch_url to read, remembered for the run (a repeat auto-approves). */
     consented: Set<string>;
     /** As-you (credentialed) fetches the person approved, each spent by the one call it was approved for. */
@@ -155,8 +160,9 @@ export interface PyGrant {
 }
 
 /** What the worker saw of one python_exec cell (docs/spec/CELL_FACTS.md): the `ml` members it called over the wire, whether it
- *  set the outside mark, and, for an inside try the sandbox answered, whether its worker already carried the mark. */
-export interface PyCellFacts { wire?: { member: string; calls: number }[]; markSet?: boolean; workerKnown?: boolean; markedWorker?: boolean }
+ *  set the outside mark, for an inside try the sandbox answered, whether its worker already carried the mark, and which
+ *  names it set, as they came (session/step-names.ts checks them). */
+export interface PyCellFacts { wire?: { member: string; calls: number }[]; markSet?: boolean; workerKnown?: boolean; markedWorker?: boolean; names?: unknown }
 
 const runs = new Map<string, RunCtx>();   // state: plumbing — per run, dropped with its local tools
 
@@ -171,28 +177,14 @@ export function tableCtxOf(runId: string, grant: PyGrant | undefined): Pick<RunC
     return ctx && { tabId: ctx.tabId, tabUrl: ctx.tabUrl, cache: ctx.cache, media: ctx.media, pyCall: grant };
 }
 
-/** The sub-call spend of a run's worker tools so far, for the delta a tool call reports (`subUsage`). */
+/** What a run's worker tools have spent on model calls so far, by the run's own meter. */
 export function workerSpend(runId: string): SubcallUsage | undefined {
-    const s = runs.get(runId)?.spent;
-    return s && { ...s, byModel: s.byModel?.map((m) => ({ ...m })), calls_: s.calls_?.slice() };
+    const ctx = runs.get(runId);
+    return ctx && (ctx.meter.total() ?? { prompt: 0, completion: 0, calls: 0 });
 }
 
 /**
- * What a run's worker tools spent between two reads of {@link workerSpend}, per model too: the `subUsage` a call reports.
- * @param before the spend before the call
- * @param after the spend after it
- * @returns the delta, or undefined when no model call was made
- */
-export function spendDelta(before: SubcallUsage | undefined, after: SubcallUsage | undefined): SubcallUsage | undefined {
-    if (!after || after.calls <= (before?.calls ?? 0)) return undefined;
-    const prev = new Map((before?.byModel ?? []).map((m) => [m.model, m]));
-    const byModel = (after.byModel ?? []).map((m) => ({ model: m.model, prompt: m.prompt - (prev.get(m.model)?.prompt ?? 0), completion: m.completion - (prev.get(m.model)?.completion ?? 0), calls: m.calls - (prev.get(m.model)?.calls ?? 0) })).filter((m) => m.calls > 0);
-    const calls_ = (after.calls_ ?? []).slice(before?.calls_?.length ?? 0);
-    return { prompt: after.prompt - (before?.prompt ?? 0), completion: after.completion - (before?.completion ?? 0), calls: after.calls - (before?.calls ?? 0), ...(byModel.length ? { byModel } : {}), ...(calls_.length ? { calls_ } : {}) };
-}
-
-/**
- * Give a run the worker-tool state its worker-side model calls are counted in, when it has none: a run with none of the
+ * Give a run the worker-tool state its worker-side model calls need, when it has none: a run with none of the
  * worker tools still makes vision sub-calls here (the verify after an action).
  * @param runId the run
  * @param tabId its tab
@@ -204,7 +196,7 @@ export function ensureRunState(runId: string, tabId: number, tabUrl: () => strin
 
 /** Fresh worker-tool state for a run. */
 const newRunCtx = (runId: string, tabId: number, tabUrl: () => string, python: boolean): RunCtx =>
-    ({ runId, tabId, tabUrl, python, cache: new Map(), spent: { prompt: 0, completion: 0, calls: 0 }, consented: new Set(), credOnce: new Set(), origins: new Set() });
+    ({ runId, tabId, tabUrl, python, cache: new Map(), meter: callSpend(), consented: new Set(), credOnce: new Set(), origins: new Set() });
 
 /**
  * End a body the read cap cut where it splits no registered value. `data` is the caller's own, given to nobody yet, so a
@@ -301,6 +293,12 @@ export function grantRunOrigin(runId: string, origin: string): boolean {
     if (!ctx || !origin || origin === "null") return false;
     ctx.origins.add(origin);
     return true;
+}
+
+/** The sets a yes grants this run its URLs and origins in, so one whose call never began can be taken back (sw-run-host.ts); empty when this worker holds no state for the run. */
+export function runGrantSets(runId: string): Set<string>[] {
+    const ctx = runs.get(runId);
+    return ctx ? [ctx.consented, ctx.credOnce, ctx.origins] : [];
 }
 
 /** The origins the person approved this run a navigate to ({@link grantRunOrigin}), kept across its turns. */
@@ -431,54 +429,57 @@ export function retabWorkerRun(runId: string, to: number): void {
 }
 
 /**
- * Send one model request for a run's worker tool and count what it spent into the run's sub-call tally: the one path
+ * Send one model request for a run's worker tool and count what it spent, in the run's meter and for the call it belongs to: the one path
  * every worker-side sub-call takes (fetch_url's reader, the vision calls), so each lands in `subUsage` the same way.
  * @param ctx the run's worker-tool state
  * @param payload the request, as a page would send it in FETCH_LLM
+ * @param spend the tool call's own count
  * @returns the reply's text
  */
-async function meteredChat(ctx: RunCtx, payload: FetchLlmPayload, signal?: AbortSignal): Promise<string> {
+async function meteredChat(ctx: RunCtx, payload: FetchLlmPayload, spend?: CallSpend, signal?: AbortSignal): Promise<string> {
     // The utility reader (fetch_url's ASK mode, python's `ml.chat(.., {extend:"utility"})`) is handed text the run read,
     // and a model that reads an image is handed the run's words beside it: no registered value goes with either.
     if (Array.isArray(payload.messages) && (payload.extend === "utility" || payload.messages.some((m) => m.images?.length))) payload = { ...payload, messages: await forModelMessages(payload.messages) };
     const r = await fetchLLM(payload, signal) as { content?: string | null; model?: string | null; usage?: TokenUsage | null };
-    const p = r.usage?.promptTokens || 0, c = r.usage?.completionTokens || 0;
-    const s = ctx.spent;
-    s.prompt += p; s.completion += c; s.calls += 1;
-    const model = r.model || payload.model || "unknown";
-    const row = (s.byModel ??= []).find((m) => m.model === model);
-    if (row) { row.prompt += p; row.completion += c; row.calls += 1; } else s.byModel.push({ model, prompt: p, completion: c, calls: 1 });
     // The call itself, as the page's meter keeps it (bus.ts): spend reads its price snapshot and raw usage from here.
-    (s.calls_ ??= []).push({ model, ts: Date.now(), ms: r.usage?.genMs ?? 0, prompt: p, completion: c, ...spendOf(r.usage) });
+    const one = { model: r.model || payload.model || "unknown", ts: Date.now(), ms: r.usage?.genMs ?? 0, prompt: r.usage?.promptTokens || 0, completion: r.usage?.completionTokens || 0, ...spendOf(r.usage) };
+    ctx.meter.count(one);
+    spend?.count(one);
     return String(r.content ?? "");
 }
 
 /**
- * {@link meteredChat} for a run by id: a request built elsewhere (the vision sub-calls' `oneShotRequest`), counted into
- * that run's sub-call spend.
+ * {@link meteredChat} for a run by id: a request built elsewhere (the vision sub-calls' `oneShotRequest`), counted for
+ * the tool call it belongs to.
  * @param runId the run
  * @param payload the request
+ * @param spend the tool call's own count; without one, nothing reports what the request spent
  * @returns the reply's text
  * @throws when this worker holds no worker-tool state for the run (never sent unmetered)
  */
-export function runChat(runId: string, payload: FetchLlmPayload): Promise<string> {
+export function runChat(runId: string, payload: FetchLlmPayload, spend?: CallSpend): Promise<string> {
     const ctx = runs.get(runId);
     if (!ctx) return Promise.reject(new Error(`no worker state for run ${runId}: its model call was not sent.`));
-    return meteredChat(ctx, payload);
+    return meteredChat(ctx, payload, spend);
 }
 
 /**
  * The `ml` a worker tool of one run is given: `fetch` through the same consent checks a page's would pass (the run's
  * approval minted them for its tab), its derived fields with Markdown from the offscreen document, and `chat` for
- * `fetch_url`'s reader, metered as the run's sub-call spend.
+ * `fetch_url`'s reader, counted for the tool call it is given to.
+ * @param ctx the run's worker-tool state
+ * @param spend that call's own count
+ * @param signal its lease's abort
  */
-function runMl(ctx: RunCtx, signal?: AbortSignal): MlApi {
+function runMl(ctx: RunCtx, spend?: CallSpend, signal?: AbortSignal): MlApi {
     return {
         defineTool,
-        fetch: async (url: string, opts: { credentials?: boolean; rendered?: boolean; format?: string } = {}): Promise<FetchResult> => {
+        fetch: async (url: string, opts: { credentials?: boolean | "include" | "omit"; rendered?: boolean; format?: string } = {}): Promise<FetchResult> => {
+            const refusal = credentialsRefusal(opts.credentials);
+            if (refusal) throw new Error(refusal);
             // Its lease's abort, which a Stop reaches only while the call is attached; else its turn's.
             const turn = signal ?? turnSignal(ctx.runId, ctx.fetchSeq);
-            const credentials = !!opts.credentials, rendered = !!opts.rendered;
+            const credentials = asPerson(opts.credentials), rendered = !!opts.rendered;
             const format = opts.format === "html" ? "html" : "markdown";
             const tabUrl = ctx.tabUrl();
             // A SESSION RENDER OF THE PAGE THE RUN IS ON: what the page's own `ml.fetch` answers from its live DOM, with
@@ -486,11 +487,15 @@ function runMl(ctx: RunCtx, signal?: AbortSignal): MlApi {
             // and runs the rest of the tool here, so an `ask` over it is the worker's model call, not the page's.
             // A relative URL names the page the run is on as its absolute form does (fetchTarget).
             const target = fetchTarget(String(url), tabUrl);
-            if (credentials && rendered && tabUrl && "url" in target && isCurrentPage(target.url, tabUrl)) {
+            // A run covered by a page it is recorded at reads no page URL: a render of any page it is recorded at still goes to
+            // its page, which refuses it, never to another tab. A covered tab's own URL is not compared: the answer would tell it.
+            const spelled = "url" in target ? target.url : "";
+            const pageUrl = tabUrl || (isNoTab(ctx.tabId) || coveredNow(ctx.tabId) ? [] : runPageUrls(ctx.runId, ctx.tabId)).find((u) => isCurrentPage(spelled, u)) || "";
+            if (credentials && rendered && pageUrl && isCurrentPage(spelled, pageUrl)) {
                 if (!ctx.media?.document) throw new Error("the page the run is on cannot be read here.");
-                const text = await ctx.media.document(tabUrl, () => turn?.aborted === true);
-                const live: FetchResult = { url: tabUrl, status: 200, ok: true, type: "html", typeByHeader: null, typeByContent: "html",
-                    typeByExtension: typeFromExtension(tabUrl), contentType: "text/html", text, rendered: true, live: true };
+                const text = await ctx.media.document(pageUrl, () => turn?.aborted === true);
+                const live: FetchResult = { url: pageUrl, status: 200, ok: true, type: "html", typeByHeader: null, typeByContent: "html",
+                    typeByExtension: typeFromExtension(pageUrl), contentType: "text/html", text, rendered: true, live: true };
                 const md = await htmlToMarkdownOffscreen(text).catch(() => undefined);
                 derivedFetchFields(live, { markdown: () => md, python: ctx.python });
                 return live;
@@ -526,11 +531,11 @@ function runMl(ctx: RunCtx, signal?: AbortSignal): MlApi {
         }) satisfies MintToken,
         // With `images` (python_exec's verify, asking a vision reader about a chart) it is the vision chat look uses.
         chat: (prompt: string, opts: { model?: string | null; extend?: "utility" | null; numCtx?: number | null; images?: string[]; maxTokens?: number | null } = {}): Promise<string> => opts.images?.length
-            ? workerVisionChat(ctx.runId, prompt, { images: opts.images, model: opts.model ?? null, maxTokens: opts.maxTokens ?? null, numCtx: opts.numCtx ?? null })
+            ? workerVisionChat(ctx.runId, prompt, { images: opts.images, model: opts.model ?? null, maxTokens: opts.maxTokens ?? null, numCtx: opts.numCtx ?? null }, spend)
             : meteredChat(ctx, {
             messages: [{ role: "user", content: prompt }], model: opts.model ?? null, extend: opts.extend ?? null,
             numCtx: opts.numCtx ?? null, think: false, hint: { use: "agent", session: hintSession(ctx.runId) },
-        }, signal),
+        }, spend, signal),
     } as unknown as MlApi;
 }
 
@@ -765,7 +770,7 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
         stopped: queued ? queued.stopped : stopped,
         ...(mark ? { onSend: mark.sent } : {}),
         ...(leased ? { cell: requestId, detachedMaxMs, onWire: (h: string) => { wireHandle = h; waiter = wireCell(h); if (queued) isTask(queued.task); } } : {}),
-        ...(pyCall ? { onCellFacts: (f: { wire: { member: string; calls: number }[]; markSet: boolean }) => { pyCall.facts = { ...pyCall.facts, wire: f.wire, ...(f.markSet ? { markSet: true } : {}) }; } } : {}),
+        ...(pyCall ? { onCellFacts: (f: { wire: { member: string; calls: number }[]; markSet: boolean; names?: unknown }) => { pyCall.facts = { ...pyCall.facts, wire: f.wire, ...(f.markSet ? { markSet: true } : {}), ...(f.names !== undefined ? { names: f.names } : {}) }; } } : {}),
     });
     // What the cell answered, as the tool reads it. A late one's (once detached) is read with the call's grant gone, so
     // what it needs from the run is taken now (`pyCall`, above).
@@ -778,18 +783,28 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
     const attachedEnd = async (r: Promise<Awaited<ReturnType<typeof send>>>) => {
         let res: ReturnType<typeof shape> | undefined;
         try { res = shape(await r); } finally { if (!res && waiter) cellEnded(waiter, false); }
-        // Its views go on the step (`pyCellViews`), unless a Stop ended it. A detached cell never comes here: its step is
-        // already answered, as a detached exec's is.
+        // Its views go on the step (`pyCellViews`), unless a Stop ended it. A detached cell never comes here: its
+        // step is already answered, and its views come with its task's end (`late`, below).
         if (pyCall?.views && !stopped()) pyCall.made = await pyCall.views.end();
         const collectedLine = waiter ? cellEnded(waiter, (res as { ok?: unknown }).ok !== false) : "";
         return collectedLine ? { ...res, collectedLine } : res;
     };
     const seq = pyCall?.step?.seq ?? pyCall?.trySeq;
     const expectMs = typeof opts.expectMs === "number" && Number.isFinite(opts.expectMs) && opts.expectMs > 0 ? Math.floor(opts.expectMs) : null;
-    const late = async (x: Awaited<ReturnType<typeof send>>): Promise<TaskOutcome> => { let res: Record<string, unknown>; try { res = { ...shape(x), ofTask: true }; } catch (e) { return { status: "failed", text: (e as Error)?.message || String(e), result: null }; } return opts.late!(res); };
+    const late = async (x: Awaited<ReturnType<typeof send>>): Promise<TaskOutcome> => {
+        // The step is final: which names the cell set goes with the task's end, to its own event (sw-step-names.ts).
+        const names = pyCall?.facts?.names;
+        const kept = names !== undefined ? { names } : {};
+        let res: Record<string, unknown>;
+        try { res = { ...shape(x), ofTask: true }; } catch (e) { return { status: "failed", text: (e as Error)?.message || String(e), result: null, ...kept }; }
+        // Its views go to its step with the task's end (`TaskOutcome.views`): the step itself was answered at the detach.
+        const out = await opts.late!(res), views = pyCall?.views ? await pyCall.views.end() : [];
+        return { ...out, ...kept, ...(views.length ? { views } : {}) };
+    };
     const waited = await takeKernel({
         runId: ctx.runId, cell: requestId, code, ...(seq !== undefined ? { seq } : {}), expectMs, onAsk: opts.onAsk, ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}),
-        // Privacy mode turned on during the wait covers the run's page, and what this cell was handed of it.
+        // Privacy mode turned on during the wait covers the run's page, and what this cell was handed of it. No policy
+        // decides a Python cell; one that does is read again here (ASYNC_CALLS.md, "Python work that outlives its cell", the cell queue).
         recheck: async () => {
             if (await runCovered(ctx.runId, ctx.tabId)) return `Not run: ${privacyRefusal("delegate", { tabId: ctx.tabId, runId: ctx.runId })}`;
             if (pyCall?.approved) return null;
@@ -897,12 +912,22 @@ function leasedFetchTool(ctx: RunCtx, ml: MlApi): MlTool {
             const seq = ctx.fetchSeq;
             const r = await leaseFetch<string | ToolResult>({
                 runId: ctx.runId, url: String(rest.url ?? ""), ...(seq !== undefined ? { seq } : {}), expectMs: fetchExpectMs(expect_ms),
-                run: async (signal) => await fetchTool.call(runMl(ctx, signal)).run(rest, tctx) as string | ToolResult,
+                run: async (signal) => await fetchTool.call(runMl(ctx, tctx?.spend, signal)).run(rest, tctx) as string | ToolResult,
                 late: (res) => fetchOutcome(res),
             });
             return typeof r === "object" && r && "detached" in r ? r.detached.text : r;
         },
     };
+}
+
+/**
+ * python_exec as a worker-built run's model is offered it, each call on an `ml` of its own, so a verify's vision call is
+ * counted for the cell that asked for it.
+ * @param ctx the run
+ * @param ml the run's `ml`, for the tool's texts
+ */
+function countedPythonTool(ctx: RunCtx, ml: MlApi): MlTool {
+    return { ...pythonTool.call(ml), run: (args, tctx) => pythonTool.call(runMl(ctx, tctx?.spend)).run(args, tctx) };
 }
 
 /** A finished fetch_url's result as its task's outcome: an `Error:` text is a failure. */
@@ -921,7 +946,7 @@ function makeWorkerTools(runId: string, ctx: RunCtx, wanted: readonly string[]):
     // answer keeps the run's set here, with the page's descriptor (what the model is shown); worker-answer.ts.
     const pageAnswer = () => makeDomTools(defineTool).find((t) => t.name === "answer")!;
     // `look` and `locate` are none of these: the run host builds them for each call (worker-look.ts, worker-locate.ts).
-    return wanted.map((n) => (n === "fetch_url" ? leasedFetchTool(ctx, ml) : n === "python_exec" ? pythonTool.call(ml) : n === "agent_api_docs" ? apiDocsTool(defineTool, docs) : n === "answer" ? workerAnswerTool(runId, pageAnswer())
+    return wanted.map((n) => (n === "fetch_url" ? leasedFetchTool(ctx, ml) : n === "python_exec" ? countedPythonTool(ctx, ml) : n === "agent_api_docs" ? apiDocsTool(defineTool, docs) : n === "answer" ? workerAnswerTool(runId, pageAnswer())
         : n === "propose_policy" ? proposePolicyTool(defineTool, { check: (a) => checkProposals(a, { shell: ctx.shell === true }), added: (q) => runPolicies(runId).find((r) => r.consumer === q.consumer && r.source === q.source && r.effect === q.effect)?.label }, { shell: ctx.shell === true })
         : n === "task" ? taskTool(defineTool, { act: (a) => taskAction(runId, a) })
         : n === "propose_manifest" ? proposeManifestTool(defineTool, { outcome: (a) => isLibraryDraft(a) ? libraryOutcome(runId, a) : proposalOutcome(runId, a) })

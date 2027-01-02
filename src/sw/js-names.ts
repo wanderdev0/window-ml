@@ -24,6 +24,9 @@ export interface ScriptNames {
     writes: string[];
     /** Those of `uses` that it only asks the `typeof` of, which is no error when the name is gone. */
     typeofOnly: string[];
+    /** Those of `uses` that it asks the `typeof` of anywhere, whether or not it also uses them: a script that tests for a name
+     *  has its own answer for when the name is missing. */
+    typeofAsked: string[];
     /** The targets of `delete name` that are not a local of an inner function or block, in source order. */
     deletes: string[];
     /** It can reach names the parse cannot see: it mentions `eval` or `Function`. */
@@ -298,6 +301,7 @@ export function scriptNames(code: string): ScriptNames | null {
         uses: named(["use", "typeof"]),
         writes: [...new Set(order.filter((o) => o.write).map((o) => o.name))],
         typeofOnly: named(["typeof"]).filter((name) => !plain.has(name)),
+        typeofAsked: named(["typeof"]),
         deletes: named(["delete"]),
         dynamic,
     };

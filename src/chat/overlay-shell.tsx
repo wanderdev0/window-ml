@@ -17,8 +17,9 @@ import { useEffect } from "preact/hooks";
  * @param controls the buttons at the right of the bar, before nothing: the caller puts Close last
  * @param onClose called by Esc and by a click on the backdrop
  * @param notice one line under the bar (a read that stopped short), plain text
+ * @param cls a class of the caller's on the backdrop, to lay its own overlay out
  */
-export function OverlayShell({ label, name, steps, controls, onClose, notice, children }: { label: string; name?: ComponentChildren; steps?: ComponentChildren; controls: ComponentChildren; onClose: () => void; notice?: string | null; children: ComponentChildren }) {
+export function OverlayShell({ label, name, steps, controls, onClose, notice, cls, children }: { label: string; name?: ComponentChildren; steps?: ComponentChildren; controls: ComponentChildren; onClose: () => void; notice?: string | null; cls?: string; children: ComponentChildren }) {
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
         addEventListener("keydown", onKey);
@@ -26,7 +27,7 @@ export function OverlayShell({ label, name, steps, controls, onClose, notice, ch
     }, [onClose]);
     const named = name != null;
     return (
-        <div class={`chat-lightbox${named ? " chat-overlay-named" : ""}`} role="dialog" aria-label={label} onClick={onClose}>
+        <div class={`chat-lightbox${named ? " chat-overlay-named" : ""}${cls ? ` ${cls}` : ""}`} role="dialog" aria-label={label} onClick={onClose}>
             {named ? (
                 <div class="chat-overlay-bar" onClick={(e) => e.stopPropagation()}>
                     <span class="chat-overlay-name">{name}</span>

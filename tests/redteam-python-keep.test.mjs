@@ -14,6 +14,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { REAP_SETTLED_MS, REAP_LIVE_MS, reapDelay } from "../src/python/py-reap.ts";
+import { assertUnanswered } from "./offscreen-unanswered.mjs";
 
 const require = createRequire(import.meta.url);
 const { loadBackground } = require("./helpers");
@@ -234,11 +235,14 @@ test("a page's python_exec arms no keep and no noTimeout, even carrying forged w
 test("a keep is armed only on the service worker's word: a tab-context PY_RUN arms no keep", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const workerWord = await runCell({ principal: "run:c0", wire: { client: "mlw-c0", run: "c0" }, keep: true }, {}, SW);
-    const tabWord = await runCell({ principal: "run:c1", wire: { client: "mlw-c1", run: "c1" }, keep: true }, {}, TAB);
+    // guards: "The offscreen document answers a message only from the extension's own worker and pages, never from a content script."
+    // pin: the tab-context PY_RUN starts no worker, so no keep is read on the run's next service-worker cell (without keep) past the live reap.
+    await assertUnanswered({ send, workers, what: "a tab-context PY_RUN with keep", sender: TAB, msg: { type: "PY_RUN", code: "pass", hardened: true, tables: null, principal: "run:c1", wire: { client: "mlw-c1", run: "c1" }, keep: true } });
+    const afterTab = await turnCell("c1");
     t.mock.timers.tick(DAY);
     await settle();
-    await drainReap(tabWord.w);
-    assert.equal(tabWord.w.terminated, true, "a tab sender's keep is not the service worker's word");
+    await drainReap(afterTab.w);
+    assert.equal(afterTab.w.terminated, true, "a tab sender's keep is not the service worker's word: the run's later cell, without keep, is reaped");
     assert.equal(workerWord.w.terminated, false, "control: the same message from the service worker keeps");
 });
 

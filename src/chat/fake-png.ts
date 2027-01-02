@@ -50,3 +50,17 @@ export function fakePng(w: number, h: number, from: readonly [number, number, nu
     for (const v of png) bin += String.fromCharCode(v);
     return `data:image/png;base64,${btoa(bin)}`;
 }
+
+/** A bar chart of three fares (HV 96, TP 118, KL 131), 420 x 220: the figure the demo sessions' plotting steps show. */
+export const FARES_PLOT = "data:image/png;base64,"
+    + "iVBORw0KGgoAAAANSUhEUgAAAaQAAADcBAMAAADNZMgeAAAAMFBMVEX////19fbh4+XAw8igpaxgpfqfpKuco6+Rl5+BjPiFjJX0crZmbnpOV2"
+    + "U+R1c3QVEY8LD9AAADE0lEQVR42u3dT0iTcRzH8c+zLcJwY5LKTu2PXkzLmV2CWgPp6EXw2iWqUxAYBEXkyUN1kG5BB+nQoSgQj0atGQgSOlI6"
+    + "GK7prIPNjI0oaevpkB4bPsae6Y/3+yQ8e9he/J7n93zdZRIRERERERERUV26uk8/t8e8pYAECRIkSJAgQTKD1F+IGDa2et81p9QYt54VImqMG7"
+    + "FKDecLHqtX3pauMavXiFXy2nZRfjsuhcb8thGrVAlbAZUCku/zaClgxPbgXbaLJySp3DpuyI5X8fcExiQdSq43mbKJ/3gU+ipp835L1vG5vr1J"
+    + "qtxcaJdUmXx/kq9TGIggGU2qzRBaz+1hawiVpuTLpo1Ypa0hVIfj6uibqfW7ufFc8pZUCvhTPXrrytXlc2UIXZFKgTZF57X0PX+t2msnqxw7t4"
+    + "dWaVml5Ozfv3tjXSbcS9tDqCT1f0xHTNgetoZQSZqIJnIG3EvbQ6gkTS+uTphA0kSzVMpIx1SOMRBBggQJEqR6PZceVDl2mVWCBMlAkgvfibhN"
+    + "OtV3R1cKQc/svDGb+MiZL20Xu0ZvDZVNIZ09bUc/PV9LRl4Zc+Gll63cr4HWpu7ZKVNWKRG22yuTKTt2wR/8ZsYqvX5jrWmoM/NyLhM0Zce7Eb"
+    + "2dT3cMr/R050zZ8aYX85XCi5D3w2rCFFI5Jg1IlZgYiCBBggQJUt2eS4NVjj1llSBBggQJEiRIkCBBggQJEiRIkCBBggQJEiRIkCBBggQJEiRI"
+    + "kCBBggQJEiRIkCBBggQJEiRIkCBBggQJEiRIkCBBggQJEiRIkCBBggQJEiRIkCBBggQJ0n9k/fvQ9X0F2RwVERHtaOcvype6Jz3Z+Slztl3csB"
+    + "ccvEk46M2Hg66SuiNW3sE5/rhWdDzuhJRI7oq0++lhKeJZd3pO1slH9D5OuTwQ/Rw+mHF6Tizn4MWdD928l2zbTnmKR+LOLjyH91IhJRcvvJJ1"
+    + "QL8XwhmnZzn6FdTBkOuT+Mjd2l4Lc5cibpPmj9b4+p4Zd5u0nq31/wsN2rCTjAFEREREREREREQG9gcNormjtFacvwAAAABJRU5ErkJggg==";

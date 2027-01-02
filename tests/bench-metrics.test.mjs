@@ -181,6 +181,8 @@ test("recovery: a fault on the FINAL step is not evidence either way and is excl
     assert.deepEqual(recovery(ev), { faults: 0, recovered: 0, rate: 0 });
 });
 
+// --- a run's tokens, and leaving a seeded turn out of them ---
+
 test("tokenCost: sums the step usage AND the delegated sub-calls", () => {
     // `subUsage` as the product sends it: the SESSION's running total, on every step after the first sub-call.
     const sub = (prompt, completion, calls) => ({ subUsage: { prompt, completion, calls } });
@@ -219,6 +221,23 @@ test("tokenCost: a seed turn's sub-calls are not charged to the measured turn", 
     ];
     assert.equal(measureRun({ events: ev, seedBoundaryStep: 1 }).tokens.sub, 0);
     assert.equal(measureRun({ events: ev }).tokens.sub, 930);
+});
+
+test("tokenCost: a sub-call total that arrives outside a step is the run's, and a seed's late one is not the measured turn's", () => {
+    const sub = (prompt, completion, calls) => ({ subUsage: { prompt, completion, calls } });
+    const spend = (...n) => ({ kind: "agent-spend", ...sub(...n) });
+    const ev = [start(), ...step(1, "look", {}, "seen", sub(300, 10, 1)), end("done"), spend(700, 20, 2)];
+    assert.equal(tokenCost(ev).sub, 720);
+    const seeded = [
+        start(),
+        ...step(1, "look", {}, "seeded", sub(300, 10, 1)),
+        end("seed"),
+        spend(700, 20, 2),
+        ...step(2, "answer", {}, "measured", sub(700, 20, 2)),
+        end("done"),
+    ];
+    assert.equal(measureRun({ events: seeded, seedBoundaryStep: 1 }).tokens.sub, 0);
+    assert.equal(measureRun({ events: [...seeded, spend(900, 30, 3)], seedBoundaryStep: 1 }).tokens.sub, 210);
 });
 
 test("afterSeed: the seeded turn's steps are excluded from the measurement", () => {

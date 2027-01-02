@@ -15,7 +15,8 @@ import { defineTool } from "../ml/ml-tool-factories";
 import { executeTool } from "../tools/tool-exec";
 import { envelopeFrom } from "../agent/run-delegation";
 import { onWorkerHost, workerVisionHost, type WorkerVisionHostOpts } from "./worker-vision-host";
-import { ensureRunState, spendDelta, workerSpend } from "./worker-tools";
+import { callSpend } from "./subcall-tally";
+import { ensureRunState } from "./worker-tools";
 import { maskSource } from "./sw-scrub";
 
 /** The result for a look with no document to pin it to: the browser does not say which page the tab holds. */
@@ -51,15 +52,19 @@ export function lookPreviewArgs(args: Record<string, unknown> | undefined): Reco
  */
 export async function runOnWorkerVision(runId: string, tabId: number, documentId: string, args: Record<string, unknown>, build: (host: VisionHost) => MlTool,
     tabUrl: () => string, opts: WorkerVisionHostOpts = {}, ctx?: Partial<ToolContext>, done?: (refused: string | null) => void): Promise<PageToolEnvelope> {
-    // The reader's call is metered into the run's worker state, which a run with no other worker tool has none of yet.
+    // The reader's call needs the run's worker state, which a run with no other worker tool has none of yet.
     ensureRunState(runId, tabId, tabUrl);
-    const before = workerSpend(runId);
-    const host = workerVisionHost(runId, tabId, documentId, opts);
+    const spend = callSpend(opts.late);
+    const host = workerVisionHost(runId, tabId, documentId, { ...opts, spend });
     const tool = build(host);
     // The tool masks a reader's reply it quotes back (`ToolContext.mask`) before folding and cutting it.
-    const r = await onWorkerHost(host, () => executeTool(tool, args, { ...ctx, mask: maskSource } as ToolContext));
+    const r = await onWorkerHost(host, () => executeTool(tool, args, { ...ctx, mask: maskSource } as ToolContext)).catch((e) => {
+        const lost = spend.report();
+        if (lost) opts.late?.(lost);
+        throw e;
+    });
     done?.(typeof r === "string" ? r : null);
-    const subUsage = spendDelta(before, workerSpend(runId));
+    const subUsage = spend.report();
     // A refused call is the host's fixed sentence, never what the body made of half an answer.
     const env: PageToolEnvelope = typeof r === "string" ? { result: `Error: ${r}` } : envelopeFrom(tool, args, r);
     if (subUsage) env.subUsage = subUsage;

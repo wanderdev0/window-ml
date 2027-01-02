@@ -261,3 +261,53 @@ test("corner card: the composer's Move session view settles at its content's hei
         await ext.close(); await site.stop(); await fake.stop();
     }
 });
+
+// --- dragging the card to another corner, which Settings says can be done ---
+
+/** The middle of the card's header, which is what a drag takes hold of, and the corner the card is in. */
+const cardHead = (page) => inShell(page, (roots) => {
+    const wrap = roots.card.getElementById("ml-sb-card-wrap");
+    const frame = wrap.querySelector("iframe").getBoundingClientRect();
+    return { x: frame.left + 60, y: frame.top + 18, corner: wrap.dataset.corner };
+});
+
+test("corner card: it is dragged to another corner with a mouse and with a finger", async () => {
+    const fake = await startFakeLlm({ model: "fake-model" });
+    const site = await startPageServer({});
+    const ext = await launchExtension();
+    try {
+        await configureExtension(ext.sw, { chatUrl: fake.url, apiKey: "", apiFormat: "openai", model: "fake-model", debugMode: "off" });
+        const page = await ext.context.newPage();
+        await page.setViewportSize({ width: 900, height: 700 });
+        await page.goto(site.url + "/");
+        await waitForMl(page);
+        const read = await cardOnScreen(page, fake);
+        await read();
+        const corner = async () => (await cardHead(page)).corner;
+        expect(await corner()).toBe("bottom-right");
+
+        // A hand moves a few pixels before it goes anywhere: those first moves land on the card, which takes the pointer.
+        const path = (from, to) => [
+            ...Array.from({ length: 5 }, (_, i) => [from.x - 2 * (i + 1), from.y]),
+            ...Array.from({ length: 20 }, (_, i) => [from.x + (to.x - from.x) * (i + 1) / 20, from.y + (to.y - from.y) * (i + 1) / 20]),
+        ];
+        const from = await cardHead(page);
+        await page.mouse.move(from.x, from.y);
+        await page.mouse.down();
+        for (const [x, y] of path(from, { x: 40, y: 40 })) await page.mouse.move(x, y);
+        await page.mouse.up();
+        await expect.poll(corner).toBe("top-left");
+
+        await read();
+        const cdp = await ext.context.newCDPSession(page);
+        await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+        const at = await cardHead(page);
+        const touch = (type, x, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+        await touch("touchStart", at.x, at.y);
+        for (const [x, y] of path(at, { x: 860, y: 660 })) await touch("touchMove", x, y);
+        await touch("touchEnd");
+        await expect.poll(corner).toBe("bottom-right");
+    } finally {
+        await ext.close(); await site.stop(); await fake.stop();
+    }
+});

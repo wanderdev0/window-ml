@@ -41,6 +41,7 @@ globalThis.chrome = {
     runtime: { id: "x", getURL: (p) => `chrome-extension://x/${p}` },
 };
 const R = await import("../src/sw/sw-secret-registry.ts");
+const { openRegistry, readableEntries } = await import("../src/sw/registry-store.ts");
 const P = await import("../src/secret-registry.ts");
 const S = await import("../src/sw/sw-scrub.ts");
 const { housekeeping } = await import("../src/sw/sw-housekeeping.ts");
@@ -338,6 +339,9 @@ test("RED TEAM secret forms: a list that turns into one holding a half entry sto
     }
     async function heldRun(kind) {
         const w = world({ local: { [KEY]: GOOD }, script: [CALL] });
+        // The worker encrypts an older list once, after its first read. Only then is the list changed under it: put back
+        // while that still runs, the same list is stored encrypted.
+        assert.ok(await until(() => plain(w.bg.localStore[KEY]).v === 2), "the older list is encrypted at the start");
         w.join(7);
         if (kind === "worker") {
             const hash = await w.startHeld();
@@ -377,6 +381,54 @@ test("RED TEAM secret forms: a list that turns into one holding a half entry sto
         assertNoSecretText(sent, kind);
         assert.deepEqual(plain(r.w.bg.localStore[KEY]), GOOD, `${kind}: the person's repair is what storage holds`);
     }
+});
+
+// --- the race the wait above removes ---
+
+// pin: the list put back while the worker's first encryption still runs. A worker built over an older plain list
+// encrypts it once: it reads the list, encrypts it, reads again and stores the encrypted list only when both reads are
+// the same. The list is put back as it was while that encryption runs, so both reads match and storage ends holding the
+// same list, encrypted (v 2), with the same name and value. Not a red row: the stored form differs from the plain one
+// the rows above expect, which is why the wait is there.
+test("PIN: a list put back while the worker's first encryption still runs is stored encrypted, holding the same list and values", { timeout: 60000 }, async () => {
+    const CALL = { name: `no_such_tool_${VALUE}`, args: {} };
+    const subtle = globalThis.crypto.subtle, orig = subtle.encrypt;
+    const idb = new IDBFactory();
+    let started = 0, open; const hold = new Promise((r) => { open = r; });
+    subtle.encrypt = async function (...a) { started++; await hold; return orig.apply(this, a); };
+    let w, hash;
+    try {
+        w = world({ local: { [KEY]: GOOD }, script: [CALL], indexedDB: idb });
+        w.join(7);
+        assert.ok(await until(() => started > 0), "the worker's first encryption started");
+        hash = await w.startHeld();
+        w.bg.setLocal({ [KEY]: OLD_STORE });
+        await w.settle(hash);
+        // The repair puts the same list back while the first encryption still runs.
+        const before = w.chatCount();
+        w.bg.setLocal({ [KEY]: GOOD });
+        await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash, action: "continue", surface: "hud" } }, hudOn(7));
+        assert.ok(await until(() => w.chatCount() > before), "the repaired run asked the model again");
+        assert.ok(await until(() => w.ended(hash)), "and ended");
+        assert.deepEqual(plain(w.bg.localStore[KEY]), GOOD, "control: the list put back is what storage holds while the encryption runs");
+    } finally {
+        open();
+        subtle.encrypt = orig;
+    }
+    assert.ok(await until(() => plain(w.bg.localStore[KEY])?.v === 2), "the encrypted list is stored");
+    const held = plain(w.bg.localStore[KEY]);
+    assertNoSecretText(JSON.stringify(held), "the stored encrypted list");
+    const outer = globalThis.indexedDB;
+    try {
+        // The world's vault key lives in the IndexedDB it was built with.
+        globalThis.indexedDB = idb;
+        assert.deepEqual(readableEntries(await openRegistry(held)), GOOD, "the encrypted list holds the same list and values");
+        store.data = { [KEY]: structuredClone(held) };
+        R._coldRegistryForTest();
+        await R.registryReady();
+        assert.deepEqual(await R.secretRegistryOp({ op: "list" }), { data: { names: [NAME], count: 1, encrypted: true } });
+        assert.equal((await S.forModel(`before ${VALUE} after`)).text, `before ${MARK} after`, "the value the encrypted list holds scrubs");
+    } finally { globalThis.indexedDB = outer; }
 });
 
 // --- restore, backup and config cannot carry the list in ---

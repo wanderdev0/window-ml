@@ -14,7 +14,7 @@
 import type { AuthoredMessage } from "./message-author";
 import type { InFlightCall } from "./cut-call";
 import type { NeutralMessage, ToolCall } from "../contract/contract-chat";
-import type { AgentResult, ApprovalDecision } from "../contract/contract-agent";
+import type { AgentResult, ApprovalDecision, ReusedGrant } from "../contract/contract-agent";
 import type { DerefRead } from "../pointers/token-pipe";
 import type { PipeLimits } from "../pointers/text-pipe";
 import { runAgentLoop, shotTurnMessage } from "./agent-loop";
@@ -25,6 +25,7 @@ import { externalSheetIds } from "../dom/dom";
 import { isSelfSourceUrl } from "./self-source";
 import { policyRefusal } from "../policy-refusal";
 import { BUILD_INFO } from "../build-info.gen";
+import { asPerson } from "../fetch-credentials";
 
 /** The run's resolved setup, sent from ml.agent's START_RUN shim. The system prompt is built PAGE-SIDE
  *  (it needs page context + the vision/answer/compute clauses + the toolset), so the background receives
@@ -49,6 +50,7 @@ export interface RunAgentConfig {
     callUsages?: import("./current-usage").UsageSample[];   // this turn's calls so far, which the loop adds to — see AgentLoopOptions.callUsages
     tokenStore?: import("../pointers/token-pipe").TokenStore;
     labelMatch?: import("../contract").LexicalMetric;   // which lexical metric ranks a near-miss on a pointer label   // the SESSION's `@tool:` pointer store, so pointers span a handle's turns
+    renderSite?: () => string | undefined;   // the site the run's tab is on (see AgentLoopOptions.renderSite)
     after?: "human";               // this turn's first request follows a person (a follow-up, Continue, Retry) — see AgentLoopOptions.after
     resumeMessages?: NeutralMessage[];   // RESUME: continue this prior history (+ `task` as a new user turn) instead of a fresh system+task
     origin?: import("../contract/contract-run").PromptOrigin | null;   // where this turn's prompt was typed: stamped on the task's `meta` and what `chat_metadata` reports until a steer says otherwise
@@ -77,6 +79,8 @@ export interface RunAgentHostDeps {
     keepOutput?: AgentLoopDeps["keepOutput"];
     /** What an exec or python_exec cell did, once its step is final (agent-loop.ts `cellFacts`). */
     cellFacts?: AgentLoopDeps["cellFacts"];
+    /** Which names a python_exec cell set (agent-loop.ts `cellNames`). */
+    cellNames?: AgentLoopDeps["cellNames"];
     /** Whether a page call of this turn met a crashed renderer (agent-loop.ts `pageCrashed`). */
     pageCrashed?: AgentLoopDeps["pageCrashed"];
     // Self-introspection (chat_metadata): the run's model + its context window + capability list, from the
@@ -123,15 +127,15 @@ export interface RunAgentHostDeps {
     /** What the person's policies say about a navigate to `url`, judged as the `fetch` consumer in its interactive mode
      *  (sw-policies.ts `navigateFacts`), or undefined when none decides. A `deny` refuses it without a card, an `ask`
      *  always shows the card, an `allow` skips the card a cross-origin navigate would show. */
-    navPolicy?(url: string): { decision: "allow" | "deny" | "ask"; label: string } | "unknown" | undefined;
+    navPolicy?(url: string): { decision: "allow" | "deny" | "ask"; label: string; now?: string } | "unknown" | undefined;
     /** What the person's policies say of the click or type about to be gated (sw-policies.ts `actFacts`), judged on the element
      *  the page resolves for it: a `deny` refuses it without a card, an `allow` skips the card, an `ask` shows it. Undefined when
      *  none decides. */
-    actPolicy?(tool: string, args: Record<string, unknown>): Promise<{ decision: "allow" | "deny" | "ask"; label: string; text?: string } | undefined>;
+    actPolicy?(tool: string, args: Record<string, unknown>): Promise<{ decision: "allow" | "deny" | "ask"; label: string; text?: string; now?: string } | undefined>;
     /** What the worker says of a `change_setting` call before any card (docs/spec/MODEL_SETTINGS.md): `refused` when the
      *  key or value is refused, the key was declined earlier in the run, or a `deny` policy covers it; `allow` (the policy's
      *  label) when an `allow` frees an ordinary key's change; undefined when the person is asked. */
-    settingPolicy?(args: Record<string, unknown>): Promise<{ refused: string } | { allow: string } | undefined>;
+    settingPolicy?(args: Record<string, unknown>): Promise<{ refused: string } | { allow: string; now?: string } | undefined>;
     /** The model's text when the run is held on a page a `deny` policy denies (sw/nav-arrival.ts): every call is refused
      *  with it, without a card; undefined when the run may act on its page. */
     arrivalRefused?(): string | undefined;
@@ -140,7 +144,7 @@ export interface RunAgentHostDeps {
     fetchNeedsConsent?(url: string): boolean;
     /** What the person's policies say about a fetch_url call (sw-policies.ts), or undefined when none decides. A `deny`
      *  refuses it without a card; an `allow` skips the card for an uncredentialed fetch only; an `ask` always shows the card. */
-    fetchPolicy?(url: string, opts: { credentials: boolean; rendered: boolean }): { decision: "allow" | "deny" | "ask"; label: string } | "unknown" | undefined;
+    fetchPolicy?(url: string, opts: { credentials: boolean; rendered: boolean }): { decision: "allow" | "deny" | "ask"; label: string; now?: string } | "unknown" | undefined;
     // true → this UNCREDENTIALED fetch is same-origin as the run (its own / consented origins) → FREE (no
     // prompt), like a same-origin navigate: the page could fetch its own origin itself. Background-decided.
     fetchSameOrigin?(url: string): boolean;
@@ -167,6 +171,9 @@ export interface RunAgentHostDeps {
     drainInbox?: AgentLoopDeps["drainInbox"];
     signal?: AbortSignal | null;
 }
+
+/** The record that a policy allowed a call: its label, and the UTC instant it was judged at when a policy read the time. */
+const policyGrant = (label: string, now?: string): ReusedGrant => ({ kind: "policy", detail: label, ...(now ? { now } : {}) });
 
 /** The origin of `url` for a "reused a grant" note, or the URL itself when it has none. */
 const originOf = (url: string): string => { try { return new URL(url).origin; } catch { return url; } };
@@ -246,6 +253,7 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
         scrubStored: deps.scrubStored,
         keepOutput: deps.keepOutput,
         cellFacts: deps.cellFacts,
+        cellNames: deps.cellNames,
         pageCrashed: deps.pageCrashed,
         renderFor: deps.renderFor,
         precheck: deps.precheck,
@@ -256,7 +264,7 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
         // (friction, never less safety — see auto-approve.ts).
         autoApprove: (name, args) => {
             const held = deps.arrivalRefused?.();
-            if (held) return { approval: "denied", refused: held };
+            if (held) return { approval: "refused", refused: held };
             if (name === "python_exec") {
                 const isApproved = deps.isSheetApproved || (() => false);
                 const prov = autoApprovePython(args, { autoApprovePython: !!cfg.autoApprovePython }, isApproved);
@@ -269,15 +277,15 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
             // click and type: the `act` consumer. An `allow` row (or the self-approval list) skips the card; anything else asks as before.
             if (name === "click" || name === "type") {
                 return (deps.actPolicy?.(name, args) ?? Promise.resolve(undefined)).then((pol) => {
-                    if (pol?.decision === "deny") return { approval: "denied" as const, refused: pol.text ?? policyRefusal(pol.label, `the ${name}`) };
-                    return pol?.decision === "allow" ? { approval: "consented" as const, reused: [{ kind: "policy" as const, detail: pol.label }] } : null;
+                    if (pol?.decision === "deny") return { approval: "refused" as const, refused: pol.text ?? policyRefusal(pol.label, `the ${name}`) };
+                    return pol?.decision === "allow" ? { approval: "consented" as const, reused: [policyGrant(pol.label, pol.now)] } : null;
                 });
             }
             // change_setting: the `setting` consumer. Refused without a card, freed by an `allow` (ordinary keys only), or asked.
             if (name === "change_setting") {
                 return (deps.settingPolicy?.(args) ?? Promise.resolve(undefined)).then((v) => {
-                    if (v && "refused" in v) return { approval: "denied" as const, refused: v.refused };
-                    return v ? { approval: "consented" as const, reused: [{ kind: "policy" as const, detail: v.allow }] } : null;
+                    if (v && "refused" in v) return { approval: "refused" as const, refused: v.refused };
+                    return v ? { approval: "consented" as const, reused: [policyGrant(v.allow, v.now)] } : null;
                 });
             }
             // navigate: the interactive mode of a fetch as you (docs/spec/POLICIES.md, "Navigate is a fetch"). A POLICY first,
@@ -287,10 +295,10 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
                 const url = String((args as { url?: unknown }).url ?? "");
                 const pol = deps.navPolicy?.(url);
                 if (pol === "unknown") return null;
-                if (pol?.decision === "deny") return { approval: "denied", refused: `Refused by the policy "${pol.label}", without asking. Do not navigate there; the person set this rule.` };
+                if (pol?.decision === "deny") return { approval: "refused", refused: `Refused by the policy "${pol.label}", without asking. Do not navigate there; the person set this rule.` };
                 if (pol?.decision === "ask") return null;
                 if (!deps.navNeedsConsent?.(url)) return "same-origin";
-                if (pol?.decision === "allow") return { approval: "consented", reused: [{ kind: "policy", detail: pol.label }] };
+                if (pol?.decision === "allow") return { approval: "consented", reused: [policyGrant(pol.label, pol.now)] };
                 return null;
             }
             // fetch_url: a CREDENTIALED (fetch-as-the-user — raw cookies, or a rendered load in the user's
@@ -300,18 +308,19 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
             // Each branch here that lets a call run is named in the fetch default row's words (`DEFAULT_ROWS`, sw-policies.ts): add one, name it there.
             if (name === "fetch_url") {
                 const url = String((args as { url?: unknown }).url ?? "");
+                const given = (args as { credentials?: unknown }).credentials;
                 // A POLICY first: a `deny` wins over every free tier below, as it wins over any `allow`.
-                const pol = deps.fetchPolicy?.(url, { credentials: !!(args as { credentials?: unknown }).credentials, rendered: !!(args as { rendered?: unknown }).rendered });
+                const pol = deps.fetchPolicy?.(url, { credentials: asPerson(given), rendered: !!(args as { rendered?: unknown }).rendered });
                 // The saved policies are not read yet (a worker that just woke): a `deny` may exist, so nothing below
                 // may answer for the person, and the call asks.
                 if (pol === "unknown") return null;
-                if (pol?.decision === "deny") return { approval: "denied", refused: `Refused by the policy "${pol.label}", without asking. Do not retry this fetch; the person set this rule.` };
+                if (pol?.decision === "deny") return { approval: "refused", refused: `Refused by the policy "${pol.label}", without asking. Do not retry this fetch; the person set this rule.` };
                 // An `ask` policy matched: the person is asked, and nothing below answers for them (the page you are on, a
                 // same-origin fetch, the self-source setting, a URL approved earlier, an `allow` policy).
                 if (pol?.decision === "ask") return null;
                 if (deps.fetchIsCurrentPage?.(url)) return "same-origin";   // the page you are on: any mode, no prompt
                 const sameOrigin = !!deps.fetchSameOrigin?.(url);
-                if ((args as { credentials?: unknown }).credentials) {
+                if (asPerson(given)) {
                     // CREDENTIALED (as-you): free on the origin of the page the run is on, as navigating there is, and on an
                     // origin the person approved a navigate to this run (an origin grant). Anything else asks.
                     if (deps.fetchOnPageOrigin?.(url)) return "same-origin";
@@ -323,7 +332,7 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
                 // NOT a prose endpoint) — free via the Self-source setting. Plain GET only (a rendered load asks).
                 if (cfg.autoApproveSelfSource && !(args as { rendered?: unknown }).rendered && isSelfSourceUrl(url, BUILD_INFO.repoUrl)) return "self-source";
                 // An `allow` policy covers an uncredentialed fetch (the credentialed branch above always asks).
-                if (pol?.decision === "allow") return { approval: "consented", reused: [{ kind: "policy", detail: pol.label }] };
+                if (pol?.decision === "allow") return { approval: "consented", reused: [policyGrant(pol.label, pol.now)] };
                 if (deps.fetchOriginGranted?.(url)) return { approval: "consented", reused: [{ kind: "origin", detail: originOf(url) }] };
                 return deps.fetchNeedsConsent?.(url) ? null : "consented";
             }
@@ -348,7 +357,7 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
         toolThrew: deps.toolThrew,
         subcallTokens: deps.subcallTokens,   // this turn's delegated vision sub-call tally (background-accumulated)
     };
-    return runAgentLoop(cfg.task, { tools: cfg.tools, maxSteps: cfg.maxSteps, signal: deps.signal, unattended: cfg.unattended, toolTokens: cfg.toolTokens, runHash: cfg.runId, seqBase: cfg.seqBase, callUsages: cfg.callUsages, after: cfg.after, stream: cfg.stream, ...(cfg.origin ? { origin: cfg.origin } : {}), tokenStore: cfg.tokenStore, labelMatch: cfg.labelMatch, tokenSink: deps.tokenSink, contextSink: deps.contextSink, claimValue: deps.claimValue, readText: deps.readText, pipeMask: deps.pipeMask, renderPages: deps.renderPages }, loopDeps)
+    return runAgentLoop(cfg.task, { tools: cfg.tools, maxSteps: cfg.maxSteps, signal: deps.signal, unattended: cfg.unattended, toolTokens: cfg.toolTokens, runHash: cfg.runId, seqBase: cfg.seqBase, callUsages: cfg.callUsages, after: cfg.after, stream: cfg.stream, ...(cfg.origin ? { origin: cfg.origin } : {}), tokenStore: cfg.tokenStore, renderSite: cfg.renderSite, labelMatch: cfg.labelMatch, tokenSink: deps.tokenSink, contextSink: deps.contextSink, claimValue: deps.claimValue, readText: deps.readText, pipeMask: deps.pipeMask, renderPages: deps.renderPages }, loopDeps)
         .then(result => ({ result, messages: built }), (err) => { throw withTurnHistory(err, built); });
 }
 

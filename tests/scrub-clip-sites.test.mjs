@@ -259,6 +259,18 @@ const PY_CAP = OUTPUT_CAP.python_exec.default;
 /** What the model reads of a held result formatted plainly, once forPerson masks it; with `cut` absent, the plain clip. */
 const plainOut = (r, cut) => forPerson(plainPyOutcome(r, cut).text);
 
+test("10: a registered value across the edge of a left-out library frame leaves no fragment, at every offset", async () => {
+    const cut = await cutSnapshot();
+    const head = "Traceback (most recent call last):\n", lib = "l".repeat(PY_CAP), tail = "\nValueError: boom\n";
+    for (let d = 1; d < VALUE.length; d++) {
+        const error = head + lib + VALUE + tail;
+        const errorPieces = [[head.length, 2], [lib.length + d, 0], [VALUE.length - d + tail.length, 2]];
+        const out = plainOut({ ok: false, stdout: "", error, errorPieces }, cut);
+        assert.ok(!leaks(out) && out.includes("library frames left out"), `d=${d}: ${JSON.stringify(out)}`);
+        assert.ok(leaks(plainOut({ ok: false, stdout: "", error, errorPieces })), `d=${d}: control: the plain cut splits the value`);
+    }
+});
+
 test("10: a registered value straddling the output cap in the stdout, the error or a string value leaves no fragment", async () => {
     const cut = await cutSnapshot();
     const shapes = [
@@ -266,10 +278,13 @@ test("10: a registered value straddling the output cap in the stdout, the error 
         ["the error", (s) => ({ ok: false, stdout: "", error: s })],
         ["a string value", (s) => ({ ok: true, stdout: "", value: s })],
     ];
+    const length = PY_CAP + VALUE.length + 40;
     for (const [where, r] of shapes) {
+        // Where the plain clip stops reading from the start: the cap, or for an error, which keeps its end too, what its note says.
+        const at = where === "the error" ? Number(/\[first (\d+) of/.exec(plainOut(r("a".repeat(length))))[1]) : PY_CAP;
         for (let d = 1; d < VALUE.length; d++) {
-            const s = `${"a".repeat(PY_CAP - d)}${VALUE}${"b".repeat(40)}`;
-            assert.ok(!leaks(plainOut(r(s), cut)), `${where}, d=${d}: no fragment: ${JSON.stringify(plainOut(r(s), cut).slice(PY_CAP - 40, PY_CAP + 60))}`);
+            const s = `${"a".repeat(at - d)}${VALUE}`.padEnd(length, "b");
+            assert.ok(!leaks(plainOut(r(s), cut)), `${where}, d=${d}: no fragment: ${JSON.stringify(plainOut(r(s), cut).slice(at - 40, at + 60))}`);
             assert.ok(leaks(plainOut(r(s))), `${where}, d=${d}: control: the plain clip splits the value`);
         }
     }

@@ -15,6 +15,8 @@ import type { AgentOutput } from "../contract/contract-agent";
 import type { AnswerMedia, TokenRender } from "../contract/contract-render";
 import { TOKEN_HEX_SRC, TOOL_NAME_SRC } from "./token-id";
 import { tokenIdsIn, resolveToken } from "./answer-tokens";
+import { CITABLE_BUILTINS } from "../tools/tool-registry";
+import type { TokenStore } from "./token-pipe";
 import { TOOL_TOKEN_PREFIX } from "./token-prefixes";
 import type { RawCut } from "../dom/dom";
 
@@ -35,8 +37,8 @@ export type AnswerItem =
 export const answerItemFromString = (s: string, note?: string): AnswerItem =>
     s.startsWith(TOOL_TOKEN_PREFIX) ? { kind: "token", ref: s, ...(note ? { preview: note } : {}) } : { kind: "text", text: s };
 
-/** Whether a name in a citation stands for one of `renders`: the tool that made it, or an id not of the minted shape. */
-const ranIn = (renders: readonly TokenRender[]) => (name: string): boolean => resolveToken(name, renders, (r) => r.id, (r) => r.tool) !== null;
+/** Whether a name in a citation is one: a citable builtin of ours, or the tool that made one of `renders` (the rule `citedCalls` states). */
+const ranIn = (renders: readonly TokenRender[]) => (name: string): boolean => CITABLE_BUILTINS.has(name) || resolveToken(name, renders, (r) => r.id, (r) => r.tool) !== null;
 
 /** The id inside a `@tool:<id>[:in|:out]` ref — a minted token OR a tool-name alias — or null if it isn't one. */
 const idOfRef = (ref: string): string | null => ref.match(new RegExp(`^@tool:(${TOKEN_HEX_SRC}|${TOOL_NAME_SRC})`))?.[1] ?? null;
@@ -93,7 +95,7 @@ function toOutput(r: TokenRender): AgentOutput {
     if (d?.type === "table") return { ...base, kind: "table", columns: d.columns, rows: d.rows };
     if (d?.type === "elements") return { ...base, kind: "elements", items: d.items.map(i => ({ path: i.path, ...(i.text != null ? { text: i.text } : {}) })) };
     if (d?.type === "image") return { ...base, kind: "image", dataUrl: d.src };
-    if (d?.type === "look") return { ...base, kind: "image", dataUrl: d.image };
+    if (d?.type === "look" && d.image) return { ...base, kind: "image", dataUrl: d.image };
     if (d?.type === "code") return { ...base, kind: "code", text: d.text, ...(d.lang ? { lang: d.lang } : {}) };
     return { ...base, kind: "value", value: parseMaybe(r.result ?? "") };   // no rich render → the raw result (parsed if JSON)
 }
@@ -113,6 +115,28 @@ export function resolveOutputs(answerMd: string, summary: string, renders: Token
     for (const id of ids) { const r = resolveToken(id, renders, x => x.id, x => x.tool); if (r) out.push(toOutput(r)); }
     return out;
 }
+
+/**
+ * The renders of EARLIER turns' calls that this turn's answer cites, for `res.outputs`: only the cited ones, none for a tool this turn called itself, none for a call no longer held.
+ * @param store the session's pointer store
+ * @param texts the answer's texts: the reply, and what was added to the answer set
+ * @param now this turn's own renders, which a name means first
+ * @param mayHave whether the asker may have a call's render, by the site the call ran for
+ * @returns the renders to put before `now`
+ */
+export function earlierRenders(store: TokenStore, texts: readonly string[], now: readonly TokenRender[], mayHave: (site: string | undefined) => boolean): TokenRender[] {
+    const out = new Map<string, TokenRender>();
+    for (const text of texts) for (const ref of tokenIdsIn(text, (name) => store.ranCitable(name))) {
+        if (now.some((r) => r.id === ref || r.tool === ref)) continue;
+        const held = store.renderOf(ref);
+        if (held && mayHave(held.site)) out.set(held.render.id, held.render);
+    }
+    return [...out.values()];
+}
+
+/** The texts a turn's `answer` calls added, as citations are read in them: an added `@tool:` reference as the embed it becomes. */
+export const answerCallTexts = (transcript: readonly { tool?: string; arguments?: Record<string, unknown> }[]): string[] =>
+    transcript.flatMap((e) => e.tool === "answer" && typeof e.arguments?.text === "string" ? [itemsToMarkdown([answerItemFromString(e.arguments.text)])] : []);
 
 /** A compact, serializable view of one item — what `ml.answer` dumps and what a background run can
  *  cross the bus with (no live nodes). */

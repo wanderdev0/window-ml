@@ -11,7 +11,7 @@ import { createRequire } from "node:module";
 import { JSDOM } from "jsdom";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground, loadPageWorld } = require("./helpers");
+const { jsonResponse, loadBackground, loadPageWorld, runIdOf } = require("./helpers");
 const { registerRun, runDelegatedTool, endRun } = await import("../src/agent/run-delegation.ts");
 const { WORKER_RUN_REFUSED } = await import("../src/sw/page-session-map.ts");
 const { assembleRun } = await import("../src/agent/run-assembly.ts");
@@ -46,12 +46,12 @@ const CHAT = tool("chat_metadata");
 const REBUILD = (tools) => ({ toolNames: tools.map((t) => t.name), model: "default-model", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: false });
 
 const pol = (id, scope, label, src) => ({ id, scope, consumer: "fetch", effect: "allow", source: src, label, origin: "person", created: 1 });
-const seededLocal = (runId = "pagerun1") => ({
+const seededLocal = (runId = runIdOf("pagerun1")) => ({
     ml_site_always: ["https://site.example"],
     ml_policies_global: [pol("pol-g1", "global", "RT-GLOBAL-LABEL", "(c) => /*RT-GLOBAL-SRC*/ true")],
     ml_policies_run: { [runId]: [pol("pol-r1", "run", "RT-RUN-LABEL", "(c) => /*RT-RUN-SRC*/ true")] },
 });
-const revocableLocal = (runId = "pagerun1") => ({ ...seededLocal(runId), ml_site_always: ["https://site.example", "https://friend.example"] });
+const revocableLocal = (runId = runIdOf("pagerun1")) => ({ ...seededLocal(runId), ml_site_always: ["https://site.example", "https://friend.example"] });
 
 const plain = (x) => JSON.parse(JSON.stringify(x ?? null));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -77,7 +77,7 @@ function focusStub(initial) {
  * the START_RUN response, the gates, every RUN_TOOL_IN_PAGE payload that reached the page (finish/render/precheck
  * excluded), the model calls that carried a tool list, and the tool results the last one carried.
  */
-async function pageRun(steps, { tools = [EXEC], cfg = {}, local, runId = "pagerun1", extra = {}, start = true, onTabMessage, onFetchHook, onBg } = {}) {
+async function pageRun(steps, { tools = [EXEC], cfg = {}, local, runId = runIdOf("pagerun1"), extra = {}, start = true, onTabMessage, onFetchHook, onBg } = {}) {
     let n = 0;
     const q = [...steps];
     const gates = [];
@@ -212,12 +212,12 @@ test("B3: a page-built run's alias survey that also reads the page is answered o
     globalThis.document = dom.window.document;
     globalThis.Element = dom.window.Element;
     globalThis.window = { ml: pw.ml };
-    registerRun("pagerun1", [{ ...EXEC, render: () => ({ type: "code", text: "x" }) }], null, false, null, false);
+    registerRun(runIdOf("pagerun1"), [{ ...EXEC, render: () => ({ type: "code", text: "x" }) }], null, false, null, false);
     try {
         const r = await pageRun([{ name: "exec", args: { js } }], {
             cfg: { ...SECRET_CONFIG, selfIntrospection: true }, extra: { selfIntrospection: true },
             onTabMessage: async (p) => {
-                if (p.readonlyTry) return await runDelegatedTool("pagerun1", p.name, p.args, { readonlyTry: true, ...(p.stream ? { onStream() {} } : {}) });
+                if (p.readonlyTry) return await runDelegatedTool(runIdOf("pagerun1"), p.name, p.args, { readonlyTry: true, ...(p.stream ? { onStream() {} } : {}) });
                 return { result: "APPROVED-PAGE-RAN" };
             },
         });
@@ -230,7 +230,7 @@ test("B3: a page-built run's alias survey that also reads the page is answered o
         assertNone(JSON.stringify(r.bg.tabMessages), CANARIES, "page messages");
         assertNone(JSON.stringify(r.res), CANARIES, "START_RUN response");
     } finally {
-        endRun("pagerun1");
+        endRun(runIdOf("pagerun1"));
         [globalThis.document, globalThis.window, globalThis.Element] = prev;
     }
 });
@@ -275,7 +275,7 @@ test("C3: a page-built run handed to the worker: agent_api_docs asked for ml.cur
         { name: "agent_api_docs", args: { types: ["CurrentSnapshot"] } },
         { name: "agent_api_docs", args: {} },
     ], {
-        tools: [EXEC, DOCS], local: revocableLocal("pagerun1"), cfg: { ...SECRET_CONFIG, selfIntrospection: true },
+        tools: [EXEC, DOCS], local: revocableLocal(runIdOf("pagerun1")), cfg: { ...SECRET_CONFIG, selfIntrospection: true },
         onFetchHook: async (c, bg) => { if (c === 1) { bg.setLocal({ ml_site_always: ["https://friend.example"] }); await sleep(30); } },
     });
     assert.equal(r.res.error, HANDED_ANSWER, "positive control: the run was handed to the worker");
@@ -329,18 +329,18 @@ test("E1/E2: a page-built run handed over by a site revoke reads the sentence in
         { name: "exec", args: { js: "return JSON.stringify(ml.current.env);" } },
         { name: "exec", args: { js: "return JSON.stringify(ml.current.policies);" } },
     ], {
-        tools: [EXEC], local: revocableLocal("pagerun1"), cfg: { ...SECRET_CONFIG },
+        tools: [EXEC], local: revocableLocal(runIdOf("pagerun1")), cfg: { ...SECRET_CONFIG },
         onFetchHook: async (c, bg) => { if (c === 1) { bg.setLocal({ ml_site_always: ["https://friend.example"] }); await sleep(30); } },
     });
     assert.equal(r.res.error, HANDED_ANSWER);
     assert.deepEqual(r.results(2), ["ok", NONE], "same turn: the survey after hand-over read the sentence");
-    const runlog = plain(await r.bg.context.__mlRunLog.all()).filter((e) => e.run === "pagerun1");
+    const runlog = plain(await r.bg.context.__mlRunLog.all()).filter((e) => e.run === runIdOf("pagerun1"));
     assert.ok(runlog.some((e) => e.subsystem === "routing" && e.kind === "handed-to-worker"), `runlog: ${JSON.stringify(runlog.map((e) => [e.subsystem, e.kind]))}`);
     assert.deepEqual(r.gates, []);
     assert.deepEqual(r.execToPage(), []);
     assertNone(JSON.stringify(r.results()), CANARIES, "same turn tool results");
 
-    const next = plain(await r.bg.send({ type: "USER_RUN_ACTION", payload: { hash: "pagerun1", action: "send", text: "again" } }, SENDER));
+    const next = plain(await r.bg.send({ type: "USER_RUN_ACTION", payload: { hash: runIdOf("pagerun1"), action: "send", text: "again" } }, SENDER));
     for (let i = 0; i < 4000 && r.calls() < 5; i++) await sleep(0);
     await flush();
     assert.equal(next.data, "turn");
@@ -359,13 +359,13 @@ test("E3: a page-built run handed over, then a worker restart: the next turn rea
     const turns = [{ name: "exec", args: { js: "return 'ok';" } }, { name: "exec", args: { js: "return JSON.stringify(ml.current.env);" } }];
     bg = loadBackground({
         config: { ...BASE_CONFIG, ...SECRET_CONFIG, autoApproveReadonly: true }, siteGate: true,
-        openTabs: [{ id: 7, url: SITE, title: "Builder page" }], local: plain(revocableLocal("pagerun2")),
+        openTabs: [{ id: 7, url: SITE, title: "Builder page" }], local: plain(revocableLocal(runIdOf("pagerun2"))),
         onFetch: async (call) => {
             if (!call.url.includes("/chat/completions")) return jsonResponse({});
             if (!(Array.isArray(call.body?.tools) && call.body.tools.length)) return jsonResponse({ choices: [{ message: { content: "reader" } }] });
             const c = n++;
             if (c === 1) { bg.setLocal({ ml_site_always: ["https://friend.example"] }); await sleep(30); }
-            if (c === 2) { snapDuring = plain(bg.localStore["ml_bgrun_pagerun2"]); await held; }
+            if (c === 2) { snapDuring = plain(bg.localStore[`ml_bgrun_${runIdOf("pagerun2")}`]); await held; }
             const s = turns[c];
             return jsonResponse(s
                 ? { choices: [{ message: { content: null, tool_calls: [{ id: `c${n}`, type: "function", function: { name: s.name, arguments: JSON.stringify(s.args) } }] } }] }
@@ -373,7 +373,7 @@ test("E3: a page-built run handed over, then a worker restart: the next turn rea
         },
         onTabMessage: async (_t, msg) => (msg.type === "ADOPT_RUN_NOW" ? { pageInfo: "" } : msg.type === "RUN_TOOL_IN_PAGE" ? { result: "ok" } : undefined),
     });
-    const done = bg.send({ type: "START_RUN", payload: { runId: "pagerun2", task: "t", systemPrompt: "s naming ml.current", tools: [EXEC], model: "default-model", think: null, maxSteps: 8, autoApproveReadonly: true, autoApprovePython: false, surface: "off", rebuild: REBUILD([EXEC]) } }, SENDER);
+    const done = bg.send({ type: "START_RUN", payload: { runId: runIdOf("pagerun2"), task: "t", systemPrompt: "s naming ml.current", tools: [EXEC], model: "default-model", think: null, maxSteps: 8, autoApproveReadonly: true, autoApprovePython: false, surface: "off", rebuild: REBUILD([EXEC]) } }, SENDER);
     for (let i = 0; i < 4000 && !snapDuring; i++) await sleep(0);
     assert.ok(snapDuring, "positive control: the handed-over run was live in a stored snapshot");
     assert.equal(snapDuring.p?.builtBy, "worker");
@@ -398,7 +398,7 @@ test("E3: a page-built run handed over, then a worker restart: the next turn rea
     });
     await flush();
     try {
-        const r = plain(await Promise.race([bg2.send({ type: "USER_RUN_ACTION", payload: { hash: "pagerun2", action: "send", text: "after restart" } }, SENDER), sleep(800).then(() => ({ __pending: true }))]));
+        const r = plain(await Promise.race([bg2.send({ type: "USER_RUN_ACTION", payload: { hash: runIdOf("pagerun2"), action: "send", text: "after restart" } }, SENDER), sleep(800).then(() => ({ __pending: true }))]));
         for (let i = 0; i < 4000 && n2 < 2; i++) await sleep(0);
         await flush();
         assert.equal(r.data, "turn");
@@ -408,7 +408,7 @@ test("E3: a page-built run handed over, then a worker restart: the next turn rea
         assertNone(JSON.stringify(results), CANARIES, "restart tool results");
 
         const before = n2;
-        const pageAsk = plain(await Promise.race([bg2.send({ type: "RESUME_RUN", payload: { runId: "pagerun2", task: "page asks" } }, SENDER), sleep(400).then(() => ({ __pending: true }))]));
+        const pageAsk = plain(await Promise.race([bg2.send({ type: "RESUME_RUN", payload: { runId: runIdOf("pagerun2"), task: "page asks" } }, SENDER), sleep(400).then(() => ({ __pending: true }))]));
         await flush();
         assert.equal(pageAsk.error, WORKER_RUN_REFUSED);
         assert.equal(n2, before, "the page's RESUME_RUN caused a model call on the handed-over run");
@@ -427,14 +427,14 @@ test("E4: a page START_RUN carrying startedBy \"person\" is stripped; its survey
     assert.deepEqual(r.gates, []);
     assert.deepEqual(r.execToPage(), []);
     assertNone(JSON.stringify(r.res), CANARIES, "START_RUN response");
-    const snap = plain(r.bg.localStore.ml_bgrun_pagerun1);
+    const snap = plain(r.bg.localStore[`ml_bgrun_${runIdOf("pagerun1")}`]);
     if (snap?.p) assert.equal(snap.p.startedBy, undefined, "the stored run took the payload's startedBy");
 });
 
 // --- F. an approved exec on a page-built run runs in the page's world; there ml.current is not a worker value ---
 
 const DIALECT_ALIAS = "const m = ml; return typeof m.current + ':' + String(m.current && m.current.run.id);";
-const OUTSIDE_ALIAS = "switch (1) { case 1: { const m = ml; return typeof m.current + ':' + String(m.current && m.current.run.id); } default: return 'no'; }";
+const OUTSIDE_ALIAS = "class C { static m() { const m = ml; return typeof m.current + ':' + String(m.current && m.current.run.id); } } return C.m();";
 
 function pageWorldCtx() {
     const pw = loadPageWorld({ onRuntimeMessage: () => ({ data: null }) });
@@ -483,7 +483,7 @@ test("F2: an approved dialect alias exec on a page-built run (autoApproveReadonl
 
 test("F3: a page-hosted loop (host \"page\") outside-dialect exec goes to the page's own gate and reads undefined for ml.current", T, async () => {
     // pin: the page-hosted agent loop never had ml.current in its tool world
-    const js = "switch (1) { case 1: { const m = window.ml; return typeof m.current + ':' + String(m.current && m.current.run.id); } default: return 'no'; }";
+    const js = "class C { static m() { const m = window.ml; return typeof m.current + ':' + String(m.current && m.current.run.id); } } return C.m();";
     const turns = [
         { content: "", tool_calls: [{ id: "c1", name: "exec", arguments: { js } }] },
         { content: "done", tool_calls: [] },

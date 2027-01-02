@@ -4,7 +4,7 @@
 
 import type { AgentTarget, Principal, RuntimeInfo, SessionKey, SessionSummary, StorageReport } from "../session/session-host";
 import { formatBytes } from "../resource/resource-model";
-import { mayCommand, mayStart, resumableHere } from "../chat/grants";
+import { approvalsToAnswer, mayCommand, mayStart, resumableHere } from "../chat/grants";
 import { noTabText, mayBringHere } from "../chat/no-tab";
 import { pagePickState } from "../chat/page-pick-state";
 import type { AttentionRow, RuntimeStorageView, SessionChrome } from "./bridge";
@@ -43,7 +43,7 @@ export function sessionChrome(key: SessionKey, summary: SessionSummary | undefin
         runtime: summary.id.runtime,
         runtimeName: rt?.name ?? summary.id.runtime,
         model: summary.model ?? null,
-        pendingApprovals: rt && mayCommand(rt, "approval.answer", target, self) ? summary.pendingApprovals : 0,
+        pendingApprovals: approvalsToAnswer(rt, key, summary, self),
         // The transcript says whether the card that answers is on screen; the app's bar is for when it is not.
         approvalOffscreen: !!live?.gateAway,
         canSend,

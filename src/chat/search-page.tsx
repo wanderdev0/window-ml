@@ -17,6 +17,7 @@ import { truncate } from "../sidebar/format";
 import { view } from "../sidebar/store";
 import type { ChatStore } from "./chat-store";
 import { mayCommand } from "./grants";
+import { COULD_NOT_ANSWER, leftOutLines, nameGap, NO_MATCHES_ANSWERED } from "./search-notes";
 import { mainView, searchDevice, useEscapeCloses } from "./nav";
 
 /** How many sessions are drawn at a time; scrolling to the end of them draws the next page. */
@@ -187,7 +188,7 @@ export function SearchPage({ store, narrow }: { store: ChatStore; narrow: boolea
                         : <div class="chat-search-label">{q ? `${all.length}${anyMore ? "+" : ""} match${all.length === 1 && !anyMore ? "" : "es"}` : "Recent"}</div>}
                     {q && !all.length && allIn && askable.length && (!failed.length || someAnswered)
                         ? <div class="chat-search-empty">{failed.length
-                            ? "No matches on the devices that answered."
+                            ? NO_MATCHES_ANSWERED
                             : <>Nothing{device ? ` on ${rtOf.get(device)?.name ?? "that device"}` : ""} matches “{truncate(query.trim(), 40)}”.</>}</div>
                         : null}
                     <ul class="chat-search-list">
@@ -232,7 +233,7 @@ export function UnansweredNotes({ devices, onRetry }: { devices: { id: RuntimeId
         <div class="chat-search-foot chat-search-unanswered">
             {devices.map((d) => (
                 <p key={d.id}>
-                    <bdi>{d.name}</bdi> could not answer, so its older sessions are missing here.{" "}
+                    <bdi>{d.name}</bdi> {COULD_NOT_ANSWER}{" "}
                     {/* `aria-disabled` rather than `disabled`, which would throw the keyboard's focus away. */}
                     <button type="button" class="chat-link chat-search-retry" aria-disabled={d.asking} onClick={() => onRetry(d.id)}>Try again</button>
                 </p>
@@ -251,13 +252,10 @@ export function UnansweredNotes({ devices, onRetry }: { devices: { id: RuntimeId
  *  @gallery a long name of markup {"devices": [{"id": "x", "name": "<img src=x> aVeryLongNameWithNoPlaceToBreakItAtAllaVeryLongNameWithNoPlaceToBreakItAtAll", "offline": true}]}
  */
 export function UnaskedNotes({ devices }: { devices: { id: RuntimeId; name: string; offline: boolean }[] }) {
-    const off = devices.filter((d) => d.offline), barred = devices.filter((d) => !d.offline);
     if (!devices.length) return null;
-    const names = (of: typeof devices) => of.map((d, i) => <>{i === 0 ? "" : i === of.length - 1 ? " and " : ", "}<bdi>{d.name}</bdi></>);
     return (
         <div class="chat-search-unasked">
-            {off.length ? <p>{names(off)} {off.length > 1 ? "are offline, so their" : "is offline, so its"} older sessions are missing here.</p> : null}
-            {barred.length ? <p>This device isn't allowed to read the sessions on {names(barred)}, so they are missing here.</p> : null}
+            {leftOutLines(devices).map((l) => <p key={l.after}>{l.before}{l.names.map((n, i) => <>{nameGap(i, l.names.length)}<bdi>{n}</bdi></>)}{l.after}</p>)}
         </div>
     );
 }

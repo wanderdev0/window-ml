@@ -27,12 +27,13 @@ function count(t, cost) {
 /**
  * The model calls one live debug event carries: `{ key, model, usage }`, keyed so an event seen twice counts once. A
  * turn is the driver's (`driver`, since the stream does not name it); a delegated call names its own model, and is keyed by the
- * call itself, not the step: a step's list is the run's tally so far, so every later step repeats it.
+ * call itself, not the step: a step's list is the run's tally so far, so every later step repeats it, and so does the
+ * `agent-spend` event that brings what arrived outside a step.
  */
 export function eventCalls(ev, driver) {
-    if (ev?.kind !== "agent-step") return [];
+    if (ev?.kind !== "agent-step" && ev?.kind !== "agent-spend") return [];
     const out = [];
-    if (ev.usage && !ev.pending) out.push({ key: `t:${ev.step}:${ev.seq ?? ""}`, model: driver ?? null, usage: ev.usage });
+    if (ev.kind === "agent-step" && ev.usage && !ev.pending) out.push({ key: `t:${ev.step}:${ev.seq ?? ""}`, model: driver ?? null, usage: ev.usage });
     (ev.subUsage?.calls_ ?? []).forEach((c) => { const usage = subcallUsage(c); out.push({ key: `s:${subcallKey(c.model, c.ts, usage)}`, model: c.model ?? null, usage }); });
     return out;
 }

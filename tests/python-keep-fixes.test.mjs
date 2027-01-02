@@ -7,6 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { REAP_SETTLED_MS, REAP_LIVE_MS, reapDelay } from "../src/python/py-reap.ts";
+import { assertUnanswered } from "./offscreen-unanswered.mjs";
 
 // --- a fake chrome and Worker around the real offscreen document ---
 
@@ -110,11 +111,15 @@ test("a resumed turn re-opens the gate: a keep stamped turnLive after the previo
 
 test("turnLive is the service worker's word only: a tab-context cell carrying it arms nothing", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
-    const { w } = await runCell({ principal: "run:f2", wire: { client: "mlw-f2", run: "f2" }, keep: true, turnLive: true }, {}, TAB);
-    t.mock.timers.tick(REAP_LIVE_MS);
+    const first = await turnCell("f2", { keep: true, turnLive: true });
+    await endTurn("f2", first.w);
+    const msg = { type: "PY_RUN", code: "pass", hardened: true, tables: null, principal: "run:f2", wire: { client: "mlw-f2", run: "f2" }, keep: true, turnLive: true };
+    await assertUnanswered({ send, workers, msg, sender: TAB, what: "a tab's cell" });
+    const late = await turnCell("f2", { keep: true });   // the ended turn's late cell: it keeps only if the tab's word re-opened the gate
+    t.mock.timers.tick(DAY);
     await settle();
-    await drainReap(w);
-    assert.equal(w.terminated, true);
+    await drainReap(late.w);
+    assert.equal(late.w.terminated, true, "the turn is still ended, so no keep is armed");
 });
 
 test("a tab-context PY_DELETE_RUN is unanswered, and the ended-run record is the service worker's alone", async (t) => {

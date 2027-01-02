@@ -46,6 +46,9 @@ export const PY_PACKAGES: PyPackage[] = [
     // fallback. bs4 + html5lib are pure-Python (light) vs lxml's heavy WASM C-extension.
     { load: "beautifulsoup4", prelude: "", label: "" },
     { load: "html5lib", prelude: "", label: "" },
+    // Load-only + hidden: the zone data `zoneinfo` (and so pandas' `tz="US/Pacific"`) reads. The sandbox has no system
+    // zone files, pandas does not name it as a dependency, and nothing can fetch it later.
+    { load: "tzdata", prelude: "", label: "" },
     // The bench EDITOR's completion (static analysis of the script being typed, plus a live namespace once
     // one persists). Lazy: loaded the first time someone asks for a completion, never at start-up, and
     // hidden from the model — it is not something a script is meant to import. Pulls in parso via the lock.
@@ -73,10 +76,24 @@ export const PY_PACKAGE_LOADS: string[] = PY_PACKAGES.filter(p => !p.lazy).map(p
  * the jsdelivr CDN; once that fetch hung a suite for 40 minutes. Pinned to `indexURL`, the retry reads the same
  * missing file and the package fails at once. In the extension the value is Pyodide's own default.
  *
+ * The hash seed is passed here because CPython reads it once, as it starts; {@link pinEnvironment} then takes it out of
+ * what a cell can print.
+ *
  * @param indexURL The directory holding `pyodide.mjs`, its lock file and the wheels.
+ * @param seed The hash seed: a new one for a fresh start ({@link drawHashSeed}).
  */
-export function pyodideLoadOptions(indexURL: string): { indexURL: string; packageBaseUrl: string } {
-    return { indexURL, packageBaseUrl: indexURL };
+export function pyodideLoadOptions(indexURL: string, seed: number = drawHashSeed()): { indexURL: string; packageBaseUrl: string; env: Record<string, string> } {
+    return { indexURL, packageBaseUrl: indexURL, env: { PYTHONHASHSEED: String(seed) } };
+}
+
+/**
+ * A hash seed for one fresh start, 1 to 2^32-1 (0 would turn CPython's hash randomisation off). Drawn for each start and
+ * never a constant: with a seed known in advance, a page whose text a cell puts in a dict can prepare keys that all
+ * collide. A known seed is what makes a start's memory layout repeatable (docs/spec/PYTHON_SNAPSHOT.md, Conditions 9, 10).
+ */
+export function drawHashSeed(): number {
+    const [n] = crypto.getRandomValues(new Uint32Array(1));
+    return n || drawHashSeed();
 }
 
 /** The environment every interpreter starts with, and all of it ({@link pinEnvironment}): a cell inside the dialect
@@ -111,13 +128,55 @@ export const PY_LAZY_LOADS: string[] = PY_PACKAGES.filter(p => p.lazy).map(p => 
 export const PY_STARTUP_PREPARE: string = PY_PACKAGES.filter(p => !p.lazy && p.prepare).map(p => p.prepare).join("\n");
 
 /**
+ * The order to load packages in one at a time: each after everything it depends on, none twice.
+ * @param packages the lock file's packages, by normalised name
+ * @param names the packages wanted, in order
+ * @returns the names with their dependencies, lower-cased as the lock file keys them; one it does not list is kept as it
+ *   is, so that loading it reports the failure
+ */
+export function loadOrder(packages: Readonly<Record<string, { depends?: readonly string[] }>>, names: readonly string[]): string[] {
+    const order = new Set<string>(), seen = new Set<string>();
+    const visit = (name: string): void => {
+        const key = name.toLowerCase();
+        if (seen.has(key)) return;
+        seen.add(key);
+        if (Object.hasOwn(packages, key)) for (const d of packages[key].depends ?? []) visit(d);
+        order.add(key);
+    };
+    names.forEach(visit);
+    return [...order];
+}
+
+/**
+ * Load packages one call each, dependencies first. One call for several installs them at the same time, and where each
+ * library lands in memory then differs from start to start (docs/spec/PYTHON_SNAPSHOT.md, Conditions 9). A package that
+ * fails to load is reported by Pyodide and the rest still load, as with one call.
+ * @param py the interpreter
+ * @param names the packages wanted
+ * @param each does each load, for a caller that keeps a list of them
+ */
+export async function loadInOrder(py: any, names: readonly string[], each: EachLoad = (_, load) => load()): Promise<void> {
+    const listed = py._api.lockfile.packages;
+    for (const name of loadOrder(listed, names)) await each({ name, sha256: listed[name]?.sha256 ?? "" }, async () => {
+        await py.loadPackage(name);
+        // Pyodide logs a wheel it could not load and resolves all the same, so its own list of what is loaded is asked.
+        return Object.hasOwn(py.loadedPackages ?? {}, listed[name]?.name ?? name);
+    });
+}
+
+/** Called for each load of {@link loadInOrder}: the package as the lock file names it, and the load itself, which
+ *  answers whether the package is in place. It must do the load once. */
+export type EachLoad = (pkg: { name: string; sha256: string }, load: () => Promise<boolean>) => Promise<unknown>;
+
+/**
  * Load and prepare the start-up packages, as the worker does at boot. A test interpreter calls this too: what a package
  * is stored as depends on which others are loaded (with pyarrow there, pandas keeps text in its arrays).
  * @param py the interpreter
  * @param placed what the worker does between the two: the packages are on disk, nothing has been imported from them
+ * @param each does each load ({@link loadInOrder})
  */
-export async function startPackages(py: any, placed: () => void | Promise<void> = () => {}): Promise<void> {
-    await py.loadPackage(PY_PACKAGE_LOADS);
+export async function startPackages(py: any, placed: () => void | Promise<void> = () => {}, each?: EachLoad): Promise<void> {
+    await loadInOrder(py, PY_PACKAGE_LOADS, each);
     await placed();
     if (PY_STARTUP_PREPARE) py.runPython(PY_STARTUP_PREPARE);
 }

@@ -6,6 +6,7 @@
 // words for a card. Slice 1 of #2512: the sh proposal (slice 2) is the first product reader.
 
 import type { EffectSet } from "../effects";
+import { clockIs, isInstant, localInstant, type ClockAtom } from "./policy-time";
 import { CONSUMER_FIELDS, PAIR, liftPolicy, type FieldType, type LiftConsumer, type PolicyTree, type TreeField, type TreeScalar } from "./policy-lift";
 
 // --- the field types, by path ---
@@ -51,8 +52,8 @@ function valueAt(c: TreeFacts, path: TreeField, elem: unknown): unknown {
     return cur;
 }
 
-/** One evaluation's record of whether it read a fact that is `null` (unknown). */
-type Reads = { nullSeen: boolean };
+/** One evaluation's record of whether it read a fact that is `null` (unknown), and the instant it is made at. */
+type Reads = { nullSeen: boolean; now?: string };
 
 /** {@link valueAt}, noting a read of `null`. */
 function readAt(c: TreeFacts, path: TreeField, elem: unknown, reads: Reads): unknown {
@@ -103,9 +104,29 @@ function walk(tree: PolicyTree, c: TreeFacts, root: FieldType, reads: Reads, ele
         case "has": return (c.effects as EffectSet).has(tree.effect as never, tree.kind as never);
         case "uses": return (c.effects as EffectSet).uses(tree.name);
         case "unknown": return (c.effects as EffectSet).unknown;
+        // With no instant given the source breaks, as it does on a missing text.
+        case "time": if (reads.now === undefined) throw STOP; return clockIs(reads.now, tree.cmp, tree.at);
         default: throw new Error(`unknown node ${(tree as { op: string }).op}`);
     }
 }
+
+/**
+ * The tree as it stands at one instant: every time atom replaced by what it answers then. What is derived or probed of the
+ * result reads no time, so nothing that walks a tree has to know the atom.
+ * @param tree the tree
+ * @param now the instant
+ */
+export function treeAt(tree: PolicyTree, now: string): PolicyTree {
+    switch (tree.op) {
+        case "time": return clockIs(now, tree.cmp, tree.at) ? { op: "all", of: [] } : { op: "any", of: [] };
+        case "all": case "any": return { ...tree, of: tree.of.map((t) => treeAt(t, now)) };
+        case "not": return { op: "not", of: treeAt(tree.of, now) };
+        default: return tree;
+    }
+}
+
+/** The compares with the time a tree holds. */
+export const treeClocks = (t: PolicyTree): ClockAtom[] => t.op === "time" ? [t] : t.op === "all" || t.op === "any" ? t.of.flatMap(treeClocks) : t.op === "not" ? treeClocks(t.of) : [];
 
 /** {@link walk}, a stop told as an outcome. */
 function outcome(tree: PolicyTree, c: TreeFacts, root: FieldType, reads: Reads): boolean | typeof UNJUDGED {
@@ -113,8 +134,8 @@ function outcome(tree: PolicyTree, c: TreeFacts, root: FieldType, reads: Reads):
 }
 
 /** A tree's value over facts as the policy realm gives them, or {@link UNJUDGED} where the source it is written as throws; `root` is the consumer's type (`CONSUMER_FIELDS`). */
-export function evalTree(tree: PolicyTree, c: TreeFacts, root: FieldType): boolean | typeof UNJUDGED {
-    return outcome(tree, c, root, { nullSeen: false });
+export function evalTree(tree: PolicyTree, c: TreeFacts, root: FieldType, now?: string): boolean | typeof UNJUDGED {
+    return outcome(tree, c, root, { nullSeen: false, now });
 }
 
 /**
@@ -124,8 +145,8 @@ export function evalTree(tree: PolicyTree, c: TreeFacts, root: FieldType): boole
  * reached is not read here either. A call it cannot be judged on is no opinion for an ALLOW, and {@link UNJUDGED} for a
  * deny and an ask, which put it to the person.
  */
-export function treeVerdict(tree: PolicyTree, c: TreeFacts, root: FieldType, effect: string): boolean | typeof UNJUDGED {
-    const reads: Reads = { nullSeen: false };
+export function treeVerdict(tree: PolicyTree, c: TreeFacts, root: FieldType, effect: string, now?: string): boolean | typeof UNJUDGED {
+    const reads: Reads = { nullSeen: false, now };
     const v = outcome(tree, c, root, reads);
     if (v === UNJUDGED) return effect === "allow" ? false : v;
     return v && !(effect === "allow" && reads.nullSeen);
@@ -229,6 +250,7 @@ function write(t: PolicyTree, root: FieldType, elemType?: FieldType): string {
         case "has": return `c.effects.has(${quote(t.effect)}${t.kind === undefined ? "" : ", " + quote(t.kind)})`;
         case "uses": return `c.effects.uses(${quote(t.name)})`;
         case "unknown": return "c.effects.unknown";
+        case "time": return isInstant(t.at) ? `c.now ${t.cmp} ${quote(t.at)}` : unwritable("a time that is no instant");
         default: return unwritable(`the node ${JSON.stringify((t as { op: unknown }).op)}`);
     }
 }
@@ -287,6 +309,9 @@ function valuesWords(vs: readonly TreeScalar[]): string {
     return q.length <= 1 ? (q[0] ?? "nothing") : `${q.slice(0, -1).join(", ")} or ${q.at(-1)}`;
 }
 
+/** A bound on the time, in the person's own time zone. */
+const timeWords = (until: boolean, at: string): string => `${until ? "until" : "from"} ${localInstant(at)}`;
+
 /** Say one node; `nested` wraps a compound in parentheses so the reader can tell where it ends. */
 function say(t: PolicyTree, nested: boolean): string {
     switch (t.op) {
@@ -306,6 +331,7 @@ function say(t: PolicyTree, nested: boolean): string {
             const x = t.of;
             if (x.op === "is") return `${fieldWords(x.field)} is not ${data(x.value)}`;
             if (x.op === "oneOf") return `${fieldWords(x.field)} is none of ${valuesWords(x.values)}`;
+            if (x.op === "time") return timeWords(!x.cmp.startsWith("<"), x.at);
             return `not (${say(x, false)})`;
         }
         case "is": return `${fieldWords(t.field)} is ${data(t.value)}`;
@@ -325,6 +351,7 @@ function say(t: PolicyTree, nested: boolean): string {
         case "has": return `its effects include ${word(t.effect)}${t.kind === undefined ? "" : ` on ${word(t.kind)}`}`;
         case "uses": return `it uses the secret ${data(t.name)}`;
         case "unknown": return "its effects are unknown";
+        case "time": return timeWords(t.cmp.startsWith("<"), t.at);
         default: return `an unknown node`;
     }
 }

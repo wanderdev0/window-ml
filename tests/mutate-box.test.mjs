@@ -11,9 +11,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { EXCLUDED_FILE, OUTCOMES, PARAMS_MAX_BYTES, PATCH_MAX_BYTES, REFUSALS, buildParams, mutantId, mutantLine, normalizeTestFiles, parseExcluded, patchHash, readControlLine, readLog, readMutantLine, readPatch, totalsLine } from "../scripts/mutate-rules.mjs";
 import { firstFailingTitle, main, parseArgs } from "../scripts/mutate-box.mjs";
+import { SCRIPT_VERSION, versionRefusal } from "../scripts/test-slot.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TMP = () => fs.mkdtempSync(path.join(os.tmpdir(), "mutate-box-"));
+// The rows call `main` in this process, which reads the queue's script-version floor: an empty folder has none, whatever this machine's is.
+process.env.TEST_SLOT_DIR = TMP();
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const LIST = `scripts/build-web.mjs\n${EXCLUDED_FILE}\n`;
 const EXCLUDED = parseExcluded(LIST);
@@ -370,6 +373,20 @@ test("the script started in a marked worktree refuses, with nothing told to it a
     const r = spawnSync(process.execPath, [script, "--commit", marked.commit, "--tests", "no-such-file.test.mjs", "--patch", marked.make("one.patch", "src/a.ts", "ONE\ntwo\n")], { cwd: marked.cwd, encoding: "utf8", timeout: 30_000, env: { ...process.env, HOME: TMP() } });
     assert.deepEqual([r.status, r.stdout], [2, ""]);
     assert.match(r.stderr, /testslot\.box is never in this worktree, so nothing is sent from it to the box/);
+});
+
+test("a copy below the queue's version floor sends nothing", (t) => {
+    // guards: scripts/mutate-box.mjs prepare (floorRefusal). The test name is in no table, so a row that fails still sends nothing.
+    const r = repo(), slot = TMP(), floor = SCRIPT_VERSION + 1;
+    // The script refuses by the setting of the checkout it lies in first: a copy in the sample repository has none, whatever this one says.
+    for (const f of ["scripts", "tests/e2e/bench/memory-budget.mjs"]) fs.cpSync(path.join(ROOT, f), path.join(r.cwd, f), { recursive: true });
+    t.after(() => fs.rmSync(slot, { recursive: true, force: true }));
+    const args = ["--commit", r.commit, "--tests", "no-such-file.test.mjs", "--patch", r.make("one.patch", "src/a.ts", "ONE\ntwo\n")];
+    const at = (v) => { fs.writeFileSync(path.join(slot, "script-version"), `${v}\n`); return spawnSync(process.execPath, [path.join(r.cwd, "scripts", "mutate-box.mjs"), ...args], { cwd: r.cwd, encoding: "utf8", timeout: 30_000, env: { ...process.env, HOME: TMP(), TEST_SLOT_DIR: slot } }); };
+    const old = at(floor);
+    assert.deepEqual([old.status, old.stdout], [2, ""]);
+    assert.ok(old.stderr.includes(versionRefusal(floor)), old.stderr);
+    assert.ok(!at(SCRIPT_VERSION).stderr.includes("floor"), "at the floor another check answers");
 });
 
 test("a commit without a well-formed excluded list is refused, exit 2", async () => {

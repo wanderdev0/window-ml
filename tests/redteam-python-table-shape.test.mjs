@@ -138,7 +138,7 @@ const BOOT_SCRIPT = [
 ].join("\n");
 
 let answers = null;
-let h, render, RenderPanel, installServices, services, doc;
+let h, render, act, RenderPanel, installServices, services, doc;
 let indexedDBforStore = null;
 
 before(async () => {
@@ -166,6 +166,7 @@ before(async () => {
     globalThis.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
     doc = dom.window.document;
     ({ h, render } = require_("preact"));
+    ({ act } = require_("preact/test-utils"));
     ({ RenderPanel } = await import("../src/sidebar/transcript/render-panel.tsx"));
     ({ installServices, services } = await import("../src/sidebar/services.ts"));
 
@@ -203,14 +204,15 @@ async function stepFor(answer, opts = {}) {
     return { renderOut: steps.at(-1).renderOut, step: steps.at(-1), run: r };
 }
 
-/** Mount a step's render desc in RenderPanel; returns what it drew and any error thrown while rendering. */
+/** Mount a step's render desc in RenderPanel, run its effects and let a table they read be drawn; returns what it drew and
+ *  any error thrown while rendering. */
 async function draw(desc, servicesPatch) {
     const before = services();
     if (servicesPatch) installServices({ ...before, ...servicesPatch });
     const host = doc.getElementById("root");
     render(null, host);
     let error = null;
-    try { render(h(RenderPanel, { d: desc }), host); await tick(); }
+    try { await act(async () => { render(h(RenderPanel, { d: desc }), host); }); await act(async () => { await tick(0); }); }
     catch (e) { error = e; }
     const html = host.innerHTML;
     render(null, host);
@@ -306,7 +308,6 @@ test("worker-built python_exec (worker-tools.ts pythonShape): a value key in the
     // PY_DF_ROWS); the spy catches a read of the table text's key and the HTML any stored row it drew.
     const reads = [];
     const drawn = await draw(renderOut, { storedTable: async (key) => { reads.push(key); return { rowCount: 1, columns: { x: [other.sentinel] } }; } });
-    await tick(80);
     assert.equal(drawn.error, null, `RenderPanel threw: ${drawn.error?.stack}`);
     assert.deepEqual(reads, [], `the panel read stored rows by the forged key: ${JSON.stringify(reads)}`);
     assert.ok(!drawn.html.includes(other.sentinel), "the other session's stored rows were drawn");
@@ -324,9 +325,9 @@ test("worker-built python_exec control: the worker's own valueKey is kept, and a
     assert.ok((await holdersOf(idb, own.key) ?? []).includes(run.hash), "the run holds its own returned frame");
     const reads = [];
     const drawn = await draw(renderOut, { storedTable: async (key) => { reads.push(key); return { rowCount: 1, columns: { x: [own.sentinel] } }; } });
-    await tick(80);
     assert.equal(drawn.error, null, `RenderPanel threw: ${drawn.error?.stack}`);
     assert.deepEqual(reads, [own.key], "control: the spy reads the run's OWN key (so a read is seen), and not the other's");
+    assert.ok(drawn.html.includes(own.sentinel), "control: the rows read by the run's own key are drawn");
 });
 
 /** A page world's end of the channel for ml.pythonExec: a fake window whose one dispatched port (page-channel.ts opens
@@ -361,7 +362,6 @@ test("page ml.pythonExec (ml-python.ts): a value key in the table text that is n
     assert.equal(r.resultTable.value, undefined, `the table text's other-session key reached resultTable: ${JSON.stringify(r.resultTable)}`);
     const reads = [];
     const drawn = await draw({ type: "python-out", stdout: "", value: "2", df: r.resultTable }, { storedTable: async (key) => { reads.push(key); return { rowCount: 1, columns: { x: [other.sentinel] } }; } });
-    await tick(80);
     assert.equal(drawn.error, null, `RenderPanel threw: ${drawn.error?.stack}`);
     assert.deepEqual(reads, [], `the panel read stored rows by the forged key: ${JSON.stringify(reads)}`);
     assert.ok(!drawn.html.includes(other.sentinel), "the other session's stored rows were drawn");
@@ -374,9 +374,9 @@ test("page ml.pythonExec control: the worker's own valueKey is kept, and a table
     assert.equal(r.resultTable.value, own.key, "the worker's own key is the resultTable's value");
     const reads = [];
     const drawn = await draw({ type: "python-out", stdout: "", value: "2", df: r.resultTable }, { storedTable: async (key) => { reads.push(key); return { rowCount: 1, columns: { x: [own.sentinel] } }; } });
-    await tick(80);
     assert.equal(drawn.error, null, `RenderPanel threw: ${drawn.error?.stack}`);
     assert.deepEqual(reads, [own.key], "control: the spy reads the run's OWN key, and not the other's");
+    assert.ok(drawn.html.includes(own.sentinel), "control: the rows read by the run's own key are drawn");
 });
 
 // --- (3) size: bounded as a real frame is; the magnitude is measured, not asserted ---

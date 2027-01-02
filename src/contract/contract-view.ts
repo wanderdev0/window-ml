@@ -51,4 +51,7 @@ export interface ViewRecord {
     /** The name the compile was given, cleaned (view-name.ts): a second way for an embed to name this view, beside `view`,
      *  which is not minted from it. Absent without one, and on records saved before names existed (2026-12-22). */
     name?: string;
+    /** When the record reached its step (epoch ms), on a view a DETACHED call compiled: the step was answered before the call
+     *  ended, and the record came with the task's end (`agent-step-views`). A name counts from then. Absent otherwise. */
+    arrived?: number;
 }

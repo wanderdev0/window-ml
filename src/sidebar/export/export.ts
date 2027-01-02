@@ -10,6 +10,8 @@
 // Includes a tiny dependency-free store-method ZIP writer (PNGs are already
 // deflated). Extracted from app.tsx.
 import { crc32 } from "../../crc32";
+import { imageRefusedNote } from "../../raster";
+import { stepImageNote } from "../../step-images";
 import { previewSize } from "../../table/table-preview";
 import { NOTICE_HEADINGS } from "../transcript/notice-line";
 import { pythonResumeText } from "../../python/ns-reset";
@@ -22,12 +24,13 @@ import { renderMermaid } from "../../mermaid/mermaid-client";
 import { exportedAsks, offeredToolsOf, serializeSessionJson } from "./export-json";
 import { answeredByPolicy, taskAskLine, taskAskLook } from "../../task-asks";
 import type { HeldTaskAsk } from "../../task-asks";
+import { noTabResumeText } from "../../contract/contract-debug";
 import type { Session, AgentStep } from "../store";
 import { pretty, fullStamp, beautifyJs, escapeHtml, highlight, markdown, truncate, STOPPED_CALL_NOTE, STOPPED_CALL_PRINTED } from "../format";
 import { promptLine, type PromptDisplay } from "../../contract/contract-run";
 import { sentAsIsNames } from "../transcript/turn-scan";
 import { fileSummary } from "../../attached-files";
-import { splitAnswer, hasTokens, resolveTokenStep } from "../../pointers/answer-tokens";
+import { splitAnswer, hasTokens, citedCalls } from "../../pointers/answer-tokens";
 import { findViewRecord, ownViews, viewNotInSession } from "../../view/view-embed";
 import { runStats, fmtTokPerSec } from "../../contract/contract-chat";
 import { fmtDur, timedText } from "../timestamps";
@@ -45,17 +48,19 @@ const sizeTag = (s: string): string => `(${s.length.toLocaleString()} chars, ~${
 // commit in a log is trustworthy only when it's absent) — the same provenance the agent reads via agent_api_docs.
 const buildLabel = (): string => `${BUILD_INFO.shortCommit}${(BUILD_INFO as { dirty?: boolean }).dirty ? "-dirty (uncommitted changes)" : ""} · built ${fullStamp(Date.parse(BUILD_INFO.buildTime))}`;
 import { annotatedConfig, resolveModel, shownModel } from "../model";
+import { askSaid } from "../../ask-said";
 import { askOutcomeLines, refusalOfAsk, refusedOutright, refusedSaid, unaskedCalls, unaskedLines } from "../../shell/sh-call";
-import { serverCardLines } from "../../tools/server-ask";
 import { cellFactsLine } from "../../agent/cell-facts";
+import { didNotRun } from "../../agent/approval-outcome";
 import { type StepEdits } from "../../session/step-edits";
 import { stepEditNote, stepEditsLabel } from "../../session/step-edits-words";
 import { quotedPath } from "../../python/files-reader";
 import type { DiffRow } from "../../diff";
-import { putSubject } from "../../shell/sh-put";
 import { shownText } from "../../python/pkg-card";
 import { settingValueLines } from "../../setting-text";
 import { templateSources } from "../code/code-templates";
+import { pauseValuesOf } from "../pause-values";
+import { typesetter } from "../typeset";
 import { asMarkdown, codeSpan, fence, mdLine, plainLine, spansOf, standsInSentence, withoutTags, type Markdown, type Text } from "./export-text";
 
 type Sidecar = { name: string; bytes: Uint8Array };
@@ -76,6 +81,7 @@ interface Sink {
     note(text: Text, plain?: boolean): void;         // an aside (italic unless `plain`)
     code(text: string, lang?: string): void;         // a code block
     block(label: Text, text: string, lang?: string): void;     // "In:" + a code block
+    formula(tex: string, html: string): void;        // a formula on its own: its source, and the typesetter's HTML for it
     speech(who: Text, paren: Text | null, text: Markdown, muted?: boolean, raw?: string): void;
     inline(label: Text, value: string, opts?: { code?: boolean; muted?: boolean }): void;
     image(src: string, base: string, alt: Text): void;         // `base` names the sidecar
@@ -96,32 +102,27 @@ const personWords = (text: string): Markdown => asMarkdown(text);
 /** What heads a block of the model's words, and of the person's, as they were. */
 const RAW_MODEL = "raw (as the model wrote it)", RAW_TYPED = "raw (as typed)";
 
-/** What Markdown would read first in a formula: its own characters, any character outside printable ASCII, an address, a
- *  link, a space at an end, and an underscore with no letter or digit before it and a later one with none after it. */
-const READ_FIRST = /[`<$*~@]|[^ -~]|^ | $|:\/\/|www\.|\]\s*[[(]|(?:^|[^a-z0-9])_.*_(?:$|[^a-z0-9])/i;
-/** A cited formula as Markdown: in `$…$`, which a reader typesets, or null where it holds something Markdown would read first. */
-const citedMath = (raw: string): string | null => (READ_FIRST.test(raw) ? null : `$${raw}$`);
-
 // Write an answer, resolving any `@tool:<id>` citation to the ACTUAL output of the step it references —
 // inlined via the sink's own verbs (a real table/image/code), like the live card does with RenderPanel. A
 // hallucinated / unresolvable id → a visible note (never dropped). Then, per the raw-view rule, a collapsed
 // disclosure keeps the model's LITERAL answer (links unresolved) recoverable. No tokens → just the prose.
-function writeAnswer(text: string, s: Session, d: Sink, muted = false, rawLabel = "Answer", atStep = s.answers?.at(-1)?.atStep): void {
-    const isAlias = (name: string): boolean => (s.steps || []).some((st: AgentStep) => st.tool === name && !!st.token);
-    const runHash = s.hash.slice(s.hash.lastIndexOf(":") + 1), isView = ownViews(s.steps || [], runHash, atStep);
+function writeAnswer(text: string, s: Session, d: Sink, muted = false, rawLabel = "Answer", atStep = s.answers?.at(-1)?.atStep, atTs = s.answers?.at(-1)?.ts): void {
+    const { isAlias, resolve } = citedCalls<AgentStep>(s.steps || [], atStep);
+    const runHash = s.hash.slice(s.hash.lastIndexOf(":") + 1), isView = ownViews(s.steps || [], runHash, atStep, atTs);
     if (!text || !hasTokens(text, isAlias, isView)) { d.prose(answerWords(text || "(no answer)"), muted, `${rawLabel} · ${RAW_MODEL}`); return; }
     // Accumulate prose + INLINE (short-scalar / latex) citations into a running paragraph; FLUSH it before a
     // BLOCK citation (a table/image/code) so blocks stand alone while inline values flow in the sentence.
     let buf = "";
     const flush = () => { if (buf.trim()) d.prose(answerWords(buf)); buf = ""; };
+    const draw = typesetter(true);
     for (const seg of splitAnswer(text, isAlias, undefined, isView)) {
         if (seg.kind === "prose") { buf += seg.text; continue; }
         // A bare `@view:` embed exports as the output its record names, as a `| view:` embed does (a view is not drawn
         // here); an id no step of this run minted is said so. A name means the latest view so
         // named by the step the answer arrived at, as it does live.
-        const viewOut = seg.bare ? findViewRecord(s.steps || [], runHash, seg.view ?? "", atStep)?.handle.match(/^@tool:(\S+)$/)?.[1] : undefined;
+        const viewOut = seg.bare ? findViewRecord(s.steps || [], runHash, seg.view ?? "", atStep, atTs)?.handle.match(/^@tool:(\S+)$/)?.[1] : undefined;
         if (seg.bare && !viewOut) { buf += ` ⟨${viewNotInSession(seg.view ?? "")}⟩ `; continue; }
-        const step = resolveTokenStep(viewOut ?? seg.id, s.steps || []) as AgentStep | null;
+        const step = resolve(viewOut ?? seg.id);
         if (!step) { buf += ` ⟨unresolved @tool:${viewOut ?? seg.id}⟩ `; continue; }
         // LINK form `[label](@tool:…)` — a jump-to-output in the live UI; a static export can't jump, so it
         // renders the label as plain text (the output itself is in the step trace, recoverable). Only the EMBED
@@ -134,16 +135,17 @@ function writeAnswer(text: string, s: Session, d: Sink, muted = false, rawLabel 
             : (desc?.type === "python-out" ? (desc.value ?? desc.stdout ?? step.result ?? "")
                 : desc?.type === "exec-out" ? (desc.value ?? desc.stdout ?? step.result ?? "")
                 : (step.result ?? ""));
-        // Typeset an explicit `| latex` OR an auto-latex python-out (sympy return, no pipe) — wrap in `$…$` so
-        // the HTML/PDF sink's KaTeX renders it (the `.md` sink keeps the `$…$` literal, which is what a coding
-        // assistant wants). Mirrors the sidebar's autoLatex.
+        // Typeset an explicit `| latex` OR an auto-latex python-out (sympy return, no pipe): drawn in the
+        // print document, and its source, marked as math, in the Markdown file. Mirrors the sidebar's autoLatex.
         const isLatex = raw && (seg.fmt === "latex" || (!seg.fmt && desc?.type === "python-out" && !!desc.latex));
         if (isLatex) {
-            // A formula is typeset, in the sentence when it is plain and otherwise in a paragraph of its own.
-            const math = citedMath(raw);
-            if (math && standsInSentence(raw)) { buf += ` ${math} `; continue; }
+            // In the sentence when it is plain ASCII, and otherwise on its own, where no rule of Markdown's reads it. One
+            // that is not typeset is the value as text.
+            const html = raw.trim() ? draw(raw, true) : null, plain = standsInSentence(raw);
+            if (plain && html === null) { buf += codeSpan(raw); continue; }
+            if (plain && /^[ -~]+$/.test(raw)) { buf += ` $${raw}$ `; continue; }
             flush();
-            if (math) d.prose(answerWords(math)); else d.code(raw);
+            if (html === null) d.code(raw); else d.formula(raw, html);
             continue;
         }
         if (desc && ["image", "look", "table", "code", "python-in", "python-out", "exec-out"].includes(desc.type)) {
@@ -162,8 +164,8 @@ function writeAnswer(text: string, s: Session, d: Sink, muted = false, rawLabel 
 // The bottom-of-answer RESULT block (the run's designated tool outputs) — mirrors the sidebar/HUD
 // ResultBlock so the export carries the same deliverable. Only when the finalized answer set has a @tool output.
 function writeResult(s: Session, d: Sink): void {
-    const isAlias = (name: string): boolean => (s.steps || []).some((st: AgentStep) => st.tool === name && !!st.token);
-    if (!s.answer || !hasTokens(s.answer, isAlias, ownViews(s.steps || [], s.hash.slice(s.hash.lastIndexOf(":") + 1), s.answers?.at(-1)?.atStep))) return;
+    const { isAlias } = citedCalls<AgentStep>(s.steps || [], s.answers?.at(-1)?.atStep);
+    if (!s.answer || !hasTokens(s.answer, isAlias, ownViews(s.steps || [], s.hash.slice(s.hash.lastIndexOf(":") + 1), s.answers?.at(-1)?.atStep, s.answers?.at(-1)?.ts))) return;
     d.head("Result");
     writeAnswer(s.answer, s, d, false, "Result");
 }
@@ -198,7 +200,7 @@ function emitTokenBlock(step: AgentStep, slot: "in" | "out", d: Sink): void {
     const desc = slot === "in" ? step.renderIn : step.renderOut;
     const base = `tok-${step.step}`;
     if (desc?.type === "image") { d.image(desc.src, base, desc.label || `step ${step.step}`); return; }
-    if (desc?.type === "look") { d.image(desc.image, base, desc.label || "look"); return; }
+    if (desc?.type === "look" && desc.image) { d.image(desc.image, base, desc.label || "look"); return; }
     if (desc?.type === "table") { prefixTable(d, desc.columns, desc.rows, desc.rowCount, desc.truncated === true); return; }
     if (desc?.type === "code") { d.code(desc.format ? beautifyJs(desc.text) : desc.text, desc.lang || "javascript"); emitTemplates(desc, d); return; }
     if (desc?.type === "python-in") { d.code(desc.code, "python"); return; }   // just the code, not the input table
@@ -259,6 +261,7 @@ function mdSink() {
         note: (t, plain) => o.push(`> ${em(mdLine(t, plain), !plain)}`, ""),
         code: (t, lang) => o.push(fence(t, lang), ""),
         block: (label, t, lang) => o.push(`**${mdLine(label)}:**`, "", fence(t, lang), ""),
+        formula: (tex) => o.push(fence(tex, "math"), ""),
         // `**User:**` (colon inside the bold) vs `**Assistant** (model):` — the
         // model attribution isn't part of the speaker's name.
         speech: (who, paren, t, muted, raw) => { o.push(paren ? `**${mdLine(who)}** (${mdLine(paren)}):` : `**${mdLine(who)}:**`, ""); words(t, muted, raw); },
@@ -301,6 +304,7 @@ function htmlSink() {
         note: (t, plain) => o.push(`<p class="note">${plain ? line(t) : `<em>${line(t)}</em>`}</p>`),
         code: (t, lang) => o.push(pre(t, lang)),
         block: (label, t, lang) => o.push(`<p class="lbl">${line(label)}:</p>`, pre(t, lang)),
+        formula: (_tex, html) => o.push(`<div class="md">${html}</div>`),
         speech: (who, paren, t, muted) => {
             o.push(`<p class="lbl">${line(who)}${paren ? ` <span class="dim">(${line(paren)})</span>` : ""}:</p>`);
             sink.prose(t, muted);
@@ -436,7 +440,7 @@ function writeAgent(s: Session, d: Sink): void {
     // before the next turn's prompt at the same step). The LAST answer is the final one (Answer/Stopped).
     const answers = s.answers || [];
     const inter = [
-        ...(s.says || []).map((x, j) => ({ pos: x.atStep || 0, ts: x.ts, say: x.text, sayImages: x.images, sayDisplay: x.display, sayIdx: j, sayTask: x.task, sayNotice: x.notice })),
+        ...(s.says || []).map((x, j) => ({ pos: x.atStep || 0, ts: x.ts, say: x.text, sayImages: x.images, sayImageRefused: x.imageRefused, sayDisplay: x.display, sayIdx: j, sayTask: x.task, sayNotice: x.notice })),
         ...answers.map((a, i) => ({ pos: a.atStep || 0, ts: a.ts, answer: a, last: i === answers.length - 1 })),
         // The session picked up again on ANOTHER page, drawn as the same seam the sidebar draws. Positioned at the
         // newest step that had already happened when it did, so the timestamp tie-break puts it after that turn's
@@ -467,6 +471,7 @@ function writeAgent(s: Session, d: Sink): void {
             if (x.sayTask) {
                 d.head(`Task ${x.sayTask} Result`); d.code(x.say || "");
                 (x.sayImages || []).forEach((img) => d.image(img, `say-${x.sayIdx}-task-img`, `image from task ${x.sayTask}`));
+                if (x.sayImageRefused) d.note(imageRefusedNote(x.sayImageRefused));
                 return;
             }
             // A line the worker said to the model: what the model read, under its source's heading; a source this build does
@@ -487,7 +492,7 @@ function writeAgent(s: Session, d: Sink): void {
         // what the panel puts in a tooltip is written out here.
         if ("resume" in x) {
             const r = x.resume;
-            d.divider(`${r.url ? `resumed on ${r.url}` : "resumed with no tab"}${r.fromUrl ? ` (was ${r.fromUrl})` : ""} · after ${fmtDur(r.afterMs)}`);
+            d.divider(`${r.url ? `resumed on ${r.url}` : noTabResumeText(r)}${r.fromUrl ? ` (was ${r.fromUrl})` : ""} · after ${fmtDur(r.afterMs)}`);
             d.note(`did not survive the resume: ${r.dropped.join("; ")}`);
             if (r.kept?.length) d.note(`kept across the resume: ${r.kept.join("; ")}`);
             if (r.python) d.note(pythonResumeText(r.python));
@@ -496,7 +501,7 @@ function writeAgent(s: Session, d: Sink): void {
         const a = x.answer;
         d.head(x.last ? (a.hitCap ? "Stopped (step cap)" : a.cancelled ? "Cancelled" : a.error ? "Error" : "Answer") : "Answered");
         if (a.error) d.code(a.error);
-        else writeAnswer(a.text || "(no answer)", s, d, !a.text, undefined, a.atStep);
+        else writeAnswer(a.text || "(no answer)", s, d, !a.text, undefined, a.atStep, a.ts);
         if (x.last && !a.error) writeResult(s, d);   // the bottom-of-answer tool outputs, after the latest answer
     };
     const flush = (before: number) => { while (ii < inter.length && inter[ii].pos < before) emitInter(inter[ii++]); };
@@ -531,6 +536,7 @@ function writeAgent(s: Session, d: Sink): void {
         // Each nested ask: what was asked while the step ran, how it was answered, and the facts it was judged on.
         for (const a of exportedAsks(st.asks ?? [])) {
             d.note(askNote(a, refusalOfAsk(st.shRefused, a.id)));
+            writeAskValues(a, d);
             // Once an allowed call ran, what it reported: the same lines as the card under the step.
             for (const l of askOutcomeLines(a)) d.note(`${l.label}: ${l.value}`);
             d.details(`Asked · ${a.kind} · the facts`, () => d.code(JSON.stringify(a.facts, null, 2), "json"));
@@ -695,7 +701,7 @@ function writeAgent(s: Session, d: Sink): void {
         } else if (st.renderOut && st.renderOut.type === "look") {
             // A delegated look: the image the reader saw + which model + its output.
             const lk = st.renderOut;   // local: TS widens st.renderOut back to the union inside the closure
-            d.image(lk.image, `step-${st.step}`, `step ${st.step} — ${lk.label || "look"} · viewed by ${lk.model || "default"}`);
+            if (lk.image) d.image(lk.image, `step-${st.step}`, `step ${st.step} — ${lk.label || "look"} · viewed by ${lk.model || "default"}`);
             if (lk.prompt) d.details("prompt sent", () => d.code(lk.prompt as string));
             if (lk.output) d.code(lk.output);
         }
@@ -729,9 +735,10 @@ function writeAgent(s: Session, d: Sink): void {
             if (st.feedback.via === "text" && st.feedback.prompt) d.details("prompt sent", () => d.code(st.feedback!.prompt as string));
             if (st.feedback.via === "text" && st.feedback.text) d.block("Description sent to the model", st.feedback.text);
         }
+        if (st.imageRefused) d.note(stepImageNote(st.imageRefused));
         // A page-transition marker after a SUCCESSFUL navigate step — the same run-log divider the sidebar
-        // draws, so a run spanning pages reads the same in the export (skip a denied/errored nav — no change).
-        if (st.tool === "navigate" && st.approval !== "denied" && st.result && !st.result.startsWith("Error")) {
+        // draws, so a run spanning pages reads the same in the export (skip one that did not run or errored — no change).
+        if (st.tool === "navigate" && !didNotRun(st.approval) && st.result && !st.result.startsWith("Error")) {
             const url = (st.renderIn && st.renderIn.type === "action" && st.renderIn.target) || (typeof st.arguments?.url === "string" ? st.arguments.url : "");
             if (url) d.divider(`navigated to ${url} · session resumed`);
         }
@@ -745,6 +752,13 @@ function writeAgent(s: Session, d: Sink): void {
     }
     const unplaced = taskAsks.filter((a) => !taskAsksDrawn.has(a.id));
     if (unplaced.length) { d.head("Task asks at steps not in this export"); drawTaskAsks(unplaced); }
+}
+
+/** What the cell reported of its variables at an ask's call, as one line of code spans under its own label, so a reader
+ *  takes it for neither a fact nor something the model saw; nothing for an ask with none. */
+function writeAskValues(a: Pick<import("../../contract").StepAsk, "values">, d: Sink): void {
+    const values = pauseValuesOf(a.values);
+    if (values) d.note(["values the code reported at the call, not shown to the model: ", ...values.flatMap((v, i) => [i ? " " : "", { code: `${v.name} = ${v.text}` }])]);
 }
 
 /**
@@ -763,6 +777,7 @@ function writeTaskAsk(a: HeldTaskAsk, d: Sink): void {
     // A policy's answer is the line itself: its note (a denial's) would only say it again.
     const tail = !a.refused && answeredByPolicy(a) !== undefined ? "" : askNoteTail(a);
     d.note(`Task ${a.task.id} asked ${askSubject(shown)}: ${outcome}${tail}${count}`);
+    writeAskValues(shown, d);
     d.details(`Task ${a.task.id} asked · ${a.kind} · the facts`, () => d.code(JSON.stringify(shown.facts, null, 2), "json"));
 }
 
@@ -824,6 +839,7 @@ export const APPROVAL_NOTE: Record<NonNullable<AgentStep["approval"]>, string> =
     "self-source": "auto-approved (the agent's own source)",
     user: "approved by user",
     denied: "denied by user",
+    refused: "refused (not by the user)",
     skipped: "skipped (target didn't resolve — would only fail)",
     cancelled: "cancelled while awaiting approval (never ran)",
 };
@@ -863,12 +879,12 @@ export function askNote(a: import("../../contract").StepAsk, refused?: import(".
 }
 
 /**
- * What an ask's export line says it would run, the same for a nested ask and a task ask: `(kind: what)`, a put naming its
- * file, any other kind its argv. Reads the facts it is given, which an export has already withheld while the ask waits.
+ * What an ask's export line says it would run, the same for a nested ask and a task ask: `(kind: what)`, `what`
+ * being the panel's own words for it ({@link askSaid}). Reads the facts it is given, which an export has already withheld while the ask waits.
  * @param a the ask, as exported
  */
 function askSubject(a: Pick<import("../../contract").StepAsk, "kind" | "facts">): string {
-    const what = a.kind === "put" ? putSubject(a.facts) : a.kind === "server" ? serverCardLines(a.facts)?.[0]?.value ?? "" : Array.isArray(a.facts?.argv) ? (a.facts.argv as unknown[]).map(String).join(" ") : "";
+    const { what } = askSaid(a);
     return `(${a.kind}${what ? `: ${what}` : ""})`;
 }
 
@@ -890,6 +906,9 @@ export function serializeSession(s: Session): { md: string; images: Sidecar[] } 
 // are the whole reason this isn't just the sidebar's stylesheet: a screenshot or
 // a code block split across a page boundary is unreadable.
 const PRINT_CSS = `
+.katex-display { display: flow-root; overflow: clip; padding: 4px 0; }   /* a formula on its own is drawn inside its own block */
+.katex-display > .katex { white-space: normal; }   /* paper has no scrolling: a wide formula breaks between its parts */
+.katex-display .katex-base { margin: 3px 0; }
 @page { margin: 14mm; }
 * { box-sizing: border-box; }
 body { margin: 0; color: #18181b; background: #fff;

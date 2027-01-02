@@ -213,7 +213,7 @@ the interpreter it restores. [pin_chrome.py](pin_chrome.py) pins each item into 
 tables are in the notebook's "Chrome (slice 0)" section.
 
     SNAP_SCRATCH=<scratch dir> node scripts/test-slot.mjs run --kind batch -- \
-      node --import tsx notebooks/python-snapshot/chrome-harness.mjs <reach|layout|feasibility|lockdown|breaks|compress|timing|restricted>
+      node --import tsx notebooks/python-snapshot/chrome-harness.mjs <reach|layout|seeds|feasibility|lockdown|breaks|compress|timing|restricted|restart>
     SNAP_SCRATCH=<scratch dir> .venv/bin/python notebooks/python-snapshot/pin_chrome.py <item>…
 
 Where the stand-in differs from the product worker, each is a job field: `seq` (one `loadPackage` per package,
@@ -224,6 +224,11 @@ module whose charge copies the heap once (the take from inside a cell).
 
 Measured on 2026-12-18 at branch commit 34040461 (main 5430b59f merged in); the restricted item at 2bc39811. Nothing the harness imports from `src/` or `stages.mjs` changed between the two; only the harness gained the `restricted` item (17d20468), behind job fields the other items do not set. HeadlessChrome 151, one laptop (Apple silicon).
 
+The `seeds` and `restart` items were added for slice 1 and measured on 2026-12-27, `restart` at main dfc9ec48 and
+`seeds` at main 69110821, on the same laptop and Chromium version, without `tzdata` in the start-up set. Both use the
+stand-in's own one-by-one loader (`closure`, chrome/snap-worker.ts), not the product's `loadInOrder`;
+the two give the same order for the shipped lock file (25 packages, compared on 2026-12-27).
+
 ### The answer in Chrome
 
 - **The route holds under the product's boot.** Every restore matched the maker: stages a, a2, b, c, d, e and r with
@@ -232,6 +237,19 @@ Measured on 2026-12-18 at branch commit 34040461 (main 5430b59f merged in); the 
 - **One layout needs both changes.** Five boots of the start-up set gave one layout only with one package per call
   AND a pinned seed; one call, or a random seed, gave five different layouts in five boots (200 libraries). The
   sequential load was faster here too: 1977 to 2073 ms against 2401 to 2556 ms for one call.
+- **A random seed gives one layout as a pinned 0 does** (item `seeds`). Under each of three random non-zero seeds, six
+  boots gave one layout (18 boots, one layout per seed); the start before slice 1 gave 12 layouts in 12 boots. Taken in
+  turn, in both orders, on a busy laptop (load average 13), median [min-max]:
+
+  | start-up set | boots | load ms | boot + load + lockdown ms |
+  | --- | --- | --- | --- |
+  | one call, random seed (before slice 1) | 12 | 3447 [3068-3818] | 4480 [3960-4901] |
+  | one call per package, dependencies first (slice 1) | 18 | 2953 [2492-3204] | 4019 [3366-4389] |
+
+- **An image survives a browser restart** (item `restart`). Eight images (stages a, c, e and r, two each, every one
+  under its own random seed) were written to IndexedDB, the browser closed, and restored in a second launch on the same
+  profile: 8 of 8 matched the maker, 0.2 to 0.6 s on top of a boot. A restoring boot with another seed was refused by
+  the layout guard (1 of 1).
 - **`pinEnvironment` removes `PYTHONHASHSEED` from `os.environ`** after boot. The seed still fixes the layout (it is
   read at start-up), but a cell cannot see which seed its kernel has (spec Open point 9).
 - **Taking an image is gzip-bound.** `CompressionStream` gzip takes 0.22 s for the bare image and 3.0 s for the
@@ -317,8 +335,8 @@ downloaded module, so it is worth asking for only if a park's 3 s turns out to m
 
 - **The real worker.** A stand-in runs the product's boot pieces at the product's origin; python-worker.ts itself, its
   message protocol and the offscreen document around it were not exercised.
-- **Branded Chrome**, other machines, and an image restored in another launch of the browser (every restore here was
-  in the same browser process tree as its maker), or in another engine (Node to Chrome).
+- **Branded Chrome**, other machines, another version of the browser between the take and the restore, or another engine
+  (Node to Chrome). Another launch of the same browser was measured later (item `restart`, above).
 - **zstd in Chrome**: not measured (no download).
 - **Peak memory beyond the renderer.** RSS is `ps` of the extension's renderer process, which also holds the page and
   every other worker; `performance.measureUserAgentSpecificMemory` needs cross-origin isolation, which an extension

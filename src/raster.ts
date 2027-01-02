@@ -10,6 +10,33 @@ import { b64ToBytes, bytesToB64 } from "./contract/bytes-b64";
 import { imageMime } from "./sw/body-read";
 import { PAGE_TABLE_CAPS } from "./table/page-table-caps";
 
+/** The picture formats a transcript or an export draws, by media type, each with the name a person reads. The byte
+ *  check, the declared type it admits and the refusal's sentence all come from this one table. */
+const DRAWN_FORMATS = new Map([["image/png", "PNG"], ["image/jpeg", "JPEG"], ["image/gif", "GIF"], ["image/webp", "WebP"]]);
+
+/** How a picture's URL must open: a declared type of the table above (`jpg` too), then base64. */
+const DECLARED = `^data:image/(?:${[...DRAWN_FORMATS.keys()].map((mime) => mime.slice("image/".length)).join("|")}|jpg);base64,`;
+const DECLARED_HEAD = new RegExp(DECLARED, "i");
+const DECLARED_WHOLE = new RegExp(`${DECLARED}[A-Za-z0-9+/]+={0,2}$`, "i");
+
+/**
+ * Why a value is not a picture a transcript or an export may draw, or null when it is one (`rasterDataUrl`'s rule).
+ * "type": not a base64 `data:` URL of one of the table's formats, by its declared type, its first bytes or its
+ * characters. "size": longer than a page's step image may be. The declared type and the first bytes are judged before
+ * the length, and an over-long value is not read further.
+ * @param v the value
+ * @returns "type", "size", or null for a picture that is drawn
+ */
+export function rasterRefusal(v: unknown): "type" | "size" | null {
+    if (typeof v !== "string") return "type";
+    const opening = DECLARED_HEAD.exec(v)?.[0];
+    if (!opening) return "type";
+    const head = b64ToBytes(v.slice(opening.length, opening.length + 16));   // 12 bytes: the longest of the four signatures (WebP's)
+    if (!head || !DRAWN_FORMATS.has(imageMime(head) ?? "")) return "type";
+    if (v.length > PAGE_TABLE_CAPS.html) return "size";
+    return DECLARED_WHOLE.test(v) ? null : "type";
+}
+
 /**
  * THE check for a picture a transcript or an export may draw from a value: a png, jpeg, gif or webp `data:` URL in clean
  * base64, no longer than a page's step image may be, whose first bytes are one of those four formats'. Anything else
@@ -19,15 +46,25 @@ import { PAGE_TABLE_CAPS } from "./table/page-table-caps";
  * @returns the URL itself, or null
  */
 export function rasterDataUrl(v: unknown): string | null {
-    if (typeof v !== "string" || v.length > PAGE_TABLE_CAPS.html) return null;
-    if (!/^data:image\/(?:png|jpe?g|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/i.test(v)) return null;
-    const from = v.indexOf(",") + 1;
-    const head = b64ToBytes(v.slice(from, from + 16));   // 12 bytes: the longest of the four signatures (WebP's)
-    return head && DRAWN_MIMES.has(imageMime(head) ?? "") ? v : null;
+    return rasterRefusal(v) === null ? v as string : null;
 }
 
-/** The formats `rasterDataUrl` lets through, by the media type their bytes name. */
-const DRAWN_MIMES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+/** The formats a transcript draws, as a sentence names them: "PNG, JPEG, GIF or WebP". */
+export function drawnFormats(): string {
+    const names = [...DRAWN_FORMATS.values()];
+    return `${names.slice(0, -1).join(", ")} or ${names.at(-1)}`;
+}
+
+/**
+ * The sentence the views and the exports write where a background task's picture was refused (`imageRefused`), in our
+ * words from the code alone.
+ * @param why the refusal
+ * @returns the sentence
+ */
+export function imageRefusedNote(why: "type" | "size"): string {
+    const reason = why === "size" ? "it is too large" : `it is not a ${drawnFormats()}`;
+    return `This result came with an image that is not shown: ${reason}.`;
+}
 
 /** The drawing calls a helper may make, which a page canvas's 2D context and an OffscreenCanvas's both provide. */
 export type Raster2D = CanvasState & CanvasDrawImage & CanvasImageData & CanvasRect & CanvasText & CanvasTextDrawingStyles

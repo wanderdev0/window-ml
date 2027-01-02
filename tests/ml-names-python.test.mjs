@@ -14,7 +14,7 @@ const PYODIDE_DIR = path.join(ROOT, "dist", "pyodide");
 const skip = fs.existsSync(path.join(PYODIDE_DIR, "pyodide.mjs")) ? false : "no dist/pyodide — run `npm run fetch-pyodide` to enable";
 
 /** The shared surface: each is a member of MlApi. */
-const SHARED = ["current", "fetch", "sh", "fs", "tasks"];
+const SHARED = ["current", "fetch", "sh", "fs", "tasks", "vars"];
 
 const HARD = ["False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield"];
 const SOFT = ["_", "case", "match", "type"];
@@ -24,7 +24,7 @@ const wrong = (name) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? "not an identif
 
 /** Every name under the shared members, by path: `(x)` is an argument's own key, `()` a field of what a call answers. */
 function names() {
-    const program = new Project(ROOT).program(), checker = program.getTypeChecker();
+    const program = new Project(ROOT, "tsconfig.json", (f) => f.startsWith("src/")).program(), checker = program.getTypeChecker();
     const sf = program.getSourceFile(path.join(ROOT, "src/contract.ts"));
     const api = checker.getDeclaredTypeOfSymbol(checker.getExportsOfModule(checker.getSymbolAtLocation(sf)).find((s) => s.name === "MlApi"));
     const out = new Map(), seen = new Set();

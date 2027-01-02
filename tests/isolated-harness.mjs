@@ -117,6 +117,7 @@ export function returnedValue(result) {
  * - `onEvaluate(bg, params, ctx)`: an evaluate in the CDP world is about to run.
  * - `types`: a body's content type by URL, where it is not a CSV.
  * - `onStep(bg, event)`: a step event reached the run's tab (a nested ask arrives this way).
+ * - `onEvent(event)`: every run event the worker sent to the run's tab, in order (the same event a surface folds).
  * - `onNative`, `configExtra`, `localExtra`: a fake process host (tests/fake-native-host.mjs), the settings that turn
  *   ml.sh on, and saved local storage (policies).
  * - `onApproval(event)`: a step's own card; its answer (default true) is the person's, and "remember" is Approve + remember.
@@ -127,7 +128,7 @@ export function returnedValue(result) {
  * - `onPyRun(msg)`, `pyInside(msg)`: the offscreen sandbox's answer to a PY_RUN, and to one inside the dialect (tests/helpers.js).
  * @returns the exec results the model read, the run's routing records, its hash, the worker, and the fetches' ids
  */
-export async function runOn(path, scripts, { between, onEnd, fetches = [{ url: DATA_URL, token: "orders" }], bodies = { [DATA_URL]: CSV }, types = {}, onExecute, onEvaluate, onBg, onStep, onRender, onSurvey, onNative, onPyRun, pyInside, onApproval = () => true, configExtra = {}, localExtra = {}, ticks = 4000, alarms } = {}) {
+export async function runOn(path, scripts, { between, onEnd, fetches = [{ url: DATA_URL, token: "orders" }], bodies = { [DATA_URL]: CSV }, types = {}, onExecute, onEvaluate, onBg, onStep, onEvent, onRender, onSurvey, onNative, onFsCall, onPyRun, pyInside, onApproval = () => true, configExtra = {}, localExtra = {}, ticks = 4000, alarms } = {}) {
     const idb = new IDBFactory();
     let n = 0, bg, id, hash;
     const worlds = new Map();
@@ -149,6 +150,7 @@ export async function runOn(path, scripts, { between, onEnd, fetches = [{ url: D
         siteGate: true, indexedDB: idb, userScripts, ...(alarms ? { alarms } : {}),
         config: { ...config, autoApproveReadonly: path === "readonly", cdp: path === "cdp", ...configExtra },
         ...(onNative ? { onNative } : {}),
+        ...(onFsCall ? { onFsCall } : {}),
         ...(onPyRun ? { onPyRun } : {}),
         ...(pyInside ? { pyInside } : {}),
         local: { ml_site_always: ["https://site.example"], ...localExtra },
@@ -172,6 +174,7 @@ export async function runOn(path, scripts, { between, onEnd, fetches = [{ url: D
             if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) { const said = await onApproval(msg.event); void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: !!said, ...(said === "remember" ? { persist: true } : {}) } }); }
             if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.kind === "agent-step" && msg.event.tool && msg.event.result !== undefined) finished.set(msg.event.seq, msg.event);
             if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.kind === "agent-step") await onStep?.(bg, msg.event);
+            if (msg.type === "ML_DEBUG_TO_PAGE") onEvent?.(msg.event);
             if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
             if (msg.payload.finish) return { result: "" };
             if (msg.payload.renderOnly && onRender) return onRender(msg.payload) ?? {};

@@ -35,9 +35,11 @@ function oddValue(len = 28, salt = 0) {
     return Array.from(bytes, (b, i) => ODD[(b + salt + i) % ODD.length]).join("");
 }
 
-/** A random alphanumeric body for a GitHub-token shape. */
-function tokenBody(len = 36) {
-    const A = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+// A generated token body uses 15 upper-case letters (all in the GitHub token's `[A-Za-z0-9]` body class) that share
+// no 4-letter run with the mask, the marker names or any fixed upper-case text a checked result carries, so a
+// 4-character window of the body never meets a fixed word by chance while leaksForm() still checks every window.
+/** A random body for a GitHub-token shape from `A` (default: the 15-letter alphabet). */
+function tokenBody(len = 36, A = "BFGHJLPQSUVWXYZ") {
     return Array.from(randomBytes(len), (b) => A[b % A.length]).join("");
 }
 

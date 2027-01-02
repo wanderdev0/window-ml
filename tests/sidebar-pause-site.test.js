@@ -7,7 +7,7 @@ const { test, after } = require("node:test");
 const assert = require("node:assert");
 const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
-const { agentStart, agentStep } = require("./sidebar-helpers");
+const { agentStart, agentStep, agentResult } = require("./sidebar-helpers");
 
 after(closeSidebarWorlds);
 
@@ -332,4 +332,145 @@ test("equal seqs and equal ask ids in two steps never cross-draw: marks, hover a
     await w.dispatch(mkStep("cr5", 2, 2, CODE_B, oneB({ state: "allowed", answeredAt: 2000 }, ID)));
     await w.tick();
     assert.deepEqual(blockBoxes(w), [A1, ""], "answering B leaves A's");
+});
+
+// --- what the call's variables held: after the call's last line, the cell's own claim ---
+// `ask.values` is what the cell's sandbox reported (ask-values.ts; the worker masks and cuts it). Drawn like a debugger's
+// inline values, only while the ask waits and only beside a drawn box. DISPLAY ONLY: the facts are what is approved.
+
+const TIP_STEP = "As the code reports them. The facts below are what you approve.";
+const TIP_TASK = "As the code reports them. The facts above are what you approve.";
+const FCALL = "ml.fetch(urls[i])";
+const FCODE = `urls = ["u0", "u1"]\ni = 1\nr = ${FCALL}\nz = 2`;
+const VALUES = [{ name: "urls", text: '["u0", "u1"]' }, { name: "i", text: "1" }];
+const fetchAsk = (over = {}) => ask({ kind: "fetch", facts: { url: "https://api.example/u1" }, site: spanOf(FCODE, FCALL), values: VALUES, ...over });
+const valuesIn = (w, where = ".r-py-in") => [...w.shadow.querySelectorAll(`${where} .pause-value`)].map((e) => e.textContent);
+const groups = (w, where = ".r-py-in") => w.shadow.querySelectorAll(`${where} .pause-values`);
+/** The code of a row without what was added after it. */
+const codeOfRow = (row) => { const c = row.querySelector(".lcode").cloneNode(true); c.querySelector(".pause-values")?.remove(); return c.textContent; };
+const HOSTILE = [{ name: "a", text: '<img src=x onerror="boom()">' }, { name: "b", text: "x\u202ey\u200b\nz" }];
+
+test("the values stand at the end of the call's last line, in the step card's first draw, and the code is as it was", async () => {
+    const w = await show("pv1", FCODE, [fetchAsk()]);
+    const rows = [...w.shadow.querySelectorAll(".r-py-in .cline")];
+    assert.deepEqual(rows.map((r) => r.querySelectorAll(".pause-values").length), [0, 0, 1, 0]);
+    assert.deepEqual(valuesIn(w), ['urls = ["u0", "u1"]', "i = 1"]);
+    assert.equal(codeOfRow(rows[2]), `r = ${FCALL}`);
+    sameNodeLoose(rows[2].querySelector(".lcode").lastElementChild, rows[2].querySelector(".pause-values"), "after the code of the line");
+    sameNodeLoose(w.shadow.querySelector(".lno .pause-values"), null, "not in the gutter");
+    assert.equal(boxText(w), FCALL);
+    const g = groups(w)[0];
+    assert.equal(g.getAttribute("aria-description"), TIP_STEP);
+    assert.ok(g.hasAttribute("data-tip"), "one tip on the group");
+    assert.equal(g.querySelectorAll("[data-tip]").length, 0);
+});
+
+test("a call written over two lines: the values are after the last one", async () => {
+    const call = "ml.fetch(\n    urls[i])";
+    const code = `i = 1\nr = ${call}\nz = 2`;
+    const w = await show("pv2", code, [fetchAsk({ site: spanOf(code, call) })]);
+    const rows = [...w.shadow.querySelectorAll(".r-py-in .cline")];
+    const at = rows.findIndex((r) => r.querySelector(".pause-values"));
+    const last = rows.map((r) => r.classList.contains("cline-paused")).lastIndexOf(true);
+    assert.equal(at, last);
+    assert.equal(groups(w).length, 1);
+});
+
+test("no site, no values; a site that fits no code, no values; answered, the values go with the box", async () => {
+    const none = await show("pv3", FCODE, [fetchAsk({ site: undefined })]);
+    assert.equal(groups(none).length, 0);
+    const past = await show("pv4", FCODE, [fetchAsk({ site: { line: 9, col: 0, endLine: 9, endCol: 3 } })]);
+    assert.equal(groups(past).length, 0);
+    const w = await show("pv5", FCODE, [fetchAsk()]);
+    assert.equal(groups(w).length, 1, "positive control");
+    await w.dispatch(step("pv5", FCODE, [fetchAsk({ state: "allowed", answeredAt: 2000 })]));
+    await w.tick();
+    assert.equal(groups(w).length, 0);
+});
+
+test("a value of markup or of hidden characters is text, marked, on one line; six of them are six", async () => {
+    const six = [...HOSTILE, ...["c", "d", "e", "f", "g"].map((name) => ({ name, text: "<b>\u200b</b>" }))];
+    for (const [hash, values, n] of [["pv6", HOSTILE, 2], ["pv7", six, 6]]) {
+        const w = await show(hash, FCODE, [fetchAsk({ values })]);
+        assert.equal(valuesIn(w).length, n);
+        sameNodeLoose(w.shadow.querySelector(".pause-values img, .pause-values b"), null);
+        assert.equal(valuesIn(w)[0], 'a = <img src=x onerror="boom()">');
+        assert.equal(valuesIn(w)[1], "b = x⟨U+202E⟩y⟨U+200B⟩⟨U+000A⟩z");
+        assert.ok(groups(w)[0].querySelectorAll(".ctl-mark").length >= 3);
+        assert.doesNotMatch(groups(w)[0].textContent, /[\u202e\u200b\n]/);
+    }
+});
+
+test("values that are not a list of name and text draw nothing, and the box stays", async () => {
+    for (const [i, values] of ["x", {}, [null], [{ name: "i" }], [{ name: "i", text: 3 }]].entries()) {
+        const w = await show(`pv8${i}`, FCODE, [fetchAsk({ values })]);
+        assert.equal(groups(w).length, 0, JSON.stringify(values));
+        assert.equal(boxText(w), FCALL);
+    }
+});
+
+test("a value that contradicts the call's fact: both are drawn and the fact is unchanged", async () => {
+    const lie = [{ name: "urls", text: '["https://good.example/"]' }];
+    const w = await show("pv9", FCODE, [fetchAsk({ values: lie, facts: { url: "https://evil.example/x" } })]);
+    assert.deepEqual(valuesIn(w), ['urls = ["https://good.example/"]']);
+    const card = w.shadow.querySelector(".astep-approve.ask").textContent;
+    assert.match(card, /https:\/\/evil\.example\/x/);
+    assert.doesNotMatch(card, /good\.example/);
+    const code = w.shadow.querySelector(".r-py-in"), facts = w.shadow.querySelector(".astep-approve.ask");
+    assert.ok(code.compareDocumentPosition(facts) & 4, "on the step card the facts stand below the code, as the tip says");
+});
+
+test("two calls ending on one line: each call's values, in call order, numbered as their cards are", async () => {
+    const code = "await asyncio.gather(ml.fetch(a[0]), ml.fetch(b[0]))";
+    const one = (id, needle, name) => fetchAsk({ id, site: spanOf(code, needle), values: [{ name, text: "[1]" }] });
+    const w = await show("pv10", code, [one(ID, "ml.fetch(a[0])", "a"), one(ID2, "ml.fetch(b[0])", "b")]);
+    assert.equal(groups(w).length, 1);
+    assert.deepEqual(valuesIn(w), ["a = [1]", "b = [1]"]);
+    assert.deepEqual(badges(w, ".pause-values").map((b) => b.textContent), ["1", "2"]);
+});
+
+test("find in the code does not count the values", async () => {
+    const w = await show("pv11", FCODE, [fetchAsk({ values: [{ name: "zzz", text: "zzz" }] })]);
+    const block = w.shadow.querySelector(".r-py-in .code-block");
+    block.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true }));
+    await w.tick();
+    const q = block.querySelector(".r-find-q");
+    q.value = "zzz"; q.dispatchEvent(new w.window.Event("input", { bubbles: true }));
+    await w.flush();
+    assert.equal(block.querySelector(".r-find-n").textContent, "No results");
+});
+
+// --- the same values on a detached cell's card ---
+
+/** A run whose step 3 detached the cell, with `asks` waiting on the deck. */
+async function detachedCard(hash, over = {}) {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart(hash, "pause"));
+    await w.dispatch(agentStep(hash, 3, { seq: 7, localStep: 2, tool: "python_exec", arguments: { code: FCODE }, result: "detached: running as task t1", approval: "sandbox" }));
+    await w.dispatch(agentResult(hash, "started it", 3));
+    const task = { id: "t1", step: 3, localStep: 2, seq: 7, detachedAt: Date.now() - 1000 };
+    const a = fetchAsk({ task, expiresAt: Date.now() + 300_000, ...over });
+    await w.dispatch({ kind: "agent-task-ask", id: hash, ts: Date.now(), save: true, session: { hash, turn: 0 }, ask: a });
+    w.shadow.querySelector(".row").click();
+    await w.tick();
+    return w;
+}
+
+test("the detached card's excerpt draws the values after the call in its first draw, under the facts, excerpt or whole cell", async () => {
+    const w = await detachedCard("pv12");
+    const card = () => w.shadow.querySelector(".task-ask-card");
+    assert.deepEqual(valuesIn(w, ".task-ask-excerpt"), ['urls = ["u0", "u1"]', "i = 1"]);
+    assert.equal(groups(w, ".task-ask-excerpt")[0].getAttribute("aria-description"), TIP_TASK);
+    assert.ok(card().querySelector(".task-ask-excerpt").compareDocumentPosition(card().querySelector(".ask-facts, .ask-cmd")) & 2, "the facts stand above the code, as the tip says");
+    card().querySelector(".task-ask-excerpt-toggle").click();
+    await w.tick();
+    assert.deepEqual(valuesIn(w, ".task-ask-excerpt"), ['urls = ["u0", "u1"]', "i = 1"]);
+});
+
+test("the detached card draws hostile values as text, and none without a site", async () => {
+    const w = await detachedCard("pv13", { values: HOSTILE });
+    sameNodeLoose(w.shadow.querySelector(".pause-values img"), null);
+    assert.equal(valuesIn(w, ".task-ask-excerpt")[1], "b = x⟨U+202E⟩y⟨U+200B⟩⟨U+000A⟩z");
+    const none = await detachedCard("pv14", { site: undefined });
+    assert.equal(none.shadow.querySelectorAll(".pause-values").length, 0);
 });

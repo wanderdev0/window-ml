@@ -20,6 +20,12 @@ test("the worker loads its start-up packages through startPackages and nowhere e
     assert.ok(!OWN_LIST.test(src));
 });
 
+test("the worker loads its lazy packages at the start one at a time, through loadInOrder", () => {
+    const boot = read("src/python/python-worker.ts").match(/await startPackages\(py, async \(\) => \{[\s\S]*?\n {8}\}, recorded\);/)?.[0] ?? "";
+    assert.strictEqual(boot.match(/await loadInOrder\(py, PY_LAZY_LOADS, recorded\)/g)?.length, 1);
+    assert.ok(!/\bpy\.loadPackage\(/.test(boot.replace(/^\s*\/\/.*$/gm, "")));
+});
+
 test("no test interpreter loads numpy or pandas from a list of its own", () => {
     // The red-team files are changed by whoever owns them.
     const files = fs.readdirSync(path.join(ROOT, "tests")).filter((f) => /\.test\.m?js$/.test(f) && !f.includes("redteam"));

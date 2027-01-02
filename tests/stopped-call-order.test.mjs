@@ -18,7 +18,7 @@ import tsm from "@ts-morph/common";
 const { ts } = tsm;
 const SOURCE = readFileSync(new URL("../src/sw/sw-run-host.ts", import.meta.url), "utf8");
 const WRITE_METHOD = /^(set|add|delete|push|clear|unshift|splice)$/;
-const WRITE_CALL = /^(note|mark|grant|drop|set|hold|clear|take|record|remember|add|put|save|store|register|release|raise|pass|replay|forget|start|end|open|close|queue|mint)[A-Z]/;
+const WRITE_CALL = /^(note|mark|grant|drop|set|hold|clear|take|record|remember|add|put|save|store|register|release|raise|pass|replay|forget|start|end|open|close|queue|mint|change)[A-Z]/;
 
 const HOST_CHECK = /^(turnStopped\(\)|refuseIfStopped\(turnStopped\))$/;
 /**
@@ -31,7 +31,7 @@ const HOST_CHECK = /^(turnStopped\(\)|refuseIfStopped\(turnStopped\))$/;
 function writesAfterWaits(source, name = "delegateTool", check = HOST_CHECK) {
     const file = ts.createSourceFile("host.ts", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
     let fn;
-    const find = (n) => { if (ts.isPropertyAssignment(n) && n.name.getText() === name) fn = n.initializer; else if (ts.isFunctionDeclaration(n) && n.name?.text === name) fn = n; ts.forEachChild(n, find); };
+    const find = (n) => { if (ts.isPropertyAssignment(n) && n.name.getText() === name && ts.isFunctionLike(n.initializer)) fn = n.initializer; else if (ts.isVariableDeclaration(n) && n.name.getText() === name && n.initializer && ts.isArrowFunction(n.initializer)) fn = n.initializer; else if (ts.isFunctionDeclaration(n) && n.name?.text === name) fn = n; ts.forEachChild(n, find); };
     find(file);
     assert.ok(fn, `${name} is in the source`);
     const own = new Set(), waits = [], checks = [];
@@ -49,12 +49,14 @@ function writesAfterWaits(source, name = "delegateTool", check = HOST_CHECK) {
     const within = (n, host) => { for (; n; n = n.parent) if (n === host) return true; return false; };
     let after = 0; const unchecked = {}, names = new Set();
     const write = (n, name) => {
-        const at = n.getStart();
+        // A change made by a function it is handed (`changeJsNames`) is written as that function ends: its check is in there.
+        const by = ts.isCallExpression(n) ? n.arguments.filter((a) => ts.isFunctionLike(a)) : [];
+        const at = n.getStart(), inside = checks.some((c) => by.some((f) => within(c, f)));
         const wait = Math.max(-1, ...waits.filter((w) => w.end <= at && within(n, hostOf(w))).map((w) => w.end));
         if (wait < 0) return;
         after++;
         names.add(name);
-        if (!checks.some((c) => c.getStart() > wait && c.end <= at && within(n, hostOf(c)))) unchecked[name] = (unchecked[name] ?? 0) + 1;
+        if (!inside && !checks.some((c) => c.getStart() > wait && c.end <= at && within(n, hostOf(c)))) unchecked[name] = (unchecked[name] ?? 0) + 1;
     };
     const walk = (n) => {
         if (ts.isCallExpression(n)) {
@@ -76,7 +78,7 @@ test("every write of a delegated call after a wait reads the turn's stop in betw
     assert.ok(after > 20, `control: the writes are found (${after})`);
     assert.ok(names.has("markPythonBridged"), "control: the run's bridge mark is one of them");
     assert.deepEqual(unchecked, {
-        "delegateStreams.delete": 1, "hasNavigated =": 1, "namedNav =": 1, addSub: 5, grantRunPython: 1, holdCardFocus: 3, noteCell: 1,
+        "delegateStreams.delete": 1, "hasNavigated =": 1, "namedNav =": 1, addSub: 5, changeJsNames: 1, grantRunPython: 1, holdCardFocus: 3, noteCell: 1,
         noteRunFetchSeq: 1, passArrival: 2, recordRunLog: 3, takePyFacts: 1,
     });
 });
@@ -90,6 +92,24 @@ test("control: a write added after a wait is found, one with the check is not, a
     assert.equal(put("someLatch = true;").unchecked["someLatch ="], 1);
     assert.deepEqual(put("if (!turnStopped()) someMap.set(runId, 1);").unchecked, before.unchecked);
     assert.notDeepEqual(writesAfterWaits(SOURCE.replaceAll("turnStopped()", "false")).unchecked, before.unchecked);
+});
+
+// --- the writes of a read-only try, in the functions that make them ---
+
+test("every write of a read-only try after a wait reads the turn's stop in between", () => {
+    const seen = {};
+    for (const name of ["readonlyTry", "tryPythonInside", "keepSurveyNames", "namesFor", "replayOps", "noTabExec"]) {
+        const { names, unchecked } = writesAfterWaits(SOURCE, name);
+        seen[name] = unchecked;
+        assert.ok(names.size, `control: ${name} has a write after a wait`);
+    }
+    // Counted: `noteDispatch` reads the turn's signal itself, and a cell's grant is given in the same turn as its yes; the
+    // other calls end or empty what is the call's own (its live sink, its grant), and `replayOps` is read by its own name.
+    assert.deepEqual(seen, {
+        readonlyTry: { "delegateStreams.delete": 1, replayOps: 1 },
+        tryPythonInside: { grantRunPython: 2, noteDispatch: 1, takePyFacts: 1, takePyRefusal: 1 },
+        keepSurveyNames: {}, namesFor: {}, replayOps: {}, noTabExec: {},
+    });
 });
 
 // --- the writes of a fetch, in the functions that make them ---

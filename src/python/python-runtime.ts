@@ -8,6 +8,7 @@ import { ML_FACADE, ML_FACADE_NAMES } from "./ml-facade";
 import { ML_POINT_TYPES } from "./ml-points";
 import { OUTPUT_CEILING } from "../agent/output-clip";
 import { insideDefs, INSIDE_CELL, CTX_HEAL } from "./python-dialect-run";
+import { LET_GO } from "./launch-hold";
 import { cellBoundary } from "./cell-gate";
 import { spendSweep } from "./spend-queue";
 import { PY_TABLE_ROWS } from "../table/table-fit";
@@ -339,17 +340,25 @@ if _ml_send_fn is not None:
         run_sync = staticmethod(_ml_run_sync) if _ml_run_sync is not None else None
         charge = staticmethod(_ml_table_charge) if _ml_table_charge is not None else None
         frame = staticmethod(_ml_table_frame)
+        arrow = staticmethod(_ml_table_arrow)
+        thaw = staticmethod(_ml_table_thaw)
         asks = _ml_table_asks
         points = _ml_point_types()
+        # Tells where the cell is stopped while a call of it waits (display only); like \`_ml_send\`, dropped here.
+        stopped = staticmethod(globals()["_ml_stopped"]) if "_ml_stopped" in globals() else None
     ml, MlError = _ml_make(_ml_send_fn, _MlCodec)
     _ml_table_inside(ml)
     globals().pop("_ml_make", None)
     globals().pop("_ml_send", None)
+    globals().pop("_ml_stopped", None)
 else:
     globals().pop("_ml_make", None)
 # The module that knows a returned ml.Point, for the wrapper below (_ml_hold_points).
 _ml_pts = _ml_point_types()
-for _k in ("_ml_table_frame", "_ml_table_charge", "_ml_table_asks", "_ml_table_inside", "_ml_run_sync", "_ml_point_types"):
+# What the runner awaits the cell through, and what takes its frames out of an error's text (ML_FACADE, \`_Drive\`). Set
+# before every cell, on the module the wrapper holds: no name of the cell's reaches either.
+_ml_pts.drive, _ml_pts.tidy = (_MlCodec.drive, _MlCodec.tidy) if _ml_send_fn is not None else (lambda _c: _c, lambda: None)
+for _k in ("_ml_table_frame", "_ml_table_arrow", "_ml_table_thaw", "_ml_table_charge", "_ml_table_asks", "_ml_table_inside", "_ml_run_sync", "_ml_point_types"):
     globals().pop(_k, None)
 `;
 
@@ -364,10 +373,13 @@ export const ML_TABLE_BYTES_PER_STEP = 2;
  *   under `data.buf` (python-worker.ts `bindTableBytes`) and are decoded by their format; a delimited body is re-read with the
  *   delimiter and header decision discovery already made (table-data.ts), so pandas cannot disagree with the JS reader.
  *   Rows and HTML are built as the old `tables` loader built them. The source facts go on `df.attrs`.
+ * - `_ml_table_arrow(value, cap)`: a DataFrame's Arrow bytes for `ml.vars.set`, or None for any other value. It runs lifted, so
+ *   every cell pandas keeps as an object is checked by its EXACT type first: no method of a value the cell made is called.
+ * - `_ml_table_thaw(data)`: the frame of a stored table's bytes, or None when they are not a readable Arrow table.
  * - `_ml_table_charge(chars)`: bills the dialect's budget `ceil(chars / ML_TABLE_BYTES_PER_STEP)` steps, before the decode
  *   it pays for; nothing outside a run. None without the fork core.
  * - `_ml_table_asks`: the exception an inside call raises when its source needs the person (`NotInDialect`).
- * - `_ml_table_inside(ml)`: admits `ml.table` and `ml.tasks.tail` inside (`allow_kind` on this cell's facade class, `allow_call`
+ * - `_ml_table_inside(ml)`: admits `ml.table`, `ml.tasks.tail` and `ml.vars` inside (`allow_kind` on this cell's facade class, `allow_call`
  *   lifted with a check that charges the source string before the call), and `ml.Point`/`ml.Box` with them (ml-points.ts
  *   `admit`). The facade is built anew each cell, so this runs each cell.
  */
@@ -391,13 +403,77 @@ def _ml_table_inside(_ml, _rx=_ml_rx):
     def _check(func, self, args, kwargs, _charge=_ml_table_charge):
         _src = args[0] if args else kwargs.get("src")
         _charge(len(_src) if type(_src) is str else 1)
-    _rx.allow_kind(type(_ml), ["table", "tasks", "Point", "Box"])   # one entry per type: a second allow_kind would replace this one
+    _rx.allow_kind(type(_ml), ["table", "tasks", "vars", "Point", "Box"])   # one entry per type: a second allow_kind would replace this one
     _rx.allow_call(_leaf, True, _check)
     # ml.tasks: \`tail\` alone. \`wait\` and \`cancel\` are on no list, so a cell that names either asks.
     _tasks = type(type(_ml).__dict__["tasks"])
     _rx.allow_kind(_tasks, ["tail"])
     _rx.allow_call(_tasks.__dict__["tail"].__func__, True, None)
+    # ml.vars: all four. What a cell sets waits in the worker until the cell has ended inside the dialect (sw-python.ts), so a
+    # cell that goes to the person has set nothing.
+    _vars = type(type(_ml).__dict__["vars"])
+    _rx.allow_kind(_vars, ["get", "set", "keys", "delete"])
+    for _k in ("get", "set", "keys", "delete"): _rx.allow_call(_vars.__dict__[_k].__func__, True, None)
     sys.modules["_ml_point_types"].admit(_rx)
+
+def _ml_table_arrow(_f, _cap, _charge=_ml_table_charge):
+    import sys
+    _pd = sys.modules.get("pandas")
+    if _pd is None or type(_f) is not _pd.DataFrame:
+        return None
+    import datetime as _dt, decimal as _dc, numpy as _np
+    _no = lambda _why: TypeError("ml.vars.set: this DataFrame cannot be kept: " + _why + ". Nothing was set.")
+    _plain = {str, int, float, bool, bytes, type(None), _dt.datetime, _dt.date, _dt.time, _dt.timedelta, _dc.Decimal, _pd.Timestamp, _pd.Timedelta, type(_pd.NaT), type(_pd.NA)} | set(_np.sctypeDict.values()) - {_np.object_, _np.void}
+    _known = {_pd.CategoricalDtype, _pd.StringDtype, _pd.DatetimeTZDtype, _pd.BooleanDtype, _pd.Int8Dtype, _pd.Int16Dtype, _pd.Int32Dtype, _pd.Int64Dtype,
+              _pd.UInt8Dtype, _pd.UInt16Dtype, _pd.UInt32Dtype, _pd.UInt64Dtype, _pd.Float32Dtype, _pd.Float64Dtype}
+    def _bill(_n):
+        if _charge is not None: _charge(_n)
+    _names = list(_f.columns)
+    for _c in _names:
+        if type(_c) is not str: raise _no("a column name is not a string")
+    if len(set(_names)) != len(_names): raise _no("two columns have one name")
+    _bill(int(_f.memory_usage(index=True).sum()) + 16)
+    def _look(_vals, _where):
+        _t = _vals.dtype
+        if type(_t) is _pd.CategoricalDtype: return _look(_t.categories, _where)
+        if not isinstance(_t, _np.dtype):
+            if type(_t) not in _known: raise _no(_where + " has a type Arrow tables here do not keep (" + str(_t)[:40] + ")")
+            return
+        if _t.kind != "O": return
+        _n = 0
+        for _x in _vals.array:
+            if type(_x) not in _plain: raise _no(_where + " holds a " + type(_x).__name__[:40] + ", which is not text, a number, a date or None")
+            _n += len(_x) if type(_x) in (str, bytes) else 8
+            if _n > 65536: _bill(_n); _n = 0
+        _bill(_n)
+    for _i in range(len(_names)): _look(_f.iloc[:, _i], "a column")
+    for _i in range(_f.index.nlevels): _look(_f.index.get_level_values(_i), "the index")
+    import pyarrow as _pa, pyarrow.ipc as _ipc
+    _g = _f.copy(deep=False)
+    _g.attrs = {}
+    try:
+        _t = _pa.Table.from_pandas(_g)
+        _s = _pa.BufferOutputStream()
+        with _ipc.new_stream(_s, _t.schema) as _w: _w.write_table(_t)
+    except (_pa.ArrowException, ValueError, TypeError, OverflowError) as _e:
+        raise _no("Arrow cannot hold it (" + (str(_e).splitlines() or [""])[0][:160] + ")") from None
+    _b = _s.getvalue()
+    if _b.size > _cap: raise ValueError("ml.vars.set: this DataFrame is " + "{:,}".format(_b.size) + " bytes as a table, past the " + "{:,}".format(_cap) + " one session's ml.vars may hold. Nothing was set.")
+    return _b.to_pybytes()
+
+def _ml_table_thaw(_d, _charge=_ml_table_charge):
+    _buf = globals().pop(str(_d.get("buf") or ""), None)
+    if _buf is None: return None
+    if _charge is not None: _charge(len(_buf))
+    import pyarrow as _pa, pyarrow.ipc as _ipc
+    try:
+        _t = _ipc.open_stream(_pa.py_buffer(_buf)).read_all()
+        _t.validate(full=True)
+        _df = _t.to_pandas()
+    except MemoryError: raise
+    except Exception: return None
+    _df.attrs = {}
+    return _df
 
 def _ml_table_frame(_v, _charge=_ml_table_charge, _bio=_ml_bytesio, _sio=_ml_stringio):
     import pandas as _pd
@@ -522,7 +598,7 @@ const FULL_CELL = /* python */ `
             if _ml_loop is None:
                 _ret = _ml_asyncio.new_event_loop().run_until_complete(_ml_user_ret)
             else:
-                _ret = await _ml_user_ret
+                _ret = await _ml_pts.drive(_ml_user_ret)
         else:
             _ret = _ml_user_ret
 `;
@@ -543,7 +619,7 @@ const indented = (src: string): string => src.replace(/^(?=.)/gm, "    ");
  *   `"wrapper"` (the full worker, and a test with no lockdown) keeps the cancel in this script
  */
 export const wrapUserScript = (code: string, persist: boolean | "run" = false, inside: { nodes: string[] } | null = null, cancel: "wrapper" | "host" = "wrapper"): string => /* python */ `
-${CTX_HEAL}# Open the cell gate's window before anything of the cell's runs: what crosses to JavaScript from here on is the cell's.
+${CTX_HEAL}${LET_GO}# Open the cell gate's window before anything of the cell's runs: what crosses to JavaScript from here on is the cell's.
 _ml_cell_begin()
 result = None
 _ml_src = ${JSON.stringify(code)}${inside ? insideDefs(inside.nodes) : ""}
@@ -594,11 +670,15 @@ _err = None
 _ml_ret_latex = False
 with _ml_held, ${cancel === "wrapper" ? "_ml_keep_loop(), " : ""}_ml_redir_out(_out), _ml_redir_err(_out):
     try:
+        # A Stop held since the launch began is delivered here (launch-hold.ts), before any of the cell's code.
+        # Taken out of the names as it is read; a test with no worker holds none.
+        _ml_let_go(globals().pop("_ml_launched", None))
         _ml_ctx_heal()
 ${inside ? INSIDE_CELL : FULL_CELL}        if _ret is not None:
             result = _ret
     except BaseException:
-        _err = _ml_fmt_exc()
+${inside ? "" : `        _ml_pts.tidy()
+`}        _err = _ml_fmt_exc()
         result = None
 ${cancel === "wrapper" ? `# THE FULL WORKER'S CANCEL. The readonly worker's is the harness's (lockdown.ts \`_ml_make_cancel\`), run after this script
 # by \`hostRunScript\`, bounded, and out of a cell's reach; this one a cell can rebind, and its spend has no bound.
@@ -758,7 +838,7 @@ _ipc_result = None
 try:
     _cls = result.__class__.__name__
     if _cls in ('DataFrame', 'Series') and hasattr(result, 'to_json'):
-        _dfr = _ml_pts.series_frame(result) if _cls == 'Series' else result
+        _dfr = _ml_pts.table_frame(result)
         _ml_full = _dfr
         _dfr = _dfr.head(${PY_TABLE_ROWS})
         # A CELL PANDAS CANNOT REPRESENT SERIALISES AS AN EMPTY OBJECT. An arbitrary object — a class instance, a
@@ -785,7 +865,7 @@ try:
         _ml_n = len(_ml_full)
         _json_table = _ml_dumps({'columns': [str(_c) for _c in _split.get('columns', [])], 'rows': _split.get('data', []), **({'rowCount': _ml_n} if _ml_n > len(_dfr) else {})})
         # PAST THE PREVIEW, the whole frame is written as Arrow IPC for the value store, so a later step reads every row by
-        # pointer (POINTER_VALUES slice 6). The index is dropped, as the preview above drops it. A frame Arrow cannot
+        # pointer (POINTER_VALUES slice 6). Its index is a column when it holds data, as in the preview. A frame Arrow cannot
         # hold (mixed-type object columns, non-string column names) is simply not stored: its preview still says how
         # big it is.
         if _ml_n > len(_dfr):
@@ -862,20 +942,21 @@ export function cellParts(code: string, { hardened, keep, nodes, harness }: Cell
  * @param harness the PyProxy `lockdownReadonly` returned
  * @param source the wrapper script (`wrapUserScript(..., "host")`)
  * @param ns the namespace it runs in
+ * @param held what holds a Stop for the launch (launch-hold.ts), let go before the cancel when the script never did
  * @returns what the cell's tasks printed while being spent, the refusal to append to the cell's error ("" if none), and
  *   the script's own failure ("" if it ran), which the caller raises once it has the rest
  */
-export async function hostRunScript(harness: any, source: string, ns: any): Promise<{ out: string; refusal: string; error: string }> {
+export async function hostRunScript(harness: any, source: string, ns: any, held?: unknown): Promise<{ out: string; refusal: string; error: string; pieces?: string }> {
     // What the last spend cut keeps that cell's contexts where `gc.get_objects()` finds them: released before this cell.
     // The gate holds a reference to each cut callable it revoked until a boundary finds it spent, so one follows the sweep.
     if (await spendSweep()) cellBoundary();
     let fn: any;
     try {
         fn = harness.run_script;
-        const r = await fn(source, ns);
+        const r = await (held ? fn(source, ns, held) : fn(source, ns));
         try {
-            const [out, refusal, error] = r.toJs();
-            return { out: String(out ?? ""), refusal: String(refusal ?? ""), error: String(error ?? "") };
+            const [out, refusal, error, pieces] = r.toJs();
+            return { out: String(out ?? ""), refusal: String(refusal ?? ""), error: String(error ?? ""), ...(typeof pieces === "string" ? { pieces } : {}) };
         } finally { r.destroy?.(); }
     } catch (e) {
         return { out: "", refusal: `RuntimeError: the cancel of what this cell scheduled failed (${String((e as Error)?.message || e).split("\n").filter(Boolean).pop()}), so the cell's result is refused.\n`, error: "" };
@@ -1027,8 +1108,11 @@ export function bindTableBytes(py: any, ns: any, buffer: ArrayBuffer, name: stri
 export function takeIpc(ns: any): ArrayBuffer | undefined {
     const b = ns.get("_ipc_result");
     if (!b || typeof b.toJs !== "function") return undefined;
-    try {
-        const u8 = b.toJs() as Uint8Array;
-        return u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength) as ArrayBuffer;
-    } finally { b.destroy?.(); }
+    try { return bytesOut(b); } finally { b.destroy?.(); }
+}
+
+/** A Python `bytes` as an ArrayBuffer of its own. The proxy stays the caller's to destroy. */
+export function bytesOut(b: any): ArrayBuffer {
+    const u8 = b.toJs() as Uint8Array;
+    return u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength) as ArrayBuffer;
 }

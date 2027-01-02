@@ -364,6 +364,47 @@ test("streamed output: a rule separates the timestamp gutter from the text", asy
     assert.match(row, /padding-right/, "spaced by padding so the rule sits inside the row gap");
 });
 
+test("a call that waits for approval says it has not started, with no clock; answered, it runs", async () => {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart("gated", "run code"));
+    const st = { seq: 1, pending: true, tool: "exec", arguments: { js: "loop()" } };
+    await w.dispatch(agentStep("gated", 1, { ...st, awaitingApproval: true }));
+    await openRun(w);
+    const out = () => [...w.shadow.querySelectorAll(".astep .io")].at(-1);
+    assert.match(out().textContent, /not started/);
+    assert.doesNotMatch(out().textContent, /running/);
+    assert.equal(w.shadow.querySelectorAll(".r-ranfor").length, 0);
+    await w.dispatch(agentStep("gated", 1, { ...st, awaitingApproval: false, approval: "user" }));
+    if (!out()) w.shadow.querySelector(".astep-head").click();   // the answered step has folded
+    await w.tick();
+    assert.match(out().textContent, /running…/);
+    assert.doesNotMatch(out().textContent, /not started/);
+});
+
+test("a call whose event was cut to the stub says it waits on the computer, not that it has or has not started, and shows what it printed", async () => {
+    const { fitEvent } = await import("../src/session/fit-event.ts");
+    const pad = "x".repeat(50_000);
+    const cases = [["cutgate", { awaitingApproval: true }], ["cutinner", { awaitingApproval: false, approval: "user", asks: [{ id: "a0123456789abcdef01234567", kind: "fetch", facts: { url: pad }, state: "pending", raisedAt: 1 }] }]];
+    for (const [hash, more] of cases) {
+        const w = await loadSidebarWorld();
+        await w.dispatch(agentStart(hash, "run code"));
+        const stub = fitEvent(agentStep(hash, 1, { seq: 1, pending: true, tool: "exec", arguments: { js: pad }, ...more }), 2_000);
+        assert.deepEqual([stub.omitted, stub.approvalOnComputer], ["all", true], hash);
+        await w.dispatch(stub);
+        await openRun(w);
+        const out = () => [...w.shadow.querySelectorAll(".astep .io")].at(-1);
+        if (!out()) w.shadow.querySelector(".astep-head").click();
+        await w.tick();
+        assert.match(out().textContent, /waiting for an answer on the computer/, hash);
+        assert.doesNotMatch(out().textContent, /not started|running/, hash);
+        assert.equal(w.shadow.querySelectorAll(".r-ranfor").length, 0, hash);
+        await w.dispatch(agentStep(hash, 1, { seq: 1, streamOutput: "tick 1\n" }));
+        await w.tick();
+        assert.match(out().querySelector(".astep-streaming").textContent, /tick 1/, hash);
+        assert.doesNotMatch(out().textContent, /not started/, hash);
+    }
+});
+
 // A COLLAPSED running step. "running…" says the thing is alive; it does not say whether it has been alive
 // for two seconds or two minutes, which is the difference between waiting and going to look.
 test("a collapsed running step counts up, and stays quiet for the first half second", async () => {
@@ -1331,7 +1372,7 @@ test("python_exec render: In is a notebook cell (mode + input image + source); O
     await w.dispatch(agentStep("pyc", 1, {
         tool: "python_exec", arguments: { code: "return [10, 20]", cast: "pt" },
         result: "stdout:\nfound\n\n→ @pt:abcd1234 at (10, 20).",
-        renderIn: { type: "python-in", mode: "pt", code: "return [10, 20]", image: "data:image/png;base64,INIMG" },
+        renderIn: { type: "python-in", mode: "pt", code: "return [10, 20]", image: "data:image/png;base64,iVBORw0KGgoAAAANINIMG" },
         renderOut: { type: "python-out", stdout: "found\n", token: "@pt:abcd1234" },
     }));
     await w.dispatch(agentResult("pyc", "done", 1));
@@ -1346,7 +1387,7 @@ test("python_exec render: In is a notebook cell (mode + input image + source); O
     const inCell = toolStep.querySelector(".r-py-in");
     assert.ok(inCell, "In renders the python-in cell");
     assert.match(inCell.querySelector(".r-py-mode").textContent, /cast: pt/, "mode line reflects the cast");
-    assert.equal(inCell.querySelector(".r-py-img img").getAttribute("src"), "data:image/png;base64,INIMG", "input image shown");
+    assert.equal(inCell.querySelector(".r-py-img img").getAttribute("src"), "data:image/png;base64,iVBORw0KGgoAAAANINIMG", "input image shown");
     assert.match(inCell.querySelector(".code").textContent, /return \[10, 20\]/, "source highlighted");
 
     // Out slot = the python-out block: stdout + the minted token.
@@ -1500,7 +1541,7 @@ test("the tooltip's markdown renderer renders formatting and escapes markup", as
 // currently true by ACCIDENT of how the inline renderer works and would be easy to lose.
 test("inline markdown renders no images and no model-authored external links", async () => {
     const { mdInline } = await import("../src/sidebar/format.ts");
-    for (const src of ["![shot](data:image/png;base64,AAAA)", "![shot](https://example.com/x.png)"]) {
+    for (const src of ["![shot](data:image/png;base64,iVBORw0KGgoAAAANAAAA)", "![shot](https://example.com/x.png)"]) {
         const html = mdInline(src);
         assert.doesNotMatch(html, /<img/, `no image from ${src}`);
         assert.doesNotMatch(html, /src=/, "…and nothing that could become one");
@@ -1841,6 +1882,15 @@ test("a failed step opens on the diff, with the code one click away", async () =
     pickView(w.shadow.querySelector(".r-diff"), "code"); await w.tick();
     assert.ok(w.shadow.querySelector(".r-diff .cline-fail, .r-diff .r-py-in"), "the code view is the block itself");
     assert.deepEqual(bodies(w), { code: 1, diff: 0, split: 0 });
+});
+
+test("a retry a policy refused opens on the diff too, though its result is no error's", async () => {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart("vs5", "retry it"));
+    await w.dispatch(agentStep("vs5", 1, { ...diffStep("vs5", {}), approval: "refused", result: "Refused by the policy \"No edits\". It did not run." }));
+    w.shadow.querySelector(".row").click(); await w.tick();
+    w.shadow.querySelector(".astep-head").click(); await w.tick();
+    assert.deepEqual(bodies(w), { code: 0, diff: 1, split: 0 });
 });
 
 test("the model's claim stays with the diff views and is gone in the code view", async () => {

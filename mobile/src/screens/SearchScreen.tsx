@@ -11,7 +11,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useNavigation, useRoute, type RouteProp } from "@react-navigation/native";
 import { Bot, ChevronLeft, Search as SearchIcon, X } from "lucide-react-native";
 import type { ListedSession } from "../../../src/session/session-host";
-import { useEmbed } from "../embed";
+import { useEmbed, type SearchSaid } from "../embed";
 import type { Routes } from "../routes";
 import { STATUS_LABEL, STATUS_TONE } from "../format";
 import { useSessionLayer } from "../layer";
@@ -49,6 +49,7 @@ export function SearchScreen() {
     const [rows, setRows] = useState<ListedSession[]>([]);
     const [more, setMore] = useState(false);
     const [busy, setBusy] = useState(true);
+    const [said, setSaid] = useState<SearchSaid>({});
     const search = useRef<{ more(): void; stop(): void } | null>(null);
     const names = new Map(e.runtimes.map((r) => [r.id, r.name]));
 
@@ -57,8 +58,10 @@ export function SearchScreen() {
         const t = setTimeout(() => {
             search.current?.stop();
             setRows([]);
+            setSaid({});
             setBusy(true);
-            search.current = e.search(query.trim(), device, (page, hasMore) => {
+            search.current = e.search(query.trim(), device, (page, hasMore, what) => {
+                setSaid(what);
                 setRows((was) => [...was, ...page].sort((a, b) => b.lastTs - a.lastTs));
                 setMore(hasMore);
                 setBusy(false);
@@ -100,9 +103,13 @@ export function SearchScreen() {
                 contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
                 onEndReached={end}
                 onEndReachedThreshold={0.6}
-                ListEmptyComponent={busy ? null : (
+                // Above the results: what they are missing, in the page's own words.
+                ListHeaderComponent={said.notes?.length ? (
+                    <View style={s.notes}>{said.notes.map((n, i) => <Text key={i} style={[s.note, { color: p.fgDim }]}>{n}</Text>)}</View>
+                ) : null}
+                ListEmptyComponent={busy || said.empty === "" ? null : (
                     <Text style={[s.empty, { color: p.fgDim }]}>
-                        {query.trim() ? `Nothing on ${device ? names.get(device) ?? "that device" : "any device"} matches “${query.trim()}”.` : "No sessions yet."}
+                        {said.empty ?? (query.trim() ? `Nothing on ${device ? names.get(device) ?? "that device" : "any device"} matches “${query.trim()}”.` : "No sessions yet.")}
                     </Text>
                 )}
                 ListFooterComponent={busy ? <ActivityIndicator style={s.spin} color={p.fgFaint} /> : null}
@@ -170,6 +177,10 @@ const s = StyleSheet.create({
     metaText: { fontSize: 13 },
     // The runtime's own words around the match.
     snippet: { fontSize: 13, lineHeight: 18, marginTop: 4 },
+    // The lines about devices the search did not hear from.
+    notes: { paddingHorizontal: SIZE.gutter, paddingBottom: 8, gap: 4 },
+    // One such line.
+    note: { fontSize: 13, lineHeight: 18 },
     // Nothing found, or nothing yet.
     empty: { padding: SIZE.gutter, fontSize: SIZE.text, lineHeight: 22 },
     // Waiting for the next page.

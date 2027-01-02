@@ -1110,7 +1110,7 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 /* A call WRITTEN IN FULL sends its "writing… 155 chars" readout away, to the left and out: there is no more arriving to count. */
 .chat.calm .live-call .astep-preview { transition: opacity calc(var(--calm-flow-ms) * 1ms) cubic-bezier(.4, 0, .2, 1), transform calc(var(--calm-flow-ms) * 1ms) cubic-bezier(.4, 0, .2, 1); }
 .chat.calm .live-call .astep-preview.written { opacity: 0; transform: translateX(-14px); pointer-events: none; }
-/* THE RUN'S FIGURES UNDER THE COMPOSER arrive instead of appearing: the token counts from the left, the context gauge and spend from the right. */
+/* THE RUN'S FIGURES UNDER THE COMPOSER arrive instead of appearing: the rate from the left (the calm page draws no token counts), the context gauge and spend from the right. */
 .chat.calm .run-stats { animation: chat-foot-from-left calc(var(--calm-flow-ms) * 1ms) cubic-bezier(.2, .8, .2, 1) backwards; }
 .chat.calm .usage-gauge, .chat.calm .usage-spend, .chat.calm .usage-sub { animation: chat-foot-from-right calc(var(--calm-flow-ms) * 1ms) cubic-bezier(.2, .8, .2, 1) backwards; }
 @keyframes chat-foot-from-left { from { opacity: 0; transform: translateX(-14px); } to { opacity: 1; transform: none; } }
@@ -1259,6 +1259,13 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .chat-overlay-ctl .hbtn { color: var(--fg); min-width: 34px; min-height: 34px; }
 .chat-overlay-notice { flex: none; padding: 6px 14px; font-size: .88em; color: var(--fg-dim); background: color-mix(in srgb, var(--panel) 80%, transparent); }
 .chat-overlay-body { flex: 0 1 auto; align-self: center; box-sizing: border-box; max-width: min(1100px, calc(100vw - 64px)); min-height: 0; overflow: auto; margin: 16px 32px 24px; padding: 10px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; color: var(--fg); }
+/* A TASK'S OUTPUT PANE on a phone (src/chat/task-output.tsx): over the session summary's dialog (z-index 80) as well as
+   the tasks page, the body a flat sheet filling the window (no card inside the overlay), so the output is the one thing that scrolls. */
+.chat-lightbox.chat-overlay-task { z-index: 85; }
+.chat-overlay-task .chat-overlay-body { flex: 1 1 0; align-self: stretch; display: flex; flex-direction: column; max-width: none; margin: 0; padding: 6px 8px calc(8px + env(safe-area-inset-bottom)); border: 0; border-radius: 0; overflow: hidden; }
+.chat-overlay-task .task-outwrap, .chat-overlay-task .task-outbox { flex: 0 1 auto; min-height: 0; }
+.chat-overlay-task .task-outbox { display: flex; flex-direction: column; }
+.chat-overlay-task .task-outbox > .task-out { flex: 0 1 auto; min-height: 0; max-height: none; }
 .chat-preview-note { margin: 4px 2px; color: var(--fg-dim); overflow-wrap: anywhere; }
 .chat-preview-lines { margin: 0; white-space: pre; font-family: var(--mono); }
 .chat-preview-rendered { overflow: auto; }
@@ -1637,6 +1644,15 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
    strip with two controls rather than two things fighting for a corner. */
 .chat-main.has-waiting > .chat-more-corner { top: 2px; }
 .chat-main.has-corner > .chat-waiting { padding-right: 52px; }
+/* The messages scroll UNDER the ⋮ too, so the column keeps out from beneath it: 52px is the button's 10px offset, its 36px
+   and a 6px gap. Both sides, so the column stays centred, and on whatever stands where the composer does, so their edges
+   stay in line with it. The column and the box have a max width, so a pane with that much margin already is not moved.
+   Under 424px of pane the left inset, which has nothing to avoid, gives way down to the 18px it replaces. */
+.chat-main.has-corner { --corner-l: clamp(18px, calc((100% - 320px) / 2), 52px); --corner-r: 52px; }
+.chat-main.has-corner > .chat-transcript, .chat-main.has-corner > .composer { padding-left: var(--corner-l); padding-right: var(--corner-r); }
+.chat-main.has-corner > :is(.chat-resume, .chat-notab, .chat-readonly) {
+    width: calc(100% - var(--corner-l) - var(--corner-r)); position: relative; left: calc((var(--corner-l) - var(--corner-r)) / 2);
+}
 .chat-more-corner { position: absolute; top: 8px; right: 10px; z-index: 3; }
 .chat-more-corner .hbtn { min-width: 36px; min-height: 36px; border-radius: 50%; }
 .chat-more-float { transition: opacity .12s linear; }
@@ -2047,6 +2063,10 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
 .chat-settings-body .req-buttons .test-btn { white-space: nowrap; }
 /* A server tool's functions are switch rows, set apart. */
 .chat-settings-body .srv-bundle > .srv-fn { margin-top: 10px; }
+/* The head's switch ends where the function rows' do, on the name's line or on one of its own. */
+.chat-settings-body .srv-bundle-head > .set-check { margin-left: auto; }
+/* On a phone it is always a line of its own, its words at the left edge like the function rows'. */
+@media (max-width: 640px) { .chat-settings-body .srv-bundle-head > .set-check { flex: 1 1 100%; } }
 /* Under a finger the settings' buttons, its radio rows and a request's tick row are 44px targets. */
 @media (pointer: coarse) {
     .chat-settings-body :is(.test-btn, .raw-btn, .stepper button, .req-check, .bk-choices > .set-check) { min-height: 44px; }
@@ -2608,7 +2628,9 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .chat.calm .astreak.expanded .astep-said { display: inline-block; max-width: 46ch; vertical-align: bottom; }
 /* A tool row NOT in a group says it too: nothing folded it, so it is the one line that names what the call was for. It fades in
    with the row rather than standing there at once. A row inside a closed group stays plain (the group's head is the line). */
-.chat.calm .astep-said { display: inline-block; max-width: 46ch; vertical-align: bottom; animation: chat-said-in .22s ease-out both; }
+.chat.calm .astep-said { display: inline-block; max-width: 46ch; vertical-align: bottom; }
+/* It fades in with a row that ARRIVED (`.fresh`, or `.handoff` from the live call), never with one drawn when a chat was opened. */
+.chat.calm .astep:where(.fresh, .handoff) .astep-said { animation: chat-said-in .22s ease-out both; }
 /* A group that is CLOSING keeps its titles: `expanded` comes off at the click (the reader's intent), but the rows are still on screen for
    the whole close animation, and bare rows ("● exec") for 400 ms read as the titles being dropped. They go with the body. */
 .chat.calm .astreak:not(.expanded):not(.closing) .astep-said { display: none; }
@@ -2617,7 +2639,7 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
    own open animation is the group's arrival; a title is simply part of its row. */
 .chat.calm .astreak .astep-said { animation: none; }
 @keyframes chat-said-in { from { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .chat.calm .astep-said { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .chat.calm .astep .astep-said { animation: none; } }
 
 /* THE ROW SITS WHERE THE TURNS DO. Its text begins on the transcript's own left edge — the line `thinking` and a
    turn's prose start from — so a folded run reads as one more thing in the column rather than as a control
@@ -2815,6 +2837,14 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
     .chat.calm .task-ask-card, .chat.calm .task-ask-card.swap, .chat.calm .task-ask-deck > .task-ask-ghost, .chat.calm .task-ask-card:not(.swap) > .task-ask-deck-head, .chat.calm .task-ask-deck-foot > div { animation: none; }
     .chat.calm .task-ask-deck.leaving { animation: none; }
 }
+/* DRAWN WITH THE CHAT, NOT ARRIVED (`.drawn`, history-paint.ts): a gate card, an open step's body and the composer's
+   figures that were already there when the chat was opened, switched to or reloaded play no entrance. Their exits still
+   play, so `closing` and `leaving` are left out. Last, so it wins over the entrances above at equal weight. */
+.chat.calm .astep-approve.drawn:not(.closing):not(.leaving),
+.chat.calm .astep-body.drawn:not(.closing),
+.chat.calm .task-ask-card.drawn,
+.chat.calm .task-ask-card.drawn > .task-ask-deck-head,
+.chat.calm .composer-foot .drawn { animation: none; }
 @keyframes chat-streak-bump {
     0% { transform: scale(1); }
     40% { transform: scale(1.14); }

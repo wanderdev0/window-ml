@@ -5,8 +5,8 @@
 // stays code (its breadth is MEASURED). Built first and alone, to measure what fraction of real proposals lift; no
 // renderer, analyser or card exists yet, so nothing in the product reads a tree.
 
-import { tokenize } from "./tokenizer";
-import { Parser, Node } from "./parser";
+import { onlyConsts, readPolicy, type Node } from "./read-script";
+import { instantCompare } from "./policy-time";
 import { OPS, RESOURCE_KINDS } from "../effects";
 
 /** The resource kinds a proposal may name: every one but `api`, whose atoms and card lines are a later slice (POLICIES.md, "A call that sends the person's credential"). */
@@ -34,7 +34,9 @@ export type PolicyTree =
     | { op: "some" | "every"; list: TreeField; test: PolicyTree }
     | { op: "has"; effect: string; kind?: string }
     | { op: "uses"; name: string }
-    | { op: "unknown" };
+    | { op: "unknown" }
+    /** `c.now` compared with a literal instant (policy-time.ts); `cmp` as said from `c.now`'s side. */
+    | { op: "time"; cmp: "<" | "<=" | ">" | ">="; at: string };
 
 /** What the lifter answers: the tree, or why the source stays code. */
 export type LiftResult = { tree: PolicyTree } | { tree?: undefined; why: string };
@@ -128,12 +130,14 @@ const isScalar = (v: unknown): v is TreeScalar => v === null || ["string", "numb
 /** Lift a policy source over `consumer`'s facts: `{ tree }` when it fits, else `{ why }`. Never throws. */
 export function liftPolicy(source: string, consumer: LiftConsumer): LiftResult {
     let ast: Node;
-    try { ast = new Parser(tokenize(source)).parseProgram(); } catch (e) { return { why: `does not parse: ${(e as Error).message}` }; }
+    try { ast = readPolicy(source); } catch (e) { return { why: `does not parse: ${(e as Error).message}` }; }
     try {
         const consts = new Map<string, unknown>();
         const body = ast.body as Node[];
-        for (const s of body.slice(0, -1)) {
-            if (s.type !== "VarDecl" || s.kind !== "const" || !s.name) no("a statement before the function that is not a const");
+        const before = body.slice(0, -1);
+        if (!onlyConsts(before)) no("a statement before the function that is not a const");
+        for (const s of before) {
+            if (!s.name) no("a statement before the function that is not a const");
             consts.set(s.name, constant(s.init));
         }
         const last = body.at(-1);
@@ -180,6 +184,7 @@ function ref(n: Node, s: Scope, root: FieldType): Ref {
             return { r: "field", path: [...o.path, n.prop.value], type: STR, argvIndex: n.prop.value };
         }
         const prop: string = n.prop;
+        if (prop === "now" && !o.path.length) no("reads now in a form other than a compare (<, <=, >, >=) with a UTC time written in the code");
         if (prop === "length" && (o.type.t === "list" || o.type.t === "argv")) return { r: "length", path: o.path, type: o.type };
         if (prop === "length") no("a string's length");
         const t = o.type;
@@ -259,6 +264,9 @@ const MIRRORED: Readonly<Record<string, string>> = { "<": ">", "<=": ">=", ">": 
 
 /** `a === b`, `a !== b`, and the few comparisons of a length that are a count. */
 function compare(n: Node, s: Scope, root: FieldType): PolicyTree {
+    // A compare of the time with an instant is an atom, outside a quantifier only: `treeAt` and `treeClocks` rely on it.
+    const time = s.elem?.name === s.c ? undefined : instantCompare(n, s.c);
+    if (time) return s.elem ? no("compares now inside .some or .every") : { op: "time", cmp: time.cmp as "<", at: time.at };
     let l = ref(n.left, s, root), r = ref(n.right, s, root);
     let op: string = n.op;
     // A constant on the left moves to the right, and the operator with it.

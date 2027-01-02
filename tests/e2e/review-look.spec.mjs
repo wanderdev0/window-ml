@@ -913,12 +913,12 @@ test("a run tab the page sends to the extension's own sidebar.html (a top-level 
 
 // --- refusals the page can steer: is the cause named right? ---
 
-test("a page that holds its main thread past the shell's bound gets a refusal that names the page as too busy", async () => {
+test("a page that holds its main thread past the shell's bound is refused, and the refusal says to retry and leave the page as it is", async () => {
     await withShell(async (s) => {
         await s.page.evaluate(() => { setTimeout(() => { const t = Date.now() + 3000; while (Date.now() < t) { /* busy */ } }, 50); });
         await s.page.waitForTimeout(150);
         const shot = await s.shoot();
-        expect(shot.error).toMatch(/the page is too busy/);
+        expect(shot.error).toMatch(/could not locate its own panels on it in time\. Retry; do not change the page/);
     });
 });
 

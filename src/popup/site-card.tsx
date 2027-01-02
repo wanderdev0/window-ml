@@ -85,7 +85,7 @@ function AccessLine({ s }: { s: Site }) {
     );
     const options: SegOption<Access>[] = [
         { value: "unknown", label: "Off" },
-        { value: "session", label: "Session", tip: cursorTipOn("Allowed until the browser restarts") },
+        { value: "session", label: "Session", tip: cursorTipOn("Allow until browser restarts") },
         { value: "always", label: "Always" },
     ];
     // Off takes every grant away, agents and self-approval included.

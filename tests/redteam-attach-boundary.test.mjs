@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 const { PAGE_STARTED_TYPES, PAGE_UNGATED_TYPES } = await import("../src/page-relay.ts");
 
 const T = { timeout: 20000 };
@@ -52,10 +52,10 @@ test("RED TEAM, ENUMERATED: no type a page can start reads a PDF, keeps a row or
     assert.equal(w.reads.length, 1, "the person's start read its PDF");
     const before = await w.rows();
     // A run the PAGE built, so the bait can name a page-built run as well as the person's.
-    await sendSoon(w.bg, { type: "START_RUN", payload: { runId: "page-run", task: "read the attached file", files: [pdf("forged.pdf", "%PDF-1.7 page start")], systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 1, autoApprovePython: false, autoApproveReadonly: false, surface: "off" } }, PAGE);
+    await sendSoon(w.bg, { type: "START_RUN", payload: { runId: runIdOf("page-run"), task: "read the attached file", files: [pdf("forged.pdf", "%PDF-1.7 page start")], systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 1, autoApprovePython: false, autoApproveReadonly: false, surface: "off" } }, PAGE);
     const types = [...PAGE_STARTED_TYPES, ...PAGE_UNGATED_TYPES];
     assert.ok(types.includes("START_RUN") && types.includes("RESUME_RUN") && types.includes("INJECT_MESSAGE"), "the run types are enumerated");
-    for (const run of [w.hash, "page-run"]) {
+    for (const run of [w.hash, runIdOf("page-run")]) {
         for (const type of types) {
             const forged = [pdf(`${type}.pdf`, `%PDF-1.7 ${type}`)];
             const bait = { runId: run, hash: run, action: "send", task: "read the attached file", text: "read the attached file", surface: "hud", files: forged, attachments: forged, pointer: "@file:x" };
@@ -75,7 +75,7 @@ test("RED TEAM, ENUMERATED: no type a page can start reads a PDF, keeps a row or
     assert.equal(w.reads.length, 1, "no page-started type had a PDF read");
     assert.deepEqual(await w.rows(), before, "no row stored or newly held");
     assert.deepEqual((await w.files(w.hash)).map((f) => f.name), ["report.pdf"], "the person's run has only its own file");
-    assert.equal(await w.files("page-run"), null, "a run a page built carries no files");
+    assert.equal(await w.files(runIdOf("page-run")), null, "a run a page built carries no files");
     assert.ok(!JSON.stringify(w.chats().map((c) => c.body.messages)).includes("@file:x"), "no forged pointer reached the model");
 });
 

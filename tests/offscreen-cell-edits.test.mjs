@@ -8,6 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { assertUnanswered } from "./offscreen-unanswered.mjs";
 
 const listeners = [];
 const workers = [];
@@ -68,11 +69,13 @@ const send = (msg, sender) => new Promise((resolve) => {
 const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
 
 let n = 0;
+/** The message of a run's own cell. */
+const ownCell = (run, extra) => ({ type: "PY_RUN", code: "pass", hardened: true, tables: null, principal: `run:${run}`, wire: { client: `mlw-${run}`, run }, ...extra });
 /** One cell of a run on its own worker; `started` plays the worker's "the user's code is starting". */
 async function cell(extra, sender = SW, { started = true } = {}) {
     const run = `r${++n}`;
     const before = workers.length;
-    const answer = send({ type: "PY_RUN", code: "pass", hardened: true, tables: null, principal: `run:${run}`, wire: { client: `mlw-${run}`, run }, ...extra }, sender);
+    const answer = send(ownCell(run, extra), sender);
     await settle();
     const w = workers.slice(before).find((x) => x.posts.some((p) => p.code !== undefined)) ?? workers.at(-1);
     const id = w.posts.findLast((p) => p.id !== undefined).id;
@@ -119,17 +122,18 @@ test("a PY_RUN with edits:'true' (not the boolean) opens no scope", async () => 
 
 test("a tab-sent PY_RUN with edits:true opens no scope and its result has no edits", async () => {
     reset();
-    const r = await cell({ edits: true }, TAB);
+    await assertUnanswered({ send, workers, msg: ownCell(`r${++n}`, { edits: true }), sender: TAB, what: "a tab's cell" });
+    // pin: there is no result for the edits to be missing from; that no scope opened or closed is what can be read
     assert.equal(calls.open, 0);
     assert.deepEqual(calls.close, []);
-    assert.equal(r.edits, undefined);
 });
 
 test("a PY_RUN with edits:true from another extension opens no scope", async () => {
     reset();
-    const r = await cell({ edits: true }, OTHER);
+    await assertUnanswered({ send, workers, msg: ownCell(`r${++n}`, { edits: true }), sender: OTHER, what: "another extension's cell" });
+    // pin: there is no result for the edits to be missing from; that no scope opened or closed is what can be read
     assert.equal(calls.open, 0);
-    assert.equal(r.edits, undefined);
+    assert.deepEqual(calls.close, []);
 });
 
 test("edits:true on a cell that is not its run's own (a principal that is not run:<its run>) opens no scope", async () => {
@@ -177,13 +181,50 @@ test("a cell that fails still closes its scope and carries the edits it made bef
 
 // --- what of a worker's answer stops at the document ---
 
-test("the names a cell set, which the worker reports, are handed to nobody", async () => {
-    const answer = send({ type: "PY_RUN", code: "a = [1]", hardened: true, tables: null, principal: "run:names", wire: { client: "mlw-names", run: "names" } }, SW);
+const NAMED = { set: ["a"], gone: [] };
+/** One cell of `run` whose worker reports `names`. */
+async function namedCell(run, { sender = SW, names = NAMED, principal = `run:${run}`, wire = { client: `mlw-${run}`, run } } = {}) {
+    const code = `a = [${++n}]`;
+    const answer = send({ type: "PY_RUN", code, hardened: true, tables: null, principal, ...(wire ? { wire } : {}) }, sender);
     await settle();
-    const w = workers.findLast((x) => x.posts.some((p) => p.code === "a = [1]"));
-    const id = w.posts.findLast((p) => p.id !== undefined).id;
-    w.reply({ id, ok: true, stdout: "out", value: 7, names: { set: ["a"], gone: [] } });
+    const w = workers.findLast((x) => x.posts.some((p) => p.code === code));
+    const id = w.posts.findLast((p) => p.code === code).id;
+    w.reply({ id, started: true }); await settle();
+    w.reply({ id, ok: true, stdout: "out", value: 7, names });
     const r = await answer;
     assert.equal(r.value, 7, "positive control: the answer arrived");
-    assert.equal("names" in r, false);
+    return r;
+}
+
+test("the names a cell set reach the service worker with the place the document gave the cell", async () => {
+    const a = await namedCell("names1"), b = await namedCell("names1"), other = await namedCell("names2");
+    assert.deepEqual([a.names.set, a.names.gone, a.names.order], [["a"], [], 0]);
+    assert.match(a.names.ns, /^[0-9a-f-]{36}$/);
+    assert.deepEqual([b.names.ns, b.names.order], [a.names.ns, 1], "the same namespace, the next cell");
+    assert.notEqual(other.names.ns, a.names.ns, "another run's namespace");
+});
+
+test("a place the sandbox wrote is overwritten, and its other fields are left for the check", async () => {
+    const r = await namedCell("names3", { names: { ...NAMED, ns: "00000000-0000-0000-0000-000000000000", order: 99, extra: 1 } });
+    assert.notEqual(r.names.ns, "00000000-0000-0000-0000-000000000000");
+    assert.equal(r.names.order, 0);
+    assert.equal(r.names.extra, 1);
+});
+
+test("the names a cell set are handed to no tab, and to no cell of no run", async () => {
+    await assertUnanswered({ send, workers, msg: ownCell("names4"), sender: TAB, what: "a content script's cell" });
+    // pin: there is no result for the names to be missing from; the run's own next cell is its first, so the refused one took no place
+    assert.equal((await namedCell("names4")).names.order, 0);
+    assert.equal("names" in await namedCell("names5", { principal: "own", wire: null }), false, "a bench cell");
+});
+
+test("a run whose namespace was dropped starts another one, on the same worker", async () => {
+    const a = await namedCell("names6");
+    const w = workers.findLast((x) => x.posts.some((p) => p.run === "names6"));
+    void send({ type: "PY_DELETE_RUN", run: "names6" }, SW);
+    await settle();
+    for (const p of w.posts.filter((x) => x.deleteRun)) w.reply({ id: p.id, ok: true, stdout: "" });
+    const b = await namedCell("names6");
+    assert.notEqual(b.names.ns, a.names.ns);
+    assert.equal(b.names.order, 0);
 });

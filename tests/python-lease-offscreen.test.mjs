@@ -7,6 +7,7 @@
 // and is not reached here. The service worker's half is python-lease.test.mjs.
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
+import { assertUnanswered } from "./offscreen-unanswered.mjs";
 
 // --- a fake chrome and Worker around the real offscreen document ---
 
@@ -49,10 +50,13 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let n = 0;
 
+/** The message of a run's leased cell. */
+const leasedMsg = (cell, run, extra) => ({ type: "PY_RUN", code: "while True: pass", hardened: true, tables: null, principal: `run:${run}`, wire: { client: `c${n}`, run }, cell, ...extra });
+
 /** A worker-hosted run's leased cell, posted; `started` plays the worker's note that the cell begins. */
 async function leased({ started = true, cell = `wpy-${++n}`, run = `r${n}`, sender = SW, extra = {} } = {}) {
     const posted = new Map(workers.map((w) => [w, w.posts.length]));
-    const answer = send({ type: "PY_RUN", code: "while True: pass", hardened: true, tables: null, principal: `run:${run}`, wire: { client: `c${n}`, run }, cell, ...extra }, sender);
+    const answer = send(leasedMsg(cell, run, extra), sender);
     await tick();
     const w = workers.find((x) => x.posts.some((p, i) => i >= (posted.get(x) ?? 0) && typeof p.id === "number"));
     const post = w.posts.filter((p) => typeof p.id === "number").at(-1);
@@ -88,9 +92,9 @@ test("an unleased cell is unchanged: no PY_STARTED, and the 15 s cap", async () 
 });
 
 test("a cell id is honoured only from the service worker, for the run's own principal", async () => {
-    const fromTab = await leased({ sender: PAGE });
-    assert.equal(sentToWorker.some((m) => m.type === "PY_STARTED" && m.cell === fromTab.cell), false, "a content script cannot lease");
-    fromTab.w.reply({ id: fromTab.post.id, ok: true, stdout: "" });
+    await assertUnanswered({ send, workers, msg: leasedMsg("wpy-tab", "tab"), sender: PAGE, what: "a content script cannot lease" });
+    assert.equal(sentToWorker.some((m) => m.type === "PY_STARTED" && m.cell === "wpy-tab"), false, "no start is told for its cell");
+    assert.deepEqual(await send({ type: "PY_TAIL", cell: "wpy-tab" }), { running: false }, "and no lease is held under its id");
     const other = await leased({ extra: { principal: "run:someone-else" } });
     assert.equal(sentToWorker.some((m) => m.type === "PY_STARTED" && m.cell === other.cell), false, "nor for another principal than the wire's run");
     other.w.reply({ id: other.post.id, ok: true, stdout: "" });
@@ -141,9 +145,9 @@ test("a leased cell's start carries its cell id, its client and the stamp, read 
 });
 
 test("a content script's cell with a wire, or a cell with none, tells no client's start", async () => {
-    const fromTab = await startWith({ wire: { client: `mlw-t${++n}`, run: `r${n}` }, sender: PAGE });
-    assert.equal(fromTab.starts.some((m) => "client" in m), false, "a content script's stamp moves no deadline");
-    fromTab.done();
+    const before = sentToWorker.length;
+    await assertUnanswered({ send, workers, msg: leasedMsg(undefined, `r${++n}`), sender: PAGE, what: "a content script's stamp moves no deadline" });
+    assert.equal(sentToWorker.slice(before).some((m) => m.type === "PY_STARTED"), false, "no start, so no client's");
     const bench = await startWith({ wire: { client: `mlw-b${++n}`, run: `r${n}` }, extra: { noTimeout: true } });
     assert.equal(bench.starts.length, 0, "no kill on a clock, nothing to anchor");
     bench.done();
@@ -412,6 +416,23 @@ test("a detached cell that hits a fatal error is reported done with its cause an
     assert.doesNotMatch(b.error ?? "", /already fatally failed/);
 });
 
+test("a Stop whose interpreter dies: the cancel answers that the names are lost, and the next cell runs on a new worker and opens with the loss line", { timeout: 20000 }, async () => {
+    const run = `kd${++n}`;
+    const first = await leased({ run, cell: `wpy-${n}` });
+    const cancel = send({ type: "PY_CANCEL", cell: first.cell });
+    await tick();
+    assert.equal(Atomics.load(first.w.flag, 0), 2, "control: the Stop was sent to this cell");
+    answerFatal(first.w, first.post);
+    assert.deepStrictEqual(await cancel, { how: "killed", why: "crashed" });
+    assert.match((await first.answer).error, /function signature mismatch/);
+    assert.equal(first.w.terminated, true);
+    const second = await nextCell(run);
+    const b = await second.answer;
+    assert.notEqual(second.w, first.w);
+    assert.equal(typeof b.nsReset, "string", "the next cell says the names are gone");
+    assert.ok(b.stdout.startsWith(b.nsReset), b.stdout);
+});
+
 // --- the cap the worker names (the person's detachedTaskMaxMin), clamped to the ceiling ---
 
 test("the kill timer is the cap the worker's PY_RUN named; none, zero, negative, not a number or over the ceiling is the ceiling", async () => {
@@ -435,12 +456,13 @@ test("a cell past the cap is killed with a message that states the cap applied, 
 });
 
 test("a cap is honoured only on the worker's own leased cell: a content script's PY_RUN naming one still has the 15 s cap, and a cell with no cell id too", async () => {
-    const tab = await leased({ sender: PAGE, extra: { detachedMaxMs: 1500 } });
+    const armedBefore = armed.length;
+    await assertUnanswered({ send, workers, msg: leasedMsg("wpy-tab-cap", "tab-cap", { detachedMaxMs: 1500 }), sender: PAGE, what: "a tab cannot name a cap" });
+    // pin: a tab's cell has no worker, so neither its 15 s cap nor its survival can be read; that no timer took the named cap can
+    assert.equal(armed.slice(armedBefore).some((t) => t.ms === 1500), false, "a tab cannot shorten (or name) a cap");
     const bare = await leased({ extra: { cell: undefined, detachedMaxMs: 1500 } });
     await sleep(1700);
-    assert.equal(tab.w.terminated, false, "a tab cannot shorten (or name) a cap");
     assert.equal(bare.w.terminated, false, "a cap without a cell id is ignored");
-    tab.w.reply({ id: tab.post.id, ok: true, stdout: "" });
     bare.w.reply({ id: bare.post.id, ok: true, stdout: "" });
 });
 

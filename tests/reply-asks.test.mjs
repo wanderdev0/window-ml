@@ -6,7 +6,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import { builtinTools, pageRealm } from "../src/tools/tool-registry.ts";
 import { SITE, wireRun } from "./ml-wire-harness.mjs";
-const { aimAnswer, loadBackground, jsonResponse } = createRequire(import.meta.url)("./helpers");
+const { aimAnswer, loadBackground, jsonResponse, runIdOf } = createRequire(import.meta.url)("./helpers");
 
 /** Per field: the one tool whose call may be answered with it, a call that takes it, and a well-formed value. */
 const TABLE = {
@@ -71,7 +71,7 @@ async function drive(kind, name) {
         },
     });
     if (kind === "person") await bg.context.__mlStartUserRunForTest(7, { task: "t", surface: "hud" });
-    else await bg.send({ type: "START_RUN", payload: { runId: "r", task: "t", systemPrompt: "S", model: "m", think: null, maxSteps: 9, autoApprovePython: false, autoApproveReadonly: false, surface: "devtools",
+    else await bg.send({ type: "START_RUN", payload: { runId: runIdOf("r"), task: "t", systemPrompt: "S", model: "m", think: null, maxSteps: 9, autoApprovePython: false, autoApproveReadonly: false, surface: "devtools",
         tools: [{ name, requiresApproval: true, description: "", parameters: { type: "object", properties: {} }, capabilities: [] }] } }, { tab: { id: 7 } });
     for (let i = 0; i < 5000 && turn < FIELDS.length; i++) await new Promise((r) => setTimeout(r, 0));
     assert.equal(turn, FIELDS.length, `control: the ${kind} run of ${name} took every turn`);

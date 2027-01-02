@@ -87,6 +87,14 @@ test("the remove button sends the entry's id and says how many sandboxes restart
     assert.match(host.querySelector(".lib-note").textContent, /^Removed geo\. No Python sandbox had loaded a library, so none restarted\.$/);
 });
 
+test("a remove whose restart could not be sent says so, and never that no sandbox had loaded one", async () => {
+    answer = (p) => p.op === "remove" ? { data: { libraries: [GEO], restartFailed: true } } : { data: VIEW };
+    const host = await show();
+    row(host, "lib-1").querySelector("button").click();
+    await until(() => host.querySelector(".lib-note"), "the remove's note");
+    assert.equal(host.querySelector(".lib-note").textContent, "Removed stats_lib. The Python sandboxes could not be restarted. The extension tries again before the next Python cell and when it next starts; until then no new cell runs.");
+});
+
 test("a remove the worker refuses shows its reason", async () => {
     answer = (p) => p.op === "remove" ? { error: "no such library" } : { data: VIEW };
     const host = await show();

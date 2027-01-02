@@ -15,7 +15,7 @@ import { handleRegistry, agentRegistry, enterAgentRun, emitDebug, exitAgentRun }
 import type { MlApi, AgentOptions, MlAgentHandle, ApprovalRequest, RebuildConfig, MlTool, VisionMemory, AgentResult } from "../contract";
 import { setPierceClosedShadow } from "../dom/dom";
 import { AgentHandle } from "./ml-agent";
-import { registerRun, finishDelegatedRun, failDelegatedRun } from "../agent/run-delegation";
+import { registerRun, getRun, finishDelegatedRun, failDelegatedRun } from "../agent/run-delegation";
 import { suspiciousArgsWarning, visibleControlsLine } from "../agent/security";
 
 /**
@@ -151,7 +151,9 @@ export const _adoptRun = function(this: MlApi, runId: string, rebuild: RebuildCo
     setCdpEnabled(!!rebuild.cdp);
     const toolset = this._rebuildToolset(rebuild);
     const model = rebuild.model ?? null, driverSees = !!rebuild.driverSees, visionModel = rebuild.visionModel ?? null;
-    registerRun(runId, toolset, model, driverSees, visionModel, rebuild.builtBy === "worker");
+    // A document can be sent a run its own caller waits for (a navigation that stayed in it): still that caller's.
+    const held = getRun(runId);
+    registerRun(runId, toolset, model, driverSees, visionModel, rebuild.builtBy === "worker").adopted = !held || !!held.adopted;
     // A run the WORKER built is driven from the worker only (sw-run-start.ts), which refuses a turn from a page: a
     // resume handle here would be a path that can never work.
     if (rebuild.builtBy === "worker") return;

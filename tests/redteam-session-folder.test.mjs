@@ -26,7 +26,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { jsonResponse, loadBackground } from "./helpers.js";
+import { jsonResponse, loadBackground, runIdOf } from "./helpers.js";
 import { HANDLE_MAP, PAGE_STARTED_TYPES } from "../src/page-relay.ts";
 import { folderBaseName, folderId6, FOLDER_KEY, mountSessionFolder, sessionFolders, SESSIONS_DIR } from "../src/shell/session-folder.ts";
 import { HostError } from "../src/shell/host-protocol.ts";
@@ -43,7 +43,7 @@ const tick = () => new Promise((r) => setTimeout(r, 5));
 
 /** Send `type` from `sender` with a payload every handler accepts as a shape, and report what reached the host. */
 async function attempt(bg, type, sender) {
-    return bg.send({ type, payload: { messages: [{ role: "user", content: "hi" }], url: "https://example.com/", runId: "run-x" }, requestId: "r1", event: { kind: "chat", id: "x", ts: 1, session: { hash: "x", turn: 0 } } }, sender);
+    return bg.send({ type, payload: { messages: [{ role: "user", content: "hi" }], url: "https://example.com/", runId: runIdOf("run-x") }, requestId: "r1", event: { kind: "chat", id: "x", ts: 1, session: { hash: "x", turn: 0 } } }, sender);
 }
 
 /**

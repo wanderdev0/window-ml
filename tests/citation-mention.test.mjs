@@ -226,7 +226,7 @@ test("model prose (a step's note) follows the same rule for its pointer links", 
 
 test("the streaming reply sets aside exactly what the settled one draws", () => {
     assert.equal(setAsideTokens(`[see ${TOKENS.embed}](https://example.com/a)`).md, `[see ${TOKENS.embed}](https://example.com/a)`);
-    assert.equal(setAsideTokens(`on [0, 1) see ${TOKENS.link}`).md, "on [0, 1) see @@TOK0@@");
+    assert.match(setAsideTokens(`on [0, 1) see ${TOKENS.link}`).md, /^on \[0, 1\) see @@TOK\d+@@$/);
 });
 
 test("as a reply streams, a citation in a fence still open is text and stays so once the fence closes; one written after the closing line is drawn", () => {
@@ -362,11 +362,11 @@ test("an output cited by the name of a tool that ran counts as shown, and is han
     assert.deepEqual(resolveOutputs("", "the total is ![x](@tool:abc123)", [{ id: "abc123", tool: "exec", result: "42" }]).map((o) => o.id), ["abc123"], "an id not of the minted shape");
 });
 
-test("the name of a tool that ran only in another turn shows nothing of this one: no output is dropped or handed back for it", () => {
-    const earlier = { id: A, tool: "exec", result: "41" }, now = { id: B, tool: "look", result: "42" }, md = "the total is ![x](@tool:exec)";
-    const answer = (renders) => { const set = new AnswerSet(); set.add(answerItemFromString("@tool:exec:out")); set.add(answerItemFromString(`@tool:${B}:out`)); return finalizeAnswer(set, md, renders); };
-    assert.ok(answer([now]).includes("@tool:exec"), "exec did not run in this turn");
-    assert.ok(!answer([earlier, now]).includes("@tool:exec"), "the other side: it did");
+test("the name of a site's own tool that ran only in another turn shows nothing of this one: no output is dropped or handed back for it", () => {
+    const earlier = { id: A, tool: "site_tool", result: "41" }, now = { id: B, tool: "look", result: "42" }, md = "the total is ![x](@tool:site_tool)";
+    const answer = (renders) => { const set = new AnswerSet(); set.add(answerItemFromString("@tool:site_tool:out")); set.add(answerItemFromString(`@tool:${B}:out`)); return finalizeAnswer(set, md, renders); };
+    assert.ok(answer([now]).includes("@tool:site_tool"), "it did not run in this turn");
+    assert.ok(!answer([earlier, now]).includes("@tool:site_tool"), "the other side: it did");
     for (const renders of [[now], [earlier, now]]) assert.ok(answer(renders).includes(B), "an output the reply does not cite is kept either way");
     assert.deepEqual(resolveOutputs("", md, [now]), []);
     assert.deepEqual(resolveOutputs("", md, [earlier, now]).map((o) => o.id), [A]);

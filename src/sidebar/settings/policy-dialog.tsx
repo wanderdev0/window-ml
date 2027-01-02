@@ -58,7 +58,7 @@ const Field = ({ label, children }: { label: string; children: ComponentChildren
  * box, so what it holds is drawn as text, whole, and scrolls when it is long.
  * @group settings
  * @gallery add {"title": "Add policy", "confirm": "Add", "errorTitle": "Problem: this policy was not added", "initial": {"effect": "allow", "consumer": "fetch", "label": "", "source": "(c) => c.kind === \"fetch\" && c.host === \"example.com\""}}
- * @gallery refused {"title": "Add policy", "confirm": "Add", "errorTitle": "Problem: this policy was not added", "error": "a policy needs an effect (allow, deny or ask), a label and its code", "initial": {"effect": "deny", "consumer": "fetch", "label": "", "source": "(c) => c.kind === \"fetch\" && c.host === \"docs.python.org\""}}
+ * @gallery refused {"title": "Add policy", "confirm": "Add", "errorTitle": "Problem: this policy was not added", "error": "a policy needs an effect (allow, deny or ask), a \"Label\" and a \"Rule\"", "initial": {"effect": "deny", "consumer": "fetch", "label": "", "source": "(c) => c.kind === \"fetch\" && c.host === \"docs.python.org\""}}
  * @gallery edit {"title": "Edit policy", "confirm": "Save", "errorTitle": "", "fixedConsumer": true, "initial": {"effect": "ask", "consumer": "sh", "label": "ask before any rm", "source": "(c) => c.argv[0] === \"rm\""}}
  * @param title the heading
  * @param confirm the confirming button's word

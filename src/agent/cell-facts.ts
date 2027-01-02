@@ -6,12 +6,14 @@
 // `ml.current`. None is an input to a decision: the facts are composed after the step's approval and result exist, and
 // nothing reads them back. Absent means unknown: a step with no `cell`, or a `cell` with no field, says nothing either way.
 
+import { didNotRun } from "./approval-outcome";
+
 /** Which evaluator ran the cell. */
 export type CellLang = "js" | "python";
 /** Inside the dialect; outside it (asked, or allowed by a policy); or refused before any of its code ran. */
 export type CellRan = "inside" | "outside" | "not-run";
 /** Why a cell was not inside (CELL_FACTS.md, the `why.kind` table). */
-export type CellWhyKind = "not-in-dialect" | "denied" | "budget" | "marked" | "argument" | "routing";
+export type CellWhyKind = "not-in-dialect" | "denied" | "budget" | "marked" | "argument" | "routing" | "no-answer" | "waited";
 /** Where a JS cell ran: the dialect's evaluator in the worker or the page, or, for an approved exec of a run with no tab,
  *  the JS sandbox (docs/spec/JS_SANDBOX.md). The worker decides it before dispatch, never the cell. */
 export type CellRealm = "worker" | "page" | "sandbox";
@@ -57,6 +59,8 @@ export interface CellNote {
     wire?: readonly CellWire[];
     /** Python: the worker carried the outside mark when the cell's inside try reached it. */
     markedWorker?: boolean;
+    /** Python: which names the cell set, as they came; the step's own `names`, never one of the facts below. */
+    names?: unknown;
     /** Python: an inside try reached the worker and was answered, so the worker's mark is known. */
     workerKnown?: boolean;
     /** Python: the cell set the outside mark. */
@@ -73,7 +77,7 @@ export const CELL_NAME_MAX = 120;
 export const CELL_CHARS_MAX = 4096;
 
 const NAME_RE = /^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)*$/;
-const KINDS: ReadonlySet<string> = new Set<CellWhyKind>(["not-in-dialect", "denied", "budget", "marked", "argument", "routing"]);
+const KINDS: ReadonlySet<string> = new Set<CellWhyKind>(["not-in-dialect", "denied", "budget", "marked", "argument", "routing", "no-answer", "waited"]);
 
 /**
  * Whether a string is a name the facts may carry: a dotted identifier of at most {@link CELL_NAME_MAX} characters.
@@ -99,7 +103,7 @@ const isStoredName = (s: unknown): s is string => typeof s === "string" && isCel
  */
 export function ranOf(approval: string | undefined): CellRan {
     if (approval === "readonly" || approval === "sandbox") return "inside";
-    if (approval === undefined || approval === "denied" || approval === "skipped" || approval === "cancelled") return "not-run";
+    if (approval === undefined || didNotRun(approval)) return "not-run";
     return "outside";
 }
 

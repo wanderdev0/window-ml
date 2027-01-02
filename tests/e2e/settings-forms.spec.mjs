@@ -302,6 +302,75 @@ test("real input: a held Enter and a press begun before the dialog drew add noth
     } finally { await ext.close(); }
 });
 
+// --- the self-approval warning ---
+
+test("phone, 340px: the warning about sites that approve their own actions is drawn, and how a site is matched is folded under it", async () => {
+    const { ext, page } = await open(TOUCH, { width: 340, height: 740 });
+    try {
+        const section = page.locator('[data-section="whitelist"]');
+        const warning = section.locator(".set-note", { hasText: "A site here may answer its own approval prompts" });
+        await warning.waitFor({ state: "attached" });
+        if (!await warning.isVisible()) await section.locator("summary").first().click();
+        await expect(warning).toBeVisible();
+        const box = await warning.evaluate((e) => ({ height: e.getBoundingClientRect().height, cut: e.scrollHeight - e.clientHeight, wide: e.scrollWidth - e.clientWidth }));
+        expect(box.height).toBeGreaterThan(40);
+        expect(box.cut).toBeLessThanOrEqual(0);
+        expect(box.wide).toBeLessThanOrEqual(0);
+        const fold = section.getByRole("button", { name: "How a site is matched" });
+        await expect(fold).toHaveAttribute("aria-expanded", "false");
+        await expect.poll(() => section.locator(".disc-body").evaluate((e) => e.getBoundingClientRect().height)).toBe(0);
+    } finally { await ext.close(); }
+});
+
+// --- a folded text is read by opening its fold ---
+
+test("phone, 390px: each folded text of the settings is closed at first and is drawn whole once its fold is opened", async () => {
+    const { ext, page } = await open(TOUCH, { width: 390, height: 844 });
+    try {
+        await page.evaluate(() => document.querySelectorAll("details.set-section").forEach((d) => { d.open = true; }));
+        for (const [section, name, text] of [
+            ["whitelist", "How a site is matched", "Each scheme and port is its own site."],
+            ["manifests", "Details", "Without one, every call asks."],
+            ["libraries", "Details", "it adds an import, never a permission"],
+        ]) {
+            const box = page.locator(`[data-section="${section}"]`), fold = box.getByRole("button", { name }), body = box.locator(".disc-body").first();
+            await expect(fold, section).toHaveAttribute("aria-expanded", "false");
+            await expect.poll(() => body.evaluate((e) => e.getBoundingClientRect().height), section).toBe(0);
+            await fold.click();
+            await expect(fold, section).toHaveAttribute("aria-expanded", "true");
+            await expect(body, section).toContainText(text);
+            await expect.poll(() => body.evaluate((e) => { const h = e.getBoundingClientRect().height; return h > 40 && e.scrollHeight - h < 1; }), section).toBe(true);
+        }
+    } finally { await ext.close(); }
+});
+
+// --- the visible labels of the add and filter fields ---
+
+test("phone, 390px: each added label is nearer to its own field than to what is above it", async () => {
+    const { ext, page } = await open(TOUCH, { width: 390, height: 844 });
+    try {
+        // The launch grants every site, which hides the fetch section's field, and the list's filter needs a long list.
+        await page.addInitScript(() => { if (globalThis.chrome?.permissions) chrome.permissions.getAll = (done) => done({ origins: [] }); });
+        await page.evaluate(async () => { for (let i = 1; i <= 7; i++) await chrome.runtime.sendMessage({ type: "SITE_ACCESS", payload: { edit: { op: "selfApprove", origin: `https://self-${i}.example`, on: true } } }); });
+        await page.reload();
+        await page.locator(".settings .set-search").waitFor();
+        await page.evaluate(() => document.querySelectorAll("details.set-section").forEach((d) => { d.open = true; }));
+        // The add form's JSON is a tree until Edit: its field, and so the field's label, are there in edit mode.
+        await page.locator('[data-section="manifests"] .man-add').getByRole("button", { name: "Edit" }).click();
+        for (const [section, count] of [["hostaccess", 1], ["whitelist", 2], ["manifests", 2]]) {
+            const labels = page.locator(`[data-section="${section}"] label.perm-label`);
+            await expect(labels, section).toHaveCount(count);
+            const gaps = await labels.evaluateAll((all) => all.map((l) => {
+                l.scrollIntoView({ block: "center" });
+                const own = l.getBoundingClientRect(), field = l.control.getBoundingClientRect();
+                const before = l.previousElementSibling || l.parentElement.previousElementSibling;
+                return { label: l.textContent, below: field.top - own.bottom, above: own.top - before.getBoundingClientRect().bottom };
+            }));
+            for (const g of gaps) expect(g.below, `${g.label}: ${g.below} below, ${g.above} above`).toBeLessThan(g.above);
+        }
+    } finally { await ext.close(); }
+});
+
 // --- the remove button (.perm-x) under a finger, in the panel's and the overlay's app ---
 
 const ORIGINS = ["https://a.co", "https://b.co", "https://a.test", "https://b.test", "https://c.test", "https://d.test", "https://alpha.example.com", "https://bravo.example.org", "https://charlie-reporting.example.net", "https://delta.example", "https://echo.example.com", "https://foxtrot-internal.example.org"];

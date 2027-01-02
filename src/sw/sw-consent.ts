@@ -19,7 +19,8 @@ import type { ApprovalDecision } from "../contract/contract-agent";
 import { selfApprovalFacts, senderSelfApproves } from "./sw-site-access";
 import { defineState } from "../state-registry";
 import { fetchKey } from "../fetch-canon";
-import { judgeCall, onPoliciesChanged, saidLabel, type PolicyConsumer } from "./sw-policies";
+import { judgeCall, onPoliciesChanged, saidLabel, judgedNow, type PolicyConsumer } from "./sw-policies";
+import { recordRunLog } from "./sw-run-log";
 import type { EffectsData, Placement } from "../effects";
 
 // Design A: pending background-run approvals, keyed by `${runId}:${seq}`, resolved by a SET_APPROVAL
@@ -144,6 +145,8 @@ export function rejudgeApproval(key: string): boolean {
     // Replacing an existing file is answered by the person: a deny may refuse the card, no allow answers it.
     const put = d.facts.put as { exists?: unknown } | undefined;
     if (put && put.exists !== false && j.decision === "allow") return false;
+    // The step's own record is the person's answer to the card, so what a policy judged, and when, is said here.
+    recordRunLog(d.runId, { subsystem: "policy", kind: "answered-card", detail: { policy: j.by.id, label: saidLabel(j.by.label), scope: j.by.scope, decision: j.decision, ...judgedNow(j), tool: d.tool } });
     const policy = saidLabel(j.by.label), said = `the policy "${policy}" ${j.decision === "deny" ? "refuses" : "allows"} it`;
     return resolveApproval(key, j.decision === "deny" ? { approved: false, source: "policy", feedback: said, policy } : { approved: true, source: "policy", policy });
 }

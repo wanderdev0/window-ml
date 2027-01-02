@@ -14,6 +14,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { EXCLUDED_FILE, PATCH_MAX_BYTES, SECONDS, TEST_FILES_MAX, allNoResult, buildParams, mutantId, mutantLine, normalizeTestFiles, parseExcluded, patchHash, readLog, readPatch, totalsLine } from "./mutate-rules.mjs";
 import { boxConfigDir, boxLogDir, boxQueueSlot, boxRefusal, boxReplyExitCode, readBoxConfig, runBoxJob, writeRawLog } from "./test-slot-box.mjs";
+import { floorRefusal } from "./test-slot.mjs";
 import { NEVER_SENT, boxMark } from "./test-slot-part.mjs";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -79,6 +80,8 @@ export async function prepare({ argv, cwd = REPO, from = process.cwd(), ...git }
     // `cwd` is the checkout this file is in; the run may be started from another, and a patch may lie in a third.
     const allowed = (dir) => { if (boxMark(dir) === "never") throw new Refusal(NEVER_SENT); };
     allowed(cwd); allowed(from);
+    const tooOld = floorRefusal();
+    if (tooOld) throw new Refusal(tooOld);
     const check = boxRefusal({ job: "unit", sha: commit, cwd, ...git });
     if (check.refused) throw new Refusal(check.refused, check.unpushed ? 77 : 2);
     // The table lists file names without their folder; a file in a subfolder of tests/ is not in it.

@@ -97,6 +97,11 @@ test("typeof alone is told apart from a use", () => {
     assert.deepEqual(scriptNames("typeof rows.length").typeofOnly, []);
 });
 
+test("a name whose typeof is asked is listed whether or not it is also used", () => {
+    assert.deepEqual(scriptNames("typeof URL === 'undefined' ? 0 : new URL(a)").typeofAsked, ["URL"]);
+    assert.deepEqual(scriptNames("new URL(a); typeof b.URL").typeofAsked, []);
+});
+
 // --- delete ---
 
 test("delete of a bare name is a delete, not a use; of a property it is a use", () => {
@@ -116,7 +121,7 @@ test("delete of a name the script declares is reported; of an inner local it is 
 test("a script that declares nothing runs as an expression when it is one", () => {
     assert.equal(scriptNames("rows.length;").form, "expression");
     assert.equal(scriptNames("rows.length // how many").form, "expression");
-    assert.deepEqual(scriptNames("{ a: rows, b: el }"), { form: "expression", strict: false, declared: [], uses: ["rows", "el"], writes: [], typeofOnly: [], deletes: [], dynamic: false });
+    assert.deepEqual(scriptNames("{ a: rows, b: el }"), { form: "expression", strict: false, declared: [], uses: ["rows", "el"], writes: [], typeofOnly: [], typeofAsked: [], deletes: [], dynamic: false });
     assert.equal(scriptNames("a; b").form, "body");
     assert.equal(scriptNames("return rows").form, "body");
 });

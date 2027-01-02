@@ -128,4 +128,11 @@ function indexSelector(nums: number[]): string {
 }
 
 /** JSON for a printed value, falling back to `String` for what JSON cannot hold (a cycle, a BigInt). */
-export function safeStr(x: unknown): string { try { return JSON.stringify(x); } catch { return String(x); } }
+export function safeStr(x: unknown): string { try { return jsonText(x) as string; } catch { return String(x); } }
+
+/** A `JSON.stringify` replacer that changes nothing. */
+export const asIs = (_key: string, value: unknown): unknown => value;
+
+/** `JSON.stringify(x)`, for a value whose shape is not known: the same text and the same throw on a cycle, in time
+ *  proportional to the value. Without a replacer the host takes far longer to reach the throw on some of them. */
+export function jsonText(x: unknown): string | undefined { return JSON.stringify(x, asIs); }

@@ -17,6 +17,7 @@ import { Worker } from "node:worker_threads";
 import { PY_PACKAGE_LOADS } from "../src/python/python-env.ts";
 import { allocFilesShared } from "../src/python/files-wire.ts";
 import { ODD_BUILTIN } from "../src/python/python-cell-names.ts";
+import { CELL_FRAME } from "../src/python/py-traceback.ts";
 
 const DIST = path.resolve(import.meta.dirname, "../dist");
 const hasPyodide = fs.existsSync(path.join(DIST, "pyodide", "pyodide.mjs"));
@@ -139,6 +140,24 @@ test("a hidden file under /files raises PermissionError inside, as on the full p
     assert.match(r.error ?? "", /PermissionError/);
     const full = await cell(`import pandas as pd\npd.read_csv("/files/attached/h1/secret.csv")`, "rc1");
     assert.match(full.error ?? "", /PermissionError/);
+});
+
+test("an error the mount rewords keeps its pieces: they cover the new text and the cell's frame stays", T, async () => {
+    await ctl("seed", "s1", "attached/h1/worded.csv", CSV);
+    // Opened before the file was hidden: no wrapped `open` sees the refusal, so the worker itself puts the reader's words in.
+    assert.equal(await ok(`import os\nfd = os.open("/files/attached/h1/worded.csv", os.O_RDONLY)\nprint("open")`, "rc1"), "open");
+    await ctl("hide", "s1", "attached/h1/worded.csv");
+    const r = await cell(`import os\nos.read(fd, 4)`, "rc1");
+    assert.equal(r.ok, false);
+    assert.match(r.error, /PermissionError: \[Errno \d+\] /);
+    assert.doesNotMatch(r.error, /Permission denied/, "control: the text was reworded");
+    assert.ok(r.errorPieces, r.error);
+    let at = 0;
+    const parts = r.errorPieces.map(([n, kind]) => { const s = r.error.slice(at, at + n); at += n; return [kind, s]; });
+    assert.equal(at, r.error.length, "the pieces cover the whole text");
+    const own = parts.filter(([kind]) => kind === CELL_FRAME).map(([, s]) => s);
+    assert.equal(own.length, 1, JSON.stringify(parts));
+    assert.match(own[0], /^ {2}File "<python_exec>", line 2, in _user\n/);
 });
 
 test("ADVERSARIAL: a path outside /files asks in the worker too, and so does a URL", T, async () => {

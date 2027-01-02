@@ -1393,6 +1393,16 @@ test("policy page: a broken policy shows its reason and that it decides nothing"
     assert.match(rows[1].querySelector(".pol-broken").textContent, /Broken: unknown member c\.kind\. It decides nothing until fixed\./);
 });
 
+test("policy page: a policy whose time has passed says when it ended, one still running or broken does not", async () => {
+    const { w } = await settingsWithPolicies(policyView({ ends: { a: "2020-01-31T18:00:00Z", b: "2020-01-31T18:00:00Z", c: "2999-01-31T18:00:00Z" } }));
+    const rows = [...section(w, "Policies").querySelectorAll(".pol-row[data-policy-id]")];
+    assert.match(rows[0].querySelector(".pol-ended").textContent, /^No longer holds \(ended (31 Jan|1 Feb) 2020, \d\d:\d\d\)\.$/);
+    assert.deepEqual(rows.map((r) => r.querySelector(".pol-effect").classList.contains("pol-past")), [true, false, false], "its effect is said in grey, the word unchanged");
+    sameNodeLoose(rows[1].querySelector(".pol-ended"), null, "broken: its own card says it");
+    sameNodeLoose(rows[2].querySelector(".pol-ended"), null, "still to come");
+    assert.ok(rows[0].querySelector("button.perm-x"), "it can be removed");
+});
+
 test("policy page: Remove sends op remove with the id", async () => {
     const { w, calls } = await settingsWithPolicies(policyView());
     section(w, "Policies").querySelector('.pol-row[data-policy-id="a"] button.perm-x').click();
@@ -1570,13 +1580,13 @@ test("Settings: a site asking for access is a row above the site lists; its reas
     sameNodeLoose(row.querySelector(".req-says b"), null, "the site's words never become markup");
     assert.equal(row.querySelector(".req-check input").checked, false);
     assert.match(row.querySelector(".req-age").textContent, /^Asked 1 minute ago · expires in 7 days$/);
-    assert.deepEqual(waitButtons(w), ["Allow this session", "Always allow", "Deny"]);
+    assert.deepEqual(waitButtons(w), ["Allow until browser restarts", "Always allow", "Deny"]);
     const plain = await settingsWithRequests([req({ origin: "https://b.example", kind: "access" })]);
     assert.equal(waitingSection(plain.w).querySelector(".set-hint").textContent, "https://b.example asks to use window.ml.");
     sameNodeLoose(waitingSection(plain.w).querySelector(".req-check"), null);
 });
 
-test("Settings: Allow this session, Always allow (with the agents box) and Deny each send that decision for the request's origin, and the section goes", async () => {
+test("Settings: Allow until browser restarts, Always allow (with the agents box) and Deny each send that decision for the request's origin, and the section goes", async () => {
     const r = req({ origin: "https://asker.example", kind: "access", agents: true });
     const click = async (text, tick = false) => {
         const { w, decisions } = await settingsWithRequests([r]);
@@ -1585,7 +1595,7 @@ test("Settings: Allow this session, Always allow (with the agents box) and Deny 
         sameNodeLoose(waitingSection(w), undefined, `${text}: answered, the section empties`);
         return decisions;
     };
-    assert.deepEqual(await click("Allow this session"), [{ origin: "https://asker.example", decision: { kind: "access", answer: "session", agents: false } }]);
+    assert.deepEqual(await click("Allow until browser restarts"), [{ origin: "https://asker.example", decision: { kind: "access", answer: "session", agents: false } }]);
     assert.deepEqual(await click("Always allow", true), [{ origin: "https://asker.example", decision: { kind: "access", answer: "always", agents: true } }]);
     assert.deepEqual(await click("Deny"), [{ origin: "https://asker.example", decision: { kind: "access", answer: "deny" } }]);
 });

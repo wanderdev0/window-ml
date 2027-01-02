@@ -15,6 +15,7 @@ const { h, render } = createRequire(import.meta.url)("preact");
 const { ChatStore, WAIT_SLOW_MS, WAIT_SILENT_MS } = await import("../src/chat/chat-store.ts");
 const { SessionWaiting, WAIT_NAME_MAX } = await import("../src/chat/session-waiting.tsx");
 const { sessionMap } = await import("../src/sidebar/store.ts");
+const { forgetSessionReduced } = await import("../src/sidebar/debug-reducer.ts");
 const { decidedSteps, stepKey, askKey } = await import("../src/sidebar/ui-kit.tsx");
 const { SESSION_CONTRACT_VERSION } = await import("../src/session/session-host.ts");
 
@@ -43,6 +44,7 @@ const clocked = new WeakSet();
 function world(t, opts) {
     if (!clocked.has(t)) { clocked.add(t); t.mock.timers.enable({ apis: ["setTimeout"] }); }
     sessionMap.clear();
+    forgetSessionReduced(KEY);   // events a row before this one left waiting for a start
     const host = quietHost();
     const store = new ChatStore(host, opts);
     store.start();
@@ -290,6 +292,32 @@ test("empty, shown: the session pane says its start was not recorded instead of 
     await ticks();
     assert.doesNotMatch(root.querySelector(".chat-transcript").textContent, /not recorded/, "the line goes once the session forms");
 });
+
+// --- a session whose first event did not come ---
+
+for (const [name, answer, more] of [
+    ["the runtime cannot be reached", { ok: false, error: { code: "unavailable", message: "Work laptop is offline" } }, true],
+    ["the history ends without a start", { ok: true, data: { session: ID, epoch: "e1", events: [], from: 5, more: false, truncated: true } }, false],
+]) {
+    test(`a tail with no start, shown: ${name}, and the pane says which`, async (t) => {
+        const { SessionPane } = await import("../src/chat/chat-app.tsx");
+        const { host, store } = world(t);
+        host.send = async () => answer;
+        store.open(KEY);
+        host.subs[0].listener(ev(1, { kind: "agent-step", id: "aaaa0001", ts: 1001, save: true, session: { hash: "aaaa0001", turn: 6 }, step: 6, seq: 6, tool: "exec", arguments: { js: "1" }, result: "r6" }));
+        host.subs[0].listener({ ...backfilled, cursor: 1, from: 5 });
+        for (let i = 0; i < 10; i++) await ticks();
+        const root = mount(h(SessionPane, { store, sessionKey: KEY, narrow: false }));
+        await ticks();
+        const pane = root.querySelector(".chat-transcript");
+        assert.doesNotMatch(pane.textContent, /Loading/);
+        if (more) {
+            assert.match(pane.textContent, /Earlier events could not be loaded: Work laptop is offline/);
+            assert.equal(pane.querySelector(".chat-earlier-retry").textContent, "Try again");
+            assert.doesNotMatch(pane.textContent, /not recorded/, "the start is not lost, only out of reach");
+        } else assert.match(pane.textContent, /This session's start was not recorded, so there is nothing to show\./);
+    });
+}
 
 // --- a `reset` on a session that is on screen: the old transcript stays until the new one is all here, then one swap ---
 

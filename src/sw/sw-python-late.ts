@@ -10,6 +10,7 @@
 
 import { clipOut, type RawCut } from "../dom/dom";
 import { OUTPUT_CAP } from "../contract/contract-pointers";
+import { cutTraceback } from "../python/py-traceback";
 import type { TaskOutcome } from "./sw-tasks";
 
 /** The sentence a plainly formatted result ends with. */
@@ -21,16 +22,18 @@ export const PLAIN_NOTE = "(formatted after the service worker restarted: casts 
  * @param cut where each clip may cut ({@link RawCut}); absent, the plain cap, which can split a registered value
  */
 export function plainPyOutcome(r: unknown, cut?: RawCut): TaskOutcome {
-    const x = (r && typeof r === "object" ? r : {}) as { ok?: unknown; stdout?: unknown; value?: unknown; error?: unknown; render?: unknown };
+    const x = (r && typeof r === "object" ? r : {}) as { ok?: unknown; stdout?: unknown; value?: unknown; error?: unknown; errorPieces?: unknown; render?: unknown; names?: unknown };
+    // Beside the text, never in it: which names the cell set, for its step (sw-step-names.ts).
+    const names = x.names !== undefined ? { names: x.names } : {};
     const cap = OUTPUT_CAP.python_exec.default;
     const stdout = typeof x.stdout === "string" ? clipOut(x.stdout, cap, cut) : "";
     // Never trimmed: a stdout that already ends in a line break gets one more, the blank line before what follows.
     const pre = stdout.trim() ? `stdout:\n${stdout}${stdout.endsWith("\n") ? "\n" : "\n\n"}` : "";
-    if (x.ok === false) return { status: "failed", result: null, text: `${pre}Python error: ${clipOut(String(x.error ?? "unknown error"), cap, cut)}\n${PLAIN_NOTE}` };
+    if (x.ok === false) return { status: "failed", result: null, text: `${pre}Python error: ${cutTraceback(String(x.error ?? "unknown error"), x.errorPieces, cap, cut)}\n${PLAIN_NOTE}`, ...names };
     const v = x.value;
     const image = typeof v === "string" && /^data:image\//.test(v) && (x.render === "img" || x.render === "figure") ? v : undefined;
     const body = image ? "Returned an image."
         : v === undefined || v === null ? "(no value returned)"
             : clipOut(typeof v === "string" ? v : (() => { try { return JSON.stringify(v) ?? String(v); } catch { return String(v); } })(), cap, cut);
-    return { status: "done", result: null, text: `${pre}${body}\n${PLAIN_NOTE}`, ...(image ? { image } : {}) };
+    return { status: "done", result: null, text: `${pre}${body}\n${PLAIN_NOTE}`, ...(image ? { image } : {}), ...names };
 }

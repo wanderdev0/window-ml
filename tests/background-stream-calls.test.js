@@ -5,7 +5,7 @@ const { test } = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
-const { streamResponse, binaryStreamResponse, loadBackground } = require("./helpers");
+const { streamResponse, binaryStreamResponse, loadBackground, runIdOf } = require("./helpers");
 
 const T = { timeout: 10000 };
 const config = (over = {}) => ({ chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "m", apiFormat: "openai", ocrModel: "", ...over });
@@ -33,7 +33,7 @@ async function run(cfg, first, second) {
     const panel = bg.connect("ml-devtools");
     panel.send({ type: "ml-devtools-init", tabId: 7 });
     const reply = await bg.send({ type: "START_RUN", payload: {
-        runId: "sc", task: "t", systemPrompt: "s", tools: TOOLS, model: "m", think: null, maxSteps: 3,
+        runId: runIdOf("sc"), task: "t", systemPrompt: "s", tools: TOOLS, model: "m", think: null, maxSteps: 3,
         autoApprovePython: false, autoApproveReadonly: false, surface: "devtools", stream: true,
     } }, { tab: { id: 7 } });
     const streams = panel.messages.map((m) => m.__mlDebug).filter((e) => e?.kind === "agent-stream");

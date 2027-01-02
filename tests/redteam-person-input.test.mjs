@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 
 globalThis.chrome = {
     runtime: { id: "ext-id", lastError: undefined, onMessage: { addListener() {} }, getURL: (p) => p },
@@ -62,7 +62,7 @@ function world({ hold = false, replies = [] } = {}) {
     return { bg, gates, chats, waitChats, everything };
 }
 const pageStart = (extra = {}) => ({ type: "START_RUN", payload: {
-    runId: "pagerun1", task: `use ${VALUE} to sign in`, systemPrompt: "sys", tools: [], model: "m", think: null,
+    runId: runIdOf("pagerun1"), task: `use ${VALUE} to sign in`, systemPrompt: "sys", tools: [], model: "m", think: null,
     maxSteps: 3, autoApprovePython: false, autoApproveReadonly: false, surface: "off", ...extra,
 } });
 /** A person's own run through the extension's path, whose task must be scrubbed: the worker's setting is what turns that. */
@@ -82,7 +82,7 @@ test("RED TEAM: a page's INJECT_MESSAGE that passes scrubInput: false is still s
     await w.waitChats(1);
     // The worker honours `off` only for an extension page's call; the site's inject goes to pageInject, which has no such
     // option. The row pins that the router did not gain one.
-    const r = await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "pagerun1", text: `now ${VALUE}`, sayId: "sy1", scrubInput: false } }, TAB);
+    const r = await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: runIdOf("pagerun1"), text: `now ${VALUE}`, sayId: "sy1", scrubInput: false } }, TAB);
     assert.equal(r.data, true, JSON.stringify(r));
     w.gates[0]();
     await w.waitChats(2);

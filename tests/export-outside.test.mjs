@@ -220,8 +220,10 @@ test("a plain value stands in the sentence, and any other is a code block of its
     }
 });
 
+/** The code a formula's source stands in where it is not typeset: with text alone in it, it is the formula, as KaTeX's spans are. */
+const SOURCE = /<pre class="code tex-source"><code class="hljs">[^<]*<\/code><\/pre>|<code class="tex-source">[^<]*<\/code>/g;
 /** The markup of a page, as the names of its tags in order. */
-const markupOf = (html) => (html.match(/<\/?(?:a|strong|em|del|h\d|li|ul|ol|table|t[hdr]|thead|tbody|blockquote|hr|img|code|pre|p|input|sup|section)\b/g) || []).join("");
+const markupOf = (html) => (html.replace(SOURCE, "").match(/<\/?(?:a|strong|em|del|h\d|li|ul|ol|table|t[hdr]|thead|tbody|blockquote|hr|img|code|pre|p|input|sup|section)\b/g) || []).join("");
 /** Arrangements around a plain value, with its code span whole, broken (its backticks are text), and gone. */
 function citesArranged(count) {
     const { make, next } = arranger(PIECES);
@@ -233,7 +235,7 @@ function citesArranged(count) {
 /** A value's words, each as a plain word of its length that no reader acts on (`marked` ends a list by a line's length too). */
 const neutral = (value) => value.replace(/\S/g, "z");
 /** A formula of the model's own around the value that does not parse, with it or with the plain word: shown as it is written. */
-const UNDRAWN = /class="katex-error"/;
+const UNDRAWN = /class="(?:code )?tex-source"/;
 /** The arrangements where the value makes markup that neutral words in its place do not, as `read` reads them. */
 function valueMakes(all, read) {
     const docs = all.flatMap((x) => [...x.forms(x.value), ...x.forms(neutral(x.value))]), html = read(docs), bad = [];
@@ -430,13 +432,13 @@ test("a cited value that reads as a formula is the text the tool returned, in th
     }
 });
 
-test("a cited formula is typeset: a plain one in the sentence, any other in a paragraph of its own whatever stands before it", () => {
+test("a cited formula is typeset: a plain one in the sentence, any other in a block of its own whatever stands before it", () => {
     const formula = (said, value) => citing(said, value, { type: "python-out", latex: true, value });
     assert.ok(serializeSession(formula(`so ${CITED} ok`, "x")).md.includes("so  $x$  ok"));
     for (const said of [`so ${CITED} ok`, `it\`s $5 ${CITED} ok`]) {
         const s = formula(said, "\\frac{x^{2}}{2}");
-        assert.ok(serializeSession(s).md.includes("\n\n$\\frac{x^{2}}{2}$\n\n"));
-        assert.equal(new JSDOM(sessionToHtml(s, "run")).window.document.querySelectorAll(".katex .mfrac").length, 1);
+        assert.ok(serializeSession(s).md.includes("\n\n```math\n\\frac{x^{2}}{2}\n```\n\n"));
+        assert.equal(new JSDOM(sessionToHtml(s, "run")).window.document.querySelectorAll(".katex-display .mfrac").length, 1);
     }
 });
 
@@ -446,10 +448,14 @@ const FORMULA_PIECES = ["evil", "x", "2", "10", "_", "__", "{", "}", "(", ")", "
 const formulaCited = (said, value) => citing(said, value, { type: "python-out", latex: true, value });
 /** What the export writes from the first mark to the last. */
 const between = (file) => file.slice(file.indexOf("ZZTOP"), file.lastIndexOf("ZZEND", file.indexOf("raw (as the model")));
-/** Whether a formula, cited between words, is written as one. */
-const typeset = (value) => !between(serializeSession(formulaCited(`ZZTOP ${CITED} ZZEND`, value)).md).includes("```");
-/** A formula of the same length and in the same place, a sentence or a paragraph, that no reader acts on. */
-const plainFormula = (value) => (standsInSentence(value) ? neutral(value) : "=".repeat(value.length));
+/** A formula's block as the Markdown file writes it: `math`, and a fence no run of backticks in it closes. */
+const mathBlock = (value) => { const f = "`".repeat(Math.max(3, ...[...value.matchAll(/`+/g)].map((m) => m[0].length + 1))); return `\n\n${f}math\n${value}\n${f}\n\n`; };
+/** Whether a formula stands in the sentence: a plain value, in ASCII. */
+const inLine = (value) => standsInSentence(value) && /^[ -~]+$/.test(value);
+/** Whether a formula, cited between words, is written as one: in the sentence, or in a block of its own that holds it byte for byte. */
+const typeset = (value) => { const md = between(serializeSession(formulaCited(`ZZTOP ${CITED} ZZEND`, value)).md); return inLine(value) ? md.includes(`$${value}$`) : md.includes(mathBlock(value)); };
+/** A formula in the same place, a sentence or a block, that no reader acts on. */
+const plainFormula = (value) => (inLine(value) ? neutral(value) : "=".repeat(value.length));
 /** Arrangements around a cited formula that is written as one: the answer with it, and with a plain one in its place. */
 function formulasArranged(count, write) {
     const { make } = arranger(FORMULA_PIECES), around = arranger(PIECES), out = [];
@@ -465,35 +471,85 @@ function formulasArranged(count, write) {
 /** Those where the formula makes markup that the plain one does not, as `read` reads them. */
 function formulaMakes(all, read) {
     const html = read(all.flatMap((x) => x.docs));
-    return all.filter((x, i) => !(standsInSentence(x.value) && UNDRAWN.test(html[2 * i] + html[2 * i + 1])) && markupOf(html[2 * i]) !== markupOf(html[2 * i + 1])).slice(0, 5).map((x) => [x.value, x.said]);
+    return all.filter((x, i) => !(inLine(x.value) && UNDRAWN.test(html[2 * i] + html[2 * i + 1])) && markupOf(html[2 * i]) !== markupOf(html[2 * i + 1])).slice(0, 5).map((x) => [x.value, x.said]);
 }
 const inFile = (s) => serializeSession(s).md, inPrint = (s) => { const { warn } = console; console.warn = () => {}; try { return sessionToHtml(s, "run"); } finally { console.warn = warn; } };
 
-// guards: src/sidebar/export/export.ts citedMath
-for (const [shape, values] of Object.entries({
-    "a carriage return": ["x\r# evil", "x\r- evil", "x\r\r    evil", "a|b\r-|-\rc|d"],
-    "underscores beside braces": ["{_evil_}", "\\text{_evil_}", "{__evil__}", "{}_{6}^{14}C + X_{b}", "{_a\u2028b_}"],
-    "a space at an end": [" _evil_ ", "^'_^)__ ", "\t_x_", " x", "x "],
-    "an address or a link's shape": ["https://x.example", "www.x.example", "[x](y)", "[x][y]", "[x] [y]"],
-    "a character outside ASCII": ["𝑥_evil_", "𠮷_evil_", "é", "x\u0301", "a＿b", "x − y"],
-    "a character Markdown acts on": ["a`b", "a<b", "a$b", "a*b", "a~b", "a@b"],
-})) test(`a cited formula with ${shape} is a code block, in both exports`, () => {
-    for (const v of values) {
-        const s = formulaCited(`so ${CITED} ok`, v);
-        assert.equal(typeset(v), false, JSON.stringify(v));
-        assert.equal(new JSDOM(inPrint(s)).window.document.querySelectorAll(".katex, .katex-error").length, 0, JSON.stringify(v));
+/** Formulas by what Markdown would read in them: those that are drawn, and those the typesetter refuses. */
+const SHAPED = {
+    "a carriage return": { drawn: ["x\r- evil", "x\r\r    evil", "a|b\r-|-\rc|d"], refused: ["x\r# evil"] },
+    "underscores beside braces": { drawn: ["{}_{6}^{14}C + X_{b}", "\\hat{x}_{1} + \\hat{y}_{2}"], refused: ["{_evil_}", "\\text{_evil_}", "{__evil__}", "{_a\u2028b_}"] },
+    "a space at an end": { drawn: [" x", "x "], refused: [" _evil_ ", "^'_^)__ ", "\t_x_"] },
+    "an address or a link's shape": { drawn: ["https://x.example", "www.x.example", "[x](y)", "[x][y]", "[x] [y]"], refused: [] },
+    "a character outside ASCII": { drawn: ["é", "x\u0301", "a＿b", "x − y"], refused: ["𝑥_evil_", "𠮷_evil_"] },
+    "a character Markdown acts on": { drawn: ["a`b", "a<b", "a*b", "a~b", "a@b"], refused: ["a$b"] },
+};
+// guards: src/sidebar/export/export.ts writeAnswer
+for (const [shape, { drawn, refused }] of Object.entries(SHAPED)) test(`a cited formula with ${shape} is one block in both exports, byte for byte in the file: a formula where it is drawn, and code where it is refused`, () => {
+    for (const [values, is] of [[drawn, true], [refused, false]]) for (const v of values) {
+        const s = formulaCited(`so ${CITED} ok`, v), { md } = serializeSession(s), doc = new JSDOM(inPrint(s)).window.document;
+        assert.equal(typeset(v), is, JSON.stringify(v));
+        assert.equal(doc.querySelectorAll(".katex-display").length, is ? 1 : 0, JSON.stringify(v));
+        assert.equal(doc.querySelectorAll(is ? ".katex-error" : ".katex, .katex-error").length, 0, JSON.stringify(v));
+        assert.equal(doc.querySelectorAll(".md a, .md em, .md strong, .md h1").length, 0, JSON.stringify(v));
+        // As GitHub's rule for a fence reads it: every line end is one, and the block holds nothing but the value.
+        const code = [...new JSDOM(new Marked().parse(md)).window.document.querySelectorAll(is ? "code.language-math" : "pre code:not(.language-math)")].map((c) => c.textContent);
+        assert.ok(code.includes(`${v.replace(/\r\n?/g, "\n")}\n`), `${JSON.stringify(v)} is one block: ${JSON.stringify(code)}`);
     }
-    for (const v of ["\\frac{x_{1}}{2}", "x_{i} + y_{j}", "\\sum_{i=0}^{n} a_i", "E = m c^{2}"]) assert.ok(typeset(v), `control: ${v} is a formula`);
 });
 
-// guards: src/sidebar/export/export.ts citedMath, writeAnswer
+test("a cited formula KaTeX refuses is the value as text in both exports: a code block, or code in the sentence when it is plain", () => {
+    for (const v of ["\\frac{1}", "x}", "\\nosuch{x}", "\\href{https:x.example}{x}", "\\htmlId{evil}{x}", "\\gdef\\x{y}\\x", "x$y", "\n", "a_b_c"]) {
+        const s = formulaCited(`so ${CITED} ok`, v), { md } = serializeSession(s), doc = new JSDOM(inPrint(s)).window.document;
+        assert.ok(md.includes(standsInSentence(v) ? `so \`${v}\` ok` : `\n\n\`\`\`\n${v}\n\`\`\`\n\n`), JSON.stringify(md.slice(0, 900)));
+        assert.equal(doc.querySelectorAll(".katex, .katex-error").length, 0, v);
+        assert.ok([...doc.querySelectorAll("code")].some((c) => c.textContent === v), v);
+    }
+});
+
+test("no run of backticks in a formula ends its block, wherever the run stands", () => {
+    for (let n = 1; n <= 12; n++) for (const at of ["^", "\n", "\r", "\r\n", "\n   ", "x"]) for (const after of ["", "\n- evil", "\n---", " x"]) {
+        const v = `\\text{${at === "^" ? "" : at}${"`".repeat(n)}${after}}`, { md } = serializeSession(formulaCited(`so ${CITED} ok`, v));
+        assert.ok(md.includes(mathBlock(v)), JSON.stringify(v));
+        const doc = new JSDOM(new Marked().parse(md)).window.document;
+        assert.equal(doc.querySelector("code.language-math").textContent, `${v.replace(/\r\n?/g, "\n")}\n`);
+        assert.ok(![...doc.querySelectorAll("li")].some((e) => e.textContent === "evil"), JSON.stringify(v));
+    }
+});
+
+test("the marker of a masked value stands in a cited formula as it was stored, in both exports", () => {
+    for (const [name, is] of [["PW", true], ["API_KEY", true], ["PLUG_API_KEY", false]]) {
+        const v = `\\frac{[REDACTED:${name}]}{2}`, s = formulaCited(`so ${CITED} ok`, v), doc = new JSDOM(inPrint(s)).window.document;
+        const block = is ? mathBlock(v) : mathBlock(v).replace("math", "");
+        assert.ok(serializeSession(s).md.includes(block), name);
+        // Drawn, an underscore is a subscript; refused, the block holds the value as it is.
+        if (is) assert.ok(doc.querySelector(".katex-display").textContent.replace(/[\s\u200b]/g, "").includes(`[REDACTED:${name.replace("_", "")[0]}`), name);
+        else assert.ok([...doc.querySelectorAll("pre code")].some((c) => c.textContent === v), name);
+    }
+});
+
+test("the formulas one answer cites share a text's limits, and no command of one holds in another", () => {
+    const cites = (values) => run({ summary: values.map((_, i) => `![a](@tool:abc123${i + 1}:out)`).join(" and "), steps: values.map((value, i) => ({ step: i + 1, seq: i + 1, tool: "python_exec", token: `abc123${i + 1}`, arguments: {}, result: value, renderOut: { type: "python-out", latex: true, value } })) });
+    const long = `x${" ".repeat(8000)}+1`, md = serializeSession(cites([long, long, long])).md;
+    assert.equal(md.split("```math").length - 1, 2, "the third is past the limit of 20,000 characters");
+    const doc = new JSDOM(inPrint(cites(["\\newcommand{\\alpha}{evil}\\alpha", "\\alpha^{2}"]))).window.document, drawn = [...doc.querySelectorAll(".katex-display")].map((e) => e.textContent.trim());
+    assert.deepEqual([drawn.length, drawn[0], /evil/.test(drawn[1])], [2, "evil", false]);
+});
+
+test("a session an older build stored is written with its formula in both files", () => {
+    const s = JSON.parse(JSON.stringify(formulaCited(`so ${CITED} ok`, "\\hat{x}_{1} + \\hat{y}_{2}")));
+    assert.ok(serializeSession(s).md.includes(mathBlock("\\hat{x}_{1} + \\hat{y}_{2}")));
+    assert.equal(new JSDOM(inPrint(s)).window.document.querySelectorAll(".katex-display").length, 1);
+});
+
+// guards: src/sidebar/export/export.ts writeAnswer
 test("no arrangement around a cited formula makes markup of it", () => {
     assert.deepEqual(formulaMakes(formulasArranged(6000, inFile), (docs) => docs.map((d) => new Marked().parse(d))), [], `the Markdown file, seed ${SEED}`);
     assert.deepEqual(formulaMakes(formulasArranged(3000, inPrint), (docs) => docs), [], `the print document, seed ${SEED}`);
     assert.ok(formulaMakes([{ value: "a=b", said: "", docs: ["{_x_}", "====="] }], (docs) => docs.map((d) => new Marked().parse(d))).length, "control: a formula that is markup is found");
 });
 
-// guards: src/sidebar/export/export.ts citedMath, writeAnswer
+// guards: src/sidebar/export/export.ts writeAnswer
 test("the same arrangements around a cited formula, read by GitHub's reader", { skip: NO_GFM }, () => {
     assert.deepEqual(formulaMakes(formulasArranged(6000, inFile), readAsGitHub), [], `seed ${SEED}`);
 });
@@ -501,9 +557,8 @@ test("the same arrangements around a cited formula, read by GitHub's reader", { 
 // guards: src/sidebar/format.ts, the typesetter's options
 test("a formula's own commands make no link, picture or style in the print document", () => {
     for (const v of ["\\href{https:x.example}{x}", "\\href{javascript:alert(1)}{x}", "\\href{x.example}{x}", "\\url{x.example}", "\\includegraphics{x.png}", "\\htmlStyle{color:red}{x}"]) {
-        assert.ok(typeset(v), `control: ${v} is written as a formula`);
         const doc = new JSDOM(printed(`$${v}$`)).window.document;
-        assert.ok(doc.querySelector(".katex"), `control: ${v} is typeset`);
+        assert.ok(!doc.querySelector(".katex") && doc.body.textContent.includes(`$${v}$`), `${v} shows its source`);
         assert.deepEqual([...doc.querySelectorAll("a, img, [href], [src], [style*='color:red']")].map((e) => e.outerHTML), [], v);
     }
 });

@@ -255,6 +255,66 @@ test("a list row with the hover card in place still opens its session on click, 
     store.stop?.();
 });
 
+// --- "Needs you" holds only what this device may answer ---
+
+/** The list drawn over one runtime with `grants`, holding one pending-approval session in a group: where its row is. */
+async function needsYouWith(grants, over = {}, self) {
+    const { JSDOM } = await import("jsdom");
+    const { createRequire } = await import("node:module");
+    const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { pretendToBeVisual: true, url: "https://chat.test/" });
+    for (const k of ["localStorage", "window", "document", "Node", "FileReader", "Event", "HTMLElement"]) {
+        Object.defineProperty(globalThis, k, { value: dom.window[k], configurable: true, writable: true });
+    }
+    const { h, render } = createRequire(import.meta.url)("preact");
+    const { SessionList } = await import("../src/chat/session-list.tsx");
+    const { ChatStore } = await import("../src/chat/chat-store.ts");
+    const { FakeHost } = await import("../src/chat/fake-host.ts");
+    const { sessionGroups } = await import("../src/chat/view-mode.tsx");
+    const fake = new FakeHost({ ...(self ? { self } : {}), runtimes: [rt({ grants })], sessions: [{ summary: row({ status: "waiting", pendingApprovals: 1, lastTs: Date.now() - 60_000, ...over }) }] });
+    const store = new ChatStore(fake);
+    store.start();
+    await new Promise((r) => setTimeout(r, 150));
+    const before = sessionGroups.value;
+    sessionGroups.value = [{ id: "g1", title: "Fares", color: "blue", folded: false, keys: ["local:a1b2c3d4"] }];
+    const host = dom.window.document.getElementById("root");
+    try {
+        render(h(SessionList, { store, activeKey: null, narrow: false, onStart() {}, gear: null, gearWide: null }), host);
+        await new Promise((r) => setTimeout(r, 50));
+        const rows = [...host.querySelectorAll("button.chat-row")];
+        assert.equal(rows.length, 1, "the row is drawn once");
+        return {
+            needsYou: !!rows[0].closest(".chat-needs-you"),
+            section: !!host.querySelector(".chat-needs-you"),
+            group: rows[0].closest("[data-group]")?.getAttribute("data-group") ?? null,
+        };
+    } finally {
+        render(null, host);
+        store.stop?.();
+        sessionGroups.value = before;
+    }
+}
+const inNeedsYou = { needsYou: true, section: true, group: null };
+const inItsGroup = { needsYou: false, section: false, group: "g1" };
+
+test("a watch-only runtime's waiting session is not in Needs you: it stays in its group", async () => {
+    assert.deepEqual(await needsYouWith([{ scope: "view" }]), inItsGroup);
+});
+
+test("a device that may answer the approval has the session in Needs you", async () => {
+    assert.deepEqual(await needsYouWith([{ scope: "view" }, { scope: "approve" }]), inNeedsYou);
+});
+
+test("an approve grant over sessions this device started counts those and no others", async () => {
+    const self = { id: "this-phone", kind: "device", name: "This phone" };
+    const grants = [{ scope: "view" }, { scope: "approve", sessions: "started" }];
+    assert.deepEqual(await needsYouWith(grants, { startedBy: self }, self), inNeedsYou);
+    assert.deepEqual(await needsYouWith(grants, { startedBy: { id: "laptop", kind: "local", name: "Laptop" } }, self), inItsGroup);
+});
+
+test("an expired approve grant leaves the session out of Needs you", async () => {
+    assert.deepEqual(await needsYouWith([{ scope: "view" }, { scope: "approve", expires: Date.now() - 1000 }]), inItsGroup);
+});
+
 // --- the resources and usage tabs: usage totals, the chart's geometry, the scope override, and the tab drawn with and without a panel ---
 
 const use = (p, c, over = {}) => ({ promptTokens: p, completionTokens: c, totalTokens: p + c, ...over });
@@ -484,6 +544,71 @@ test("the usage chart reads one call: the pointer snaps to the nearest, arrows s
     render(null, host);
     await tick();
     assert.equal(cursorTip.value, null);
+});
+
+// --- the running token totals: on the Summary tab, and off the calm page's composer line ---
+
+test("the summary tab's Tokens line sums the finished calls and the streaming one, moves with rev, and is absent with nothing reported", async () => {
+    const { JSDOM } = await import("jsdom");
+    const { createRequire } = await import("node:module");
+    const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { pretendToBeVisual: true, url: "https://chat.test/" });
+    for (const k of ["localStorage", "window", "document", "Node", "FileReader", "Event", "HTMLElement"]) {
+        Object.defineProperty(globalThis, k, { value: dom.window[k], configurable: true, writable: true });
+    }
+    const { h, render } = createRequire(import.meta.url)("preact");
+    const { SessionSummaryPage, tokenTotalsWords } = await import("../src/chat/session-summary.tsx");
+    const { sessionMap, rev } = await import("../src/sidebar/store.ts");
+    const host = dom.window.document.getElementById("root");
+    const tick = () => new Promise((r) => setTimeout(r, 30));
+    const line = () => host.querySelector('.sum-line[data-field="tokens"] dd')?.textContent ?? null;
+    const draw = () => render(h(SessionSummaryPage, { s: row(), rt: rt(), title: "t" }), host);
+    const sess = { hash: "local:a1b2c3d4", kind: "agent", model: "m", config: { model: "m" }, turns: [], steps: [] };
+    try {
+        draw(); await tick();
+        assert.equal(line(), null, "a session this page has not read: no line");
+        sessionMap.set("local:a1b2c3d4", sess); rev.value++; await tick();
+        assert.equal(line(), null, "no call has reported: no line, never a zero");
+        sess.liveStream = { step: 1, tokens: 7 }; rev.value++; await tick();
+        assert.equal(line(), "7 out", "the first call streaming: what went in is not known yet");
+        sess.liveStream = null;
+        sess.steps.push({ step: 1, ts: 1000, usage: use(525_000, 6_000) }, { step: 2, ts: 2000, usage: use(735, 190) }); rev.value++; await tick();
+        assert.equal(line(), `${(525735).toLocaleString()} in, ${(6190).toLocaleString()} out`);
+        sess.liveStream = { step: 3, tokens: 10 }; rev.value++; await tick();
+        assert.equal(line(), `${(525735).toLocaleString()} in, ${(6200).toLocaleString()} out`, "it moves while the run goes on");
+        assert.equal(host.querySelectorAll('.sum-line[data-field="tokens"] dt')[0].textContent, "Tokens");
+        assert.equal(tokenTotalsWords(undefined), null);
+    } finally { render(null, host); sessionMap.delete("local:a1b2c3d4"); }
+});
+
+test("the composer's token totals are drawn in the dev view and the panel's focus mode, not on the calm page, where the gauge stays", async () => {
+    const { JSDOM } = await import("jsdom");
+    const { createRequire } = await import("node:module");
+    const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { pretendToBeVisual: true, url: "https://chat.test/" });
+    for (const k of ["localStorage", "window", "document", "Node", "FileReader", "Event", "HTMLElement"]) {
+        Object.defineProperty(globalThis, k, { value: dom.window[k], configurable: true, writable: true });
+    }
+    const { h, render } = createRequire(import.meta.url)("preact");
+    const { RunStatsBar } = await import("../src/sidebar/transcript/agent-detail.tsx");
+    const { UsageBar } = await import("../src/sidebar/transcript/usage.tsx");
+    const { focusMode, rev } = await import("../src/sidebar/store.ts");
+    const host = dom.window.document.getElementById("root");
+    const root = dom.window.document.documentElement;
+    const tick = () => new Promise((r) => setTimeout(r, 30));
+    const s = { hash: "a1b2c3d4", kind: "agent", model: "m", config: { model: "m" }, turns: [], steps: [{ step: 1, ts: 1000, usage: use(1200, 34) }] };
+    const was = focusMode.value;
+    const draw = async (calm, focus) => {
+        root.toggleAttribute("data-calm", calm); focusMode.value = focus; rev.value++;
+        render(h("div", null, h(RunStatsBar, { s }), h(UsageBar, { s })), host);
+        await tick();
+        assert.ok(host.querySelector(".usage-gauge"), "the context gauge is drawn in every view");
+        return host.querySelector(".run-stats")?.textContent ?? "";
+    };
+    try {
+        assert.match(await draw(false, false), /in.*out/, "dev view");
+        assert.match(await draw(false, true), /in.*out/, "the panel's focus mode");
+        assert.doesNotMatch(await draw(true, true), /\bin\b|\bout\b/, "the calm chat page");
+        assert.match(await draw(false, false), /in.*out/, "and back again");
+    } finally { render(null, host); focusMode.value = was; root.removeAttribute("data-calm"); }
 });
 
 // --- the files tab: what a session's files take, the folders on disk, and the largest files once asked ---

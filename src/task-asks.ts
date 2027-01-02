@@ -67,8 +67,22 @@ export function taskAskLook(ask: HeldTaskAsk, at: { live: boolean; now: number }
     return "settled";
 }
 
+/**
+ * Whether a task ask that is `lost` on this surface (its turn has ended there) still waits for the person at its runtime:
+ * unsettled, inside its time, and the runtime says a task of the run is running. The session's status does not say: a
+ * turn ends while the cell it detached goes on.
+ * @param ask the held ask
+ * @param at whether the runtime reports a running task for the run (absent: this surface cannot say, read as no), and the time
+ */
+export function taskAskWaitsElsewhere(ask: HeldTaskAsk, at: { tasksRun: boolean | undefined; now: number }): boolean {
+    return at.tasksRun === true && taskAskLook(ask, { live: true, now: at.now }) === "waiting";
+}
+
 /** What a reader says of a waiting task ask that no answer can reach (`lost`). */
 export const TASK_ASK_LOST = "This question can no longer be answered.";
+
+/** What a surface with no card for it says of a task ask its cell still waits on ({@link taskAskWaitsElsewhere}). */
+export const TASK_ASK_ELSEWHERE = "Still waiting for approval. Answer it in the browser that runs this session.";
 
 /** What a task ask that ended for a reason this reader does not know says (`ended`): nothing more is invented. */
 export const TASK_ASK_ENDED = "Ended.";

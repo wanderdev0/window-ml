@@ -12,7 +12,7 @@ import { PageGone, SendStopped, forgetPageBuilt, forgetPageBuiltTab, movePageBui
 import { dropAllLocalTools, localToolTexts } from "./sw/sw-local-tools";
 import { invocationInfo } from "./sw/sw-invocation";
 import { onIsolatedMessage, pageApproved } from "./sw/sw-isolated-exec";
-import { onMlCall } from "./sw/sw-ml-wire";
+import { onMlCall, onMlStopped } from "./sw/sw-ml-wire";
 import { forgetHandOverTab, handOverOnCommit, handOverOnRevoke } from "./sw/nav-handover";
 import { changesSiteAccess, grantableOrigin, originOf, type SiteEdit } from "./site-access";
 import { requestAccess, decideRequest, waitingRequests } from "./sw/sw-access-requests";
@@ -28,8 +28,9 @@ import { browserInfo, cropDataUrl } from "./util";   // the fork's settings sche
 import { workerRaster } from "./raster";
 import { holdCardFocus } from "./sw/card-focus-hold";   // our card leaves the keyboard alone while a trusted click is sent
 import { ensureDebuggerAttached, releaseDebugger, cdpClick, cdpScreenshot } from "./sw/sw-cdp";   // CDP/debugger layer (strict-CSP exec, trusted click/type, host-grant-free screenshot)
-import { CAPTURE_RETRIES, CAPTURE_RETRY_MS, captureOwnTab, captureShowingTab, NOT_SHOWING } from "./sw/sw-capture";
+import { CAPTURE_RETRIES, CAPTURE_RETRY_MS, captureOwnTab, captureShowingTab, NOT_SHOWING, whileTabUncovered } from "./sw/sw-capture";
 import { coveredNow, placementRefusal, placementText, PrivacyRefused, sessionCovered, tabCovered } from "./sw/sw-privacy";
+import { warmRunCover } from "./sw/run-covered";
 import { PlacementRefused } from "./privacy-placement";
 import { buildWorkerTools, workerSpend, runChat } from "./sw/worker-tools";
 import { captureRunTab, workerShot, workerVisionChat, dropAllVisionMemory } from "./sw/worker-vision";   // the worker's vision pieces, test-only until a tool uses them
@@ -46,6 +47,7 @@ import { energyRequest, cutOpenStretches, watchPower, watchSpot } from "./sw/sw-
 import { pythonNamespaceDropped, configureSessionCommands, filesCommitted, handleSessionTitle, ingestSessionEvent, sessionPageMoved, sessionPageGone, keepSession, liveHeldSessions, sessionsLoaded, localRuntimeId, saveChatSession, senderPage, serveSessionsPort, sessionServer, runOriginOf, sessionStorageStats, sessionStore, storageReport, pageMayAdd, workerClaimOf } from "./sw/sw-sessions";   // the cross-tab session index the chat page reads
 import { backupAction, backupFailure } from "./sw/sw-backup";   // backup and restore, for Settings
 import { archiveCall, folderAction } from "./sw/sw-archive";   // the session archive's folder, for Settings
+import { startVarsSweep } from "./sw/sw-vars-life";   // the names `ml.vars` kept for a session nothing holds
 import { startFilesSweep } from "./sw/sw-agent-files";   // the sweep of run-made files no session holds
 import { ensureHubRuntime, hubDevices, hubLog, hubState, revokeHubDevice, stopHubRuntime } from "./sw/sw-hub";   // this browser as a runtime on a hub
 import { housekeeping, handleHousekeepingReport, handleHousekeepingDump, handleJobsDump, senderOrigin } from "./sw/sw-housekeeping";
@@ -60,7 +62,7 @@ import { syncPresence, isVisible, presence, injectRunTools, injectPageScripts, S
 import { reloadCrashed } from "./sw/sw-crash-reload";   // the Reload beside a turn a page crash ended
 import { answerGate, answerRefusal, type AnswerGate } from "./sw/sw-answer-gate";
 import { toAsker } from "./sw/top-frame";
-import { isExtensionSender, senderFacts, editSiteAccess, pageRefusal, agentRefusal, readSiteLists, selfApprovalFacts, senderSelfApproves, siteLevels, siteSchemaReady, upgradeNotice, dismissUpgradeNotice } from "./sw/sw-site-access";
+import { isExtensionSender, senderFacts, editSiteAccess, coveredPageRefusal, pageRefusal, agentRefusal, readSiteLists, selfApprovalFacts, senderSelfApproves, siteLevels, siteSchemaReady, upgradeNotice, dismissUpgradeNotice } from "./sw/sw-site-access";
 import { POLICIES_CHANGED } from "./policies-changed";
 import { policiesReady, onPoliciesChanged, forgetRunPolicies, addGlobalPolicy, editPolicy, removePolicy, policyView, sessionPolicies, removeFromSession, savedPoliciesUnread, isFilesRule } from "./sw/sw-policies";
 import { POLICY_LABEL_MAX, POLICY_SOURCE_MAX } from "./sw/policy-valid";
@@ -100,8 +102,10 @@ import { bookChunk } from "./sw/sw-mount-book";
 import { pythonPrewarm, pythonExec, pythonInterrupt, relayPyStdout, deletePythonRun, dropPythonLibraries, pythonReaped, filesAttached, filesSecretForms, filesSpliced, filesQuota, filesLost, pythonStarted, pythonDone } from "./sw/sw-python";
 import { focusLineFor } from "./sw/sw-focus";
 import { chatFileHashFor, chatFileOf, chatHashFor, dropChatFile, holdChatFile, openChatPage } from "./sw/sw-open-chat";
-import { eventSession, withoutPageWhy, WORKER_ONLY_KINDS, type WorkerClaim } from "./event-admission";   // what a page may add to a session the worker speaks for
+import { eventSession, withoutAskValues, withoutPageWhy, WORKER_ONLY_KINDS, type WorkerClaim } from "./event-admission";   // what a page may add to a session the worker speaks for
 import { withoutStepEdits } from "./session/step-edits";   // a page's dump carries no step's `edits`
+import { withoutStepNames } from "./session/step-names";   // nor a cell's `names`
+import "./sw/sw-step-names";   // registers for a detached cell's names
 import { fetchUrlFor, pageFetchCaller } from "./sw/sw-fetch-url";
 import { watchRedirects } from "./sw/sw-redirects";
 import { fetchImageDataUrl } from "./sw/sw-image-fetch";
@@ -156,6 +160,13 @@ void hydrationDone.then(() => restoreReleases());
 // The value store's idle sweep: now, and on an alarm, since a worker evicted mid-run never releases what its session held.
 void finishOpenFileDeletes();   // the attached files whose delete the last worker did not finish
 startValueSweeps(liveHeldSessions);   // its first pass releases held rows no session can end any more
+// The sweep of `ml.vars`: what holds a session is asked as for its files, and a source that cannot answer drops nothing.
+startVarsSweep(async () => {
+    const [live, tasks, loaded] = await Promise.all([liveHeldSessions(), taskRunIdsStrict(), sessionsLoaded]);
+    if (!loaded) throw new Error("the session index is not loaded");
+    const withTask = new Set(tasks);
+    return (s) => live(s) || withTask.has(s) || !!sessionServer.index.get(s);
+});
 // The sweep of unheld run-made files: a backstop for the deletes a stopped worker never finished (FILE_ATTACHMENTS.md).
 startFilesSweep({
     live: liveHeldSessions,
@@ -799,6 +810,9 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             // A hidden one gets it only for a run still going on this tab, put in now, before the answer; a finished run
             // is not reason enough, so its page stays hidden.
             const doc = typeof sender.documentId === "string" ? sender.documentId : undefined;
+            // The pages of the runs resumed below are judged first, so that their turns' synchronous reads find the answer (gate 6).
+            const warm = tabId != null ? resumeIds.map((runId) => warmRunCover(runId, tabId)).filter((w) => !!w) : [];
+            if (warm.length) await Promise.all(warm);
             const shown = await presence(sender.url ?? sender.tab?.url).catch(() => "hidden" as const);
             let open = shown === "full";
             if (!open) {
@@ -980,7 +994,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             if (p.op === "add") {
                 const source = str(p.source, POLICY_SOURCE_MAX), label = str(p.label, POLICY_LABEL_MAX);
                 const consumer = p.consumer === "sh" || p.consumer === "setting" || p.consumer === "page" ? p.consumer : p.consumer === undefined || p.consumer === "fetch" ? "fetch" : undefined;
-                if (!source || !label || !effect || !consumer) { sendResponse({ error: "a policy needs an effect (allow, deny or ask), a label and its code" }); return; }
+                if (!source || !label || !effect || !consumer) { sendResponse({ error: 'a policy needs an effect (allow, deny or ask), a "Label" and a "Rule"' }); return; }
                 addGlobalPolicy({ consumer, effect, source, label });
             } else if (p.op === "edit") {
                 const id = str(p.id, 100);
@@ -1084,13 +1098,13 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         if (!isExtensionSender(sender)) { sendResponse({ error: "refused" }); return; }
         const p = (message.payload || {}) as { op?: unknown; id?: unknown };
         void (async () => {
-            let restarted: number | undefined;
+            let restarted: number | null | undefined;
             if (p.op === "remove") {
                 if (typeof p.id !== "string" || !(await removeLibrary(p.id))) { sendResponse({ error: "no such library" }); return; }
                 restarted = await dropPythonLibraries();
             } else if (p.op !== undefined && p.op !== "list") { sendResponse({ error: "unknown op" }); return; }
             await librariesReady;
-            sendResponse({ data: { libraries: storedLibraries(), ...(restarted !== undefined ? { restarted } : {}) } });
+            sendResponse({ data: { libraries: storedLibraries(), ...(restarted === null ? { restartFailed: true } : restarted !== undefined ? { restarted } : {}) } });
         })().catch((e) => sendResponse({ error: (e as Error)?.message || String(e) }));
         return true;
     }
@@ -1223,6 +1237,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
     // One `ml` call over the wire from a client the worker opened (sw-ml-wire.ts): answered by the sender and the handle,
     // never the run id. Not in HANDLE_MAP, so a page cannot start it, and a tab's sender never matches a client.
     if (message.type === "ML_CALL") return onMlCall(message, sender, sendResponse);
+    if (message.type === "ML_STOPPED") { onMlStopped(message, sender); return false; }
     // A page-side tool of a background-hosted run calling `ml.dereference`. Answered only for a run WE are
     // hosting, from that run's own pointer store — the resolver the loop handed us at start (tokenSink).
     // A stored table's columns (`t.col(…)` on a stored table's facade, POINTER_VALUES slice 7). Answered only for a run WE
@@ -1584,7 +1599,9 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
                 tabId: tabId ?? null,
                 // Nor a start card's notice: it names the ask a decision is keyed by, which is the person's to answer.
                 // Nor a step's `edits`, the person's diff rows of their files (step-edits.ts): a page gets nothing of them.
-                debug: tabId != null ? (await pageDebugDump(tabId, sender.origin)).map(withoutStepEdits) : [],
+                // Nor which names a cell set (step-names.ts): the panel's alone.
+                // Nor what a cell's variables held at a call that asked.
+                debug: tabId != null ? (await pageDebugDump(tabId, sender.origin)).map((e) => withoutStepNames(withoutAskValues(withoutStepEdits(e)))).filter((e) => e !== null) : [],
                 frames: recentFrames(),
                 stream: resourceStreamStatus(),
                 ps: await listLoadedModels().catch(() => null),
@@ -1728,9 +1745,9 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         const doCapture = () => sender.tab
             ? (sender.tab.id != null ? captureOwnTab(sender.tab.id, undefined, null) : Promise.reject(new Error(NOT_SHOWING)))
             : captureShowingTab();
-        (async () => {
+        const tabId = sender.tab?.id;
+        const take = async (): Promise<{ data: string } | { error: string }> => {
             const cfg = await getConfig();
-            const tabId = sender.tab?.id;
             // PREFER CDP when it's enabled: Page.captureScreenshot captures the SAME viewport at the SAME device
             // pixel ratio as captureVisibleTab (verified: 800x600@2 → 1600x1200), so the coordinate math is
             // identical — but it works on strict / "On click" pages with NO host grant (the debugger is exempt,
@@ -1738,15 +1755,15 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             // once per run (reused), so a multi-look run shows the infobar steadily rather than per-shot.
             let cdpErr = "";
             if (cfg.cdp && tabId != null) {
-                const shot = await cdpScreenshot(tabId, null);
-                if ("ok" in shot) { sendResponse({ data: shot.dataUrl }); return; }
+                const shot = await cdpScreenshot(tabId, false, null);
+                if ("ok" in shot) return { data: shot.dataUrl };
                 cdpErr = shot.error;   // attach conflict (real DevTools open) / no debugger permission → fall back below
             }
             // Fallback (CDP off, or its attach failed): captureVisibleTab. Chrome RATE-LIMITS it (~2/sec —
             // MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND); a burst of look()/locate() trips a TRANSIENT quota error
             // the model can't act on, so wait out the ~1s window and retry a few times before surfacing it.
             for (let attempt = 0; ; attempt++) {
-                try { sendResponse({ data: await doCapture() }); return; }
+                try { return { data: await doCapture() }; }
                 catch (err) {
                     const emsg = (err as Error)?.message || String(err);
                     if (/MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND/i.test(emsg) && attempt < CAPTURE_RETRIES) {
@@ -1760,17 +1777,19 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
                         const cdpNote = cdpErr
                             ? ` The debugger route (CDP) is enabled but couldn't attach here (${cdpErr}) — close Chrome DevTools on this tab if it's open, then retry.`
                             : " Easiest fix: enable \"Debugger-based actions (CDP)\" in window.ml Settings → Advanced — then look/locate screenshot via the debugger (exempt from site access), exactly how exec works here.";
-                        sendResponse({ error:
+                        return { error:
                             `Can't screenshot this page — captureVisibleTab needs "On all sites" access; a per-site grant like this host does NOT enable it.${cdpNote} ` +
                             "Alternatively set the extension's site access to \"On all sites\" (right-click the toolbar icon → \"This can read and change " +
                             "site data\" → \"On all sites\"). Then ask me to look again."
-                        });
-                        return;
+                        };
                     }
-                    sendResponse({ error: emsg }); return;
+                    return { error: emsg };
                 }
             }
-        })();
+        };
+        // A page's own tab is judged as the router judged it, by its id, for as long as the capture takes.
+        void (tabId == null ? take() : whileTabUncovered(tabId, take)).catch((e) => ({ error: (e as Error)?.message || String(e) }))
+            .then((r) => sendResponse(r ?? { error: coveredPageRefusal(sender) }));
         return true;
 
     } else if (message.type === "SAVE_SESSION") {
@@ -1850,6 +1869,8 @@ chrome.runtime.onConnect.addListener((port) => {
 // worker cost latency rather than history.
 chrome.runtime.onConnect.addListener((port) => {
     if (port.name !== "ml-resource") return;
+    // The extension's own pages alone, the sidebar's frame inside a tab included (so by its URL, not by having no tab).
+    if (!isExtensionSender(port.sender)) { port.disconnect(); return; }
     subscribeResourceEvents(port);
 });
 

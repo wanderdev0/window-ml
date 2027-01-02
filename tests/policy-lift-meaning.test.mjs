@@ -54,10 +54,13 @@ const POOL = {
     path: ["/w", "/w/a", "/w/a/b", "/wa"], url: ["https://a.example/x", "https://a.example/x/y", "https://b.example/"],
 };
 
+/** Instants the time compares and the calls' own times are drawn from, few enough that they often meet. */
+const TIMES = ["2026-01-31T18:00:00Z", "2026-01-31T18:00:01Z", "2026-06-30T00:00:00Z"];
+
 /** Every shape the writer notes; the reach row holds each one to a floor, and noting one that is not here throws. */
 const SHAPES = ["string length", "string index", "element length", "element index", "list length", "list as text", "prefix by place", "list index",
     "shadowed name", "negation", "nested quantifier or list", "guarded argument", "guarded resource", "effect query",
-    "constant first", "const helper"];
+    "constant first", "const helper", "time"];
 
 /** Writes sources over one consumer's facts, noting in `shapes` which shapes each one has. */
 function writer(rand, root) {
@@ -124,6 +127,12 @@ function writer(rand, root) {
         note("effect query");
         return pick([() => `${c}.effects.has(${q(pick(PAIR.fields.op.values))})`, () => `${c}.effects.has(${q(pick(PAIR.fields.op.values))}, ${q(pick(PAIR.fields.res.fields.kind.values))})`, () => `${c}.effects.uses(${q(pick(POOL.str.filter(Boolean)))})`])();
     }
+    /** A compare with the time, its instant now and then on the left; a time is written in the compare, so never as a helper. */
+    function time(c) {
+        note("time");
+        const op = pick(["<", "<=", ">", ">="]), t = q(pick(TIMES));
+        return rand() < 0.67 ? `${c}.now ${op} ${t}` : `${t} ${op} ${c}.now`;
+    }
     /** A condition over the call `c`. */
     function cond(c, depth, nested = false) {
         const roll = rand();
@@ -132,6 +141,7 @@ function writer(rand, root) {
         if (depth > 0 && roll < 0.31) return `(${cond(c, depth - 1, nested)} ? ${cond(c, depth - 1, nested)} : ${cond(c, depth - 1, nested)})`;
         if (roll < 0.36) return guarded(c);
         if (roll < 0.4) return effect(c);
+        if (roll < 0.43 && !nested) return time(c);
         const all = walk(root.fields, c), lists = all.filter(isList), f = pick(rand() < 0.65 ? lists : all);
         if (isList(f) && nested) note("nested quantifier or list");
         return isList(f) ? list(...f, c, depth) : scalar(...f, false);
@@ -164,7 +174,8 @@ const run = (fn, view) => { try { return !!fn(view); } catch (e) { return /^Cann
 /** A source as a function, its const helpers in a scope of their own. */
 const compile = (src) => { const i = src.indexOf("(c) =>"); return (0, eval)(`(() => { ${src.slice(0, i)}return ${src.slice(i)}; })()`); };
 const TABLES = ["sh", "fetch"];
-const calls = (rand, root, n) => Array.from({ length: n }, () => asView(facts(rand, root)));
+/** The calls, each judged at a time of its own: `now` stands beside the facts, where the plain JavaScript reads it. */
+const calls = (rand, root, n) => Array.from({ length: n }, () => ({ ...asView(facts(rand, root)), now: TIMES[Math.floor(rand() * TIMES.length)] }));
 
 /** The generated sources that lift, for one table, made once: each with its tree and the source rendered from it. */
 const made = Object.fromEntries(TABLES.map((name) => {
@@ -193,7 +204,7 @@ const REGEX_ONLY = /^\(c\) => (\/\^(?:\\.|[^/\\])*\/)\.test\(c\.argv\[(\d)\]\)$/
 function agree({ src, tree, rendered }, root, over, count) {
     const a = compile(src), b = compile(rendered), only = REGEX_ONLY.exec(src);
     for (const c of over) {
-        const x = run(a, c), y = run(b, c), t = evalTree(tree, c, root);
+        const x = run(a, c), y = run(b, c), t = evalTree(tree, c, root, c.now);
         assert.deepEqual([y, t], [x, x], `${src}\nstored as ${rendered}\non ${JSON.stringify({ ...c, effects: c.effects.unknown ? "unknown" : c.effects.pairs })}\nwritten ${x}, stored ${y}, tree ${t}`);
         count[x]++;
         if (only && c.argv.length <= Number(only[2]) && x === true) count["a regex on a missing argument that matches"]++;
@@ -231,7 +242,11 @@ test("every form of a fixed list that lifts says the same as written, as stored 
     let lifted = 0;
     for (const src of FORMS) { const { tree } = liftPolicy(src, "sh"); if (!tree) continue; lifted++; agree({ src, tree, rendered: renderPredicate(tree, "sh") }, root, over, count); }
     assert.deepEqual([FORMS.length, new Set(FORMS).size], [1099, 1099]);
-    assert.ok(lifted >= 150, String(lifted));
+    // pin: a number with a leading zero is not read, so the forms written with `00` never lift.
+    const zeros = FORMS.filter((src) => src.includes(" 00") || src.includes("00 "));
+    assert.equal(zeros.length, 48);
+    for (const src of zeros) assert.match(liftPolicy(src, "sh").why, /a number with a leading zero is not supported/, src);
+    assert.ok(lifted >= 140, String(lifted));
     console.log(`  fixed list: ${FORMS.length} forms, ${lifted} lift, ${JSON.stringify(count)}`);
 });
 
@@ -369,6 +384,7 @@ const MAKES = {
     under: (e) => [`${e}.startsWith("/w/")`, `${e}.startsWith("https://a.example/")`, `${e}.endsWith(".a.example")`],
     startsWith: (e) => [`${e}.startsWith("g")`], argCount: (e) => [`${e}.length === 1`],
     some: (e) => [`${e}.some((x) => true)`], every: (e) => [`${e}.every((x) => true)`],
+    time: () => [`c.now < "${TIMES[0]}"`],
     has: () => ['c.effects.has("read")'], uses: () => ['c.effects.uses("g")'], unknown: () => ["c.effects.unknown"],
 };
 /** A place without its index, so argv's arguments are one place. */

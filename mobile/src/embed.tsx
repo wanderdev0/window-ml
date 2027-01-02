@@ -52,6 +52,10 @@ export type AgentTargetPick = { kind: "tab"; tabId: number } | { kind: "blank"; 
 /** A pairing call's answer: its value, or the reason in the page's words. */
 export type PairingAnswer<T = unknown> = { ok: true; value: T } | { ok: false; error: string };
 
+/** What the page says of a search beside its rows: lines about the devices it did not hear from, and the words for an
+ *  empty list (absent: the screen's own; "": none). */
+export interface SearchSaid { notes?: string[]; empty?: string }
+
 /** What the screens can do. */
 export interface EmbedApi extends EmbedState {
     /** Open a session; `approval` also brings its pending approval on screen. */
@@ -99,7 +103,7 @@ export interface EmbedApi extends EmbedState {
      * the page already holds comes first, then what the runtimes answer); `more()` asks for the next page, and `stop()`
      * ends it. An empty query lists everything, newest first, which is how the list's older sessions are reached.
      */
-    search(query: string, runtime: string | null, onPage: (rows: ListedSession[], more: boolean, error?: string) => void): { more(): void; stop(): void };
+    search(query: string, runtime: string | null, onPage: (rows: ListedSession[], more: boolean, said: SearchSaid) => void): { more(): void; stop(): void };
     /** Tell the page the theme and insets. */
     theme(msg: Extract<ToWeb, { type: "theme" }>["theme"]): void;
     /** Call one of the page's pairing methods (src/native/pairing-bridge.ts). */
@@ -182,7 +186,7 @@ export function EmbedProvider({ children }: { children: ReactNode }) {
     const pendingStorage = useRef(new Map<string, (r: { storage: RuntimeStorageView | null; error?: string }) => void>());
     const pendingTabs = useRef(new Map<string, (r: { tabs: TabInfo[] | null; groups: TabGroupInfo[]; withheld: number; error?: string }) => void>());
     const pendingChrome = useRef(new Map<string, (c: SessionChrome | null) => void>());
-    const searches = useRef(new Map<string, (rows: ListedSession[], more: boolean, error?: string) => void>());
+    const searches = useRef(new Map<string, (rows: ListedSession[], more: boolean, said: SearchSaid) => void>());
     const queue = useRef<string[]>([]);
     const readyRef = useRef(false);
 
@@ -234,7 +238,7 @@ export function EmbedProvider({ children }: { children: ReactNode }) {
             case "notice": setState((s) => ({ ...s, notice: { id: Date.now(), text: m.text, tone: m.tone } })); return;
             case "sent": { const r = pendingSent.current.get(m.id); pendingSent.current.delete(m.id); r?.(m); return; }
             case "models": { const rs = pendingModels.current.get(m.runtime) ?? []; pendingModels.current.delete(m.runtime); rs.forEach((r) => r(m.models)); return; }
-            case "searchResult": { searches.current.get(m.id)?.(m.rows, m.more, m.error); return; }
+            case "searchResult": { searches.current.get(m.id)?.(m.rows, m.more, { notes: m.notes, empty: m.empty }); return; }
             case "pairingInfo": setState((s) => ({ ...s, pairingInfo: m.info })); return;
             case "pairingResult": {
                 const r = pendingPairing.current.get(m.id);

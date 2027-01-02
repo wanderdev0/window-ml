@@ -3,6 +3,9 @@
 Each notebook has a generator beside it (`make-<name>.py`, the file to edit) and its pinned inputs under
 `data/<name>/`.
 
+- [regression-baseline.ipynb](regression-baseline.ipynb): the regression suite on four local models, 2026-12-31, 10 runs
+  a cell: pass rates with exact intervals, the smallest drop a later run could show, steps, tokens, and the three runs
+  that never reached the model and were replaced. Generator: `make-regression-baseline.py`.
 - [links-prompt.ipynb](links-prompt.ipynb): LINKS.md open question 1, whether one sentence in the system prompt makes
   models write `window-ml:` links to a setting: link rate, whether the address resolves, the right place and the exact
   row per model and arm, the control, and the sentence's tokens per call. Generator: `make-links-prompt.py`.

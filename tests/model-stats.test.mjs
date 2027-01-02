@@ -4,6 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert";
 const M = await import("../src/sidebar/resource/model-stats.ts");
+const { foldSpend } = await import("../src/session/spend-fold.ts");
 
 const usage = (p, c, extra = {}) => ({ promptTokens: p, completionTokens: c, totalTokens: p + c, ...extra });
 
@@ -804,4 +805,60 @@ test("ml.sh: a call from a host that reported nothing draws no figure, never 0 B
     assert.equal(shCallText({ program: "ls", durationMs: 12, peakFootprint: 0 }), "peak 0 B", "a reported zero is still a reading");
     assert.equal(shStep(undefined).shCalls, undefined, "a step with no ml.sh call carries no key");
     assert.equal(shStep([]).shCalls, undefined);
+});
+
+// --- a step's subUsage is the run's tally SO FAR: each delegated call is counted and drawn once ---
+
+/** A delegated call to the reader, finished at `ts`. */
+const subCall = (ts, prompt) => ({ model: "v", ts, ms: 100, prompt, completion: 1 });
+/** The run's tally after `calls`, as a step records it. */
+const tallyOf = (...calls) => {
+    const prompt = calls.reduce((n, c) => n + c.prompt, 0), completion = calls.length;
+    return { prompt, completion, calls: calls.length,
+             byModel: [{ model: "v", prompt, completion, calls: calls.length }], calls_: calls };
+};
+const look = (seq, ts, subUsage) => ({ seq, step: seq, ts, tool: "look", toolMs: 100, subUsage });
+const run = (...steps) => ({ kind: "agent", hash: "t", model: "d", steps });
+const ledger = (...steps) => { const v = M.usageByModel([run(...steps)]).v; return [v.inTokens, v.outTokens, v.calls]; };
+/** Each sub-call span as [id, when it finished, its prompt tokens], in time order. */
+const lane = (...steps) => M.eventsFrom([run(...steps)]).filter((e) => e.kind === "embed")
+    .sort((a, b) => a.until - b.until).map((e) => [e.id, e.until, e.cost.inTokens]);
+
+const A = subCall(1000, 10), B = subCall(2000, 20), C = subCall(3000, 40);
+
+test("cumulative tallies: the ledger counts each call once and the lane draws it under the first step holding it", () => {
+    const steps = [look(1, 1100, tallyOf(A)), look(2, 2100, tallyOf(A, B)), look(3, 3100, tallyOf(A, B))];
+    assert.deepEqual(ledger(...steps), [30, 2, 2]);
+    assert.deepEqual(lane(...steps), [["step:t:1:sub0", 1000, 10], ["step:t:2:sub1", 2000, 20]]);
+});
+
+test("a tally that started again is a new stretch, counted and drawn from its beginning", () => {
+    const steps = [look(1, 1100, tallyOf(A)), look(2, 2100, tallyOf(A, B)), look(3, 3100, tallyOf(C))];
+    assert.deepEqual(ledger(...steps), [70, 3, 3]);
+    assert.deepEqual(lane(...steps), [["step:t:1:sub0", 1000, 10], ["step:t:2:sub1", 2000, 20], ["step:t:3:sub0", 3000, 40]]);
+});
+
+test("overlapping steps: the latest record by time is the total, and the ids hold when it arrives", () => {
+    const second = look(2, 1100, tallyOf(A));
+    assert.deepEqual(lane(second), [["step:t:2:sub0", 1000, 10]]);
+    const first = look(1, 2100, tallyOf(A, B));
+    assert.deepEqual(ledger(first, second), [30, 2, 2]);
+    assert.deepEqual(lane(first, second), [["step:t:2:sub0", 1000, 10], ["step:t:1:sub1", 2000, 20]]);
+});
+
+test("a late total put on the last step: each earlier call keeps its first parent", () => {
+    const steps = [look(1, 1100, tallyOf(A)), look(2, 2100, tallyOf(A, B)), look(3, 2500, tallyOf(A, B))];
+    const folded = foldSpend(steps, tallyOf(A, B, C));
+    assert.deepEqual(ledger(...folded), [70, 3, 3]);
+    assert.deepEqual(lane(...folded), [["step:t:1:sub0", 1000, 10], ["step:t:2:sub1", 2000, 20], ["step:t:3:sub2", 3000, 40]]);
+});
+
+test("a tally with only byModel is counted from it, once", () => {
+    const only = (prompt, calls) => ({ byModel: [{ model: "v", prompt, completion: calls, calls }] });
+    assert.deepEqual(ledger(look(1, 1100, only(10, 1)), look(2, 2100, only(30, 2))), [30, 2, 2]);
+});
+
+test("a record with no tool span does not take a call away from the step that draws it", () => {
+    const thought = { step: 1, ts: 1050, subUsage: tallyOf(A) };
+    assert.deepEqual(lane(thought, look(1, 1100, tallyOf(A))), [["step:t:1:sub0", 1000, 10]]);
 });

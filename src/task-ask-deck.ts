@@ -37,6 +37,17 @@ export function deckOrder(asks: readonly HeldTaskAsk[], prevFront: string | unde
     return [front, ...cards.filter((a) => a !== front)];
 }
 
+/**
+ * The deck's cards as it draws them next, so the deck's counter and the numbers on the code cannot disagree: {@link deckOrder}
+ * behind the anchored front while the shown card still waits, else the order of a new deck. Reads, never writes.
+ * @param asks the run's waiting asks
+ * @param ui the deck's `anchor` and `shown` tasks, absent for a deck not drawn yet
+ */
+export function deckCards(asks: readonly HeldTaskAsk[], ui: { anchor?: string; shown?: string }): HeldTaskAsk[] {
+    const order = deckOrder(asks, ui.anchor);
+    return ui.shown !== undefined && order.some((a) => a.task.id === ui.shown) ? order : deckOrder(asks, undefined);
+}
+
 /** The deck's front card as the hold reads it: which ask, when it became the front, and whether the person moved it there. */
 export interface DeckFront { askId: string; changedAt: number; byPerson: boolean }
 

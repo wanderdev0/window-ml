@@ -15,7 +15,6 @@ import type { AnswerMedia } from "../contract/contract-render";
 import type { PageReadRequest, PageToolEnvelope } from "../contract/contract-messages";
 import { pageTable } from "../ml/ml-python";
 import { runOffered } from "../ml/ml-offer";
-import type { SubcallUsage } from "../contract/contract-debug";
 import { hintSession } from "../contract/contract-run";
 import { outputCapEscalated } from "../contract/contract-pointers";
 import { pageWorldRefusal } from "../tools/tool-details";
@@ -35,7 +34,7 @@ import { evalReadonly, Denied } from "../readonly-exec";
 import { leftFromPage, namesInPage, type NamesToPage } from "../readonly-exec/names-wire";
 import { makeStreamSender } from "./stream-sender";
 import { formatReadonlyExec, readonlyRefused } from "./approval";
-import { subcallUsage, emitDebug } from "../bus";
+import { takeSubcallUsage, emitDebug, enterDelegatedCall } from "../bus";
 import { defineState, readState, readableMembers } from "../state-registry";
 import { pageHostedAnswer } from "./page-run-state";
 import { type ChannelMessage, onIsolated, toIsolated } from "../page-channel";
@@ -43,24 +42,17 @@ import { surveyWhere } from "../tools/exec-trace";
 import { fetchFieldHint } from "../ml/fetch-field-hint";
 import type { StoredReadPlan } from "../table/table-plan";
 
-/** The delegated vision-sub-call tokens `fn` spent, as a DELTA around the page-side meter (bus.ts). The
- *  background loop can't read the page's accumulator, so each delegated tool call reports its own spend and
- *  the SW sums them per turn. Undefined when nothing was delegated (keeps the envelope clean). */
-async function withSubUsage<T extends PageToolEnvelope>(fn: () => Promise<T>): Promise<T> {
-    const before = subcallUsage();
-    const env = await fn();
-    const after = subcallUsage();
-    const sub: SubcallUsage = { prompt: after.prompt - before.prompt, completion: after.completion - before.completion, calls: after.calls - before.calls };
-    // Per-model DELTA too, so the background tally can attribute the spend (chat_metadata "which model cost
-    // what") on the delegated path — not just the page loop. after minus before, per model, calls>0 only.
-    const b = new Map((before.byModel || []).map(x => [x.model, x]));
-    const byModel = (after.byModel || []).map(a => {
-        const prev = b.get(a.model);
-        return { model: a.model, prompt: a.prompt - (prev?.prompt || 0), completion: a.completion - (prev?.completion || 0), calls: a.calls - (prev?.calls || 0) };
-    }).filter(d => d.calls > 0);
-    if (byModel.length) sub.byModel = byModel;
-    if (sub.calls > 0) env.subUsage = sub;
-    return env;
+/** Answer a delegated call with what the page's meter (bus.ts) has counted since its last report: the background loop
+ *  can't read the meter, so it sums these. It is not that call's own spend where calls overlap, and the total is right.
+ *  Undefined when nothing was delegated (keeps the envelope clean). */
+async function withSubUsage<T extends PageToolEnvelope>(runId: string, fn: () => Promise<T>): Promise<T> {
+    const answered = enterDelegatedCall(() => runs.has(runId));
+    try {
+        const env = await fn();
+        const sub = takeSubcallUsage();
+        if (sub) env.subUsage = sub;
+        return env;
+    } finally { answered(); }
 }
 
 /** One active agent run's page-side state: its toolset by name. The designated answer (nodes, media,
@@ -71,6 +63,7 @@ export interface PageRun {
     driverSees?: boolean;          // does the driver see natively (native vs delegated look/locate feedback)
     visionModel?: string | null;   // the resolved vision reader — both carried onto the delegated ToolContext
     byWorker?: boolean;            // the worker drives the run; otherwise a page built it, and it has no `ml.current`
+    adopted?: boolean;             // the run came to this document: no caller here waits for its turn
     geo?: PageGeometry;            // the run's page geometry, answering the worker's vision host (made on first use)
 }
 
@@ -149,22 +142,24 @@ export function getRun(runId: string): PageRun | undefined { return runs.get(run
  *  executeTool already validates args + catches errors (never throws), so this only reduces the
  *  envelope: real nodes → a count, and an answer-capable tool's nodes are stashed page-side. */
 const VERIFY_TEXT_MAX = 8000;   // cap the navigate verify:"text" Markdown so a big page can't flood the turn
-/** The Stop of each run's read-only survey in flight on this page, by run id: the worker's `CANCEL_TOOL_IN_PAGE`,
- *  relayed as `PAGE_TOOL_CANCEL`, aborts it and the interpreter is not resumed again. The page can post that message
- *  too; all it can do with it is refuse its own survey, which then asks the person (docs/dev/readonly-exec.md). */
-const surveyStops = new Map<string, AbortController>();   // state: plumbing
+/** The read-only surveys in flight on this page, each with its run and the id the worker gave it: the worker's
+ *  `CANCEL_TOOL_IN_PAGE`, relayed as `PAGE_TOOL_CANCEL`, aborts one and its interpreter is not resumed again. The page can
+ *  post that message too; all it can do with it is refuse its own survey, which then asks the person (docs/dev/readonly-exec.md). */
+const surveysInFlight = new Map<AbortController, { runId: string; survey?: string }>();   // state: plumbing
 
-/** Stop run `runId`'s read-only survey in flight on this page, if one is: what `PAGE_TOOL_CANCEL` does. */
-export const stopSurvey = (runId: string): void => { surveyStops.get(runId)?.abort(); };
+/** What `PAGE_TOOL_CANCEL` does: stop run `runId`'s read-only surveys in flight on this page, or only the one named. */
+export const stopSurvey = (runId: string, survey?: string): void => {
+    for (const [stop, at] of surveysInFlight) if (at.runId === runId && (survey === undefined || at.survey === survey)) stop.abort();
+};
 
 /** A tool of a BACKGROUND-hosted run, executed in the page. Every model call made on its behalf — the tool's
  *  own, and the verify captures below that call vision directly — is labelled as part of the run that caused it
  *  (RequestHint: `use: "agent"`, the run's session). */
-export async function runDelegatedTool(runId: string, name: string, args: Record<string, unknown>, opts: { names?: NamesToPage; renderOnly?: boolean; readonlyTry?: boolean; precheck?: boolean; verifyAt?: { x: number; y: number }; verifyViewport?: boolean; verifyText?: "strip" | "all"; verifyPipe?: string; verifyElement?: string; verifyFocus?: boolean; verifyInWorker?: boolean; reads?: PreRead[]; answerShape?: AnswerShapeItem[]; answerSelect?: AnswerArgs; geometry?: GeometryRequest; pageRead?: PageReadRequest; crossOriginWord?: boolean; onStream?: (text: string, ts?: number) => void } = {}): Promise<PageToolEnvelope> {
+export async function runDelegatedTool(runId: string, name: string, args: Record<string, unknown>, opts: { names?: NamesToPage; survey?: string; renderOnly?: boolean; readonlyTry?: boolean; precheck?: boolean; verifyAt?: { x: number; y: number }; verifyViewport?: boolean; verifyText?: "strip" | "all"; verifyPipe?: string; verifyElement?: string; verifyFocus?: boolean; verifyInWorker?: boolean; reads?: PreRead[]; answerShape?: AnswerShapeItem[]; answerSelect?: AnswerArgs; geometry?: GeometryRequest; pageRead?: PageReadRequest; crossOriginWord?: boolean; onStream?: (text: string, ts?: number) => void } = {}): Promise<PageToolEnvelope> {
     return withRunSession(hintSession(runId), () => runDelegatedToolIn(runId, name, args, opts));
 }
 
-async function runDelegatedToolIn(runId: string, name: string, args: Record<string, unknown>, opts: { names?: NamesToPage; renderOnly?: boolean; readonlyTry?: boolean; precheck?: boolean; verifyAt?: { x: number; y: number }; verifyViewport?: boolean; verifyText?: "strip" | "all"; verifyPipe?: string; verifyElement?: string; verifyFocus?: boolean; verifyInWorker?: boolean; reads?: PreRead[]; answerShape?: AnswerShapeItem[]; answerSelect?: AnswerArgs; geometry?: GeometryRequest; pageRead?: PageReadRequest; crossOriginWord?: boolean; onStream?: (text: string, ts?: number) => void } = {}): Promise<PageToolEnvelope> {
+async function runDelegatedToolIn(runId: string, name: string, args: Record<string, unknown>, opts: { names?: NamesToPage; survey?: string; renderOnly?: boolean; readonlyTry?: boolean; precheck?: boolean; verifyAt?: { x: number; y: number }; verifyViewport?: boolean; verifyText?: "strip" | "all"; verifyPipe?: string; verifyElement?: string; verifyFocus?: boolean; verifyInWorker?: boolean; reads?: PreRead[]; answerShape?: AnswerShapeItem[]; answerSelect?: AnswerArgs; geometry?: GeometryRequest; pageRead?: PageReadRequest; crossOriginWord?: boolean; onStream?: (text: string, ts?: number) => void } = {}): Promise<PageToolEnvelope> {
     const run = runs.get(runId);
     if (!run) return { result: `Error: no active agent run "${runId}" on this page (it may have ended).`, noRun: true };
     // A worker-built run's `answer` tool runs in the worker, and asks the page only for a selector's elements: this
@@ -239,7 +234,7 @@ async function runDelegatedToolIn(runId: string, name: string, args: Record<stri
         const ctx = toolContext(run.byName, run.model ?? null, null, run.driverSees ?? false, run.visionModel ?? null);
         const ml = (typeof window !== "undefined" ? window.ml : null) as unknown as import("../contract").MlApi;
         if (!ml) return { result: "" };
-        return withSubUsage(async () => {
+        return withSubUsage(runId, async () => {
             const v = await captureVerify(pageVisionHost(ml), ctx, null, "navigated");
             return { result: v.content || "", image: v.image, imageLabel: v.imageLabel, feedback: v.feedback };
         });
@@ -251,7 +246,7 @@ async function runDelegatedToolIn(runId: string, name: string, args: Record<stri
         const ctx = toolContext(run.byName, run.model ?? null, null, run.driverSees ?? false, run.visionModel ?? null);
         const ml = (typeof window !== "undefined" ? window.ml : null) as unknown as import("../contract").MlApi;
         if (!ml) return { result: "" };
-        return withSubUsage(async () => {
+        return withSubUsage(runId, async () => {
             const host = pageVisionHost(ml);
             if (opts.verifyElement) {
                 const v = await captureVerifyElement(host, ctx, opts.verifyElement!, "typed");
@@ -271,7 +266,7 @@ async function runDelegatedToolIn(runId: string, name: string, args: Record<stri
         const ml = (typeof window !== "undefined" ? window.ml : null) as unknown as import("../contract").MlApi;
         if (!ml) return { result: "" };
         // captureVerify makes a delegated describe sub-call for a text-only driver → meter its spend.
-        return withSubUsage(async () => {
+        return withSubUsage(runId, async () => {
             const v = await captureVerify(pageVisionHost(ml), ctx, { x: opts.verifyAt!.x, y: opts.verifyAt!.y }, "clicked");
             return { result: v.content || "", image: v.image, imageLabel: v.imageLabel, feedback: v.feedback };
         });
@@ -308,7 +303,7 @@ async function runDelegatedToolIn(runId: string, name: string, args: Record<stri
         // A `world` this page's run cannot give (an isolated one) is never surveyed here in the main world: the precheck refuses it.
         if (pageWorldRefusal((args as { world?: unknown }).world)) return { result: "", readonly: false };
         const stop = new AbortController();
-        surveyStops.set(runId, stop);
+        surveysInFlight.set(stop, { runId, ...(opts.survey ? { survey: opts.survey } : {}) });
         // The worker's: which names the script may read here and which it leaves (names-wire.ts). None for a page-built run.
         const names = opts.names ? namesInPage(opts.names) : undefined;
         const namesLeft = () => (names?.left ? { names: leftFromPage(names.left) } : {});
@@ -341,12 +336,12 @@ async function runDelegatedToolIn(runId: string, name: string, args: Record<stri
             const { in: renderIn } = descriptorFor(tool, { result: msg }, args);
             return { result: msg, renderIn, renderOut: { type: "exec-out" as const, error: `${errText(e)}${where}`, ...(at ? { errorLine: at } : {}) }, readonly: true, ...namesLeft() };
         } finally {
-            if (surveyStops.get(runId) === stop) surveyStops.delete(runId);
+            surveysInFlight.delete(stop);
         }
     }
     // A tool (look/locate, or click/type/wait with verify) may make its own delegated vision sub-calls —
-    // meter their spend as a delta so the background loop can tally it (the page meter it can't read).
-    return withSubUsage(async () => {
+    // report their spend so the background loop can tally it (the page meter it can't read).
+    return withSubUsage(runId, async () => {
         // The BACKGROUND-hosted path: the loop (and therefore the pointer store) lives in the service worker
         // while this tool runs in the page, so `ml.dereference` inside an approved exec has to ring back. Same
         // reverse channel the live-output stream uses, keyed by runId. Binding it here (rather than exposing a
@@ -425,11 +420,12 @@ export function envelopeFrom(tool: MlTool, args: Record<string, unknown>, env: A
 export function installToolDelegation(): void {
     onIsolated(async (event: ChannelMessage) => {
         if (!event.data || event.data.type !== "PAGE_TOOL_RUN") return;
-        const { callId, runId, name, args, reads, renderOnly, readonlyTry, precheck, verifyAt, verifyViewport, verifyText, verifyPipe, verifyElement, verifyFocus, verifyInWorker: inWorker, stream, finish, answerShape, answerSelect, geometry, pageRead, crossOriginWord, names } = event.data as { names?: NamesToPage; crossOriginWord?: boolean; verifyInWorker?: boolean; answerShape?: AnswerShapeItem[]; answerSelect?: AnswerArgs; geometry?: GeometryRequest; pageRead?: PageReadRequest; callId: string; runId: string; name: string; args: Record<string, unknown>; reads?: PreRead[]; renderOnly?: boolean; readonlyTry?: boolean; precheck?: boolean; verifyAt?: { x: number; y: number }; verifyViewport?: boolean; verifyText?: "strip" | "all"; verifyPipe?: string; verifyElement?: string; verifyFocus?: boolean; stream?: boolean; finish?: boolean };
+        const { callId, runId, name, args, reads, renderOnly, readonlyTry, precheck, verifyAt, verifyViewport, verifyText, verifyPipe, verifyElement, verifyFocus, verifyInWorker: inWorker, stream, finish, ifLeft, answerShape, answerSelect, geometry, pageRead, crossOriginWord, names, survey } = event.data as { names?: NamesToPage; survey?: unknown; crossOriginWord?: boolean; verifyInWorker?: boolean; answerShape?: AnswerShapeItem[]; answerSelect?: AnswerArgs; geometry?: GeometryRequest; pageRead?: PageReadRequest; callId: string; runId: string; name: string; args: Record<string, unknown>; reads?: PreRead[]; renderOnly?: boolean; readonlyTry?: boolean; precheck?: boolean; verifyAt?: { x: number; y: number }; verifyViewport?: boolean; verifyText?: "strip" | "all"; verifyPipe?: string; verifyElement?: string; verifyFocus?: boolean; stream?: boolean; finish?: boolean; ifLeft?: boolean };
         // The END of a turn of a run the WORKER holds (sw-run-host.ts): it ends the run's registration here, as the page
         // path's caller does. Nothing of the run comes with it (the worker keeps the run's answer), and nothing goes back.
         if (finish) {
-            endRun(runId);
+            // `ifLeft`: only where no caller waits for the turn, since a waiting one takes the record itself.
+            if (!ifLeft || runs.get(runId)?.adopted) endRun(runId);
             toIsolated({ type: "PAGE_TOOL_RESULT", callId, envelope: { result: "" } });
             return;
         }
@@ -446,15 +442,16 @@ export function installToolDelegation(): void {
             try { toIsolated({ type: "PAGE_TOOL_STREAM", runId, chunk, ts, ...(skipped ? { skipped } : {}) }); } catch { /* non-cloneable → drop */ }
         }) : null;
         const onStream = sender ? (chunk: string, ts?: number) => sender.push(chunk, ts) : undefined;
-        const envelope = await runDelegatedTool(runId, name, args || {}, { reads: Array.isArray(reads) ? reads : [], renderOnly: !!renderOnly, readonlyTry: !!readonlyTry, precheck: !!precheck, verifyAt, verifyViewport: !!verifyViewport, verifyText, verifyPipe, verifyElement, verifyFocus, verifyInWorker: inWorker === true, ...(Array.isArray(answerShape) ? { answerShape } : {}), ...(answerSelect && typeof answerSelect === "object" ? { answerSelect } : {}), ...(geometry && typeof geometry === "object" ? { geometry } : {}), ...(pageRead && typeof pageRead === "object" ? { pageRead } : {}), ...(crossOriginWord === true ? { crossOriginWord: true } : {}), ...(names && typeof names === "object" ? { names } : {}), onStream });
+        const envelope = await runDelegatedTool(runId, name, args || {}, { reads: Array.isArray(reads) ? reads : [], renderOnly: !!renderOnly, readonlyTry: !!readonlyTry, precheck: !!precheck, verifyAt, verifyViewport: !!verifyViewport, verifyText, verifyPipe, verifyElement, verifyFocus, verifyInWorker: inWorker === true, ...(Array.isArray(answerShape) ? { answerShape } : {}), ...(answerSelect && typeof answerSelect === "object" ? { answerSelect } : {}), ...(geometry && typeof geometry === "object" ? { geometry } : {}), ...(pageRead && typeof pageRead === "object" ? { pageRead } : {}), ...(crossOriginWord === true ? { crossOriginWord: true } : {}), ...(names && typeof names === "object" ? { names } : {}), ...(typeof survey === "string" ? { survey } : {}), onStream });
         sender?.flush();   // the last lines go out BEFORE the result, which supersedes the live view
         toIsolated({ type: "PAGE_TOOL_RESULT", callId, envelope });
     });
     // STOP of a survey in flight (content.ts relays the worker's CANCEL_TOOL_IN_PAGE): only the named run's.
     onIsolated((event: ChannelMessage) => {
         if (!event.data || event.data.type !== "PAGE_TOOL_CANCEL") return;
-        const { runId } = event.data as { runId?: unknown };
-        if (typeof runId === "string") stopSurvey(runId);
+        const { runId, survey } = event.data as { runId?: unknown; survey?: unknown };
+        // One that names a survey stops that one or nothing, never the run's others.
+        if (typeof runId === "string" && (survey === undefined || typeof survey === "string")) stopSurvey(runId, survey);
     });
     // THE STATE INSPECTOR'S READ of this page's realm (sw-run-state.ts): content.ts relays RUN_STATE_IN_PAGE as
     // PAGE_STATE_READ, and the members this bundle declares answer for the run. Only the page's own: the worker reads

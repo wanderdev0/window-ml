@@ -871,7 +871,11 @@ write anywhere else, the root and the person's files (`attached/`), is refused w
 (item 2); a delete follows `ml.files.remove`'s rule (below), which
 keeps a cited file's frozen version (none under `agent/` is cited today: "Cited under `agent/`", in "Open"). A
 write member in a survey takes the survey out of the dialect, as any other
-effect does. Extending the dialect carries what docs/dev/readonly-exec.md, "The rule for extending the dialect",
+effect does. BUILT for the reads that answer data: `readFile` with a text encoding, `readdir`, `stat`,
+`lstat`, `access`, `realpath` and `statfs` (docs/dev/readonly-exec.md, "ml.fs in a survey"). Not in the dialect, so each
+asks: `readFile` without an encoding (it answers bytes), and `open`, `opendir`, `createReadStream` and so
+`handle.readLines`, which hand out a live handle. The rows below on a handle after `close` and on `readLines` are
+therefore rows that each is not in the dialect. Extending the dialect carries what docs/dev/readonly-exec.md, "The rule for extending the dialect",
 requires: adversarial tests that try to reach a write, a path outside the session, a handle used after `close`, and a
 method smuggled as a value (`ml.fs.readFile` passed as a callback), each `NotInDialect`, `Denied` or inert; halting
 tests (`readLines` over a file growing while it is read, a `readdir` recursion over a deep tree); a `CONVERTS` or
@@ -1574,8 +1578,8 @@ are what the model reads.
    and reads the bytes from the offscreen document's own value store, held rows of that session only.
 2. `ml.fs` read members in the isolated world, the routing, the red-team pass, and the Node parity corpus for the
    read members, landing with every exec that names `ml.fs` asking; the dialect entry with its tests follows the hide
-   rule (ruling 34, "The gate"). Must not break: `ml.current`'s and `ml.sh`'s routing rows. BUILT (#2083), but for
-   the dialect entry.
+   rule (ruling 34, "The gate"). Must not break: `ml.current`'s and `ml.sh`'s routing rows. BUILT (#2083), and the
+   dialect entry for the reads that answer data ("The gate").
 3. `ml.fs` write members, the quota setting, and the parity corpus extended to them. BUILT: the reader's write side,
    the store of run-made files and the quota setting, so Python's writes land. BUILT 2026-12-07, switched on with the
    name changes: the `ml.fs` file writes and their parity rows ("Writes", "Deferred"). BUILT 2026-12-16: the name

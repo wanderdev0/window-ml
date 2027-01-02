@@ -9,7 +9,8 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
+const PAGE_RUN = runIdOf("pagerun-fl");
 const { IDBFactory } = require("fake-indexeddb");
 
 const T = { timeout: 30000 };
@@ -119,7 +120,7 @@ test("a page-built run's fetch_url is not offered expect_ms: the page runs it, s
         onTabMessage: async (_t, msg) => (msg.type === "RUN_TOOL_IN_PAGE" && msg.payload.finish ? { result: "" } : undefined),
     });
     const tools = [{ name: "fetch_url", description: "Fetch a URL.", parameters: { type: "object", properties: { url: { type: "string" } } }, requiresApproval: true, capabilities: [] }];
-    void bg.send({ type: "START_RUN", payload: { runId: "pagerun-fl", task: "t", systemPrompt: "sys", tools, model: "m", think: null, maxSteps: 5, surface: "off",
+    void bg.send({ type: "START_RUN", payload: { runId: PAGE_RUN, task: "t", systemPrompt: "sys", tools, model: "m", think: null, maxSteps: 5, surface: "off",
         rebuild: { toolNames: ["fetch_url"], model: "m", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: false } } }, fromTab);
     await until(() => seen.length >= 1);
     const fetchUrl = seen[0].tools.map((t) => t.function).find((t) => t.name === "fetch_url");

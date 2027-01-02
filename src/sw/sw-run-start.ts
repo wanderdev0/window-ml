@@ -35,6 +35,7 @@ import { storeHeld } from "./sw-values";
 import { originOf } from "../site-access";
 import { siteDecision } from "./sw-site-access";
 import { ingestSessionEvent, keepSession, noteSession } from "./sw-sessions";
+import { forgetVars } from "./sw-vars-life";
 import { forgetAgentFiles, seedAgentFilesForTest } from "./sw-agent-files";
 import { workerMl } from "./worker-ml";
 import { noteWorkerVision } from "./run-vision";
@@ -55,7 +56,7 @@ import { toPageUi } from "./sw-side-panel";
 import { resetTaskChain, setTaskTurnHost, taskTurnHasWork } from "./sw-tasks";
 import { isNoTab, NO_TAB_NAV_CLAUSE, noTabExecClause } from "./no-tab";
 import { refreshTaskRow } from "./sw-task-rows";
-import { shownUrl } from "./sw-privacy";
+import { shownUrl, warmRunCover } from "./run-covered";
 import { placementRefusal } from "./sw-privacy";
 import { readPageTools, storedPageTools } from "./page-tools-read";
 import { PlacementRefused } from "../privacy-placement";
@@ -108,6 +109,7 @@ export async function startUserRun(tabId: number, req: UserRunRequest, opts: { k
     // Minted before the task is framed: an attached PDF is held for this session, and its outline names its pointer.
     const runId = shortHash();
     try {
+        await forgetVars(runId);   // a new run starts with no `ml.vars`, whatever an earlier one left under this id
         if (opts.agentFiles) await seedAgentFilesForTest(runId, opts.agentFiles);
         return await startMinted(tabId, tab, url, ml, runId, req, checked.files, opts);
     } catch (e) {
@@ -158,7 +160,7 @@ async function startMinted(tabId: number, tab: chrome.tabs.Tab | undefined, url:
     const names = asm.toolset.map((t) => t.name);
     // The tab read at each use: the run host re-points the tools when the run moves or its tab is replaced (retabWorkerRun).
     const tabNow = (): number => workerRunTab(runId) ?? tabId;
-    registerLocalTools(runId, [...asm.toolset.filter((t) => !!t.remote), ...buildWorkerTools(runId, tabId, () => pageUrlShown(tabNow(), url), names, pyMediaFor(runId, tabNow), shellOn)],
+    registerLocalTools(runId, [...asm.toolset.filter((t) => !!t.remote), ...buildWorkerTools(runId, tabId, () => pageUrlShown(runId, tabNow(), url), names, pyMediaFor(runId, tabNow), shellOn)],
         { model: asm.runModel, driverSees: asm.driverSees, visionModel: asm.runVisionModel });
     // Marked worker-built BEFORE its id reaches the page (the push below carries it): from then on a page's own
     // START_RUN, RESUME_RUN or INJECT_MESSAGE naming it is refused, so the page cannot host its own run under the hash
@@ -188,6 +190,7 @@ async function startMinted(tabId: number, tab: chrome.tabs.Tab | undefined, url:
         throw e;
     }
     const surface: StartRunPayload["surface"] = cfg.debugMode === "overlay" || cfg.debugMode === "devtools" ? cfg.debugMode : "off";
+    await warmRunCover(runId, tabId, [url]);   // the turn's synchronous reads of its page find privacy's answer (gate 6)
     const payload: StartRunPayload = {
         ...startPayload(asm, {
             runId, systemPrompt: asm.systemPrompt, pageContext: scrubbedContext(scrub, capPageContext(adopted.pageInfo, true, await cutSnapshot() ?? undefined)), think: null, ...(opts.sampling ? { sampling: opts.sampling } : {}),
@@ -484,7 +487,8 @@ async function actOnRun(hold: SendHold, hash: string, action: "send" | "continue
     if (action === "send" && !typed.trim() && !attached.length && !checked.files && !body.elementContext) return "none";
     // The images go where the run's first turn's went: to a driver that sees, or as the reader's notes. Decided before
     // anything is announced or held, so a refusal (vision not known, no reader) reaches the sender and nothing is sent.
-    const routed = attached.length ? await routeTurnImages(workerMl(shownUrl(tabId, tabPageUrl.get(tabId) || "")), attached, turnVision(hash)) : {};
+    if (attached.length) await warmRunCover(hash, tabId);
+    const routed = attached.length ? await routeTurnImages(workerMl(shownUrl(hash, tabId, tabPageUrl.get(tabId) || "")), attached, turnVision(hash)) : {};
     // The files, and a long paste, held as this message's pointers before anything is announced: a PDF that will not
     // read refuses the message whole. They are this message's only once it is delivered (a steer or a turn): on any
     // other outcome the pointers this call added are taken back off the shelf, and the run's count and payload are left
@@ -580,6 +584,7 @@ async function actOnRun(hold: SendHold, hash: string, action: "send" | "continue
                 throw e;
             }
             // A turn started for a task never runs on an empty inbox: its result may have been read while the page was adopted.
+            await warmRunCover(hash, tabId);
             if (startedBy && !await startedBy.ready()) { endStart(hash, starting); return takeBack("none"); }
             unstopped();
             if (starting.signal.aborted) { endStart(hash, starting); return takeBack("none"); }

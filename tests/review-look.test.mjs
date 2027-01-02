@@ -21,7 +21,7 @@ import { OFF_CAPTURE } from "../src/util.ts";
 import { LOOK_NO_VISION } from "../src/sw/worker-look.ts";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 
 const T = { timeout: 30000 };
 const plain = (x) => JSON.parse(JSON.stringify(x ?? null));
@@ -160,7 +160,7 @@ async function run({ calls, page = () => undefined, geometry = () => {}, preview
     if (builtBy === "worker") {
         ({ hash } = await bg.context.__mlStartUserRunForTest(SITE.id, { task: "do it", surface: "hud", maxSteps: 40 }, { approvalRouting: "both" }));
     } else {
-        hash = "page-run";
+        hash = runIdOf("page-run");
         const tool = (name) => ({ name, description: name, parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: name === "look" ? ["vision"] : [] });
         const vision = pageVision ?? { driverSees: model === "vlm-driver", visionModel: model === "vlm-driver" ? model : "reader-vl" };
         void bg.send({ type: "START_RUN", payload: { runId: hash, task: "do it", systemPrompt: "sys", tools: pageTools.map(tool), model, think: null, maxSteps: 40, surface: "off",

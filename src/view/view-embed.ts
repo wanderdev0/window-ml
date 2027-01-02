@@ -30,6 +30,8 @@ export const VIEW_WHY_MAX_CHARS = 200;
 export interface StepWithViews {
     seq?: number;
     step?: number;
+    /** When the step's last event came (epoch ms). */
+    ts?: number;
     views?: readonly ViewRecord[];
 }
 
@@ -37,18 +39,20 @@ export interface StepWithViews {
  * The record of the view an embed names, from this run's own steps: the one whose id is what `viewId` mints from it. A
  * reference with an id's form is an id and never a name. Any other is a name, cleaned as the compile cleaned it: the LATEST
  * view so named, of those compiled by the time of the message that embeds it, so a name used again leaves an earlier message's
- * view as it was. A name has no authority of its own: its record passes the same id check.
+ * view as it was. A detached call's view counts from when it ARRIVED (`ViewRecord.arrived`), not from its step: a task that
+ * ends after an answer changes nothing in that answer, and one stamped the same moment counts as after it. A name has no authority of its own: its record passes the same id check.
  * @param {readonly StepWithViews[]} steps The run's steps.
  * @param {string} runHash The run's hash, as the worker minted with it.
  * @param {string} ref The view id or name the embed wrote, without `@view:`.
  * @param {number} [atStep] The step the embedding message arrived at (`answers[].atStep`); without it every step counts.
+ * @param {number} [atTs] When the embedding message came (epoch ms), which a detached call's view is placed by.
  * @returns {ViewRecord | null} The record, or null when no step of the run compiled that view.
  */
-export function findViewRecord(steps: readonly StepWithViews[], runHash: string, ref: string, atStep?: number): ViewRecord | null {
+export function findViewRecord(steps: readonly StepWithViews[], runHash: string, ref: string, atStep?: number, atTs?: number): ViewRecord | null {
     const clean = cleanViewName(ref);
     if (!clean) return null;
     const name = isTokenShape(clean) ? undefined : clean;
-    let found: { r: ViewRecord; seq: number } | null = null;
+    let found: { r: ViewRecord; seq: number; ts?: number } | null = null;
     for (const s of steps) {
         if (typeof s.seq !== "number" || !Array.isArray(s.views)) continue;
         for (const r of s.views) {
@@ -56,7 +60,11 @@ export function findViewRecord(steps: readonly StepWithViews[], runHash: string,
             if (viewId({ runHash, seq: s.seq, n: r.n }, r.template, r.handle) !== r.view) continue;
             if (name === undefined) return r;
             if (atStep !== undefined && typeof s.step === "number" && s.step > atStep) continue;
-            if (!found || s.seq > found.seq || (s.seq === found.seq && r.n > found.r.n)) found = { r, seq: s.seq };
+            if (atTs !== undefined && r.arrived !== undefined && r.arrived >= atTs) continue;
+            // In step order, except where either came late: then in the order they reached the run.
+            const ts = r.arrived ?? s.ts;
+            const byTime = found && (r.arrived !== undefined || found.r.arrived !== undefined) && ts !== undefined && found.ts !== undefined && ts !== found.ts;
+            if (!found || (byTime ? ts! > found.ts! : s.seq > found.seq || (s.seq === found.seq && r.n > found.r.n))) found = { r, seq: s.seq, ts };
         }
     }
     return found?.r ?? null;
@@ -68,10 +76,11 @@ export function findViewRecord(steps: readonly StepWithViews[], runHash: string,
  * @param {readonly (StepWithViews & { token?: string })[]} steps The session's steps.
  * @param {string} runHash The run's hash, as the worker minted with it.
  * @param {number} [atStep] The step the embedding message arrived at, as {@link findViewRecord} takes it.
+ * @param {number} [atTs] When the embedding message came, as {@link findViewRecord} takes it.
  * @returns {(ref: string, asOutput: boolean) => boolean} The gate.
  */
-export const ownViews = (steps: readonly (StepWithViews & { token?: string })[], runHash: string, atStep?: number) => (ref: string, asOutput: boolean): boolean =>
-    !(asOutput && steps.some((s) => s.token === ref)) && !!findViewRecord(steps, runHash, ref, atStep);
+export const ownViews = (steps: readonly (StepWithViews & { token?: string })[], runHash: string, atStep?: number, atTs?: number) => (ref: string, asOutput: boolean): boolean =>
+    !(asOutput && steps.some((s) => s.token === ref)) && !!findViewRecord(steps, runHash, ref, atStep, atTs);
 
 /**
  * The origin of the output an embed cites, read from the STORED step the record's handle names: the same class rule the

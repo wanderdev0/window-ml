@@ -27,7 +27,7 @@ import { dirname, join } from "node:path";
 const require = createRequire(import.meta.url);
 const { IDBFactory } = require("fake-indexeddb");
 globalThis.indexedDB = new IDBFactory();
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const T = { timeout: 20000 };
@@ -167,7 +167,7 @@ async function pageRun(extra, calls) {
         },
     });
     const done = bg.send({ type: "START_RUN", payload: {
-        runId: "pagerun9", task: "do it", systemPrompt: "S", tools: PAGE_TOOLS, model: "m", think: null, maxSteps: 4,
+        runId: runIdOf("pagerun9"), task: "do it", systemPrompt: "S", tools: PAGE_TOOLS, model: "m", think: null, maxSteps: 4,
         autoApprovePython: false, autoApproveReadonly: false, surface: "off", pageOrigin: "https://site.example", rebuild: { ...DEPOSIT }, ...extra,
     } }, { tab: { id: 7, url: "https://site.example/page" }, url: "https://site.example/page", origin: "https://site.example", frameId: 0 });
     for (let i = 0; i < 400 && turns <= calls.length; i++) await new Promise((r) => setTimeout(r, 0));
@@ -229,7 +229,7 @@ test("RED TEAM: no page-started message type reaches the task table, and task ac
     assert.deepEqual(hits, {
         "background.ts": ["cancelPageTasks", "detachTask", "taskAction"],
         // settle: closeTurnTasks then endTurnTasksThenRelease; a turn's open: openTasks (the loop's inbox).
-        "sw/sw-run-host.ts": ["closeTurnTasks", "endTurnTasks", "openTasks"],
+        "sw/sw-run-host.ts": ["closeTurnTasks", "endTurnTasks", "endTurnTasks", "openTasks"],
         // leaseCell's leased cell, and the one waiting behind it when its wait becomes a task (the cell queue).
         "sw/sw-python-task.ts": ["detachTask", "detachTask"],
         "sw/sw-exec-task.ts": ["detachTask"],
@@ -266,10 +266,10 @@ test("RED TEAM: no page-started message type reaches the task table, and task ac
         openTabs: [{ id: 7, url: "https://site.example/page", title: "Site" }],
         onFetch: async () => jsonResponse({}),
     });
-    const task = bg.context.__mlDetachTaskForTest("pagerun-task-1", "ml.sh");
+    const task = bg.context.__mlDetachTaskForTest(runIdOf("pagerun-task-1"), "ml.sh");
     const page = { tab: { id: 7, url: "https://site.example/page" }, url: "https://site.example/page", origin: "https://site.example", frameId: 0 };
     for (const type of PAGE_STARTED_TYPES) {
-        const payload = { runId: "pagerun-task-1", id: task.id, taskId: task.id, requestId: task.id, op: "cancel", task: task.id };
+        const payload = { runId: runIdOf("pagerun-task-1"), id: task.id, taskId: task.id, requestId: task.id, op: "cancel", task: task.id };
         await Promise.race([bg.send({ type, payload }, page).catch(() => undefined), wait(50)]);
     }
     task.finish({ status: "done", text: "the real result" });
@@ -326,9 +326,18 @@ test("RED TEAM: a cancel never terminates the page's code: an own frame under a 
         { name: "a frame whose script never parsed and whose url is empty", frames: () => [{ location: { scriptId: "404" } }] },
         { name: "another exec's sourceURL", frames: () => [{ url: execSourceUrl("deadbeef00"), location: { scriptId: "1" } }] },
     ];
+    const own = (tag, scriptId) => ({ scriptId, url: execSourceUrl(tag), executionContextId: 5, executionContextAuxData: { isDefault: false, type: "isolated" } });
+    const pageScript = (url, scriptId) => ({ scriptId, url, executionContextId: 1, executionContextAuxData: { isDefault: true, type: "default" } });
+    const scriptsFor = (c, tag) => {
+        if (c.scripts) return c.scripts(tag);
+        if (c.name.includes("OUTERMOST")) return [pageScript("https://site.example/app.js", "1"), own(tag, "2")];
+        if (c.name.includes("another exec")) return [{ scriptId: "1", url: execSourceUrl("deadbeef00"), executionContextId: 5, executionContextAuxData: { isDefault: false, type: "isolated" } }];
+        return [];
+    };
     for (const c of cases) {
         const { runId, tabId } = fresh();
         const x = leased({ runId, tabId });
+        dbg.scripts = scriptsFor(c, x.ctl().tag);
         const r = await x.p;
         dbg.frames = c.frames(x.ctl().tag);
         sent.length = 0;
@@ -340,6 +349,7 @@ test("RED TEAM: a cancel never terminates the page's code: an own frame under a 
     // Positive control: the task's own tag outermost IS terminated, so the battery above is not inert.
     const { runId, tabId } = fresh();
     const x = leased({ runId, tabId });
+    dbg.scripts = [own(x.ctl().tag, "1")];
     const r = await x.p;
     dbg.frames = [{ url: execSourceUrl(x.ctl().tag), location: { scriptId: "1" } }];
     sent.length = 0;
@@ -355,9 +365,12 @@ test("RED TEAM: a stop is reported as stopped only when the fresh evaluate confi
         { name: "the evaluate throws", evaluate: "throws" },
         { name: "the evaluate never answers", evaluate: "hang" },
     ];
+    const iso = { isDefault: false, type: "isolated" }, pg = { isDefault: true, type: "default" };
+    const ownScript = (tag, scriptId) => ({ scriptId, url: execSourceUrl(tag), executionContextId: 5, executionContextAuxData: iso });
     for (const c of notFree) {
         const { runId, tabId } = fresh();
         const x = leased({ runId, tabId });
+        dbg.scripts = [ownScript(x.ctl().tag, "1")];
         const r = await x.p;
         dbg.frames = [{ url: execSourceUrl(x.ctl().tag), location: { scriptId: "1" } }];
         dbg.evaluate = c.evaluate;
@@ -370,6 +383,10 @@ test("RED TEAM: a stop is reported as stopped only when the fresh evaluate confi
     // The split the other way: a verify that WOULD succeed never sends a terminate when the outermost frame is the page's.
     const { runId, tabId } = fresh();
     const x = leased({ runId, tabId });
+    dbg.scripts = [
+        ownScript(x.ctl().tag, "2"),
+        { scriptId: "1", url: "https://site.example/app.js", executionContextId: 1, executionContextAuxData: pg },
+    ];
     const r = await x.p;
     dbg.frames = [{ url: execSourceUrl(x.ctl().tag), location: { scriptId: "2" } }, { url: "https://site.example/app.js", location: { scriptId: "1" } }];
     dbg.evaluate = "ok";

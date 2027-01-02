@@ -691,3 +691,65 @@ test("the whole-cell state belongs to its card: expand on the first ask's card, 
     assert.equal(toggle(w).textContent.trim(), "Show the whole cell");
     assert.deepEqual(exLines(w), CELL.split("\n").slice(4, 8));
 });
+
+// --- the call's site, marked on the step that started the cell ---
+
+const PYCELL = "import asyncio\nawait ml.sh.run(['one'])\nawait ml.sh.run(['two'])";
+const lineSite = (line) => ({ line, col: 6, endLine: line, endCol: 24 });
+/** `detached` with the cell rendered as python code and its step's row open. */
+async function cellWorld(hash, asks) {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart(hash, "run it"));
+    await w.dispatch(agentStep(hash, 3, { seq: 7, localStep: 2, tool: "python_exec", arguments: { code: PYCELL }, renderIn: { type: "python-in", mode: "script", code: PYCELL }, result: "detached: running as task t1", approval: "sandbox" }));
+    await w.dispatch(agentResult(hash, "started it", 3));
+    for (const a of asks()) await w.dispatch(taskAsk(hash, a));
+    w.shadow.querySelector(".row").click();
+    await w.tick();
+    w.shadow.querySelector(".astep.tool .astep-head").click();
+    await settle(w);
+    return w;
+}
+const inCode = (w, sel) => [...w.shadow.querySelectorAll(`.astep.tool .r-py-in ${sel}`)];
+const hotText = (w) => inCode(w, ".site-box.is-hot").map((e) => e.textContent).join("");
+
+test("a waiting task ask marks its call on the origin step, the card's hover and focus light it, and answering takes it", async () => {
+    const w = await cellWorld("tdkm1", () => [ask(1, { site: lineSite(2) })]);
+    assert.equal(inCode(w, ".site-box").map((e) => e.textContent).join(""), "ml.sh.run(['one'])");
+    assert.equal(inCode(w, ".cline-pause-arrow").length, 1);
+    assert.equal(inCode(w, ".pause-badge").length, 0, "one card: no number");
+    shown(w).dispatchEvent(ev(w, "pointerenter", {}, "Event"));
+    await settle(w);
+    assert.equal(hotText(w), "ml.sh.run(['one'])");
+    shown(w).dispatchEvent(ev(w, "pointerleave", {}, "Event"));
+    await settle(w);
+    assert.equal(hotText(w), "");
+    btn(w, "no").dispatchEvent(ev(w, "focusin", {}, "FocusEvent"));
+    await settle(w);
+    assert.equal(hotText(w), "ml.sh.run(['one'])");
+    await untilUnheld(w);
+    await press(w, btn(w, "yes"));
+    assert.equal(inCode(w, ".site-box").length, 0, "answered here: the mark is gone");
+    assert.equal(inCode(w, ".cline-paused").length, 0);
+});
+
+test("two tasks' marks are numbered as the deck counts them, as outlines, and follow it when the shown card leaves", async () => {
+    const w = await cellWorld("tdkm2", () => [ask(1, { site: lineSite(2) }), ask(2, { site: lineSite(3), expiresAt: Date.now() + 50_000 })]);
+    const badges = () => inCode(w, ".pause-badge.task").map((b) => b.textContent);
+    assert.deepEqual(badges(), ["2", "1"]);
+    assert.equal(count(w), "1 of 2");
+    await next(w);
+    assert.deepEqual(badges(), ["2", "1"], "a move does not renumber");
+    await w.dispatch(taskAsk("tdkm2", ask(1, { state: "allowed", answeredAt: Date.now(), site: lineSite(2) })));
+    await settle(w);
+    assert.equal(inCode(w, ".pause-badge").length, 0);
+    assert.equal(inCode(w, ".site-box").map((e) => e.textContent).join(""), "ml.sh.run(['two'])");
+});
+
+test("a mark goes when its ask expires with no event, though its card is not the one shown", async () => {
+    const w = await cellWorld("tdkm3", () => [ask(1, { site: lineSite(2), expiresAt: Date.now() + 100_000 }), ask(2, { site: lineSite(3), expiresAt: Date.now() + 2500, raisedAt: T0 + 2 })]);
+    await next(w);   // the shown card is ask 1's: the deck's own clock does not run for ask 2
+    assert.equal(shownId(w), aid(1));
+    assert.equal(inCode(w, ".cline-paused").length, 2);
+    await until(w, () => inCode(w, ".cline-paused").length === 1, "the expired ask's mark to go", 6000);
+    assert.equal(inCode(w, ".site-box").map((e) => e.textContent).join(""), "ml.sh.run(['one'])");
+});

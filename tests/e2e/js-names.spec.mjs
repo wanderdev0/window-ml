@@ -157,6 +157,44 @@ for (const how of ["userScripts", "cdp"]) {
             await declareUseDelete(env, "/csp");
         });
 
+        // --- a promise one exec starts and a later one awaits ---
+
+        test("a promise an exec leaves pending runs on, and a later exec awaits its value or catches its error", async () => {
+            const run = await startRun(env);
+            try {
+                const r = await run.turn(
+                    approved(`let settled = 0;
+                        const slow = async (v) => { await new Promise((r) => setTimeout(r, 1500)); settled++; return v };
+                        const p = slow("late");
+                        const bad = slow().then(() => { throw new Error("went wrong") });
+                        bad.catch(() => {});
+                        settled`),
+                    approved("const got = await p; got"),
+                    approved("let why = null; try { await bad } catch (e) { why = e.message } why"),
+                    exec("[settled, got, why].join()"),
+                );
+                expect(value(r[0]), "the first exec ended with both still pending").toBe("0");
+                expect(value(r[1]), r[1]).toBe("late");
+                expect(value(r[2]), r[2]).toBe("went wrong");
+                expect(value(r[3]), "each ran once").toBe("2,late,went wrong");
+                await run.ranByRoute();
+            } finally { await run.end(); }
+        });
+
+        test("a script that only awaits a kept promise is asked about, and gets the value", async () => {
+            const run = await startRun(env);
+            try {
+                const r = await run.turn(
+                    approved('const p = new Promise((r) => setTimeout(() => r("late"), 1500)); "started"'),
+                    exec("await p"),
+                );
+                expect(value(r[0]), r[0]).toBe("started");
+                expect(value(r[1]), r[1]).toBe("late");
+                expect(run.asked, "both had a card").toHaveLength(2);
+                await run.ranByRoute();
+            } finally { await run.end(); }
+        });
+
         // --- the page goes ---
 
         test("after a reload the lost names are told, and a script that uses one is refused though an element answers to it", async () => {

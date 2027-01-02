@@ -6,8 +6,13 @@
 // `deckOrder` (task-ask-deck.ts): the shown card keeps its place while it waits, an arrival goes to the back, and only
 // when the shown card leaves does the least time left pick the next. A change the person did not make holds the
 // answers for DECK_INPUT_HOLD_MS, and a press answers only the card it began on. Answers key on `task.seq`. No product
-// caller raises a task ask until the wiring PR.
+// caller raises a task ask until the wiring PR. A waiting ask's call is also marked on the step that started its cell
+// (`taskPauseSites`), numbered as the deck counts it.
 
+import { pyLines } from "../../python/py-format";
+import { pauseValuesOf } from "../pause-values";
+import { askSiteOf } from "../../ask-site";
+import { hotAsk, type PauseSite } from "../code-block";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { focusMode, rev, sessionMap, notTaken } from "../store";
 import { ASK_ID } from "../../approval-key";
@@ -18,15 +23,16 @@ import { WhyText } from "../policy-name";
 import { visibleControls } from "../../agent/security";
 import { services } from "../services";
 import { afterOwnAnimations } from "../after-animations";
-import { FactList, askLines } from "./ask-card";
+import { FactList, askLines, hotOn, stopOf } from "./ask-card";
 import { AnswerScope, mayAnswerNow } from "./answer-scope";
 import { IconWarn } from "../icons";
 import { scrollToStepSeq } from "./step-scroll";
 import {
-    TASK_ASK_HEADER, TASK_ASK_LOST, TASK_ASK_TIPS, taskAskCellCode, taskAskExcerpt, taskAskExpiryLine, taskAskLine, taskAskSubline, taskCardLook, taskSeqOf,
+    TASK_ASK_HEADER, TASK_ASK_LOST, TASK_ASK_TIPS, taskAskCellCode, taskAskExcerpt, taskAskExpiryLine, taskAskLine, taskAskLook, taskAskSubline, taskCardLook, taskSeqOf,
     type HeldTaskAsk,
 } from "../../task-asks";
-import { DECK_INPUT_HOLD_MS, deckAccepts, deckDue, deckOpen, deckOrder, deckTimeLeft, deckWake, type DeckFront } from "../../task-ask-deck";
+import { DECK_INPUT_HOLD_MS, deckAccepts, deckCards, deckDue, deckOpen, deckTimeLeft, deckWake, type DeckFront } from "../../task-ask-deck";
+import { useDrawnWithHistory } from "./history-paint";
 
 /** One run's deck, as the panel last drew it. Nothing here outlives a reload that the worker's events cannot rebuild:
  *  with no entry, the deck starts from `deckOrder(asks, undefined)`, and its first card is held like any other. */
@@ -60,6 +66,56 @@ function answerable(a: HeldTaskAsk, hash: string): boolean {
     return seq !== undefined && !a.external && typeof a.id === "string" && ASK_ID.test(a.id) && !decidedSteps.has(askKey(hash, seq, a.id));
 }
 
+/** The asks the deck holds a card for, before one per task is picked: waiting, on a live run, answerable here. */
+const deckWaiting = (asks: readonly HeldTaskAsk[], hash: string, live: boolean): HeldTaskAsk[] =>
+    live ? asks.filter((a) => a.state === "pending" && !a.refused && answerable(a, hash)) : [];
+
+/** What ties a task card to its box in the code. An attached ask's key starts with its step's number, so the two never meet. */
+const taskMarkKey = (hash: string, id: string): string => `task:${hash}:${id}`;
+
+/**
+ * Where the step that started a detached cell is waiting: the site of each of its task asks that reads `waiting`
+ * ({@link taskAskLook}), was not refused and was not answered here. With 2+ cards in the deck, each site whose ask has a card
+ * carries the deck's own "i of m"; one with no card carries none. The ask is matched by its step, and by its `seq` where it
+ * has one, since two calls of one round share a step. The stored site and values are read as `pausedSites` reads them.
+ * DISPLAY ONLY.
+ * @param asks the run's held task asks
+ * @param st the step
+ * @param hash the run
+ * @param live whether the run is live on this surface
+ * @param now the clock
+ * @param ui the deck's state for the run, read and never changed
+ * @returns the sites, and when the soonest of them expires
+ */
+export function taskPauseSites(asks: readonly HeldTaskAsk[], st: { step?: number; seq?: number }, hash: string, live: boolean, now: number,
+    ui: { anchor?: string; shown?: string } = decks.get(hash) ?? {}): { sites: PauseSite[]; until?: number } {
+    let cards: HeldTaskAsk[] | undefined, until: number | undefined;
+    const sites = asks.flatMap((a): PauseSite[] => {
+        const seq = taskSeqOf(a);
+        if (a.task.step !== st.step || (seq !== undefined && seq !== st.seq) || a.refused || taskAskLook(a, { live, now }) !== "waiting"
+            || (seq !== undefined && decidedSteps.has(askKey(hash, seq, a.id)))) return [];
+        const site = askSiteOf(a.site), values = pauseValuesOf(a.values);
+        if (!site) return [];
+        const due = deckDue(a.expiresAt);
+        if (due !== undefined && (until === undefined || due < until)) until = due;
+        cards ??= deckCards(deckWaiting(asks, hash, live), ui);
+        const i = cards.findIndex((c) => c.id === a.id);
+        return [{ ...site, ...stopOf(a), ask: taskMarkKey(hash, a.id), task: true, ...(values ? { values, factsAt: "below" as const } : {}), ...(i >= 0 && cards.length > 1 ? { n: i + 1, of: cards.length } : {}) }];
+    });
+    return { sites, until };
+}
+
+/** {@link taskPauseSites} for a step's render, which is redrawn when a mark expires: the deck's clock runs for its shown card alone. */
+export function useTaskPauseSites(st: { step?: number; seq?: number }, hash: string | undefined, live: boolean): PauseSite[] {
+    const { sites, until } = hash ? taskPauseSites(sessionMap.get(hash)?.taskAsks ?? [], st, hash, live, Date.now()) : { sites: [], until: undefined };
+    useEffect(() => {
+        if (until === undefined) return;
+        const t = setTimeout(() => { rev.value++; }, Math.min(Math.max(0, until - Date.now()), 2 ** 31 - 1));
+        return () => clearTimeout(t);
+    });
+    return sites;
+}
+
 /** What one draw of the deck shows, kept so the deck can be drawn once more, as it was, on its way out. */
 interface DeckFrame { hash: string; shown: HeldTaskAsk; i: number; count: number; foot: DeckState["foot"]; live: string; now: number; held: boolean; changedAt: number; swap: boolean; byPerson: boolean }
 
@@ -87,7 +143,7 @@ export function TaskAskDeck({ asks, hash, live }: { asks: readonly HeldTaskAsk[]
     const gone = (): void => { if (exit.current) { exit.current = null; bump((n) => n + 1); } };
     const calm = focusMode.value;
     const now = Date.now();
-    const waiting = live ? asks.filter((a) => a.state === "pending" && !a.refused && answerable(a, hash)) : [];
+    const waiting = deckWaiting(asks, hash, live);
     let st = decks.get(hash);
 
     // Departures: asks that waited at the last draw and do not now. One answered here leaves no foot line.
@@ -121,11 +177,8 @@ export function TaskAskDeck({ asks, hash, live }: { asks: readonly HeldTaskAsk[]
     if (arrived) st.live = `Another call is waiting for you: ${new Set(waiting.map((a) => a.task.id)).size} in all.`;
 
     // The order, and the shown card. The shown task stays shown while it waits; when it leaves, the least time left.
-    let order = deckOrder(waiting, st.anchor);
-    if (st.shown === undefined || !order.some((a) => a.task.id === st!.shown)) {
-        order = deckOrder(waiting, undefined);
-        st.shown = order[0]!.task.id;
-    }
+    const order = deckCards(waiting, st);
+    if (!order.some((a) => a.task.id === st!.shown)) st.shown = order[0]!.task.id;
     st.anchor = order[0]!.task.id;
     const i = order.findIndex((a) => a.task.id === st!.shown);
     const shown = order[i]!;
@@ -229,6 +282,7 @@ function DeckView({ f, move, calm, leaving, onGone }: { f: DeckFrame; move: (to:
 
 /** The shown card: the deck's head ("i of m" with its arrows, at two or more cards; part of the card, so a copy of the card carries its own count), header, the subline with its link to the detaching step, the facts, time left, expiry, answers. */
 function DeckCard({ a, hash, now, held, own, swap, cardRef, i, count, move }: { a: HeldTaskAsk; hash: string; now: number; held: boolean; own: boolean; swap: boolean; cardRef: { current: HTMLDivElement | null }; i: number; count: number; move: (to: number) => void }) {
+    const drawn = useDrawnWithHistory(true);   // there when the chat was: no slide-in (chat.css, `.drawn`)
     const seq = taskSeqOf(a)!;
     const open = deckOpen(deckDue(a.expiresAt), now);
     const left = deckTimeLeft(a.expiresAt, now);
@@ -259,8 +313,11 @@ function DeckCard({ a, hash, now, held, own, swap, cardRef, i, count, move }: { 
             return deckAccepts({ askId: begun, at: Date.now() }, frontOf(s));
         },
     };
+    // A card that leaves under the pointer gets no leave event: its box goes unlit with it.
+    const markKey = taskMarkKey(hash, a.id);
+    useEffect(() => () => { if (hotAsk.value === markKey) hotAsk.value = null; }, []);
     return (
-        <div ref={cardRef} class={`astep-approve ask task-ask-card${swap ? " swap" : ""}`} data-ask-id={a.id}>
+        <div ref={cardRef} class={`astep-approve ask task-ask-card${swap ? " swap" : ""}${drawn ? " drawn" : ""}`} data-ask-id={a.id} {...hotOn(markKey)}>
             {count > 1 ? <DeckHead index={i} count={count} go={(to) => { if (to >= 0 && to < count && to !== i) move(to); }} prevLabel="Previous call waiting" nextLabel="Next call waiting" cls="task-ask-deck" /> : null}
             <span class="appr-ask">{TASK_ASK_HEADER}</span>
             <span class="task-ask-sub">
@@ -290,10 +347,11 @@ function DeckCard({ a, hash, now, held, own, swap, cardRef, i, count, move }: { 
 function CellExcerpt({ a, hash }: { a: HeldTaskAsk; hash: string }) {
     const [whole, setWhole] = useState(false);
     const code = taskAskCellCode(sessionMap.get(hash)?.steps?.find((s) => s.step === a.task.step && s.tool === "python_exec"));
-    const ex = taskAskExcerpt(code, a.site, whole);
+    const ex = taskAskExcerpt(code && pyLines(code), a.site, whole);
     if (!ex) return null;
     // The WHOLE cell is highlighted and each kept row cut to its window (`slice`), so the excerpt is coloured as the cell is.
-    const mark = { line: ex.mark.line, col: ex.mark.col, endLine: ex.mark.endLine, endCol: ex.mark.endCol };
+    // The card's facts stand above this excerpt.
+    const mark = { line: ex.mark.line, col: ex.mark.col, endLine: ex.mark.endLine, endCol: ex.mark.endCol, ...stopOf(a), values: pauseValuesOf(a.values), factsAt: "above" as const };
     return (
         <div class="task-ask-excerpt">
             <Code text={code!} visible="prose" lang="python" slice={whole ? undefined : { first: ex.first, cuts: ex.cuts }} pause={mark} />

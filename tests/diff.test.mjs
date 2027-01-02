@@ -68,6 +68,14 @@ test("context is kept either side of every change", () => {
     assert.deepEqual(same, ["h3", "h4", "t1", "t2"], "two lines either side, no more");
 });
 
+test("a row the caller keeps is not elided, and the runs on either side of it still are", () => {
+    const lines = Array.from({ length: 12 }, (_, i) => `l${i}`);
+    const rows = codeDiff([...lines, "old"].join("\n"), [...lines, "new"].join("\n"), 2, (text) => text === "l4");
+    assert.deepEqual(rows.map((r) => (r.kind === "gap" ? r.skipped : r.text)), [4, "l4", 5, "l10", "l11", "old", "new"]);
+    const first = codeDiff([...lines, "old"].join("\n"), [...lines, "new"].join("\n"), 2, (text) => text === "l1");
+    assert.deepEqual(first.map((r) => (r.kind === "gap" ? r.skipped : r.text)), ["l0", "l1", 8, "l10", "l11", "old", "new"], "one line is not worth a gap");
+});
+
 test("two separate changes far apart get their own hunks", () => {
     const before = Array.from({ length: 40 }, (_, i) => `l${i}`).join("\n");
     const after = before.replace("l3", "l3!").replace("l30", "l30!");

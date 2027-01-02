@@ -2,7 +2,7 @@
 //
 // Run, once dist/ is built (`node scripts/test-slot.mjs run --kind batch -- node build.mjs`):
 //   SNAP_SCRATCH=<scratch dir> node scripts/test-slot.mjs run --kind batch -- node --import tsx notebooks/python-snapshot/chrome-harness.mjs <item> [--reps N]
-// where item is one of layout, feasibility, lockdown, reach, timing, compress, breaks.
+// where item is one of layout, seeds, feasibility, lockdown, reach, timing, compress, breaks, restricted, restart.
 //
 // It copies dist/ into SNAP_SCRATCH/ext (never touching dist/), bundles chrome/snap-worker.ts and chrome/snap-page.ts
 // into that copy with a snap.html beside them, and loads the copy as an unpacked extension with the e2e harness's
@@ -108,8 +108,60 @@ const PRODUCT_STAGE = { lockdown: true, files: true, lazy: true };
 /** Slice 1's order: one package per call, dependencies first, a pinned seed. */
 const SEQ = { seq: true, seed: 0 };
 
+/** A restore in ANOTHER browser launch: images made and stored in launch 1, restored in launch 2 on the same profile. */
+async function restart() {
+    const profile = path.join(SCRATCH, "restart-profile");
+    fs.rmSync(profile, { recursive: true, force: true });
+    const open = async () => {
+        const ext = await launchExtension({ dist: EXT, userDataDir: profile });
+        const page = await ext.context.newPage();
+        await page.goto(`chrome-extension://${ext.extensionId}/snap.html`);
+        await page.waitForFunction(() => document.title === "snap-ready");
+        return { ext, page, snap: (j, k, i) => page.evaluate(([j, k, i]) => globalThis.snap(j, k, i), [j, k, i]) };
+    };
+    const result = { item, machine: machine(), runs: [] };
+    const cases = [];
+    const one = await open();
+    result.env = await one.page.evaluate(() => globalThis.env());
+    for (const stage of ["a", "c", "e", "r"]) for (let n = 0; n < REPS; n++) {
+        const seed = 1 + Math.floor(Math.random() * 4294967294);
+        const job = { ...PRODUCT, seq: true, seed, early: true, restricted: stage === "r" };
+        const key = `${stage}-${n}`;
+        const make = await one.snap({ ...job, role: "make", stage }, key);
+        const bytes = make.ok ? await one.page.evaluate((k) => globalThis.saveImage(k), key) : null;
+        await one.page.evaluate((k) => globalThis.dropImage(k), key);
+        console.log(JSON.stringify({ made: key, ok: make.ok, bytes, err: make.error ?? make.setupError, t: make.t }));
+        cases.push({ stage, key, job, make, bytes });
+    }
+    result.idFirst = one.ext.extensionId;
+    await one.ext.close();
+    const two = await open();
+    result.idSecond = two.ext.extensionId;
+    for (const c of cases) {
+        if (!c.make.ok) { result.runs.push({ kind: "restart", stage: c.stage, verdict: "make failed", make: slim(c.make) }); continue; }
+        const read = await two.page.evaluate((k) => globalThis.loadImage(k), c.key);
+        const out = await two.snap({ ...c.job, keepBoot: true, role: "restore", stage: c.stage, meta: metaOf(c.make) }, undefined, c.key);
+        await two.page.evaluate((k) => globalThis.dropImage(k), c.key);
+        const row = { kind: "restart", stage: c.stage, seed: c.job.seed, bytes: c.bytes, read, verdict: verdict(c.make, out), make: slim(c.make), out: slim(out) };
+        result.runs.push(row);
+        console.log(JSON.stringify({ stage: c.stage, verdict: row.verdict, layoutDiff: out.layoutDiff, bootHiwireSame: out.bootHiwireSame, lockdownHolds: out.checks?.lockdownHolds?.value, restricted: [c.make.checks?.restricted, out.checks?.restricted], t: out.t, err: out.error }));
+    }
+    // The control: a restoring boot with another seed must be refused by the guard, not restored wrong.
+    const c = cases.find((x) => x.stage === "e" && x.make.ok);
+    if (c) {
+        await two.page.evaluate((k) => globalThis.loadImage(k), c.key);
+        const out = await two.snap({ ...c.job, seed: (c.job.seed % 4294967294) + 1, keepBoot: true, role: "restore", stage: c.stage, meta: metaOf(c.make) }, undefined, c.key);
+        result.runs.push({ kind: "restart-other-seed", stage: "e", verdict: verdict(c.make, out), out: slim(out) });
+        console.log("other seed:", verdict(c.make, out));
+    }
+    await two.ext.close();
+    fs.writeFileSync(path.join(RAW, "chrome-restart.json"), JSON.stringify(result, null, 1));
+    fs.rmSync(profile, { recursive: true, force: true });
+}
+
 async function main() {
     await prepareExt();
+    if (item === "restart") return restart();
     const ext = await launchExtension({ dist: EXT });
     const browserPid = ext.context.browser()?.process?.()?.pid ?? null;
     const page = await ext.context.newPage();
@@ -156,6 +208,16 @@ async function main() {
         // Items 1 and 5: does one build give one layout across boots, and what the sequential load costs against today's one call.
         for (const [name, v] of [["seq-seed", SEQ], ["single-seed", { seq: false, seed: 0 }], ["seq-random", { seq: true, seed: false }], ["single-random", { seq: false, seed: false }]])
             for (let i = 0; i < REPS; i++) { const out = await snap({ ...PRODUCT, ...v, role: "layout", stage: STAGE_E }); log({ kind: "layout", variant: name, stage: STAGE_E, out }); }
+    } else if (item === "seeds") {
+        // Slice 1: one layout per seed for random non-zero seeds, and today's start against slice 1's, taken in turn: each
+        // round has every seed once and today's start twice, and every second round runs in the opposite order.
+        const seeds = Array.from({ length: 3 }, () => 1 + Math.floor(Math.random() * 4294967294));
+        const round = [["today", { seq: false, seed: false }], ...seeds.map((seed) => [`seq-${seed}`, { seq: true, seed }]), ["today", { seq: false, seed: false }]];
+        round.splice(2, 0, round.pop());
+        for (let i = 0; i < REPS; i++) for (const [name, v] of i % 2 ? [...round].reverse() : round) {
+            const out = await snap({ ...PRODUCT, ...v, role: "layout", stage: STAGE_E });
+            log({ kind: "seeds", variant: name, round: i, stage: STAGE_E, out });
+        }
     } else if (item === "feasibility") {
         // Item 1: make, then restore twice in fresh workers, per stage; no lockdown, no /files (the Node driver's conditions).
         for (const stage of ["a", "a2", "b", "c", "d", "e", "r"])

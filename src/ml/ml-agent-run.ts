@@ -18,14 +18,14 @@
 
 import { type AgentLoopDeps, shotTurnMessage, runAgentLoop } from "../agent/agent-loop";
 import { setPageContext, trackPageHosted } from "../agent/page-run-state";
-import { resolveOutputs, makeAnswerFacade, finalizeAnswer } from "../pointers/answer-set";
+import { earlierRenders, resolveOutputs, makeAnswerFacade, finalizeAnswer } from "../pointers/answer-set";
 import { hiddenMlMembers } from "./ml-member-tools";
 import { defaultApprove, logStep, normalizeApproval, formatReadonlyExec, readonlyRefused } from "../agent/approval";
 import { autoApprovePython } from "../agent/auto-approve";
 import { makeBackgroundTaskPromise } from "../bridge";
 import { BUILD_INFO } from "../build-info.gen";
 import { setCdpEnabled } from "../tools/builtin-tools";
-import { agentRegistry, resetSubcallUsage, handleRegistry, emitDebug, enterAgentRun, exitAgentRun, subcallUsage } from "../bus";
+import { agentRegistry, resetSubcallUsage, handleRegistry, emitDebug, enterAgentRun, exitAgentRun, enterHostedTurn, exitHostedTurn, subcallUsage } from "../bus";
 import { type MlApi, type MlTool, type ApprovalRequest, type ApprovalDecision, type AgentResult, shortHash, type MlAgentHandle, type NeutralMessage, type RenderDescriptor, type ToolFeedback, type TokenUsage, hintSession, type DerefRead, type ToolRenderInput, outputCapEscalated, type Sampling, assertSampling } from "../contract";
 import { pageWorldRefusal } from "../tools/tool-details";
 import { setPierceClosedShadow, externalSheetIds, isCurrentPage, elLine, errText } from "../dom/dom";
@@ -45,6 +45,7 @@ import { validateArgs } from "../tools/validate";
 import { surveyWhere } from "../tools/exec-trace";
 import { fetchFieldHint } from "./fetch-field-hint";
 import type { StoredReadPlan } from "../table/table-plan";
+import { asPerson } from "../fetch-credentials";
 
 /**
  * Run a full agent loop over a tool registry: the model calls tools, we
@@ -330,7 +331,7 @@ export const agent = async function(this: MlApi, task: string, { host = null, to
     // Enrich the loop's event with the page-only bits: argIssues, the element COUNT for the debug
     // event + the real nodes for onStep, and a best-effort In/Out render for a step the executor
     // DIDN'T run (pending START / denied / skipped), preferring the executor's own render when present.
-    const emit = (ev: { step: number; seq?: number; pending?: boolean; thought?: string; reasoning?: unknown; tool?: string; arguments?: Record<string, unknown>; result?: string; modelResult?: string; token?: string; approval?: "readonly" | "sandbox" | "same-origin" | "consented" | "self-source" | "user" | "denied" | "skipped" | "cancelled"; renderIn?: RenderDescriptor; renderOut?: RenderDescriptor; feedback?: ToolFeedback; usage?: unknown; elements?: unknown[]; reused?: import("../contract").ReusedGrant[]; streamOutput?: string }) => {
+    const emit = (ev: { step: number; seq?: number; pending?: boolean; thought?: string; reasoning?: unknown; tool?: string; arguments?: Record<string, unknown>; result?: string; modelResult?: string; token?: string; approval?: import("../agent/agent-loop").Approval; renderIn?: RenderDescriptor; renderOut?: RenderDescriptor; feedback?: ToolFeedback; usage?: unknown; elements?: unknown[]; reused?: import("../contract").ReusedGrant[]; streamOutput?: string }) => {
         const tool = ev.tool ? byName[ev.tool] : undefined;
         const nodes = ev.elements as Node[] | undefined;
         const argIssues = ev.tool && tool ? validateArgs(tool.parameters, ev.arguments || {}) : undefined;
@@ -440,6 +441,7 @@ export const agent = async function(this: MlApi, task: string, { host = null, to
             // could fetch its own origin itself, with its own cookies). A cross-origin fetch falls through to the gate.
             if (name === "fetch_url") {
                 const u = String((args as { url?: unknown }).url ?? "");
+                const given = (args as { credentials?: unknown }).credentials;
                 // THE PAGE YOU ARE ON, in ANY mode — as-you included. The page already holds it, can fetch
                 // its own URL with its own cookies, and a read-only exec reads its outerHTML for nothing, so
                 // no mode of it is worth a prompt. Checked before the credentials rule, which is about the
@@ -447,7 +449,7 @@ export const agent = async function(this: MlApi, task: string, { host = null, to
                 if (isCurrentPage(u, location.href)) return "same-origin";
                 const so = sameOriginFetch(u);
                 if (so) return "same-origin";
-                if ((args as { credentials?: unknown }).credentials) return null;
+                if (asPerson(given)) return null;
                 // Uncredentialed read of the agent's OWN repo source (committed files / structural API, NOT
                 // a prose endpoint) → free (self-source.ts). Plain GET only — a `rendered` tab-load still asks.
                 if (autoSelfSrc && !(args as { rendered?: unknown }).rendered && isSelfSourceUrl(u, BUILD_INFO.repoUrl)) return "self-source";
@@ -570,7 +572,7 @@ export const agent = async function(this: MlApi, task: string, { host = null, to
     let turnsRun = 0;
     const drive = async (t: string): Promise<AgentResult> => {
         answerSet.clear();   // the answer set reflects THIS turn's designations only
-        enterAgentRun();   // suppress orphan chat sessions from a tool's internal ml.chat; finally-decremented
+        enterHostedTurn();   // suppress orphan chat sessions from a tool's internal ml.chat; finally-decremented
         try {
             const r = await runAgentLoop(t, { tools: toolMetas, maxSteps: () => control.maxSteps, signal, unattended, toolTokens, runHash, seqBase: control.seqBase, ...(turnsRun++ > 0 ? { after: "human" as const } : {}), stream, ...(origin ? { origin } : {}), tokenStore: (control.tokens ??= new TokenStore()), labelMatch, tokenSink: (fn) => { pageDeref = fn; }, contextSink: (fn) => setPageContext(runHash, () => fn()) }, deps);
             control.seqBase += turnMaxSeq; turnMaxSeq = 0;   // next turn's step seqs continue past this turn's
@@ -578,9 +580,11 @@ export const agent = async function(this: MlApi, task: string, { host = null, to
             // The bottom-of-answer render: the outputs the model DESIGNATED into the answer set, minus
             // anything it already cited INLINE in its reply (no auto-fallback — nothing uncited is promoted).
             // `tokenRenders` is loop-internal — strip it from the result ml.agent() resolves to the caller.
-            const { tokenRenders, ...rr } = r;
-            const media = answerSet.media(); const answer = finalizeAnswer(answerSet, r.summary, tokenRenders);
-            const outputs = resolveOutputs(answer, r.summary, tokenRenders || []);   // structured data → res.outputs (headless)
+            const { tokenRenders = [], ...rr } = r;
+            // An earlier turn's cited call comes from this page's own store, which made it.
+            const renders = [...(control.tokens ? earlierRenders(control.tokens, [r.summary, answerSet.toMarkdown()], tokenRenders, () => true) : []), ...tokenRenders];
+            const media = answerSet.media(); const answer = finalizeAnswer(answerSet, r.summary, renders);
+            const outputs = resolveOutputs(answer, r.summary, renders);   // structured data → res.outputs (headless)
             emitDebug({ kind: "agent-result", id: runHash, ts: Date.now(), save: false, session: { hash: runHash, turn: r.steps }, summary: r.summary, steps: r.steps, hitCap: !!r.hitCap, cancelled: !!r.cancelled, ...(media.length ? { answerMedia: media } : {}), ...(answer ? { answer } : {}) });
             return { ...rr, elements: answerSet.elements() as Node[], ...(media.length ? { answerMedia: media } : {}), ...(answer ? { answer } : {}), ...(outputs.length ? { outputs } : {}), hash: runHash };
         } catch (e) {
@@ -588,7 +592,7 @@ export const agent = async function(this: MlApi, task: string, { host = null, to
             // then re-throw so ml.agent() still rejects. (An abort already resolved cleanly inside.)
             if (!signal?.aborted) emitDebug({ kind: "agent-result", id: runHash, ts: Date.now(), save: false, session: { hash: runHash, turn: 0 }, summary: "", steps: 0, hitCap: false, error: (e as Error)?.message || String(e) });
             throw e;
-        } finally { exitAgentRun(); setPageContext(runHash, undefined); }
+        } finally { exitHostedTurn(); setPageContext(runHash, undefined); }
     };
     // Register the run so ml.agent(task, { resume }) can re-enter this turn's loop (createAgent uses
     // its own control instead). A resume continues control.messages just like a handle's run().

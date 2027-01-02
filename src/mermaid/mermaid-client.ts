@@ -5,8 +5,8 @@
 // model's, and the library that parses it is large. What comes back is SVG text, shown as an `<img>`, so nothing in it
 // runs. A page that renders Markdown calls `installMermaid(document)` once; nothing else needs to know.
 //
-// WHY A CACHE AND AN OBSERVER rather than a component: a reply's HTML is replaced wholesale on every streamed token
-// (streaming-md.tsx), so a diagram inserted into one rendering is gone at the next. Instead `markdown()` asks the cache
+// WHY A CACHE AND AN OBSERVER rather than a component: a streaming reply replaces every block whose HTML changed, and
+// every other surface its whole HTML (streaming-md.tsx), so a diagram inserted into one rendering can be gone at the next. Instead `markdown()` asks the cache
 // as it builds the HTML: a finished diagram is emitted as its `<img>` directly, and only a fence never drawn before is
 // emitted PENDING. The observer finds pending ones, asks the frame, and upgrades that element in place; the cache then
 // makes every later rendering of the same source come out finished.

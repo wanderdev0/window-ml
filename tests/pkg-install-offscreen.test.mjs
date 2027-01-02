@@ -335,3 +335,27 @@ test("a Stop older than its window, or whose run was deleted, refuses nothing", 
     const after = await candidate("early-del");
     assert.ok(after.w, "a deleted run's Stop is dropped with it");
 });
+
+// --- a library removed while a run's cell reads its wheels from the mirror ---
+
+test("a library removed while a cell waits for its wheels: the cell is stopped as the restart stops a running one, and no worker is handed the library", async () => {
+    const libraries = [{ name: "stats_lib", source: "x = 1\n", sha256: "a".repeat(64), names: ["x"] }];
+    const cell = (run, libs) => send({ type: "PY_RUN", code: "pass", hardened: true, inside: true, principal: `run:${run}`, wire: { client: `mlw-${run}`, run }, installs: [WHEEL_REF], libraries: libs });
+    for (const [run, libs] of [["lib-gap", libraries], ["lib-none", []]]) {
+        const holding = holdMirrorRead();
+        const answer = cell(run, libs);
+        const release = await holding;
+        assert.deepEqual(await send({ type: "PY_DROP_LIBRARIES" }), { ok: true, restarted: 0 }, "no worker had been handed one");
+        const cells = allCells();
+        release();
+        if (libs.length) {
+            assert.deepEqual(await answer, { ok: false, stdout: "", error: "Python worker stopped (library-removed)." });
+            assert.equal(allCells(), cells, "nothing was posted");
+            continue;
+        }
+        for (let i = 0; i < 200 && allCells() === cells; i++) await tick();
+        const w = workers.at(-1);
+        w.reply({ id: cellPosts(w).at(-1).id, ok: true, stdout: "ran" });
+        assert.equal((await answer).stdout, "ran", "control: a cell that carries no library is not stopped");
+    }
+});

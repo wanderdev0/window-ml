@@ -185,9 +185,11 @@ not a ratchet: the tree was clean when it was added.
 
 ## Comparing page elements in a test
 
-When `assert.equal(a, b)` fails, Node writes out both values to build its message. A page element leads to its document
-and the whole jsdom window, so one failing line can cost the test process gigabytes. A comparison with `null` is the
-same case: it fails exactly when the element is there.
+When `assert.equal(a, b)` fails, Node writes out both values to build its message. A plain jsdom element prints about 120
+characters. An element with a property that leads to the window writes out the window too: 717,204 characters and a peak
+of 1.3 GB, measured on a page of two paragraphs. CodeMirror's content and line elements have such a property
+(`cmTile.view.observer.win`). A test cannot easily tell the two apart, so the rule covers every element. A comparison
+with `null` is included: it fails exactly when the element is there.
 
 Compare elements with the helpers in `tests/same-node.mjs`. A failure names each side in one line (`<p#a.one> is not
 null`) and the error holds neither element.
@@ -415,12 +417,13 @@ spaces in the generated string (see `tests/token-pipe.test.mjs`, memoryFault).
   in its `GENRES` source (`duplicateObjectKeys`, `scripts/js-scan.mjs`): an object literal hides the first entry, so its
   files would silently run in no named genre.
   **`--files a.test.mjs b.test.mjs`** runs exactly those, which is what `scripts/test-cover.mjs` prints.
-  **`--shard=i/3`** picks shard i of a time-balanced split of the whole suite (or of the genre named) —
-  `scripts/test-shards.mjs`, the same split CI's `unit (i/3)` jobs run: longest-processing-time first over
+  **`--shard=i/4`** picks shard i of a time-balanced split of the whole suite (or of the genre named) —
+  `scripts/test-shards.mjs`, the same split CI's `unit (i/4)` jobs run: longest-processing-time first over
   per-file weights in `tests/test-shard-weights.json`, and a file not listed there takes its `default`, so a new
   file lands in exactly one shard with no edit. Each CI shard uploads `unit-times-<k>` (leaf tests only,
   `{file, name, ms}`, repo-relative) and `node scripts/test-shards.mjs build <unit-times-*.jsonl>` rewrites the
-  weights from those files (`list 1/3` prints a shard's files).
+  weights from those files (`list 1/4` prints a shard's files). Shard 1's job has more steps than the others, so it
+  starts with their time on its total (`SHARD_EXTRA_MS`): measure it again when a step moves in or out of that job.
   Still run the full `npm test` before you commit; CI runs everything regardless.
 - **Test timings: the runner warns, it never fails.** `scripts/test.mjs` runs a second reporter beside the spec one
   (`scripts/test-times-reporter.mjs`; the console output is unchanged) and, once the run is over, prints ONE block at
@@ -705,10 +708,11 @@ required contexts a head has not reported, and `--wait` reruns the run once to f
 shape means the branch predates the step-gated jobs and needs a rebase. A PR that touches the tool is still Shane's
 merge.
 
-**The unit suite runs as three time-balanced shards behind a gate.** `unit (1/3)`, `unit (2/3)`, `unit (3/3)` each
-run `npm test -- --shard=k/3` (the partition is `scripts/test-shards.mjs`; weights and refresh above). `scripts/test.mjs`
+**The unit suite runs as four time-balanced shards behind a gate.** `unit (1/4)` … `unit (4/4)` each
+run `npm test -- --shard=k/4` (the partition is `scripts/test-shards.mjs`; weights and refresh above). `scripts/test.mjs`
 starts the files slowest first by those weights, through `scripts/run-test-files.mjs`: `node --test` sorts its files by
-name, and a 14 min file that started late kept shard 1 running alone at the end, close to its 25 min limit (2026-12-26). Shard 1 also
+name, and a 14 min file that started late kept shard 1 running alone at the end, close to its 25 min limit (2026-12-26). There were
+three shards until 2027-01-01: the slowest took 23 min or more in 12 of 16 runs, and two were cut at 25. Shard 1 also
 runs the one `npm run typecheck`, `npm run build` and the tools' suites against injected-isolated.js, which was a
 separate `unit (isolated bundle)` job until 2026-12-23: it already has `npm ci` and the pyodide wheels, and the gate
 already failed when either failed. The required check `test (node 26)` is the GATE job (`test`, matrix
@@ -720,8 +724,8 @@ merge-when-green's green check is unchanged.
 cap of about 20 concurrent jobs (2026-12-23): `tools` also runs the component gallery's check and
 `tests/gallery.test.mjs` and `tests/clean-browser-orphans.test.mjs` when the change can reach code (gated on `CODE`, replacing the `gallery` job); `hub-host`
 runs the hub suite and the ml.sh host gate as two halves of one job, each gated on its own `changes` output; the
-isolated-bundle suites ride in unit shard 1. An ordinary code change submits 14 jobs instead of 16 (15 instead of 17
-when the hub or host filter matches; 16 instead of 18 on main). The required check names (`changes`,
+isolated-bundle suites ride in unit shard 1. An ordinary code change submitted 14 jobs instead of 16 (15 instead of 17
+when the hub or host filter matches; 16 instead of 18 on main); the fourth unit shard has added one to each since. The required check names (`changes`,
 `test (node 26)`, `build`, `e2e`, `bench`, `mobile-bundle`) are unchanged.
 
 **The e2e suite runs as four time-balanced shards of SPEC FILES behind one gate.** `e2e (1/4)` … `e2e (4/4)` each

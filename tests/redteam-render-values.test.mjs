@@ -10,9 +10,10 @@ import { test } from "node:test";
 import assert from "node:assert";
 import { createRequire } from "node:module";
 import vm from "node:vm";
+import { sameNode } from "./same-node.mjs";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 const { IDBFactory } = require("fake-indexeddb");
 const { PAGE_CONTEXT_HEAD } = require("../src/agent/output-clip.ts");
 const { ValueStore } = await import("../src/pointers/value-store.ts");
@@ -71,7 +72,7 @@ async function run(steps, { page, idb = new IDBFactory(), builtBy = "worker", on
     await committed?.(bg);   // the document is in: what was disclosed to the tab before it is gone (pageValueSession)
     if (builtBy === "worker") ({ hash } = await bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 20 }));
     else {
-        hash = "pagerun1";
+        hash = runIdOf("pagerun1");
         const sender = { tab: { id: 7, url: tabUrl }, url: tabUrl, origin: new URL(tabUrl).origin, frameId: 0, documentId: "doc-1" };
         const tool = { name: "probe", description: "probe", parameters: { type: "object", properties: { token: {} } }, requiresApproval: false, capabilities: [] };
         // `deref`: the page's run also offers `dereference`, which the loop answers itself from the run's pointers.
@@ -502,6 +503,7 @@ test("the sidebar draws a page's render descriptors as text: no markup, handler 
     const X = `<img src=x id=pwn onerror="window.__pwned=1"><a id=pwn2 href="javascript:window.__pwned=1">a</a>`;
     const MD = `[click](javascript:window.__pwned=1) <script id=pwn3>window.__pwned=1</script> $\\href{javascript:alert(1)}{x}$`;
     const S = X + MD;
+    const RASTER = "data:image/png;base64,iVBORw0KGgoAAAANAAAA";
     const descriptors = [
         { type: "table", columns: [S, "b"], rows: [[S, 1], [2, S]], rowCount: 2, dtypes: { [S]: S, b: "int64" } },
         { type: "exec-out", stdout: S, value: S, error: S, stdoutLabel: S, stdoutNotes: [S], valueNotes: [S] },
@@ -513,7 +515,7 @@ test("the sidebar draws a page's render descriptors as text: no markup, handler 
         { type: "code", text: S, lang: "javascript", note: S },
         { type: "python-in", mode: "script", code: S },
         { type: "look", image: "javascript:window.__pwned=1", output: S, label: S, prompt: S, model: S },
-        { type: "image", src: "javascript:window.__pwned=1", label: S },
+        { type: "image", src: RASTER, label: S },
     ];
     try {
         for (const d of descriptors) for (const slot of ["renderIn", "renderOut"]) {
@@ -528,9 +530,42 @@ test("the sidebar draws a page's render descriptors as text: no markup, handler 
             const where = `${slot} ${d.type}`;
             assert.ok(w.shadow.querySelector(".astep")?.textContent.includes("onerror"), `${where}: positive control, the payload was drawn as text`);
             assert.equal(w.shadow.querySelector("#pwn, #pwn2, #pwn3, script"), null, `${where}: markup from the page became an element`);
-            // An <img src="javascript:…"> never runs (an image load is not a navigation), so a picture's src is not counted.
+            if (d.type === "image") assert.equal(w.shadow.querySelector("img")?.getAttribute("src"), RASTER, `${where}: the raster image is drawn`);
+            // A picture is drawn only from a raster image data URL (raster.ts): no element's attribute carries a script URL.
             const live = [...w.shadow.querySelectorAll("*")].flatMap((el) => [...el.attributes]
-                .filter((a) => /^on/i.test(a.name) || (/^\s*javascript:/i.test(a.value) && !(el.tagName === "IMG" && a.name === "src")))
+                .filter((a) => /^on/i.test(a.name) || /^\s*javascript:/i.test(a.value))
+                .map((a) => `${el.tagName} ${a.name}=${a.value}`));
+            assert.deepEqual(live, [], `${where}: a handler or a script URL is live`);
+        }
+    } finally { closeSidebarWorlds(); }
+});
+
+test("the sidebar draws nothing from an image descriptor that is not a raster image: no picture, no label, no script URL", async () => {
+    const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
+    const { agentStart, agentStep } = require("./sidebar-helpers");
+    const X = `<img src=x id=pwn onerror="window.__pwned=1">`;
+    const descriptors = [
+        { type: "image", src: "javascript:window.__pwned=1", label: X },
+        { type: "image", src: "https://site.example/a.png", label: X },
+        { type: "image", src: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIG9ubG9hZD0id2luZG93Ll9fcHduZWQ9MSIvPg==", label: X },
+        { type: "image", src: "data:image/png;base64,AAAA", label: X },
+    ];
+    try {
+        for (const d of descriptors) for (const slot of ["renderIn", "renderOut"]) {
+            const w = await loadSidebarWorld();
+            await w.dispatch(agentStart("agX", "draw the page's render"));
+            w.shadow.querySelector(".row").click();
+            await w.tick();
+            await w.dispatch(agentStep("agX", 1, { seq: 1, tool: "exec", arguments: { js: "1" }, result: "ok", [slot]: d }));
+            await w.tick();
+            for (const h of w.shadow.querySelectorAll(".astep-head")) h.click();
+            await w.tick();
+            const where = `${slot} ${d.src.slice(0, 32)}`;
+            sameNode(w.shadow.querySelector("#pwn, script"), null, `${where}: markup from the page became an element`);
+            sameNode(w.shadow.querySelector("img"), null, `${where}: a refused picture was drawn`);
+            assert.ok(!w.shadow.querySelector(".astep")?.textContent.includes("onerror"), `${where}: the label of a refused picture was drawn`);
+            const live = [...w.shadow.querySelectorAll("*")].flatMap((el) => [...el.attributes]
+                .filter((a) => /^on/i.test(a.name) || /^\s*javascript:/i.test(a.value))
                 .map((a) => `${el.tagName} ${a.name}=${a.value}`));
             assert.deepEqual(live, [], `${where}: a handler or a script URL is live`);
         }

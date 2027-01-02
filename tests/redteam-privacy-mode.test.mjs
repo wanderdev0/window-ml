@@ -131,10 +131,14 @@ test("a shot of a covered tab never asks its shell for SHOT_RECTS and never atta
     assert.equal(err?.message, PRIVACY_REFUSAL, "a covered tab's shot did not answer the fixed text");
     assert.ok(!calls.send.some(([, m]) => m?.type === "SHOT_RECTS"), "SHOT_RECTS was sent to a covered tab");
     assert.equal(calls.attach.length + calls.command.length, 0, "the debugger was attached for a covered tab's shot");
-    // Positive control: an uncovered tab reaches the shell (the send happens before the mocked frame read).
-    await setSwitch(onTab([]));
-    await workerShot(7).catch(() => undefined);
-    assert.ok(calls.send.some(([, m]) => m?.type === "SHOT_RECTS"), "positive control: an uncovered tab's shell is asked");
+    // Positive control: an uncovered, showing tab reaches the shell. The mock's tabs.get throws for every tab; the tab the browser calls showing is answered for this read alone.
+    const tabsGet = chrome.tabs.get;
+    chrome.tabs.get = async (id) => ({ id, windowId: 1, active: true });
+    try {
+        await setSwitch(onTab([]));
+        await workerShot(7).catch(() => undefined);
+        assert.ok(calls.send.some(([, m]) => m?.type === "SHOT_RECTS"), "positive control: an uncovered tab's shell is asked");
+    } finally { chrome.tabs.get = tabsGet; }
 });
 
 // --- the CDP path: an answer that arrives after the switch covers the tab ------------------------------------------

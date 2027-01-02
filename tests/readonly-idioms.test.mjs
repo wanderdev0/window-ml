@@ -1,6 +1,6 @@
 // Four idioms models wrote for an artifact's scripts (the artifacts spike, docs/plan/artifacts/SPIKE.md, Q4) that fell out
 // of the read-only dialect: `Number.isNaN` and the other Number statics (policy.ts `NumberCtor`), a destructuring
-// pattern as a `for…of` loop variable, a number as an object literal's key (parser.ts), and a repeated group of an exact
+// pattern as a `for…of` loop variable, a number as an object literal's key (read-script.ts), and a repeated group of an exact
 // count, `(\d{3})+` (limits.ts `riskyRegex`, whose verdicts are the regex corpus in
 // tests/fixtures/dialect-vectors/halting.json, read by tests/regex-cost.test.mjs). Extending the dialect, so per AGENTS.md:
 // what it reads, what it refuses, and falling out leaving nothing behind. HALTING for these is in

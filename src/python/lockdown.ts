@@ -15,6 +15,7 @@ import { installCellGate, type CellGate } from "./cell-gate";
 import { REFUSED_BRIDGES } from "./bridge-names";
 import { installSpendQueue, type SpendQueue } from "./spend-queue";
 import { SHARED_PACKAGES } from "./shared-packages";
+import { PY_TRACEBACK } from "./py-traceback";
 
 /** Once per realm: `lockdown()` freezes the intrinsics and throws if called twice. */
 let locked = false;   // state: plumbing — the realm's lockdown latch, one-way
@@ -453,15 +454,24 @@ def _ml_make_cancel(revoke, spending, queue, proxy, loop_globals, schedule, loop
 
 # The cell's script and its cancel as ONE coroutine: the host awaits this instead of runPythonAsync, so nothing the
 # cell queued on the JavaScript side (a microtask, a promise's then, a call_soon) runs between the two.
-def _ml_make_run(eval_code_async, cancel, format_exception, BaseException_):
-    async def run(source, ns):
+def _ml_make_run(eval_code_async, cancel, format_exception, BaseException_, take, dumps):
+    async def run(source, ns, held=None):
         err = ""
+        take()
         try:
             await eval_code_async(source, ns, return_mode="none")
         except BaseException_ as e:
             err = "".join(format_exception(e))
+        # A script that failed before its first statement still holds the Stop handler (launch-hold.ts): put back before
+        # the cancel runs any task.
+        if held is not None:
+            num, get, put, _again, hold, back, _seen = held
+            if get(num) is hold:
+                put(num, back)
+        # The pieces of the cell's own traceback, kept by the formatter the script called (py-traceback.ts).
+        pieces = take()
         out, refusal = await cancel()
-        return (out, refusal, err)
+        return (out, refusal, err, None if pieces is None else dumps(pieces))
     return run
 
 # The calls that would take the spend's hook down, and the files whose frames the hook never stops: asyncio's and
@@ -486,7 +496,11 @@ _ml_cancel = _ml_make_cancel(_ml_cell_revoke, _ml_cell_spending, _ml_spend_queue
     _ml_spend_guarded, _ml_spend_skip, _MlSpendLate, BaseException, isinstance, id, len, range, sorted, str, getattr, _ml_wr.ref,
     8, 1.0, 20000)
 from _pyodide._base import eval_code_async as _ml_eval_async
-_ml_run = _ml_make_run(_ml_eval_async, _ml_cancel, _ml_tb.format_exception, BaseException)
+${PY_TRACEBACK}
+_ml_fmt_tb, _ml_tb_take = _ml_make_traceback(_ml_s.exception, _ml_tb.format_exc, _ml_tb.TracebackException,
+    _ml_tb.TracebackException.format, _ml_tb.StackSummary.format, _ml_tb.StackSummary.format_frame_summary, type, id, len,
+    str.encode, BaseException)
+_ml_run = _ml_make_run(_ml_eval_async, _ml_cancel, _ml_tb.format_exception, BaseException, _ml_tb_take, _ml_j.dumps)
 
 
 _h = _MlHarnessMod("_ml_harness")
@@ -515,7 +529,8 @@ object.__setattr__(_h, "_MlHarnessMod__ml_refs", {
     "indent": _ml_tw.indent,
     "bytes_io": _ml_io.BytesIO,
     "string_io": _ml_io.StringIO,
-    "format_exc": _ml_tb.format_exc,
+    # The cell's exception as text, its pieces kept for the run's answer (py-traceback.ts).
+    "format_exc": _ml_fmt_tb,
     "redirect_stdout": _ml_c.redirect_stdout,
     "redirect_stderr": _ml_c.redirect_stderr,
     "sys_stdout": _ml_s.stdout,
@@ -533,7 +548,7 @@ object.__setattr__(_h, "_MlHarnessMod__ml_refs", {
     # refused bridge, so a cell cannot import it; the facade is handed this one (ML_TABLE.md, ruling 77).
     "run_sync": _ml_run_sync,
 })
-del _ml_run_sync, _ml_gate_calls, _ml_cell_begin, _ml_cell_revoke, _ml_cell_spending, _ml_spend_queue, _ml_proxy, _ml_once, _ml_wl, _MlSpendLate, _ml_spend_guarded, _ml_spend_skip, _ml_make_cancel, _ml_cancel, _ml_make_run, _ml_run, _ml_eval_async
+del _ml_run_sync, _ml_gate_calls, _ml_cell_begin, _ml_cell_revoke, _ml_cell_spending, _ml_spend_queue, _ml_proxy, _ml_once, _ml_wl, _MlSpendLate, _ml_spend_guarded, _ml_spend_skip, _ml_make_cancel, _ml_cancel, _ml_make_run, _ml_run, _ml_eval_async, _ml_make_traceback, _ml_fmt_tb, _ml_tb_take
 _h
 `;
 

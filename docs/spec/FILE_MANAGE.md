@@ -257,21 +257,32 @@ attached/" and grants deletes of exactly those files for the next hour. Until a 
 
 ### The current time is a fact
 
-Every policy may read `c.now`, the current time, set by the worker when it resolves the call's facts, in one form:
-UTC, to the second, `YYYY-MM-DDTHH:MM:SSZ`. The value judged is recorded with the verdict in the run log and the JSON
-export. A script reads `now` only by comparing it with a literal in that same form (`<`, `<=`, `>`, `>=`); any other
-read, or a literal in another form, makes the policy invalid at save. That is what makes the comparison a string
-compare that is also a time compare.
+Every policy may read `c.now`, the current time, as a string in one form: UTC, to the second, `YYYY-MM-DDTHH:MM:SSZ`, in
+which the text's order is the time's. The worker reads its clock once per judgement and gives that instant to every
+policy judged, so two policies never see two times. A call judged a second time gets a fresh one. The instant is recorded
+with the verdict in the run log and the JSON export when a policy read it.
 
-A **time-bounded policy** is any `allow`, `deny` or `ask` whose script compares `now` with a literal. It needs no new
-field and no expiry: the row stays stored, and after its instant its condition is simply false, so it answers nothing.
-The policies page draws a row whose top-level bound has passed as no longer holding, with Remove; a bound inside an
-`||` branch is drawn as written. The tree shows the comparison as its own atom, `until <local time>` (or `from <local
-time>`), with the date when it is not today.
+It is a fact like any other. Whatever a policy may do with a string it may do with `now`: compare it, `slice` it, test it
+with `startsWith` or a regex, bind it to a name. Nothing about it is refused when a rule is saved, proposed or judged that
+would not be refused for `c.host`; `c.now < 5` is broken because a string is not ordered against a number.
+
+It is read by its name and is not listed: `Object.keys(c)`, `JSON.stringify(c)`, a spread and a rest pattern do not carry
+it. A policy that reads the call as a whole therefore does not become one that reads the time.
+
+There is no kind of policy for it. A rule that compares `now` with an instant is a policy whose code does so: no field,
+flag or type says that it ends, the row stays stored, and after its instant its condition is false, so it answers
+nothing. What is shown about time is derived from the code, for display, where it can be, and no judgement reads it:
+
+- The policies page says that a rule no longer holds, with the instant, when its whole condition needs `c.now < T` or
+  `c.now <= T` and that bound has passed. A bound inside an `||` branch, or any other read of the time, gets no line.
+- The tree shows a compare with a literal instant as its own atom, `until <local time>` (or `from <local time>`), with
+  the date when it is not today.
+- The card for a proposed rule: [`POLICIES.md`](POLICIES.md), "A rule that reads the time".
 
 Old code meets new rows safely, checked in code: a `files-edit` row is dropped on read by a build that does not know
-the consumer (`validList`, `policy-valid.ts`), and a script reading `now` where the facade has no such field is
-`broken` (the strict facade), which never allows (`docs/dev/policies.md`, "A null fact is unknown").
+the consumer (`validList`, `policy-valid.ts`), and a script reading `now` in a build that has no such field is `broken`
+there (the strict facade), which never allows (`docs/dev/policies.md`, "A null fact is unknown"). The same row is judged
+as written once the build knows `now`.
 
 The known limit: there is no latch. A clock set back makes a bound hold again, but only for the span the person
 granted. Time passing re-judges nothing that is already showing; a card still showing is re-judged as today.
@@ -312,7 +323,7 @@ the consumer exists is `propose_policy`'s description and its `consumer` enum (l
 refusal or prompt line points at it. A refused write carries its cause in the error (literal below); there is no card.
 
 **`propose_policy`** may propose a `files-edit` rule with a bound. Its card shows the bound as a local time with the
-date, and the rule's breadth is computed at the card's time.
+date. Its breadth follows [`POLICIES.md`](POLICIES.md), "A rule that reads the time".
 
 **How the person writes one.** Presets on the policies page, each saving a visible policy whose rendered sentence is
 shown before Save, beside the editor for anything else. A preset's `from` is the save time; there are no future
@@ -526,7 +537,8 @@ As properties only; a red-team session writes them as tests, failing first, befo
   the new code, and the panel shows the result. No stored format changes.
 - Each refusal above, by its sentence; the inbox lines, by their text; the confirm's hidden count.
 - Download of a file over 512 KiB reads every range once and reproduces the bytes; of a masked file, the fakes.
-- The upgrade for `now`: a stored policy that reads no time judges as before; a `files-edit` row read by a build
+- `now`: a row per comparison operator one second before, at and one second after its instant.
+- The upgrade for `now`: a stored policy that reads no time judges as before, with the same record; a `files-edit` row read by a build
   without the consumer is dropped, and a script reading `now` on a facade without it is `broken`.
 - The commit judgement: a grant that runs out while a cell runs refuses its commit, by the refusal's text.
 - The cited-file slot, the model's sentence and the export line, by their text, after an allowed delete.

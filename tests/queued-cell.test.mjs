@@ -8,6 +8,7 @@
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { CONSUMERS } from "../src/sw/policy-valid.ts";
 
 const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
 globalThis.indexedDB = new IDBFactory();
@@ -571,6 +572,11 @@ test("pythonNamespace passes on that a cell outside the dialect ran in the run's
     } finally { namespace = { held: true }; }
 });
 
+test("no policy decides a Python cell: one that does must be read again at a waiting cell's start", () => {
+    // `recheck` (src/sw/worker-tools.ts) reads the setting and the site's trust again, and no policy (ASYNC_CALLS.md, the cell queue).
+    assert.deepEqual([...CONSUMERS].sort(), ["act", "fetch", "files", "page", "setting", "sh"], "a consumer that can cover a python_exec cell is read again in `recheck`; then add it here");
+});
+
 // --- what the model reads of a waiting cell ---
 
 test("await, tail and ml.current.tasks say a waiting cell has not started, and behind which task", T, async () => {
@@ -673,6 +679,27 @@ test("a restarted worker ends a waiting cell not run, never as lost or running, 
         assert.equal(run.sent("b()").length, 0);
         assert.equal(run.sent("hold()").length, holder);
     } finally { await run.done(); }
+});
+
+// A restarted worker attaches a cell again only after the sandbox said it still holds it (sw-tasks.ts `hydrateTasks`), so
+// an attached cell the sandbox no longer holds has ended: the stored row does not need to say whether it had started.
+test("a restart leaves the tail of a queued cell the sandbox holds as it was, started or not, and says it has just ended only once the sandbox dropped it", T, async () => {
+    for (const started of [false, true]) {
+        const run = newRun(); await hold(run);
+        try {
+            const { id } = await queue(run, "b()");
+            run.end("hold()");
+            await until(() => run.sent("b()").length === 1);
+            if (started) run.start("b()");
+            const read = () => taskAction(run.runId, { op: "tail", id });
+            const before = await read();
+            assert.equal(before, "stdout: nothing printed yet");
+            await evict(run);
+            assert.equal(await read(), before, `started: ${started}`);
+            tailAnswer = { running: false };
+            assert.equal(await read(), "It has just ended; its result arrives on its own.", `started: ${started}`);
+        } finally { tailAnswer = { running: true, text: "" }; await run.done(); }
+    }
 });
 
 test("a waiting row stored with the person's Stop, or its site's lost level, ends as that stop after a restart, in its own words", T, async () => {

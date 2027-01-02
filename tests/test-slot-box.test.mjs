@@ -17,7 +17,7 @@ import {
     attemptBoxJob, capTimedOut, boxExitCode, boxReplyExitCode, boxTimeStopped, boxMemoryStopped, boxMemoryStopLine, boxTimeStopLine, boxMemoryStopClause, boxTimeStopClause, defaultCleanTree, defaultHeadSha, defaultIsAncestor, defaultRemoteHeads, defaultRemoteUrl,
     formatBoxSummary, isWindowMlRemote, parseUnitCounts, readBoxConfig, validRunId,
     boxChromiumStatus, boxJobFor, loadExpectedSkipTitles, parseSkippedTitles, sameSkipTitles, unitContractOk,
-    autoRouteEnabled, DEFAULT_EXPECTED_SKIPS_FILE, readBoxQueue, endsWithoutLaptop, browserShardFits, partOnly,
+    autoRouteEnabled, DEFAULT_EXPECTED_SKIPS_FILE, readBoxQueue, endsWithoutLaptop, browserShardFits, browserSpecs, failedBrowserTitles, keptPictures, partOnly,
 } from "../scripts/test-slot-box.mjs";
 import { acquire, autoRouteCandidate, autoRouteEnvRefusal, routeToBox, startTime, MAX_RUNS, SCRIPT_VERSION, versionRefusal } from "../scripts/test-slot.mjs";
 
@@ -2447,6 +2447,171 @@ test("the CLI prints a browser shard's line, and without a result exits 4 and qu
     } finally { repo.cleanup(); }
 });
 
+// --- named browser specs (`--box e2e -- <specs>`): what is sent, what counts as a result, the pictures, and no laptop fallback ---
+
+const NAMED = "NAMED SPECS ONLY: tests/e2e/a.spec.mjs\nSET-UP DONE\n";
+const RED_SPECS = `${NAMED}  1) tests/e2e/a.spec.mjs:3:1 › the card opens ─────────\n\n    Error: x\n\n  1 failed\n    tests/e2e/a.spec.mjs:3:1 › the card opens ─────\n  2 passed (6.2s)\n`;
+const GREEN_SPECS = `${NAMED}  3 passed (6.2s)\n`;
+const TGZ = Buffer.from([0x1f, 0x8b, 0x08, 0x00, 0xff, 0xfe, 0x00, 0x80]);
+const specsBox = (state, log, reply = {}, pictures = TGZ) => fakeBox((r, res) => {
+    if (r.path.endsWith("/enqueue")) replyRunId(r, res);
+    else if (r.path.endsWith("/log/download")) res.end(log);
+    else if (r.path.includes("/artifacts/")) { if (!pictures) res.statusCode = 404; res.end(pictures ?? "none"); }
+    else res.end(JSON.stringify({ dagRunDetails: { statusLabel: state, ...reply } }));
+});
+const SPECS = { files: "tests/e2e/a.spec.mjs" };
+
+test("browserSpecs takes spec files of this checkout under tests/e2e/, a line, a pattern and a repeat count, and nothing else", () => {
+    const has = (f) => ["tests/e2e/a.spec.mjs", "tests/e2e/sub/b.spec.mjs"].includes(f);
+    const of = (names, o = {}) => browserSpecs(names, { exists: has, ...o });
+    assert.deepEqual(of(["a.spec.mjs", "tests/e2e/sub/b.spec.mjs:12"]), { specs: { files: "tests/e2e/a.spec.mjs tests/e2e/sub/b.spec.mjs:12" } });
+    const pattern = "a $(id) `x` \"é\"";
+    assert.deepEqual(of(["a.spec.mjs"], { grep: pattern, repeat: "10" }).specs, { files: "tests/e2e/a.spec.mjs", grep: Buffer.from(pattern).toString("base64"), repeat: "10" });
+    for (const name of ["", "--headed", "npm", "a.test.mjs", "../a.spec.mjs", "tests/e2e/../a.spec.mjs", "/tests/e2e/a.spec.mjs", "a.spec.mjs b.spec.mjs", "a.spec.mjs;ls", "a.spec.mjs:0", "a.spec.mjs:3:1", "a.spec.mjs\n", "$(id).spec.mjs"]) {
+        assert.match(of([name]).refused ?? "", /not a spec file under tests\/e2e\//, JSON.stringify(name));
+    }
+    assert.match(of([]).refused, /name one or more specs/);
+    assert.match(of(["missing.spec.mjs"]).refused, /no such spec in this checkout: tests\/e2e\/missing\.spec\.mjs/);
+    assert.equal(of(Array(40).fill("a.spec.mjs")).refused, undefined);
+    assert.match(of(Array(41).fill("a.spec.mjs")).refused, /at most 40/);
+    assert.equal(of(["a.spec.mjs"], { grep: "x".repeat(500) }).refused, undefined);
+    for (const grep of ["", "x".repeat(501), "a\nb", "a\u2028b", "a\0"]) assert.match(of(["a.spec.mjs"], { grep }).refused ?? "", /-g takes one line/, JSON.stringify(grep));
+    for (const repeat of ["", "0", "11", "1.5", "-1", "01", " 2"]) assert.match(of(["a.spec.mjs"], { repeat }).refused ?? "", /--repeat-each takes/, JSON.stringify(repeat));
+});
+
+test("named specs send the commit, the files, the pattern and the count, and no shard", async () => {
+    const box = await specsBox("succeeded", GREEN_SPECS);
+    try {
+        const r = await attempt(box, { job: "e2e", specs: { files: "tests/e2e/a.spec.mjs:3", grep: "eA==", repeat: "2" } });
+        assert.deepEqual([r.exit, r.summary, r.failing, r.pictures], [0, `box e2e specs ${SHA}: succeeded; passed 3, failed 0, flaky 0, skipped 0, did not run 0`, [], undefined]);
+        assert.equal(box.requests[0].path, "/dags/e2e/enqueue");
+        assert.deepEqual(JSON.parse(JSON.parse(box.requests[0].body).params), { commit: SHA, specs: "tests/e2e/a.spec.mjs:3", grep: "eA==", repeat: "2" });
+        assert.ok(!box.requests.some((x) => x.path.includes("/artifacts/")), "no pictures were named, so none are asked for");
+        const n = box.requests.length;
+        for (const over of [{ job: "unit" }, { job: "e2e", shard: "1" }]) assert.match((await attempt(box, { ...over, specs: SPECS })).refused, /named specs are for --box e2e, without --shard/);
+        assert.equal(box.requests.length, n, "a refusal sends nothing");
+    } finally { await box.close(); }
+});
+
+test("only a log that ran the named specs, with counts that fit the state, is a result of them", async () => {
+    for (const [state, log, reply, want] of [
+        ["failed", RED_SPECS, stepExit(1), 1],
+        ["failed", `${NAMED}  1 did not run\n  2 passed (1s)\n`, stepExit(1), 1],
+        ["failed", `${NAMED}  1 flaky\n  2 passed (1s)\n`, stepExit(1), 1],
+        ["succeeded", RED_SPECS, {}, "no test counts"],
+        ["failed", GREEN_SPECS, stepExit(1), "no test counts"],
+        ["failed", NAMED, stepExit(1), "no test counts"],
+        ["failed", `${NAMED}\x1b[31mError: No tests found\x1b[39m\n`, stepExit(1), "no test matched"],
+        ["succeeded", `${NAMED}  3 skipped\n`, {}, "every test was skipped there"],
+        ["succeeded", GREEN_SPECS.replace("NAMED SPECS ONLY", "SHARD"), {}, "the box did not say it ran only the named specs"],
+        ["failed", "refused: no such spec\n", stepExit(2), "refused by the box"],
+        ["failed", "", stepExit(77), "refused by the box"],
+        ["failed", "PATCH REFUSED reason=base (x)\n", stepExit(81), "the change was refused by the box"],
+        ["failed", "", stepExit(79), "the commit needs another Playwright"],
+        ["aborted", GREEN_SPECS, {}, "stopped on the box"],
+    ]) {
+        const box = await specsBox(state, log, reply);
+        try {
+            const r = await attempt(box, { job: "e2e", specs: SPECS });
+            assert.equal(r.ok ? r.exit : r.reason, want, JSON.stringify([state, log]));
+            if (!r.ok) assert.deepEqual([r.fallback, endsWithoutLaptop("e2e", r)], [false, true]);
+        } finally { await box.close(); }
+    }
+    for (const [code, clause] of [[80, "out of memory"], [124, "out of time"]]) {
+        const box = await specsBox("failed", RED_SPECS, stepExit(code));
+        try {
+            const r = await attempt(box, { job: "e2e", specs: SPECS });
+            assert.match(r.summary, new RegExp(`^box e2e specs ${SHA}: failed; passed 2, failed 1, .*; stopped: ${clause} on the box after the counts$`));
+        } finally { await box.close(); }
+    }
+});
+
+test("named specs with an uncommitted change send it, are named after it, and need the box to say it applied it", async () => {
+    const dirty = { job: "e2e", specs: SPECS, change: CHANGE, cleanTree: () => false, headSha: () => HEAD, isAncestor: () => true };
+    for (const [log, want] of [[`PATCH ${CHANGE.sha256} applied\n${GREEN_SPECS}`, 0], [GREEN_SPECS, "the box did not say it applied the change"]]) {
+        const box = await specsBox("succeeded", log);
+        try {
+            const r = await attempt(box, dirty);
+            assert.equal(r.ok ? r.exit : r.reason, want);
+            if (r.ok) assert.match(r.summary, new RegExp(`^box e2e specs with uncommitted change abababababab on ${SHA}: succeeded; passed 3, `));
+            assert.deepEqual(JSON.parse(JSON.parse(box.requests[0].body).params), { commit: SHA, specs: SPECS.files, patchBr: CHANGE.packed, patchSha256: CHANGE.sha256 });
+        } finally { await box.close(); }
+    }
+    const box = await specsBox("succeeded", GREEN_SPECS);
+    try {
+        assert.match((await attempt(box, { ...dirty, specs: null, shard: "1" })).refused, /for --box part and for named specs only/);
+        assert.equal(box.requests.length, 0);
+    } finally { await box.close(); }
+});
+
+test("the pictures a run kept are saved byte for byte beside its log, private, after a pass and after a failure", async () => {
+    const kept = "kept pictures.tgz (2 pictures, 8 bytes)\n";
+    for (const [state, log, reply, pictures] of [["succeeded", GREEN_SPECS + kept, {}, TGZ], ["failed", RED_SPECS + kept, stepExit(1), TGZ], ["succeeded", GREEN_SPECS + kept, {}, null], ["succeeded", GREEN_SPECS + kept, {}, Buffer.from("<html>")]]) {
+        const box = await specsBox(state, log, reply, pictures);
+        try {
+            const r = await attempt(box, { job: "e2e", specs: SPECS });
+            assert.equal(r.exit, state === "succeeded" ? 0 : 1, "the pictures do not change the result");
+            assert.equal(box.requests.at(-1).path, `/dag-runs/e2e/${sentRunId(box.requests[0])}/artifacts/download?path=pictures.tgz`);
+            if (pictures !== TGZ) { assert.deepEqual([r.pictures, r.picturesLost], [undefined, true]); continue; }
+            assert.equal(path.dirname(r.pictures), path.dirname(r.rawLogPath));
+            assert.deepEqual(fs.readFileSync(r.pictures), TGZ);
+            assert.equal(fs.statSync(r.pictures).mode & 0o777, 0o600);
+        } finally { await box.close(); }
+    }
+    assert.equal(keptPictures("x kept pictures.tgz (2 pictures, 8 bytes)\npictures NOT kept: over 200 files\n"), 0);
+});
+
+test("failedBrowserTitles names each failed test once, without colour codes, at most 20", () => {
+    assert.deepEqual(failedBrowserTitles(RED_SPECS), ["tests/e2e/a.spec.mjs:3:1 › the card opens"]);
+    assert.deepEqual(failedBrowserTitles("\x1b[31m  1) tests/e2e/a.spec.mjs:3:1 › one ────\x1b[39m\n  2) not a heading\n"), ["tests/e2e/a.spec.mjs:3:1 › one"]);
+    assert.deepEqual(failedBrowserTitles("  1) a.spec.mjs:3:1 › one ──\n  2) a.spec.mjs:9:1 › two ──\n  3) a.spec.mjs:3:1 › one ──\n"), ["a.spec.mjs:3:1 › one", "a.spec.mjs:9:1 › two"]);
+    assert.equal(failedBrowserTitles(Array.from({ length: 30 }, (_, i) => `  ${i + 1}) a.spec.mjs:${i}:1 › t${i} ──`).join("\n")).length, 20);
+});
+
+test("named specs wait up to 10 minutes for their place, and then end as busy with their own run stopped", async () => {
+    const waits = [];
+    const box = await specsBox("queued", "");
+    try {
+        const r = await attempt(box, { job: "e2e", specs: SPECS, pollMs: undefined, maxPolls: undefined, sleep: async (ms) => { waits.push(ms); } });
+        assert.deepEqual([r.reason, r.fallback], ["busy", false]);
+        const waited = waits.reduce((a, b) => a + b, 0);
+        assert.ok(waited >= 9.5 * 60_000 && waited <= 10.5 * 60_000, `${waited} ms`);
+        assert.ok(box.requests.some((x) => x.path.endsWith(`/${sentRunId(box.requests[0])}/stop`)), "its own run was stopped");
+    } finally { await box.close(); }
+});
+
+test("the CLI runs named specs, prints the failed titles and where the pictures are, and queues nothing on the laptop", async () => {
+    const g = makeGitRepo();
+    try {
+        fs.mkdirSync(path.join(g.repo, "tests", "e2e"), { recursive: true });
+        fs.writeFileSync(path.join(g.repo, "tests", "e2e", "a.spec.mjs"), "");
+        const cases = [
+            [["--", "a.spec.mjs"], 2, /^$/, /dirty/],
+            [["--with-changes", "--with-untracked", "--", "a.spec.mjs"], 4, /^$/, /did not say it applied the change/],
+            [["--"], 2, /^$/, /name one or more specs/], [["--", "b.spec.mjs"], 2, /^$/, /no such spec/],
+            [["-g", "", "--", "a.spec.mjs"], 2, /^$/, /-g takes one line/], [["--repeat-each", "11", "--", "a.spec.mjs"], 2, /^$/, /--repeat-each takes/],
+            [["--shard", "1", "-g", "x"], 2, /^$/, /-g and --repeat-each before -- are for/],
+        ];
+        for (const [args, code, out, err] of cases) await one(args, code, out, err);
+        gitIn(g.repo, ["add", "tests"]);
+        gitIn(g.repo, ["commit", "-q", "-m", "spec"]);
+        gitIn(g.repo, ["push", "-q", "origin", "main"]);
+        g.head = gitIn(g.repo, ["rev-parse", "HEAD"]).toLowerCase();
+        await one(["-g", "opens", "--repeat-each", "2", "--", "a.spec.mjs"], 1, /^box e2e specs [0-9a-f]{40}: failed; passed 2, failed 1, [^\n]*\n {2}✖ tests\/e2e\/a\.spec\.mjs:3:1 › the card opens\n$/, /raw log: [^\n]+\npictures: [^\n]+-pictures\.tgz\n/);
+        async function one(args, code, out, err) {
+            const slot = TMP(), box = await specsBox("failed", `${RED_SPECS}kept pictures.tgz (1 pictures, 8 bytes)\n`, stepExit(1));
+            try {
+                const r = await runCli(["run", "--box", "e2e", "--commit", g.head, ...args], { HOME: tempHomeDecoy(), TEST_SLOT_BOX_DIR: configFor(box.base), TEST_SLOT_DIR: slot }, g.repo);
+                assert.equal(r.code, code, `${args.join(" ")}: ${r.stderr}`);
+                assert.match(r.stdout, out); assert.match(r.stderr, err);
+                if (code === 2) assert.equal(box.requests.length, 0);
+                assertNoLeak(r.stdout + r.stderr, box.base, KEY);
+                assert.deepEqual(fs.readdirSync(slot).filter((f) => /^\d{8}T/.test(f)), [], "no laptop ticket");
+            } finally { await box.close(); }
+        }
+    } finally { g.cleanup(); }
+});
+
 // --- a part of the unit suite (`--box part`): what is sent, what counts as a result, and no laptop fallback ---
 
 const TABLE = { ALL: ["a.test.mjs", "b.test.js", "live.test.js"], GENRES: { core: {}, panel: {}, live: {} } };
@@ -2605,7 +2770,7 @@ test("a part with an uncommitted change sends the diff and its hash, may start f
         const n = box.requests.length;
         assert.match((await attempt(box, { ...dirty, isAncestor: () => false })).refused, /HEAD or an ancestor/);
         assert.match((await attempt(box, { ...dirty, remoteHeads: () => [HEAD], isAncestor: (_c, _a, b) => b === HEAD && false })).refused, /HEAD or an ancestor/);
-        for (const job of ["unit", "build"]) assert.match((await attempt(box, { ...dirty, job, only: null })).refused, /for --box part only/, job);
+        for (const job of ["unit", "build"]) assert.match((await attempt(box, { ...dirty, job, only: null })).refused, /for --box part and for named specs only/, job);
         assert.match((await attempt(box, { ...dirty, change: null })).refused, /dirty/, "without a change the tree is clean as before");
         assert.equal(box.requests.length, n, "a refusal sends nothing");
     } finally { await box.close(); }
@@ -2649,13 +2814,15 @@ test("the CLI lists the files of a change before it sends it, and refuses the fl
             [part(), /dirty/],
             [part("--with-untracked"), /goes with --with-changes/],
             [part("--with-changes"), /1 new file\(s\) in no commit are not sent without --with-untracked: "new\.txt"/],
-            [cli("--box", "unit", "--commit", g.head, "--with-changes", "--", "npm", "test"), /for --box part only/],
+            [cli("--box", "unit", "--commit", g.head, "--with-changes", "--", "npm", "test"), /for --box part only, or --box e2e with named specs/],
+            [cli("--box", "e2e", "--shard", "1", "--commit", g.head, "--with-changes"), /for --box part only, or --box e2e with named specs/],
             [cli("--with-changes", "--", process.execPath, "-e", ""), /for --box part only/],
         ]) { const r = await run; assert.equal(r.code, 2, r.stderr); assert.match(r.stderr, why); }
         assert.equal(box.requests.length, 0);
         const r = await part("--with-changes", "--with-untracked");
         assert.match(r.stderr, /sending the change of 2 file\(s\), \d+ bytes; nothing private may be in it:\n {2}file\.txt\n {2}new\.txt\n/);
         assert.equal(r.code, 4, "this box never says it applied the change");
+        assert.doesNotMatch(r.stdout + r.stderr, /^[+-](one|two|new)$|@@|diff --git/m, "no line of the change is printed");
         const sent = JSON.parse(JSON.parse(box.requests.find((x) => x.method === "POST").body).params);
         assert.deepEqual(Object.keys(sent).sort(), ["commit", "only", "patchBr", "patchSha256"]);
         assert.match(brotliDecompressSync(Buffer.from(sent.patchBr, "base64")).toString(), /\+two[^]*\+new/);
@@ -2686,6 +2853,23 @@ test("the CLI refuses every --box run where testslot.box is never, before it rea
     } finally { await box.close(); g.cleanup(); }
 });
 
+test("the CLI refuses every --box run of a copy below the queue's version floor, and nothing is asked of the box", async () => {
+    // guards: scripts/test-slot.mjs --box (floorRefusal)
+    const g = makeGitRepo(), box = await partBox("succeeded"), slot = TMP(), floor = SCRIPT_VERSION + 1;
+    const cli = (...args) => runCli(["run", "--commit", g.head, "--box", ...args], { HOME: tempHomeDecoy(), TEST_SLOT_BOX_DIR: configFor(box.base), TEST_SLOT_DIR: slot }, g.repo);
+    try {
+        fs.writeFileSync(path.join(slot, "script-version"), `${floor}\n`);
+        for (const job of [["unit", "--", "npm", "test"], ["build", "--", "npm", "run", "build"], ["e2e", "--shard", "1"], ["part", "--", "core"], ["part", "--with-changes", "--", "core"]]) {
+            const r = await cli(...job);
+            assert.deepEqual([r.code, r.stderr.trim()], [2, `test-slot.mjs: refused: ${versionRefusal(floor)}`], job.join(" "));
+        }
+        assert.equal(box.requests.length, 0);
+        fs.writeFileSync(path.join(slot, "script-version"), `${SCRIPT_VERSION}\n`);
+        await cli("part", "--", "core");
+        assert.ok(box.requests.length > 0, "at the floor it is sent");
+    } finally { await box.close(); g.cleanup(); }
+});
+
 test("the CLI checks a part's names against the table of the checkout it runs in", async () => {
     const g = makeGitRepo(), box = await partBox("succeeded");
     try {
@@ -2702,29 +2886,38 @@ test("the CLI checks a part's names against the table of the checkout it runs in
     } finally { await box.close(); g.cleanup(); }
 });
 
-test("the CLI sends no second browser shard while every place for a whole suite is taken", async () => {
-    const g = makeGitRepo(), box = await fakeBox((r, res) => queueReply(res, { runningCount: 1, maxConcurrency: r.path.includes("tests") ? 1 : 2 }));
+test("the CLI sends no second browser shard while one runs", async () => {
+    const g = makeGitRepo(), box = await fakeBox((r, res) => queueReply(res, { runningCount: r.path.endsWith("/browser3") ? 1 : 0, maxConcurrency: 1 }));
     try {
         const slot = TMP(), r = await runCli(["run", "--box", "e2e", "--shard", "1", "--commit", g.head], { HOME: tempHomeDecoy(), TEST_SLOT_BOX_DIR: configFor(box.base), TEST_SLOT_DIR: slot }, g.repo);
         assert.equal(r.code, 4, r.stderr);
         assert.match(r.stderr, /\(busy\); no result/);
         assert.deepEqual(box.requests.filter((q) => q.path.endsWith("/enqueue")), []);
-        assert.deepEqual(new Set(box.requests.map((q) => q.path)).size, 2, "both queues were read");
+        assert.deepEqual(new Set(box.requests.map((q) => q.path)).size, 4, "the four shard queues were read");
     } finally { await box.close(); g.cleanup(); }
 });
 
-test("a browser shard is not sent beside another while every place for a whole suite is taken, however many the box has", async () => {
-    const at = (suites, shards) => browserShardFits({ configDir: "/none", read: async ({ queue }) => (queue === "tests" ? suites : shards) });
-    const q = (running, queued = 0, slots = 3) => ({ running, queued, slots });
-    for (const [suites, shards, fits] of [
-        [q(3), q(0), true], [q(3), q(1), false], [q(3), q(0, 1), false], [q(2), q(1), true], [null, q(1), true], [q(3), null, true],
-        [q(1, 0, 1), q(1), false], [q(1, 0, 1), q(0), true], [q(0, 0, 1), q(1), true], [q(1, 0, 2), q(1), true], [q(2, 0, 2), q(1), false],
-    ]) {
-        assert.equal(await at(suites, shards), fits, JSON.stringify([suites, shards]));
+test("a browser shard is not sent while any shard queue on the box has a run in it", async () => {
+    const asked = [];
+    const at = (queues) => browserShardFits({ configDir: "/none", read: async ({ queue }) => (asked.push(queue), queues[queue] ?? null) });
+    const q = (running, queued = 0) => ({ running, queued, slots: 1 });
+    const idle = { browser1: q(0), browser2: q(0), browser3: q(0), browser4: q(0) };
+    assert.equal(await at(idle), true);
+    assert.deepEqual(asked.sort(), ["browser1", "browser2", "browser3", "browser4"]);
+    for (const name of Object.keys(idle)) {
+        assert.equal(await at({ ...idle, [name]: q(1) }), false, `${name} running`);
+        assert.equal(await at({ ...idle, [name]: q(0, 1) }), false, `${name} queued`);
+        assert.equal(await at({ ...idle, [name]: null }), true, `${name} gives no answer`);
     }
+    assert.equal(await at({ ...idle, browser: q(1), tests: q(1) }), true, "named specs and a whole suite do not hold a shard");
     const box = await oneRunBox("succeeded");
     try {
         const r = await attempt(box, { job: "e2e", shard: "1", shardRoom: async () => false });
         assert.deepEqual([r.ok, r.reason, box.requests.length], [false, "busy", 0]);
     } finally { await box.close(); }
+    const named = await specsBox("succeeded", GREEN_SPECS);
+    try {
+        const r = await attempt(named, { job: "e2e", specs: SPECS, shardRoom: async () => assert.fail("named specs asked for a shard's place") });
+        assert.equal(r.exit, 0);
+    } finally { await named.close(); }
 });

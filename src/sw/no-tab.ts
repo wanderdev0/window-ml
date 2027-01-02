@@ -3,6 +3,7 @@
 
 import { builtinTool } from "../tools/tool-registry";
 import { nsResetLine } from "../python/ns-reset";
+import type { ScriptNames } from "./js-names";
 
 /**
  * The tab id of a run that has no tab: the browser's own `chrome.tabs.TAB_ID_NONE`, which no tab ever has. A number, so
@@ -61,7 +62,7 @@ export interface NoTabExecOffer {
 }
 
 /** What a no-tab survey reads, naming `ml.sh` only for a run offered it. */
-const surveyReach = (sh: boolean): string => (sh ? "the run's own context, its pointers and `ml.sh`" : "the run's own context and its pointers");
+const surveyReach = (sh: boolean): string => (sh ? "the run's own context, its pointers, files (`ml.fs`) and `ml.sh`" : "the run's own context, its pointers and files (`ml.fs`)");
 
 /** What the JS sandbox's `ml` has (docs/spec/JS_SANDBOX.md, "Its `ml`"), naming `ml.sh` only for a run offered it. */
 const sandboxReach = (sh: boolean): string => (sh ? "`ml.sh`, `ml.fetch` and its pointers" : "`ml.fetch` and its pointers");
@@ -87,6 +88,75 @@ export const noTabExecClause = (o: NoTabExecOffer): string => o.ar
  */
 export const noTabExecNoPage = (o: Pick<NoTabExecOffer, "python">): string =>
     `Error: this run has no tab, so a script here has no \`document\` or page, and \`exec\` runs only scripts that use neither.${o.python ? " Use `python_exec` for anything else." : ""} The person can bring this session to a tab.`;
+
+/**
+ * An `exec` of a run with no tab that names `ml.fs` and is outside the dialect, because it writes or uses a construct the
+ * dialect lacks. The JS sandbox has no `ml.fs`, so it runs nowhere and nobody is asked.
+ * @param o what the run was offered (only `python` is read)
+ * @returns the tool result's text
+ */
+export const noTabExecFsReads = (o: Pick<NoTabExecOffer, "python">): string =>
+    `Error: this run has no tab, so \`ml.fs\` only reads, and only in a read-only script. Nothing ran.${o.python ? " To write a file, use `python_exec`." : ""}`;
+
+/**
+ * The standard names a page's script has and the JS sandbox lacks (QuickJS has the language and no web platform). Held
+ * equal to the sandbox by tests/no-tab-missing-names.test.mjs, which reads the engine. The page's own roots (`document`,
+ * `window`, `location`) are not here: a script that reaches for the page reads {@link noTabExecNoPage}.
+ */
+export const SANDBOX_LACKS: ReadonlySet<string> = new Set([
+    "Atomics", "Intl", "Temporal", "WebAssembly", "SuppressedError", "DisposableStack", "AsyncDisposableStack",
+    "URL", "URLSearchParams", "URLPattern", "TextEncoder", "TextDecoder", "TextEncoderStream", "TextDecoderStream", "atob", "btoa",
+    "setTimeout", "setInterval", "clearTimeout", "clearInterval", "structuredClone",
+    "fetch", "Headers", "Request", "Response", "FormData", "Blob", "File", "WebSocket", "EventSource",
+    "AbortController", "AbortSignal", "Event", "EventTarget", "CustomEvent", "MessageEvent", "CloseEvent", "ErrorEvent",
+    "BroadcastChannel", "MessageChannel", "MessagePort", "QuotaExceededError",
+    "ReadableStream", "ReadableStreamDefaultReader", "ReadableStreamBYOBReader", "ReadableStreamBYOBRequest",
+    "ReadableStreamDefaultController", "ReadableByteStreamController", "WritableStream", "WritableStreamDefaultWriter",
+    "WritableStreamDefaultController", "TransformStream", "TransformStreamDefaultController", "ByteLengthQueuingStrategy",
+    "CountQueuingStrategy", "CompressionStream", "DecompressionStream",
+    "crypto", "Crypto", "CryptoKey", "SubtleCrypto", "navigator", "Navigator", "Storage", "localStorage", "sessionStorage",
+    "Performance", "PerformanceEntry", "PerformanceMark", "PerformanceMeasure", "PerformanceObserver",
+    "PerformanceObserverEntryList", "PerformanceResourceTiming",
+]);
+
+/** The page's own roots, which no realm without a page has: a script outside the dialect that uses one reads {@link noTabExecNoPage}. */
+export const PAGE_NAMES: ReadonlySet<string> = new Set(["document", "window", "location"]);
+
+/** The most missing names {@link noTabExecMissing} spells out; the rest are counted. */
+const MISSING_SHOWN = 5;
+
+/** The names of a fixed list a script uses, declares nowhere, never assigns and never asks the `typeof` of, in source order. */
+const relied = (names: ScriptNames | null, list: ReadonlySet<string>): string[] =>
+    names ? names.uses.filter((n) => list.has(n) && !names.writes.includes(n) && !names.typeofAsked.includes(n)) : [];
+
+/**
+ * The names a script would miss in the JS sandbox: those of {@link SANDBOX_LACKS} it relies on. `globalThis["URL"]` is not
+ * seen, and such a script goes to the gate.
+ * @param names what the script does with names, or null for one that does not parse
+ * @returns the names, in source order
+ */
+export const missingInSandbox = (names: ScriptNames | null): string[] => relied(names, SANDBOX_LACKS);
+
+/**
+ * Whether a script relies on one of {@link PAGE_NAMES}, read as {@link missingInSandbox} reads its names, so
+ * `globalThis.document` is not seen either.
+ * @param names what the script does with names, or null for one that does not parse
+ * @returns true when it does
+ */
+export const namesPage = (names: ScriptNames | null): boolean => relied(names, PAGE_NAMES).length > 0;
+
+/**
+ * An `exec` of a run with no tab, outside the dialect, that uses names the JS sandbox lacks: it would fail there after the
+ * person approved it, so it is refused before any gate (JS_SANDBOX.md, "The text").
+ * @param missing the names, each from {@link SANDBOX_LACKS}, at least one
+ * @param o what the run was offered (only `python` is read)
+ * @returns the tool result's text
+ */
+export const noTabExecMissing = (missing: string[], o: Pick<NoTabExecOffer, "python">): string => {
+    const more = missing.length - MISSING_SHOWN;
+    const list = missing.slice(0, MISSING_SHOWN).map((n) => `\`${n}\``).join(", ") + (more > 0 ? ` and ${more} more` : "");
+    return `Error: this run has no tab, so this script would run in a sandbox that has no ${list}. Nothing ran. Write it without ${missing.length > 1 ? "them" : list}.${o.python ? " Or use `python_exec`." : ""}`;
+};
 
 /**
  * What a run with no tab's read-only try of an `exec` came to when it neither answered nor goes on to the gate
@@ -163,11 +233,12 @@ const nsGoneClause = (loss?: { at: number; reason: string }): string =>
  * @param o the page it ran on (its URL, printed by {@link noteUrl}), whether its Python namespace is gone, the stored
  *   loss it was not told of (named in the clause), whether it has `navigate`, and, for a run with `exec`, what its
  *   `exec` reaches ({@link noTabExecClause}); `restarted`, a run live on a tab
- *   when the browser restarted (browser-session.ts), is told that instead of a tab that is not open
+ *   when the browser restarted (browser-session.ts), is told that instead of a tab that is not open; `tabMoved`, its
+ *   tab is open and shows another page, which is never named
  * @returns the note
  */
-export const resumedNoTabNote = (o: { fromUrl?: string; nsGone: boolean; nsLoss?: { at: number; reason: string }; navigate: boolean; exec?: NoTabExecOffer; restarted?: boolean }): string =>
-    `[this session was resumed with no tab: ${o.restarted ? "the browser restarted after it ran on a tab" : "the tab it ran on"}${o.fromUrl ? ` (${noteUrl(o.fromUrl)})` : ""}${o.restarted ? "" : " is not open"}. The tools that need a page answer that they need one; the others work.${o.exec ? noTabExecClause(o.exec) : ""}${o.nsGone ? nsGoneClause(o.nsLoss) : ""}${o.navigate ? NO_TAB_NAV_CLAUSE : ""}]`;
+export const resumedNoTabNote = (o: { fromUrl?: string; nsGone: boolean; nsLoss?: { at: number; reason: string }; navigate: boolean; exec?: NoTabExecOffer; restarted?: boolean; tabMoved?: boolean }): string =>
+    `[this session was resumed with no tab: ${o.restarted ? "the browser restarted after it ran on a tab" : "the tab it ran on"}${o.fromUrl ? ` (${noteUrl(o.fromUrl)})` : ""}${o.restarted ? "" : o.tabMoved ? " is now on another page" : " is not open"}. The tools that need a page answer that they need one; the others work.${o.exec ? noTabExecClause(o.exec) : ""}${o.nsGone ? nsGoneClause(o.nsLoss) : ""}${o.navigate ? NO_TAB_NAV_CLAUSE : ""}]`;
 
 /**
  * A payload without the no-tab note it last gave the model (`StartRunPayload.noTabTold`): what every way onto a tab

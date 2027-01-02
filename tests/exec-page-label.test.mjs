@@ -52,6 +52,32 @@ test("the heading adds one line to the model's string and none to the panel's re
     assert.match(r.render.error, /boom \(line 1\)/, "the error line is the script's own line");
 });
 
+// --- the line an error names ---
+
+/** The line of `js` a reader finds `BAD` on, counting every line end of the language. */
+const sourceLine = (js) => js.slice(0, js.indexOf("BAD")).split(/\r\n|[\n\r\u2028\u2029]/).length;
+
+test("an error names the line of the script it was thrown on, whatever character ends its lines", T, async () => {
+    let seen = 0;
+    for (const end of ["\n", "\r\n", "\r", "\u2028", "\u2029"]) for (const js of [
+        `const a = 1;${end}throw new Error("BAD")`, `const a = 1;${end}// n${end}throw new Error("BAD");${end}a`, `await 1;${end}throw new Error("BAD")`,
+    ]) {
+        const { content } = await mainExec(js);
+        assert.match(content, new RegExp(`BAD \\(line ${sourceLine(js)}\\)`), JSON.stringify(js));
+        assert.ok(sourceLine(js) > 1);
+        seen++;
+    }
+    assert.equal(seen, 15);
+});
+
+test("an error in one awaited expression names its line in the script, the blank lines before it counted", T, async () => {
+    for (const lead of ["", "\n", "\n\n  \n", "\u2028"]) {
+        const js = `${lead}await new Promise(() => { throw new Error("BAD") });\n`;
+        const { content } = await mainExec(js);
+        assert.match(content, new RegExp(`BAD \\(line ${sourceLine(js)}\\)`), JSON.stringify(js));
+    }
+});
+
 // --- read-only survey ---
 
 test("a read-only survey carries no heading", () => {

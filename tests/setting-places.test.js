@@ -54,7 +54,7 @@ const NOT_SETTINGS = [
     /^codeblocks: (Colour theme|Long lines|Tool output height|Timestamp streamed|Show line numbers)/,
     /^runstats: Show (cumulative tokens|generation speed)/,
     /^siteapprovals: Filter sites, or type one to allow/,
-    /^hostaccess: Filter sites, or type a hostname to add/,
+    /^hostaccess: example\.com$/,
     /^whitelist: https:\/\/example\.com$/,
     /^policies: (Label)?$/,
     // The policy page's form for a hiding rule: a pattern, written to the policy store, not the config.

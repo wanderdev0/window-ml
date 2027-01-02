@@ -53,6 +53,8 @@ lifted calls are computed or thrown and then dropped; no wire-call count exists.
 | `marked` | not tried inside, because the worker carries the outside mark |
 | `argument` | a tool argument was refused before the cell ran (`not-run`) |
 | `routing` | the cell had to run in another world or host than the dialect's (`ml.current`, a pointer, an unapproved page). Both languages; for Python only when the run executes its Python on the page |
+| `waited` | the cell spent its waiting time (`SURVEY_WAIT_MS`) on values that did not arrive, in the worker. One that did on the page carries no `why`, as for any refusal there |
+| `no-answer` | the page the cell was sent to did not answer in time (`PAGE_SILENCE_CAP_MS`) |
 
 **2026-11-28 (#2136): the share of `inside` JS cells is not comparable across #2136,** for two reasons. A JS cell that
 tripped a bound asked the person and was recorded `outside` with `why.kind: budget`; after #2136 the same cell is
@@ -115,7 +117,7 @@ page-realm cell that trips is `inside` with no `stopped`, so the page-realm `ins
 
 For the panel's jump from a name to the cell that set it, the Python worker compares the run's kept namespace before and
 after each cell (`src/python/name-record.ts`): `{ set, gone, others?, cut?, unsure? }`. It is not part of the `cell`
-object above, and today it stops at the offscreen document: no step, export, page or model is handed it.
+object above: the step keeps it as its own `names`, and no page and no model is handed it.
 
 - **What it is.** `set` lists the names that are new or hold another object; `gone` the names the cell removed. Objects
   are compared by identity, so a name set again to the same object (`x = x`, a small integer set to itself) is not listed, and a
@@ -131,6 +133,21 @@ object above, and today it stops at the offscreen document: no step, export, pag
 - **Display only.** Approved code can falsify it: it can reach the interpreter's own machinery, and a time or an order a
   cell reports about itself can be forged the same way. No decision reads it, whoever stores it checks its shape again,
   and `ns` and `order` (which namespace, which cell in it) are stamped by the offscreen document, never by the worker.
+  `ns` is one id per Python worker and run, new after a reset, a restart or an idle reap; `order` counts the cells started
+  there and may have gaps (a cell refused inside and then approved started twice).
+- **One check, dropped whole.** `stepNames` (`src/session/step-names.ts`) reads it before the service worker sends it and
+  again in the panel, so a record from a hub, a stored session or an import passes the same check: the bounds above, no
+  other key (a position included), and every name an identifier that occurs in the source the step stores. A name is
+  checked against the words of the step's stored source, not against what the cell bound. A record that
+  fails is dropped whole, not trimmed. A secret the scrub masked in the stored source takes the record with it when a name
+  of the record was masked: that cell has no links.
+- **A detached cell's record arrives after its step is final**, by one worker-only event, `agent-step-names`
+  (`{ step, names }`), when its task ends done or failed: it is set once, on the finished `python_exec` step with that seq
+  that has none, and is dropped otherwise; it adds no step and changes no other field. A call that was stopped or cancelled
+  has no record, and a run privacy mode covers is sent none.
+- **Exports.** The JSON export carries it as the step's `names`; the Markdown export says nothing of it. The archive's
+  search index leaves it out (`src/archive/db.ts`): its names are in the step's code already. A session stored
+  before it was recorded, and a run the page hosts, have none: unknown.
 - **It changes nothing of the cell.** It runs no code of a value or a key (only `id()`, and a key only once its type is
   exactly `str`), keeps numbers and never the objects, and is in no namespace a cell has by name.
 - **What the reader does with it** (`src/sidebar/code/py-definitions.ts`). It says "sure" for one site only, and says the
@@ -142,6 +159,18 @@ object above, and today it stops at the offscreen document: no step, export, pag
   Pyright) chains the notebook's cells and runs none. Jupyter's variable inspector, a JupyterLab extension, lists what the
   kernel's namespace holds now, not which cell set it. A model runs a cell again, out of order or refused, so this records
   what each run set, and the source says where in the cell.
+
+## Where the refusal is
+
+A cell that asks because it is outside the read-only dialect records where the refused code is, on the step's `askWhy`: `at?: { line, col?, endLine?, endCol? }`. It is the one record of it, for both languages: the approval card marks it in the code.
+
+- **Counting** is `AskSite`'s: lines from 1, columns from 0 in UTF-16 units, the end exclusive, in the cell's own text as the model wrote it. `col`, `endLine` and `endCol` come all three or not at all. Python gives all four numbers or no `at`; JavaScript gives the line alone until its evaluator records columns.
+- **Set from the refusal itself**, by the checker or the evaluator that refused, never by the cell or a page: a cell evaluated in the page has no `at`, as it has no `why.name`. The run's loop checks it against the call's own script (an exec's `js`, a Python cell's `code`) before the gate gets the reason, and drops it when the line is past the code's end, a column is past its line, or the end is not after the start. That loop runs in the worker; a run a page hosts has its loop in the page, which is given no reason, and the worker takes `askWhy` off every event a page sends. A surface checks the shape again, since a stored event or one from a hub can carry anything.
+- **Absent means unknown**, and nothing is drawn or guessed. There is none for a refusal with no place in the cell: a memory cap, a refusal that library code caught, a value judged after the run, a cell that asks because an earlier one ran outside the dialect, an undo that did not replay. A refusal by a step budget, a depth limit or a size cap has none either, in both languages: the place where the count ran out is not what used it up.
+- **No decision reads it**: no verdict, hold, policy or routing.
+- **On the card** the code stays whole and unchanged. While the step waits for its answer, the place is drawn as the call a paused cell is stopped on is (`StepAsk`): the line's tint and arrow, and a box around a span. The card's sentence says which of the two it is, and the arrow's label says it to a screen reader. An answered step has no mark. Where both could be drawn, the paused call is. A masked secret inside the span is drawn as the card masks it, and where the masked text no longer has the span's columns the line is marked with no box.
+- **In an editor.** VS Code underlines a range that fails. The card does not: an underline reads as an error in the code, and this is a call that waits for an answer, so it has the look VS Code gives the line a debugger is stopped on.
+- **In the exports.** The JSON export carries `askWhy.at` as stored, after the same shape check. The Markdown export prints no reason for an ask, so it gives no line either. The position of a nested ask (`AskSite`) is in neither, because no model reads that one.
 
 ## Half 2: the offline classifier
 
