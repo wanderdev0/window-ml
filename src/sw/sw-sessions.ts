@@ -16,7 +16,7 @@ import { isAttachedFilePath } from "../session/files-manage";
 import { readSessionFile } from "./sw-files-read";
 import { restoreChatRecord } from "../session/chat-record";
 import { forgetRunPolicies, runPolicies, archivedPolicyLoss } from "./sw-policies";
-import { HASH_RE, hintSession, type SentFile } from "../contract/contract-run";
+import { HASH_RE, MINTED_HASH_RE, hintSession, type SentFile } from "../contract/contract-run";
 import { FilesRefused, isPdfFile, pdfToPageRun, textFiles } from "../attached-files";
 import { type MlDebugEvent } from "../contract/contract-debug";
 import { createReadback, STILL_STARTING, WAITS_FOR_READBACK } from "../session/readback";
@@ -48,6 +48,7 @@ import { onAskedSite, placedDocument } from "./adopt-run";
 import { NO_RECEIVER, restoreContentScripts } from "./sw-page-restore";
 import { attachChatPort } from "./sw-open-chat";
 import { isExtensionSender } from "./sw-site-access";
+import { grantableOrigin } from "../site-access";
 import { fileChunks } from "./sw-file-chunks";
 import { fetchLLM, streamLLM, streamAgentTurn, getConfig, listAvailableModels, modelCapabilities, modelCapabilitiesBatch, residentContextLength } from "./sw-llm";
 import { cutsHeld, forEventEgress, forModel, forModelMessages, forNote, forTurn, historyCheck, redactedNote, forRow, forRowText, forStored, turnHeld } from "./sw-scrub";
@@ -71,7 +72,7 @@ import { endTasks } from "./sw-tasks";
 import { endJsNames } from "./sw-js-idle";
 import { recordHousekeeping, senderOrigin } from "./sw-housekeeping";
 import { PAGE_KEY_PREFIX, pageSessionKeyCached } from "../session/page-session-key";
-import { afterTabEvents, pageHashFor, tabOriginOf } from "./page-session-map";
+import { RUN_ID_SHAPE_REFUSED, afterTabEvents, pageHashFor, tabOriginOf } from "./page-session-map";
 import { MovedDuringSend, pageBuilder, SendStopped, TurnNotHosted } from "./page-route";
 import { RUN_CHANGED_TABS, RUN_CHANGED_TABS_CONTINUE, TurnRefused } from "../session/turn-refused";
 import { archiveCall, lastFolderReport, onFolderChange, scheduleFolderSync, syncFolder } from "./sw-archive";
@@ -1696,6 +1697,25 @@ export async function pageMayClaim(hash: string, origin: string): Promise<boolea
     if (sessionStore?.has(hash)) return false;
     if (!archiveOn) return true;
     try { return (await archiveCall<unknown>("read", { hash })) == null; } catch { return false; }
+}
+
+/**
+ * The refusal of a page's START_RUN that would create a run under an id `shortHash` could not have made, or null. An id
+ * nobody can guess cannot be taken first by another site. A START_RUN on a row this origin already has is not asked, so a
+ * run stored under another shape goes on. The answer depends on the text sent and on the asking origin's own row, never
+ * on whether somebody else holds the id: every refusal that could tell that is given after this one. Reads the index
+ * only, which must be loaded (`sessionsLoaded`).
+ * @param type the page's message type
+ * @param runId the id it sent
+ * @param sender the browser's facts about who sent it; an extension page is not asked
+ * @returns the refusal, or null
+ */
+export function newRunIdRefusal(type: unknown, runId: unknown, sender: chrome.runtime.MessageSender): string | null {
+    if (type !== "START_RUN" || isExtensionSender(sender)) return null;
+    if (typeof runId === "string" && MINTED_HASH_RE.test(runId)) return null;
+    const g = grantableOrigin({ origin: sender.origin, url: sender.url ?? sender.tab?.url, frameId: sender.frameId });
+    const own = typeof runId === "string" && !("refused" in g) && sessionServer.index.get(runId)?.origin === g.origin;
+    return own ? null : RUN_ID_SHAPE_REFUSED;
 }
 
 /**

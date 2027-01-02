@@ -559,15 +559,16 @@ test("every page refusal for a run id is one byte-equal answer", T, async () => 
     await person.finish();
 });
 
-test("RED TEAM: a page-chosen run id is its own origin's — another origin cannot claim it first", { ...T, todo: "open (#2309): worker-hosted page-run ids are ONE namespace across origins (runInboxes/bgRuns by id), and the first claimer wins: origin B starts a run under the id origin A's script is about to pick (\"r1\"), and A's own START_RUN under it is refused (\"Run \\\"r1\\\" belongs to another tab\"). A site can therefore predictably deny another its id, or hold it. Not repaired in this PR; small-fixes opens the issue. Fix direction: a page's run id is its own origin's (keyed the way its session is), so the same page-chosen id can exist once per site." }, async () => {
-    // B claims the id A will pick, and its run is held, so the claim outlives the request.
-    const b = await livePageRun({ runId: runIdOf("r1"), tabId: 8, origin: B });
+test("the shape rule's limit: a site that posts a guessable id of the minted shape can still find it taken", T, async () => {
+    // pin: SITE_ACCESS.md states the limit: the worker checks the shape, not how the id was made, so a site that posts
+    // a guessable id of that shape can still find it taken. A minted id somebody else holds gets WORKER_RUN_REFUSED.
+    const PICKED = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
+    // B claims the guessable id ahead of A, and holds its run so the claim outlives the request.
+    const b = await livePageRun({ runId: PICKED, tabId: 8, origin: B });
     try {
-        // A starts its own run under the same page-chosen id. Its model call is the second this world makes (B's is the
-        // held one), so A's run answers and its start settles; B's stays held.
-        const aStart = b.bg.send(startReq(runIdOf("r1")), pageA(7));
-        const got = await Promise.race([aStart.catch((e) => ({ error: String(e?.message ?? e) })), new Promise((r) => setTimeout(() => r("did-not-settle"), 1000))]);
-        assert.ok(got !== "did-not-settle" && !got?.error, `origin A was refused its own page-chosen id: ${JSON.stringify(got)}`);
+        const got = await b.bg.send(startReq(PICKED), pageA(7));
+        assert.equal(got?.error, WORKER_RUN_REFUSED, `origin A's start under the taken minted id was not the one refusal: ${JSON.stringify(got)}`);
+        assert.ok(live(b.bg, PICKED), "origin B's run did not stay live under the id it claimed");
     } finally {
         await b.finish();
     }

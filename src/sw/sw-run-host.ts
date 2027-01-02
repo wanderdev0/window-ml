@@ -100,7 +100,7 @@ import { noCurrentText } from "../ml/ml-member-tools";
 import { readsCurrent, endWithheld, withholdEnds, workerTellsEnds, pageToolsDropOf, onSessionRelease, WORKER_ONLY_TOOLS, PAGE_RUN_UNUSABLE_BUILTINS, withoutWorkerOnly, hydrationDone, isWorkerRun, runRebuilds, navBarrier, bgRuns, firstTurnLeftTabs, runControllers, runInboxes, trackRun, persistRun, keptOnRebuild, turnTabCells, bufferReplay, resurrectedRuns, sessionTokens, readoptPageInfo, derefByRun, contextByRun, stepsByRun, pageValueSession, turnByRun, execReads, tabPageUrl, untrackRun, deleteRun, runModelFor, startingControllers, beginStart, endStart, rekeyRunInbox, releaseRunTab } from "./sw-runs";
 import { openTally } from "./subcall-tally";
 import { lateSpend } from "./sw-late-spend";
-import { historiesWritten, ingestSessionEvent, pageMayClaim, refilePageStart, runOriginOf, saveRunHistory, senderPage, sessionServer, sessionsLoaded } from "./sw-sessions";
+import { historiesWritten, ingestSessionEvent, newRunIdRefusal, pageMayClaim, refilePageStart, runOriginOf, saveRunHistory, senderPage, sessionServer, sessionsLoaded } from "./sw-sessions";
 import { pageParentKey } from "../session/page-session-key";
 import { drawStoredPages } from "./sw-attach";
 import { claimValue, runMayClaim, valueHolders, readStoredBytes, readStoredColumns, readStoredText, withHeldValuesOnly } from "./sw-values";
@@ -433,7 +433,8 @@ export function startBackgroundRun(message: any, sender: chrome.runtime.MessageS
     // read as nobody's. A restore that never settles answers the page with an error rather than never.
     let timer: ReturnType<typeof setTimeout> | undefined;
     const restored = Promise.race([
-        hydrationDone.then(() => true, () => true),
+        // An id of another shape is judged by the index (`newRunIdRefusal`), so that one waits for the index too.
+        Promise.all([hydrationDone, newRunIdRefusal(message.type, runId, sender) && sessionsLoaded]).then(() => true, () => true),
         new Promise<false>((resolve) => {
             // Unref'd: this is a BACKSTOP (a start refused as RESTORE_PENDING when hydration is slow), not work
             // the process is waiting on. Every START_RUN raced it and a test that left hydration unsettled held
@@ -446,6 +447,9 @@ export function startBackgroundRun(message: any, sender: chrome.runtime.MessageS
         clearTimeout(timer);
         if (startCancelled()) { answer(cancelledStart()); return; }
         if (!done) { answer({ error: RESTORE_PENDING }); return; }
+        // First of the refusals about the id, so it says nothing about who holds it.
+        const shape = newRunIdRefusal(message.type, runId, sender);
+        if (shape) { answer({ error: shape }); return; }
         if (workerHeld()) { answer({ error: WORKER_RUN_REFUSED }); return; }
         // A page's turn is a site's turn (docs/spec/SITE_ACCESS_SLICE3.md, PR 2): the start card's gate decides it, and
         // the model reads it as the page's. An extension page (the chat page, a panel) is not a site.

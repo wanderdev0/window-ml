@@ -597,6 +597,7 @@ const GENRES = {
             "page-session-key.test.mjs",
             "page-session-origin.test.mjs",
             "page-session-upgrade.test.mjs",
+            "run-id-shape.test.mjs",
             "python-ns-dropped-sw.test.mjs",
             "reducer-runtime-key.test.mjs",
             "reducer-seal.test.mjs",

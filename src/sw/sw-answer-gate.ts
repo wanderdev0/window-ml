@@ -7,7 +7,8 @@
 
 import { forPage } from "./sw-scrub";
 import { agentRefusal, pageRefusal } from "./sw-site-access";
-import { pageMayClaim } from "./sw-sessions";
+import { runControlPayloadError } from "./run-payload-check";
+import { newRunIdRefusal, pageMayClaim } from "./sw-sessions";
 import { topFrame } from "./top-frame";
 import { WORKER_RUN_REFUSED } from "./page-session-map";
 
@@ -30,6 +31,9 @@ export async function answerRefusal(message: { type?: unknown; payload?: { runId
     const level = await agentRefusal(message.type, sender);
     if (level) return level;
     const origin = sender.origin, runId = message.payload?.runId;
+    const shape = newRunIdRefusal(message.type, runId, sender);
+    // A malformed payload keeps its own answer, which says what is wrong with the text sent and nothing about who holds the id.
+    if (shape) return runControlPayloadError(String(message.type), message.payload) ?? shape;
     // Not for a steer: one naming another site's run is answered as one naming no run, and a refusal here would tell them apart.
     if (message.type !== "INJECT_MESSAGE" && origin && typeof runId === "string" && !(await pageMayClaim(runId, origin))) return WORKER_RUN_REFUSED;
     if (sender.tab?.id != null && typeof sender.documentId === "string") {

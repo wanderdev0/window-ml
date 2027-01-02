@@ -71,3 +71,6 @@ export async function tabOriginOf(tabId: number): Promise<string | undefined> {
 
 /** The answer to a page's START_RUN, RESUME_RUN or steer for a run the worker holds. */
 export const WORKER_RUN_REFUSED = "Refused: this run was started from the extension, and only the extension can drive it.";
+
+/** What a page's START_RUN is answered when it would create a run under an id of another shape than `shortHash` makes (sw-sessions.ts `newRunIdRefusal`). */
+export const RUN_ID_SHAPE_REFUSED = "Refused: a run id must be the one window.ml makes (32 lowercase hexadecimal characters).";

@@ -715,8 +715,8 @@ test("the start event of a run whose page is held under another tab names neithe
     for (const [url, held] of [[VAULT, true], ["https://other.example/", false]]) {
         const sw = { all: false, tabs: [99], urls: { 99: createHash("sha256").update(`${"a".repeat(64)}\n${url}`).digest("hex") }, pending: [] };
         const w = vaultWorld({ hook: (msg, bg) => { if (msg.type === "PRESENCE_CHECK") bg.setLocal({ [P.PRIVACY_SALT_KEY]: "a".repeat(64), [KEY]: sw }); } });
-        await w.bg.send({ type: "START_RUN", payload: { runId: "pr1", task: "go", systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 2, autoApprovePython: false, autoApproveReadonly: false, surface: "off", pageUrl: VAULT, pageTitle: VAULT_TITLE } }, pageOn);
-        const starts = () => w.bg.tabMessages.map(([, m]) => m.event).filter((e) => e?.kind === "agent" && e.id === "pr1");
+        await w.bg.send({ type: "START_RUN", payload: { runId: PAGE_RUN, task: "go", systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 2, autoApprovePython: false, autoApproveReadonly: false, surface: "off", pageUrl: VAULT, pageTitle: VAULT_TITLE } }, pageOn);
+        const starts = () => w.bg.tabMessages.map(([, m]) => m.event).filter((e) => e?.kind === "agent" && e.id === PAGE_RUN);
         assert.ok(await until(() => starts().length >= 1), `${held}: a start event was sent`);
         assert.deepEqual([starts()[0].pageUrl, starts()[0].pageTitle], held ? [undefined, undefined] : [VAULT, VAULT_TITLE], `${url} held`);
     }

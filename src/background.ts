@@ -44,7 +44,7 @@ import { executeServerTool, serverToolResult } from "./sw/sw-tools";   // run ON
 import { fetchOllamaInfo, getConfig, fetchLLM, streamLLM, prepareRequest, observeRequests, modelCapabilities, listAvailableModels, listServerTools, setModel, listLoadedModels, unloadModels, modelCapabilitiesBatch, embedTexts } from "./sw/sw-llm";   // LLM request/response layer (config, per-format request build, chat calls, model plumbing)
 import { subscribeResourceEvents, recentFrames, resourceStreamStatus } from "./sw/sw-events";
 import { energyRequest, cutOpenStretches, watchPower, watchSpot } from "./sw/sw-energy";
-import { pythonNamespaceDropped, configureSessionCommands, filesCommitted, handleSessionTitle, ingestSessionEvent, sessionPageMoved, sessionPageGone, keepSession, liveHeldSessions, sessionsLoaded, localRuntimeId, saveChatSession, senderPage, serveSessionsPort, sessionServer, runOriginOf, sessionStorageStats, sessionStore, storageReport, pageMayAdd, workerClaimOf } from "./sw/sw-sessions";   // the cross-tab session index the chat page reads
+import { pythonNamespaceDropped, configureSessionCommands, filesCommitted, handleSessionTitle, ingestSessionEvent, newRunIdRefusal, sessionPageMoved, sessionPageGone, keepSession, liveHeldSessions, sessionsLoaded, localRuntimeId, saveChatSession, senderPage, serveSessionsPort, sessionServer, runOriginOf, sessionStorageStats, sessionStore, storageReport, pageMayAdd, workerClaimOf } from "./sw/sw-sessions";   // the cross-tab session index the chat page reads
 import { backupAction, backupFailure } from "./sw/sw-backup";   // backup and restore, for Settings
 import { archiveCall, folderAction } from "./sw/sw-archive";   // the session archive's folder, for Settings
 import { startVarsSweep } from "./sw/sw-vars-life";   // the names `ml.vars` kept for a session nothing holds
@@ -949,7 +949,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
     // page in the run's own debug events, so knowing it proves nothing. An extension page is not a page here.
     if ((message.type === "INJECT_MESSAGE" || message.type === "START_RUN" || message.type === "RESUME_RUN")
         && isWorkerRun((message.payload as { runId?: unknown } | undefined)?.runId) && !isExtensionSender(sender)) {
-        sendResponse(message.type === "INJECT_MESSAGE" ? { data: false } : { error: WORKER_RUN_REFUSED });
+        sendResponse(message.type === "INJECT_MESSAGE" ? { data: false } : { error: newRunIdRefusal(message.type, message.payload.runId, sender) ?? WORKER_RUN_REFUSED });
         return;
     }
     if (message.type === "INJECT_MESSAGE") {
