@@ -141,6 +141,8 @@ test("each kind of post the document sends is classified as the worker dispatche
         [{ interruptBuffer: new Int32Array(1) }, "interruptBuffer", false],
         [{ filesShared: {}, filesHome: "/files/agent" }, "filesShared", false],
         [{ id: 1, takeDropped: true }, "takeDropped", false],
+        [{ id: 1, takeImage: { run: "r", limits: {} } }, "takeImage", false],
+        [{ id: 1, restore: { run: "r", image: {}, packed: {}, wheels: [], libraries: [] } }, "restore", false],
         [{ id: 1, deleteRun: "r" }, "deleteRun", false],
         [{ id: 1, prewarm: true }, "prewarm", false],
         [{ id: 1, code: "", image: null, hardened: true, env: true }, "env", false],

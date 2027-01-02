@@ -791,6 +791,7 @@ const GENRES = {
         "python-ctx-slot.test.mjs",
         "python-dialect-buffer-args.test.mjs",
         "snapshot-image.test.mjs",
+        "snapshot-worker.test.mjs",
         "python-dialect-callers.test.mjs",
         "python-dialect-scan.test.mjs",
         "python-dialect-inside.test.mjs",

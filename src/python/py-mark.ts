@@ -41,6 +41,10 @@ export const WORKER_POSTS = {
     filesShared: false,
     /** the idle reap's hand-over of what fired since the last cell */
     takeDropped: false,
+    /** save the idle interpreter as an image; runs no cell */
+    takeImage: false,
+    /** become a saved interpreter: memory whose tag was checked, and its own mark is set beside it, never by this */
+    restore: false,
     /** drop a run's kept namespace */
     deleteRun: false,
     /** start the runtime early; runs no cell */
@@ -64,7 +68,7 @@ export type WorkerPostKind = keyof typeof WORKER_POSTS | "unknown";
 
 /** Every field a worker message may carry: one outside this set makes the message "unknown", which marks. */
 export const KNOWN_FIELDS: ReadonlySet<string> = new Set([
-    "id", "mlAnswer", "interruptBuffer", "filesShared", "filesHome", "takeDropped", "deleteRun", "prewarm", "env", "complete", "library",
+    "id", "mlAnswer", "interruptBuffer", "filesShared", "filesHome", "takeDropped", "takeImage", "restore", "deleteRun", "prewarm", "env", "complete", "library",
     "libraries", "benchReset", "inside", "code", "image", "hardened", "stream", "wire", "run", "persist", "bridges", "wheels",
 ]);
 
@@ -84,6 +88,8 @@ export function workerPostKind(msg: Record<string, unknown>): WorkerPostKind {
     if (msg.filesShared && noId) return "filesShared";
     if (noId) return "unknown";
     if (msg.takeDropped === true) return "takeDropped";
+    if (msg.takeImage) return "takeImage";
+    if (msg.restore) return "restore";
     if (typeof msg.deleteRun === "string" && msg.deleteRun) return "deleteRun";
     if (msg.prewarm) return "prewarm";
     if (msg.env) return "env";

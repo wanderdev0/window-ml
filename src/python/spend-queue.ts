@@ -36,6 +36,8 @@ export type SpendQueue = {
     sweep(): Promise<void>;
     /** How many cut entries are not released yet. */
     doomed(): number;
+    /** Whether nothing is queued, scheduled for later or waiting for the sweep. */
+    idle(): boolean;
     /** Whether `fn` is a webloop callback the queue cut: it never runs, and the sweep destroys it. */
     isDoomed(fn: object): boolean;
 };
@@ -152,6 +154,7 @@ export function makeSpendQueue(raw: (cb: () => void, ms?: number) => void, decRe
             return sweeping;
         },
         doomed: () => doomedN,
+        idle: () => pending.size === 0 && doomedN === 0,
         isDoomed: (fn) => { const s = queuedAt.get(fn); return s !== undefined && s <= cutSeq; },
     };
 }
@@ -194,3 +197,6 @@ export async function spendSweep(): Promise<boolean> {
     await current.sweep();
     return true;
 }
+
+/** Whether the realm's loop has no callback queued or scheduled: one would never run after a restore. True with no queue. */
+export const loopIdle = (): boolean => current?.idle() ?? true;

@@ -1,7 +1,10 @@
 // load-record.ts — what one Python worker has loaded, in order: the list a saved image is bound to.
 
-/** One load into the interpreter: a Pyodide package, a wheel the run installed, or an approved tier 3 library. */
-export interface LoadEntry { kind: "package" | "wheel" | "library"; name: string; sha256: string }
+/**
+ * One load into the interpreter: a Pyodide package, a wheel the run installed, or an approved tier 3 library. `names` is a
+ * library's alone: the names a cell may read from it, as our own message gave them at the load that took effect.
+ */
+export interface LoadEntry { kind: "package" | "wheel" | "library"; name: string; sha256: string; names?: string[] }
 
 /** A worker's loads ({@link loadRecord}). */
 export interface LoadRecord {
@@ -19,6 +22,10 @@ export interface LoadRecord {
     unsure(): boolean;
 }
 
+/** What makes two loads the same one: never the names, which only the first load of a library decides. */
+const key = (e: LoadEntry): string => JSON.stringify([e.kind, e.name, e.sha256]);
+const copy = (e: LoadEntry): LoadEntry => ({ kind: e.kind, name: e.name, sha256: e.sha256, ...(e.names ? { names: [...e.names] } : {}) });
+
 /**
  * An empty record, for a worker that has loaded nothing. A restore repeats these loads one by one before it writes the
  * image, so an entry is a load that happened: a refused or failed one is absent, and a repeat of one in place adds
@@ -29,18 +36,19 @@ export function loadRecord(): LoadRecord {
     let unsure = false;
     return {
         async track(entry, load) {
-            const slot = { entry: { kind: entry.kind, name: entry.name, sha256: entry.sha256 }, done: false };
+            const slot = { entry: copy(entry), done: false };
             slots.push(slot);   // before the load starts: two loads that overlap keep the order of their calls
             try { return slot.done = await load(); }
             catch (e) { unsure = true; throw e; }
-            finally { if (!slot.done) slots.splice(slots.indexOf(slot), 1); }
+            finally {
+                // A repeat of one in place changed nothing in the interpreter, so the first stands: its names included.
+                const at = slots.indexOf(slot);
+                if (!slot.done || slots.slice(0, at).some((s) => s.done && key(s.entry) === key(slot.entry))) slots.splice(at, 1);
+            }
         },
         list() {
             const seen = new Set<string>();
-            return slots.filter(({ entry, done }) => {
-                const key = JSON.stringify([entry.kind, entry.name, entry.sha256]);
-                return done && !seen.has(key) && !!seen.add(key);
-            }).map(({ entry }) => ({ ...entry }));
+            return slots.filter(({ entry, done }) => done && !seen.has(key(entry)) && !!seen.add(key(entry))).map(({ entry }) => copy(entry));
         },
         unsure: () => unsure,
     };
@@ -63,14 +71,14 @@ export async function sourceHash(source: string): Promise<string> {
  * @returns why each was refused, "" when loaded, in the order of `libs`. One the answer says nothing readable of is
  *   refused, and makes the record unsure.
  */
-export async function trackLibraries<L extends { name: string; source: string; sha256: string }>(record: LoadRecord, libs: readonly L[], load: (libs: L[]) => Promise<unknown>): Promise<{ name: string; why: string }[]> {
+export async function trackLibraries<L extends { name: string; source: string; sha256: string; names?: string[] }>(record: LoadRecord, libs: readonly L[], load: (libs: L[]) => Promise<unknown>): Promise<{ name: string; why: string }[]> {
     const matches = await Promise.all(libs.map(async (l) => await sourceHash(l.source) === l.sha256));
     const given = libs.filter((_, i) => matches[i]);
     const text = given.length ? load(given) : Promise.resolve("[]");
     const out = await Promise.all(libs.map(async (l, i) => {
         if (!matches[i]) return { name: l.name, why: "its source does not match its sha256 pin" };
         let why = "the sandbox did not say whether it loaded";
-        await record.track({ kind: "library", name: l.name, sha256: l.sha256 }, async () => {
+        await record.track({ kind: "library", name: l.name, sha256: l.sha256, names: l.names ?? [] }, async () => {
             const said: unknown = JSON.parse(String(await text))[given.indexOf(l)].why;
             if (typeof said !== "string") throw new Error(why);
             return (why = said) === "";
@@ -80,6 +88,14 @@ export async function trackLibraries<L extends { name: string; source: string; s
     await text;
     return out;
 }
+
+/**
+ * Record a library a saved image already holds, without running it: its module is in the image's memory, and running its
+ * load would leave functions in this worker's table where the image has others (docs/spec/PYTHON_SNAPSHOT.md, Conditions 2).
+ * @returns whether its source has the hash it is pinned to; one that has not is not recorded
+ */
+export const recordHeldLibrary = (record: LoadRecord, l: { name: string; source: string; sha256: string; names: string[] }): Promise<boolean> =>
+    record.track({ kind: "library", name: l.name, sha256: l.sha256, names: l.names }, async () => await sourceHash(l.source) === l.sha256);
 
 /**
  * Put a wheel's files in place and record it.
