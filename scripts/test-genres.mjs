@@ -71,6 +71,9 @@ const GENRES = {
     visible: {
         about: "text on an approval surface: control, direction and invisible characters marked, in arguments, names, reasons, rendered Markdown and tips",
         files: [
+            "drawn-characters.test.mjs",
+            "drawn-code-views.test.mjs",
+            "js-own-tokens.test.mjs",
             "visible-approval-text.test.mjs",
             "visible-outside-readers.test.mjs",
             "visible-outside-text.test.mjs",
@@ -396,6 +399,7 @@ const GENRES = {
             "readonly-current.test.mjs",
             "readonly-dates.test.mjs",
             "readonly-exec.test.mjs",
+            "readonly-fields.test.mjs",
             "readonly-globals.test.mjs",
             "readonly-idioms.test.mjs",
             "readonly-jsonpath.test.mjs",
@@ -410,6 +414,7 @@ const GENRES = {
             "readonly-stream.test.mjs",
             "readonly-switch.test.mjs",
             "readonly-tokenlist.test.mjs",
+            "worker-ml-answers.test.mjs",
             "readonly-while.test.mjs",
             "sw-survey-sh.test.mjs",
         ],
@@ -878,7 +883,7 @@ const GENRES = {
         "tool-protocol.test.mjs",
     ] },
     stopped: { about: "a call whose turn was stopped: it does not start, writes nothing after its stop, and gives up what it was given", files: [
-        "late-subcall-spend.test.mjs", "subcall-overlap.test.mjs", "stopped-call-card.test.mjs", "stopped-call-gates.test.mjs", "stopped-call-fetch.test.mjs", "stopped-call-local-tools.test.mjs", "stopped-call-mark.test.mjs", "stopped-call-survey.test.mjs", "stopped-call-names.test.mjs", "stopped-call-turn.test.mjs", "stopped-call-order.test.mjs", "stopped-call-runs.test.mjs", "stopped-call-sheet.test.mjs", "stopped-call-slots.test.mjs", "stopped-call-writes.test.mjs", "stopped-turn-routes.test.mjs",
+        "late-subcall-spend.test.mjs", "subcall-overlap.test.mjs", "stopped-call-card.test.mjs", "stopped-call-gates.test.mjs", "stopped-call-fetch.test.mjs", "stopped-call-local-tools.test.mjs", "stopped-call-mark.test.mjs", "stopped-call-survey.test.mjs", "stopped-call-names.test.mjs", "stopped-call-return.test.mjs", "stopped-call-turn.test.mjs", "stopped-call-order.test.mjs", "stopped-call-runs.test.mjs", "stopped-call-sheet.test.mjs", "stopped-call-slots.test.mjs", "stopped-call-writes.test.mjs", "stopped-turn-routes.test.mjs",
         "redteam-stopped-call-state.test.mjs",
     ] },
     "page-tools": { about: "the tools a page offers a run: the prompt line, the listing and one tool's help, a cut answer's line, a stopped turn, how a session shows them", files: [

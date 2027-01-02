@@ -20,10 +20,12 @@
 // block sat under, and each such ancestor was a bug for every dialog opened below it. So the card renders into a host
 // appended to the ROOT the caller is in (the chat page's `.chat`, which carries its theme, else the document's body, or the shadow root the panel draws in), where nothing can
 // sit between it and the viewport. The portal is Preact's own `render` into that host, not `preact/compat`'s
-// `createPortal`, for the reason `panel-head.tsx` gives; context does not cross it, and no dialog's content uses any.
+// `createPortal`, for the reason `panel-head.tsx` gives. Context does not cross it, so `Portal` hands on the one context a
+// dialog's content reads: whether it is on an approval surface (visible-text.tsx).
 
 import { render, type ComponentChildren } from "preact";
-import { useRef, useLayoutEffect } from "preact/hooks";
+import { useContext, useRef, useLayoutEffect } from "preact/hooks";
+import { ApprovalSurface } from "./visible-text";
 
 /**
  * Draws its children into a host appended to the root the caller is in, outside the caller's own box, so a `position: fixed`
@@ -34,6 +36,7 @@ import { useRef, useLayoutEffect } from "preact/hooks";
 export function Portal({ children }: { children: ComponentChildren }) {
     const mark = useRef<HTMLSpanElement>(null);
     const host = useRef<HTMLDivElement | null>(null);
+    const surface = useContext(ApprovalSurface);
     // Every render of the caller draws the children again into the host, so they follow the caller's state.
     useLayoutEffect(() => {
         const at = mark.current;
@@ -48,7 +51,7 @@ export function Portal({ children }: { children: ComponentChildren }) {
             into.appendChild(div);
             host.current = div;
         }
-        render(<>{children}</>, host.current);
+        render(<ApprovalSurface.Provider value={surface}>{children}</ApprovalSurface.Provider>, host.current);
     });
     useLayoutEffect(() => () => {
         if (!host.current) return;

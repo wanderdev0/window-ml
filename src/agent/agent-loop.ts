@@ -1273,7 +1273,8 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                     const r = deps.tryReadonly ? await orStopped(deps.tryReadonly(call.name, args, fan ?? undefined, { seq: s, step })) : null;
                     // Stopped mid-try: its lines so far stay (they ran). An exec survey's host stops its interpreter
                     // (readonly-exec.md); a Python cell's sandbox is not told, so it is not said to have stopped.
-                    if (r === STOPPED) { stoppedMidCall = true; ro = { result: call.name === "exec" ? STOPPED_SURVEY : STOPPED_RUNNING }; }
+                    // A try that ended unanswered under the Stop is the same: a page's own survey refuses in that turn.
+                    if (r === STOPPED || (!r && signal?.aborted)) { stoppedMidCall = true; ro = { result: call.name === "exec" ? STOPPED_SURVEY : STOPPED_RUNNING }; }
                     else ro = r ? withText(r) : null;
                 }
                 catch (e) { threw(call.name, "readonly", e); ro = null; }
@@ -1288,6 +1289,10 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                 if (ro) {
                     approval = call.name === "python_exec" ? "sandbox" : "readonly";   // a Python cell ran inside the dialect, in the sandbox
                     tr = ro; result = ro.result;   // the interpreter already produced the result
+                } else if (signal?.aborted) {
+                    // Stopped while the loop was deciding: a stopped call neither runs nor asks.
+                    approval = "cancelled";
+                    result = CANCELLED_RESULT;
                 } else if (auto?.refused) {
                     // A POLICY refused it (sw-policies.ts): no card, and runTool is never called. The model is told which
                     // policy, so it can stop trying rather than rephrase.
@@ -1303,6 +1308,9 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                     // WITHOUT gating — approving something that will just fail is pointless friction. It
                     // never ran; the "skipped" provenance tells the UI why there was no prompt. `result` set above.
                     approval = "skipped";
+                } else if (signal?.aborted) {   // stopped during the precheck
+                    approval = "cancelled";
+                    result = CANCELLED_RESULT;
                 } else if (opts.unattended) {
                     // Unattended run: nothing auto-approved it and there's no human to ask, so REFUSE (never
                     // prompt) and steer to read-only. Mirrors the page loop; same clean message on both paths.

@@ -181,10 +181,10 @@ if (![JSON.stringify("off"), JSON.stringify("on")].includes(DEFINES.__CRASH_ERRO
 const { "sidebar-app": sidebarApp, "cm-editor": cmEditor, chat: chatPage, "mermaid-frame": mermaidFrame, popup, ...coreEntries } = ENTRIES;
 const uiEntries = { "sidebar-app": sidebarApp, "cm-editor": cmEditor, chat: chatPage, "mermaid-frame": mermaidFrame };
 // The popup draws no maths and no code, but the panel's tooltip renders its words through `sidebar/format.ts`, which
-// imports the renderers for both (~400 KB of the popup's ~520). Its bundle gets `popup/no-renderers.ts` in their place.
+// imports the renderers for both and the parser that checks a reflow (~500 KB of the popup's ~640). Its bundle gets `popup/no-renderers.ts` in their place.
 const noRenderers = {
     name: "no-renderers",
-    setup(b) { b.onResolve({ filter: /^(katex$|js-beautify\/|highlight\.js\/)/ }, () => ({ path: resolve("src/popup/no-renderers.ts") })); },
+    setup(b) { b.onResolve({ filter: /^(katex$|acorn$|js-beautify\/|highlight\.js\/)/ }, () => ({ path: resolve("src/popup/no-renderers.ts") })); },
 };
 const base = {
     outdir: BUILD_DIR,

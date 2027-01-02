@@ -157,7 +157,7 @@ export async function execErrorExcerpt(
 ): Promise<string | null> {
     const raw = rawEvalPos(stack);
     if (!raw) return null;
-    const lines = src.split("\n");
+    const lines = scriptLines(src);
     const line = raw.line - await evalLineOffset(kind, params);
     if (line < 1 || line > lines.length) return null;
     let col = raw.col;
@@ -177,6 +177,9 @@ export function surveyWhere(e: unknown, hint = ""): { at: number | null; where: 
     const at = mlLine || null;
     return { at, where: `${at ? ` (line ${at})` : ""}${hint}${at && mlExcerpt ? `\nat: ${mlExcerpt}` : ""}` };
 }
+
+/** A script's lines as its engine counts them: a carriage return, U+2028 and U+2029 end one too, and CRLF is one end. */
+export const scriptLines = (src: string): string[] => src.split(/\r\n|[\n\r\u2028\u2029]/);
 
 /** The model's own line for a failure, or null when it cannot be known. Null is the honest answer: a wrong
  *  line number is worse than none, because the reader goes and looks at it, finds ordinary code, and
