@@ -45,7 +45,7 @@ const { execNames } = await import("../src/sw/exec-routing.ts");
 
 const TEMPLATE = "({ data }) => <Stack><Text>{data.a}</Text></Stack>";
 const DATA = "https://data.example/t.csv";
-const META = { tool: "fetch_url", seq: 1, table: { columns: ["a", "b"], rowCount: 1, delimiter: "," } };
+const META = { tool: "fetch_url", seq: 1, table: { columns: ["a", "b"], rows: [["1", "2"]], shape: [1, 2], dtypes: { a: "object", b: "object" }, delimiter: "," } };
 const NOTES = "/files/attached/h1/notes.txt";
 /** One expression per member: a call of it, or the member itself where it is data. */
 const ANSWERS = {
@@ -61,11 +61,21 @@ const ANSWERS = {
 };
 /** The questions a file's `Stats` or `Dirent` answers (policy.ts `fsNode`). */
 const FILE_QUESTIONS = ["isFile", "isDirectory", "isSymbolicLink", "isBlockDevice", "isCharacterDevice", "isFIFO", "isSocket"].map((n) => `Object.${n}`);
-/** The functions of ours an answer has, by member; a member that is not here answers none. A table's `rowCount` is a field that only says what to read instead. */
-const FUNCTIONS = {
-    dereference: ["DerefText.pipe", "DerefText.schema", ...["col", "select", "records", "head", "copy"].map((n) => `Object.${n}`), "Object.rowCount (throws)"],
-    "fs.readdir": FILE_QUESTIONS, "fs.stat": FILE_QUESTIONS, "fs.lstat": FILE_QUESTIONS,
+/** What a table answers to. */
+const TABLE = ["col", "select", "records", "head", "copy"].map((n) => `Object.${n}`);
+/** The functions of ours an answer has, by member; a member that is not here answers none. */
+const FUNCTIONS = { dereference: ["DerefText.pipe", "DerefText.schema", ...TABLE], "fs.readdir": FILE_QUESTIONS, "fs.stat": FILE_QUESTIONS, "fs.lstat": FILE_QUESTIONS };
+const questions = (at) => Object.fromEntries(FILE_QUESTIONS.map((n) => [n, { call: `${at}.${n.slice("Object.".length)}()`, has: [] }]));
+/** Each of them that takes no argument: how a script calls it on the answer, and the functions of ours its own answer `has`; `asks` for one the dialect refuses. */
+const CALLED = {
+    dereference: {
+        "DerefText.schema": { call: ".schema()", asks: true }, "Object.records": { call: ".table.records()", has: [] },
+        "Object.head": { call: ".table.head()", has: TABLE }, "Object.copy": { call: ".table.copy()", has: TABLE },
+    },
+    "fs.readdir": questions("[0]"), "fs.stat": questions(""), "fs.lstat": questions(""),
 };
+/** The rest, which are not called here, each with the argument it needs. */
+const NEEDS_ARGUMENT = { dereference: { "DerefText.pipe": "the pipe", "Object.col": "a column's name", "Object.select": "the columns' names" } };
 /** The members that answer nothing when they work. */
 const NOTHING = new Set(["fs.access", "vars.set", "vars.delete"]);
 /** The members a survey names and may not call: each puts the script to the person. */
@@ -105,6 +115,9 @@ async function answer(expr) {
     assert.ok(held, expr);
     return held.value;
 }
+
+/** A script that goes to the person. */
+const refused = (e) => e instanceof NotInDialect || e instanceof Denied;
 
 const PLAIN = new Set([Object, Array, Map, Set, Date, RegExp, Promise, ArrayBuffer, Uint8Array, Error, Function, String, Number, Boolean].map((c) => c.prototype));
 /** Every function reachable from `v`: its own fields, listed or not, and those of each prototype that is not the language's own. */
@@ -155,9 +168,21 @@ test("no answer of a member holds a function but the few methods of ours, in any
     }
 });
 
+test("each method of ours that takes no argument is called, and its answer holds no function but those of ours", async () => {
+    for (const [name, methods] of Object.entries(FUNCTIONS)) {
+        assert.deepEqual([...Object.keys(CALLED[name]), ...Object.keys(NEEDS_ARGUMENT[name] ?? {})].sort(), [...methods].sort(), `${name}: each method is called, or listed with the argument it needs`);
+        for (const [method, { call, has, asks }] of Object.entries(CALLED[name])) {
+            const held = answer(`(await ${ANSWERS[name]})${call}`);
+            if (asks) { await assert.rejects(held, refused, method); continue; }
+            assert.ok((await held) !== undefined && (await held) !== null, `${name} ${method}`);
+            assert.deepEqual([...functionsIn(await held)].sort(), [...has].sort(), `${name} ${method}`);
+        }
+    }
+});
+
 test("a member that is not a read puts the script to the person", async () => {
     for (const [root, members] of Object.entries(ASKS)) for (const m of members)
-        await assert.rejects(answer(`ml.${root}.${m}("${NOTES}")`), (e) => (e instanceof NotInDialect || e instanceof Denied), `${root}.${m}`);
+        await assert.rejects(answer(`ml.${root}.${m}("${NOTES}")`), refused, `${root}.${m}`);
 });
 
 test("the walk finds a function in a field that is not listed, under a symbol, on a prototype, behind a getter and in a collection", () => {
