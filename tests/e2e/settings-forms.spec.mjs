@@ -355,6 +355,8 @@ test("phone, 390px: each added label is nearer to its own field than to what is 
         await page.reload();
         await page.locator(".settings .set-search").waitFor();
         await page.evaluate(() => document.querySelectorAll("details.set-section").forEach((d) => { d.open = true; }));
+        // The add form's JSON is a tree until Edit: its field, and so the field's label, are there in edit mode.
+        await page.locator('[data-section="manifests"] .man-add').getByRole("button", { name: "Edit" }).click();
         for (const [section, count] of [["hostaccess", 1], ["whitelist", 2], ["manifests", 2]]) {
             const labels = page.locator(`[data-section="${section}"] label.perm-label`);
             await expect(labels, section).toHaveCount(count);
