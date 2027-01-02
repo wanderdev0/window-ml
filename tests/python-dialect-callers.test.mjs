@@ -1128,6 +1128,24 @@ test("a function an inside cell left prints when a later inside cell calls it", 
     assert.match((await cell("show.__globals__")).refused, /__globals__/);
 });
 
+test("a function kept by a cell that then raised prints when a later inside cell calls it", { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const ns = py.globals.get("dict")();
+    const cell = async (code) => {
+        for (const k of ["_ml_not_in_dialect", "_err", "_json_result", "_stdout"]) ns.set(k, undefined);
+        await py.runPythonAsync(wrapUserSetup(false, "run"), { globals: ns });
+        await py.runPythonAsync(wrapUserScript(code, "run", { nodes: NODES }), { globals: ns });
+        return { refused: read(ns, "_ml_not_in_dialect"), error: read(ns, "_err"), value: read(ns, "_json_result"), out: read(ns, "_stdout") };
+    };
+    const first = await cell("L = []");
+    assert.deepEqual([first.refused, first.error], ["", ""]);
+    const raised = await cell("def f(x):\n    print('f', x)\n    return x\nL.append(f)\n1/0");
+    assert.equal(raised.refused, "");
+    assert.match(raised.error, /ZeroDivisionError/);
+    const r = await cell("L[0](1)");
+    assert.deepEqual([r.refused, r.error, r.value, r.out], ["", "", "1", "f 1\n"]);
+});
+
 test("no later inside cell reads, calls, rebinds or deletes what print() is compiled to call", { timeout: 60000 }, async (t) => {
     if (skip) return t.skip(skip);
     const ns = py.globals.get("dict")();
