@@ -528,8 +528,9 @@ type IteratorNext = (this: unknown) => IteratorResult<unknown>;
 const ITERATOR_PROTOS = [[].values(), new Set().values(), new Map().entries(), "".matchAll(/x/g)].map((it) => Object.getPrototypeOf(it) as object);
 const ITERATOR_NEXTS = ITERATOR_PROTOS.map((p) => (p as { next: IteratorNext }).next);
 
-/** Where a script's walk of an iterator stands: the iterator read, and the intrinsic `next` that reads it. */
-export interface IteratorPlace { at: object; next: IteratorNext }
+/** Where a script's walk of an iterator stands: the iterator read, and the intrinsic `next` that reads it. `of`: the collection it
+ *  walks, or a string. `shown`: how often the script had written to `of` when a print read the iterator to its end. */
+export interface IteratorPlace { at: object; next: IteratorNext; of?: unknown; shown?: number }
 /** The place of a list's own new iterator, made by the intrinsic. */
 export function listPlace(items: unknown[]): IteratorPlace { return { at: ARRAY_WALK.call(items) as object, next: ITERATOR_NEXTS[0] }; }
 /** The place of the Array, Set, Map or `matchAll` iterator a host call just built, or null when `o` is none. One of this realm is read by its

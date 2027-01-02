@@ -403,8 +403,10 @@ flags are read by the intrinsic accessors, never the object's own. An iterator i
 that hands back an iterator it did not build returns it as it is, never walked. An iterator the script made is walked
 once, as in JavaScript: a loop left by `break` or `return` leaves the rest for the next walk, and `it.next()` answers.
 Its other methods ask (`it.map`, `it.toArray`). Every walk of it goes by the intrinsic `next`, never the object's own
-(`taken`, `nextOf`). Printed, returned or given to an `ml` member it is the list of what it has left, which uses nothing
-up. Its place lives as long as the script does: a script that runs again makes its iterators anew, and no name keeps one
+(`taken`, `nextOf`). Printed, returned or given to an `ml` member it is the list of what it has left, at any depth of
+what the script built (`listed`). A later use goes on with that list, and asks once the script has written to the
+collection (`writesTo`); a change the page itself makes to its own collection in between is not seen. Its place lives
+as long as the script does: a script that runs again makes its iterators anew, and no name keeps one
 for the next `exec`. An array, a Set, a Map, a string or a DOM list starts an iterator of its own at each walk and stays
 free. The remaining admitted methods write nothing but an `owned` receiver, and `Object.assign` its target: a test calls
 each admitted method on and with a page's array, Map, Set, Date, regex, iterator and object and compares them after

@@ -140,16 +140,69 @@ test("what only looks like such an iterator is put to the person when it is walk
 
 // --- shown: printed, returned, given to an ml member ---
 
-test("a printed or returned iterator shows what it has left, and showing it uses nothing up", async () => {
-    const run = await evalReadonly(`const it = new Map([["a", 1], ["b", 2]]).keys(); console.log(it); console.log({ k: it }); it.next(); console.log(it); const all = [...it]; return { all, it, more: [1, 2].keys() };`, page(), {});
+test("a printed or returned iterator shows what it has left", async () => {
+    const run = await evalReadonly(`const m = new Map([["a", 1], ["b", 2]]); console.log(m.keys()); console.log({ k: m.keys() }); const it = m.keys(); it.next(); console.log(it); return { m: m.values(), more: [1, 2].keys() };`, page(), {});
     assert.deepEqual(run.logs.map((l) => l.replace(/\s/g, "")), [`["a","b"]`, `{"k":["a","b"]}`, `["b"]`]);
-    assert.deepEqual(run.value, { all: ["b"], it: [], more: [0, 1] });
+    assert.deepEqual(run.value, { m: [1, 2], more: [0, 1] });
 });
 
 test("an ml member is given the list, as the page's own collections' iterators are", async () => {
     const seen = [];
-    await dialect(`const it = new Set(["x", "y"]).values(); await ml.capabilities(it); await ml.capabilities(it);`, page(), { capabilities: (v) => { seen.push(v); return []; } });
-    assert.deepEqual(seen, [["x", "y"], ["x", "y"]]);
+    await dialect(`const s = new Set(["x", "y"]); await ml.capabilities(s.values()); await ml.capabilities({ s: s.values() });`, page(), { capabilities: (v) => { seen.push(v); return []; } });
+    assert.deepEqual(plain(seen), [["x", "y"], { s: ["x", "y"] }]);
+});
+
+test("after it was shown an iterator goes on as the engine's does, and asks once the script wrote to its collection", async () => {
+    const ml = { capabilities: () => [] };
+    const USES = ["it.next().value", "[...it]", "Array.from(it)", "it", "{ it }", "(() => { for (const x of it) return x })()", "(() => { const [x] = it; return x })()", "await Promise.all(it)", "(() => { console.log(it); return 1 })()"];
+    const MADE = { list: ["[1, 2, 3]", "a.values()"], keys: ["[1, 2, 3]", "a.keys()"], set: ["new Set([1, 2, 3])", "a.values()"], map: ["new Map([[1, 1], [2, 2], [3, 3]])", "a.entries()"] };
+    const WRITES = { list: ["a.push(4)", "a[3] = 4", "a[0]++", "a.sort()", "a.pop()", "Object.assign(a, [7])"], keys: ["a.push(4)"], set: ["a.add(4)", "a.delete(3)", "a.clear()"], map: ["a.set(4, 4)", "a.set(3, 9)", "a.delete(3)"] };
+    for (const show of ["console.log(it);", "console.log({ a: [it] });", "await ml.capabilities(it);"]) {
+        for (const k of Object.keys(MADE)) for (const use of USES) {
+            const made = `const other = [1]; const a = ${MADE[k][0]}; const it = ${MADE[k][1]}; it.next();`;
+            const want = await dialect(`${made} return ${use}`, page(), ml);
+            assert.deepEqual(plain(await dialect(`${made} ${show} other.push(2); ${show} return ${use}`, page(), ml)), plain(want), `${k}: ${show} ${use}`);
+            for (const write of WRITES[k])
+                await assert.rejects(dialect(`${made} ${show} ${write}; return ${use}`, page(), ml), (e) => e instanceof NotInDialect && readonlyRefused(e) && /after it was shown/.test(e.message), `${k}: ${show} ${write} ${use}`);
+        }
+        assert.deepEqual(await dialect(`const it = "a1b2".matchAll(/[a-z]/g); ${show} ${show} const first = it.next().value[0]; ${show} return [first, [...it].length, [...it].length]`, page(), ml), ["a", 1, 0]);
+    }
+    for (const src of ["const a = [1]; const it = a.values(); console.log(it); a.push(2); return [...it]", "const m = new Map([[1, 1], [2, 2]]); const it = m.keys(); console.log({ it }); m.delete(2); return [...it]",
+        // Shown while the write is under way: in its own right-hand side, its argument, its comparator.
+        "const a = [1]; const it = a.values(); a[1] = (() => { console.log(it); return 2 })(); return [...it]",
+        "const a = [1]; const it = a.values(); a.push((() => { console.log(it); return 2 })()); return [...it]",
+        "const a = [2, 1]; const it = a.values(); a.sort((x, y) => { console.log(it); return x - y }); return [...it]"])
+        await assert.rejects(dialect(src), (e) => readonlyRefused(e) && /after it was shown/.test(e.message), src);
+    for (const src of ["const a = [1]; const it = a.values(); a.push(2); return [...it]", "const m = new Map([[1, 1], [2, 2]]); const it = m.keys(); m.delete(2); return [...it]"]) await same(src);
+});
+
+test("an iterator is listed wherever it stands: in another's items, however deep, however many, and in a list that holds itself", async () => {
+    for (const [src, want] of [
+        ["return [['a'].values()].values()", [["a"]]],
+        ["return new Map([[1, ['a'].values()]]).values()", [["a"]]],
+        ["return [['a'].values()]", [["a"]]],
+        ["return [[[['a'].values()].values()].values()].values()", [[[["a"]]]]],
+    ]) assert.deepEqual(plain(await dialect(src)), want, src);
+    const many = await dialect("return Array.from({ length: 9000 }, () => ({ c: ['a'].values() }))");
+    assert.equal(many.length, 9000);
+    assert.ok(many.every((r) => Array.isArray(r.c) && r.c[0] === "a"), "every row past 20,000 values too");
+    let deep = await dialect("let o = ['a'].values(); for (let i = 0; i < 300; i++) o = { o }; return o");
+    for (let i = 0; i < 300; i++) deep = deep.o;
+    assert.deepEqual(plain(deep), ["a"]);
+    const self = await dialect("const a = [1]; a.push(a, ['x'].values()); return a");
+    assert.equal(self[1], self, "the copy holds the copy");
+    assert.deepEqual(plain(self[2]), ["x"]);
+    const twice = await dialect("const row = { c: ['x'].values() }, rest = [1]; return [row, row, rest]");
+    assert.equal(twice[0], twice[1], "one object in two places stays one");
+});
+
+test("showing looks at no property of an object the script did not build, and its walk is charged", async () => {
+    const doc = page(); let read = 0;
+    doc.theirs = { get secret() { read++; return 1; } };
+    const run = await evalReadonly("const it = ['a'].values(); return { it, held: [document.theirs].values(), direct: document.theirs }", doc, {});
+    assert.equal(read, 0, "the page's getter was not run by the showing");
+    assert.equal(run.value.held[0], doc.theirs);
+    await assert.rejects(dialect("const rows = []; for (let i = 0; i < 1000; i++) rows.push({ i }); const it = [1].values(); for (let i = 0; i < 60; i++) console.log(rows, [1].values()); return 1", page(), {}, { stepBudget: 50_000 }), (e) => e instanceof ResourceStop);
 });
 
 test("the page's own lists: their iterators are walked once too", async () => {
@@ -176,7 +229,7 @@ test("STOP in the middle of a walk: the script's iterators go with it, and the s
 
 test("PRINTED: a large Map's iterator is charged by its length, each time it is printed", async () => {
     const big = new Map(Array.from({ length: 200_000 }, (_, i) => [i, i]));
-    const prints = (n, stepBudget) => { const doc = page(); doc.m = big; return dialect(`const it = document.m.keys(); ${"console.log(it); ".repeat(n)}return 1`, doc, {}, { stepBudget }); };
+    const prints = (n, stepBudget) => { const doc = page(); doc.m = big; return dialect(`const it = document.m.keys(); ${"console.log(document.m.keys()); ".repeat(n)}return 1`, doc, {}, { stepBudget }); };
     // Ten prints of 200000 keys are 2 million parts; the calls alone are some tens of steps.
     await assert.rejects(prints(10, 15_000), (e) => e instanceof ResourceStop);
     assert.equal(await prints(0, 15_000), 1, "control: making it costs nothing like that");
@@ -232,6 +285,13 @@ test("PAGE CODE: no walk reaches a next, a Symbol.iterator or a toStringTag the 
     assert.ok(rows > 15);
     const control = (() => { const it = [1].values(); const was = proto.next, seen = []; Object.defineProperty(proto, "next", { configurable: true, writable: true, value() { seen.push(1); return was.call(this); } }); try { return [...it], seen; } finally { Object.defineProperty(proto, "next", { configurable: true, writable: true, value: was }); } })();
     assert.ok(control.length > 0, "control: a host walk does reach the patched next");
+});
+
+test("ANOTHER REALM: an iterator of a frame's Map, Set or list is the script's, walked once from where it stands", async () => {
+    const other = new JSDOM("<p>x</p>", { runScripts: "outside-only" }).window, doc = page();
+    doc.m = other.eval("new Map([['a', 1], ['b', 2], ['c', 3]])"); doc.s = other.eval("new Set(['a', 'b', 'c'])"); doc.l = other.eval("['a', 'b', 'c']");
+    for (const it of ["document.m.keys()", "document.s.values()", "document.l.values()"])
+        assert.deepEqual(plain(await dialect(`const it = ${it}; const first = it.next().value; return [first, [...it], [...it]]`, doc)), ["a", ["b", "c"], []], it);
 });
 
 test("an iterator the script did not make is refused by every walk, and keeps its place", async () => {
