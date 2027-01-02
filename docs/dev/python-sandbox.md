@@ -573,6 +573,15 @@ a Stop; before, it queued behind a runaway run on the worker's chain.
 - **Clear before every run.** A stop written while C code ran, after the script's last bytecode, stays PENDING and fires
   on the next bytecode the worker runs: the next script's (measured). `clearInterrupt` runs before a run touches the
   interpreter and again when it ends (`tests/python-bench-stop.test.mjs`, red without it).
+- **A Stop sent while a cell runs is not erased by the interpreter's own check.** Pyodide's check reads the slot and then
+  stores 0 whatever it read, so a Stop written between the two would be lost: the cell would run on, and the grace would
+  end its sandbox and its names. The build changes that one statement (`scripts/stop-glue.mjs`) to store 0 only over a
+  signal it read (`tests/python-stop-glue.test.mjs` puts a Stop in that gap). Writing the Stop again until the cell ends
+  loses none either, but it cuts off every `finally` or `except KeyboardInterrupt` block of 10 ms and more.
+  Three things can still go wrong: a Stop Python reads where it cannot raise (a finalizer, a callback) goes to
+  `sys.unraisablehook` and the cell runs on; a Stop during an `ml.table` wait can end the Python worker; and so can a
+  later cell, after many Stops in waits of `asyncio.run`. The next cell then starts a new worker and says its
+  names are gone. A Stop whose interpreter dies is answered as one that lost the run's names (`crashed`, py-lease.ts).
 - **Who may stop what.** `PYTHON_INTERRUPT` is answered for extension pages only (`isExtensionSender`), is not in
   `HANDLE_MAP`, and names no request: the offscreen document interrupts only the started bench run (`persist`) of the
   `own` principal (`interruptBench`). No message can reach another namespace, a model's `python_exec` cell included.
@@ -587,7 +596,9 @@ deadline. `asyncio.sleep` is untouched: it yields already. In Chromium, a bench 
 - **A Stop that arrives while a sleep hands its wait to the browser** ends the cell as a Stop. Pyodide raises it as a
   `ConversionError`, mostly with no trace of the interrupt in its chain, so the wrapper turns every `ConversionError` of
   Pyodide's own sleep into `KeyboardInterrupt`: that conversion failing for another reason would read as a Stop too (none
-  seen in 12,000 sleeps with no Stop). Only the sleep is covered: another wait that goes through Pyodide's `run_sync` is not.
+  seen in 12,000 sleeps with no Stop). `run_until_complete`, which `asyncio.run` calls too, has the same catch
+  (`LOOP_WAIT_INSTALL`), used only while what is awaited is unfinished: a ConversionError it ended with stays one. This
+  makes the fault rarer and does not repair its cause, and another wait through Pyodide's `run_sync` is not covered.
 - **What ends a sleeping cell** is the cap that ends any cell, since a sleep costs no steps: `PY_TIMEOUT_MS` (15 s), or, for a
   worker-hosted run's leased cell, the person's `detachedTaskMaxMin` (it detaches at its lease first). A cell run
   unasked has no other bound on sleeping; today `import time` asks, so none sleeps.
@@ -595,6 +606,14 @@ deadline. `asyncio.sleep` is untouched: it yields already. In Chromium, a bench 
   the cap or a Stop, where CPython raises `OverflowError`.
 - **Which names are left** is said wherever a stop is reported (docs/spec/ASYNC_CALLS.md, ruling (b)). This build never
   produces the sentence for a cell the sandbox says nothing of; it is the fallback.
+- **A Stop read before the cell's first statement is delivered at it.** The worker says `started` before the cell's
+  own `try` opens. In between a handler of ours notes the Stop (`src/python/launch-hold.ts`); the first thing inside
+  the `try` puts the earlier handler back and sends the Stop again, so a handler an approved cell set gets it, with
+  our frame as its `frame`; at an inside cell's start it runs as the approved code it is, in mid-cell under the
+  dialect. A cell that fails to launch puts the handler back too. Only our launch code and what an approved cell left
+  run in between: an approved cell can change what a later cell's launch runs, the hold included, and a Stop it
+  swallows ends the sandbox after the grace. An inside cell reaches none of it. It costs about 0.3 ms a cell, measured
+  2027-01-01 on one laptop (`tests/python-launch-hold.test.mjs`).
 - **What still loses the names** is a C call that runs past the grace, and a cell that catches `KeyboardInterrupt` and goes on.
 
 **The bench editor's COMPLETION is Jedi, in the sandbox (`COMPLETE_HELPER`/`completeIn`, python-runtime.ts).**

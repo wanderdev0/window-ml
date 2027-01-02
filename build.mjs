@@ -6,7 +6,7 @@
 // The core (injected/content/background) has no runtime deps and compiles
 // to plain JS; the sidebar/ and popup entries may pull in bundled deps (e.g. a highlighter).
 import * as esbuild from "esbuild";
-import { cpSync, rmSync, mkdirSync, existsSync, readdirSync, renameSync, readFileSync } from "node:fs";
+import { cpSync, rmSync, mkdirSync, existsSync, readdirSync, renameSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { generatePreview } from "./tools/preview-annotate.mjs";
 import { generatePreview as generateLegendPreview } from "./tools/preview-legend.mjs";
@@ -18,6 +18,7 @@ import { writeCoreEnv } from "./scripts/gen-core-env.mjs";
 import { writePkgShipped } from "./scripts/gen-pkg-shipped.mjs";
 import { writePkgCore } from "./scripts/gen-pkg-core.mjs";
 import { buildWeb } from "./scripts/build-web.mjs";
+import { keepStops } from "./scripts/stop-glue.mjs";
 import { writeSidebarCss } from "./scripts/sidebar-css.mjs";
 
 // output name (dist/<name>.js)  ->  source entry
@@ -258,6 +259,9 @@ function copyPyodide() {
     const coreDir = PYODIDE_CORE.every(f => existsSync(`pyodide-core/${f}`)) ? "pyodide-core" : "node_modules/pyodide";
     if (coreDir === "node_modules/pyodide") console.warn("⚠ pyodide-core/ missing — python_exec runs STOCK Pyodide, without the restricted-mode fork.");
     for (const f of PYODIDE_CORE) cpSync(`${coreDir}/${f}`, `${BUILD_DIR}/pyodide/${f}`);
+    // The copy, never the core itself: one statement, until the fork's core has it (docs/dev/pyodide-build.md).
+    const glue = `${coreDir}/pyodide.asm.mjs`;
+    writeFileSync(`${BUILD_DIR}/pyodide/pyodide.asm.mjs`, keepStops(readFileSync(glue, "utf8"), glue));
     if (existsSync("pyodide-wheels")) {
         for (const w of readdirSync("pyodide-wheels")) cpSync(`pyodide-wheels/${w}`, `${BUILD_DIR}/pyodide/${w}`);
     } else {

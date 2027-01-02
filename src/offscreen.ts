@@ -774,6 +774,7 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
         }
         const cellVars = entry?.wire ? wireByClient.get(entry.wire.client)?.vars : undefined;
         if (cellVars && !(result as { notInDialect?: unknown }).notInDialect) varsOfResult.set(result, cellVars);
+        if (died && entry) entry.stopWhy = "crashed";   // before the answer: a Stop waiting on this cell says its names are lost
         if (entry) { pending.delete(id); unbindPyWire(id, entry.wire); clearTimeout(entry.timer); entry.resolve(result); armReap(entry.principal); }
         // The kernel death's namespace record is `killWorker`'s (`dropNamespace`, reason "kernel-death"): one writer.
         if (died && workers.get(principal)?.w === w) killWorker(principal, "kernel-death");
@@ -1309,7 +1310,7 @@ export function interruptCell(cell: string): Promise<CellCancelAnswer> {
         entry.cancel = done;
         entry.resolve = (r) => {
             was(r);
-            done(r.stopped === "restarted" ? { how: "killed", ...(entry.stopWhy ? { why: entry.stopWhy } : {}) }
+            done(r.stopped === "restarted" || entry.stopWhy === "crashed" ? { how: "killed", ...(entry.stopWhy ? { why: entry.stopWhy } : {}) }
                 // A cell inside the dialect hands its names over only when it finishes (python-dialect-run.ts).
                 : { how: "interrupted", kept: entry.inside && !r.ok ? "earlier" : "all" });
         };
