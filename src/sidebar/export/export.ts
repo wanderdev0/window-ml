@@ -906,7 +906,7 @@ export function serializeSession(s: Session): { md: string; images: Sidecar[] } 
 // are the whole reason this isn't just the sidebar's stylesheet: a screenshot or
 // a code block split across a page boundary is unreadable.
 const PRINT_CSS = `
-.katex-display { display: flow-root; overflow: clip; padding: 4px 0; }   /* a formula is drawn inside its own block */
+.katex-display { display: flow-root; overflow: clip; padding: 4px 0; }   /* a formula on its own is drawn inside its own block */
 .katex-display > .katex { white-space: normal; }   /* paper has no scrolling: a wide formula breaks between its parts */
 .katex-display .katex-base { margin: 3px 0; }
 @page { margin: 14mm; }
