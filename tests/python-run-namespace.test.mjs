@@ -479,6 +479,9 @@ test("a reap that loses the run's namespace is a line in its transcript, between
     await delivered();
     assert.equal(notes.length, 2);
     assert.match(notes[1], /after 30 min idle: names/);
+    void bg.send({ type: "PY_REAPED", run: wire.run, live: true, between: true, saving: true, idleMs: 600_000 }, OFFSCREEN);
+    await delivered();
+    assert.equal(notes[2], "Python shut after 10 min idle between turns: its state is being saved for the next python_exec cell.");
 });
 
 test("a keep reaches PY_RUN from a worker-hosted run's python_exec, told once per turn in its run log", { timeout: 30000 }, async () => {

@@ -89,6 +89,7 @@ any new mechanism reports.
 | `python` | `dropped` (`at-reap`) | the same, fired since the last report, handed over when the idle reap shut the run's worker (`py-reap.ts`) |
 | `python` | `table-capped` (`rows`, `columns`, `cell`, `cell-type`) | a table a cell returned was cut to its limits (`pythonTable`, `table-fit.ts`), as a page's is by `page` `answer-capped`. `detail.field`, `detail.from`, `detail.to` |
 | `python` | `reap` (`idle`, `idle-between-turns`) | the idle reap shut the run's worker while it held the run's namespace, in a live turn (30 min) or between turns (`pythonIdleMinutes`): the run's Python names are gone, its next cell opens with the reset line, and the transcript gets one note line |
+| `python` | `restored` | the run's saved Python state came back before this cell, which told the model so |
 | `python` | `pkg-index` | a python_install card read PyPI's index before it was raised: one record per request, made before the request, with `detail.url` (always on pypi.org) and `detail.tool`. A lock package makes none |
 | `python` | `pkg-card` (`ok`, or the refusal: `not-on-index`, `malformed`, …) | a python_install card was raised; `detail.files` is how many rows it showed, `detail.tool` the tool |
 | `python` | `pkg-card-mismatch` (`refusal`/`files-absent`/`files-malformed`/`files-differ`/`no-check`) | an approval of a python_install card was turned into a denial: the card was a refusal, or the answer did not carry the rows it showed. Level `warn`, the sentence in `detail.why`, the gate's seq in `detail.seq` |

@@ -644,9 +644,12 @@ export function pythonReaped(message: any, sender: chrome.runtime.MessageSender,
     const run = message.run as string;
     if (message.live === true) {
         recordRunLog(run, { subsystem: "python", kind: "reap", reason: message.between === true ? "idle-between-turns" : "idle" });
-        // The person sees it where the run is, not only in the log: the names the model defined are gone.
+        // The person sees it where the run is, not only in the log: the names the model defined are gone, or being saved
+        // (`saving`: the worker handed its state over, and the file is written after this message).
         const min = Math.max(1, Math.round((Number(message.idleMs) || 0) / 60_000));
-        tell?.(run, `Python namespace dropped after ${min} min idle${message.between === true ? " between turns" : ""}: names from earlier python_exec cells are gone.`);
+        const idle = `after ${min} min idle${message.between === true ? " between turns" : ""}`;
+        tell?.(run, message.saving === true ? `Python shut ${idle}: its state is being saved for the next python_exec cell.`
+            : `Python namespace dropped ${idle}: names from earlier python_exec cells are gone.`);
     }
     const dropped = message.dropped as { count?: unknown; afterCell?: unknown } | undefined;
     if (dropped && typeof dropped.count === "number" && dropped.count > 0) recordRunLog(run, { subsystem: "python", kind: "dropped", reason: "at-reap", detail: { count: dropped.count, afterCell: Number(dropped.afterCell) || 0 } });

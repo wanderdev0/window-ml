@@ -423,6 +423,39 @@ The shipped packages, loaded at the start and moved to `/shared/packages` as the
 197 after. Left out: the packages' own test modules, some of which end the interpreter, and `PIL._imagingtk`, which does
 too. An import does open another handle on a library already loaded, which a save records and a restore puts back.
 
+## 10. The shipped path by memory size (slice 2)
+
+Measured 2027-01-02 in headless Chromium 151.0.7922.34, 15 cores, 24 GB, one machine ([product-sizes.mjs](product-sizes.mjs)).
+The built extension, with the two limits and the save's 60 s deadline raised in a scratch copy and nothing else changed. One
+cell fills memory, the worker is saved and shut, and the next cell runs in another worker that was given the state.
+Median [min-max] of the repetitions; a repetition is equal when the next cell gives the maker's value.
+
+| memory | contents | equal | save, s | stored | first cell after a restore, s | first cell of a fresh worker, s |
+| --- | --- | --- | --- | --- | --- | --- |
+| 201 MiB | the start-up set only | 3 of 3 | 2.0 [2.0-2.2] | 48 MiB | 3.1 [3.1-3.3] | 4.3 [4.0-4.4] |
+| 347 MiB | easy | 3 of 3 | 7.3 [7.1-7.7] | 73 MiB | 3.2 [3.2-3.4] | 4.0 [3.9-4.1] |
+| 347 MiB | hard | 3 of 3 | 3.5 [3.5-3.7] | 184 MiB | 3.4 [3.4-3.5] | 4.4 [4.1-4.5] |
+| 500 MiB | easy | 3 of 3 | 12.4 [12.4-13.4] | 98 MiB | 3.4 [3.4-3.9] | 4.1 [4.0-4.8] |
+| 500 MiB | hard | 3 of 3 | 5.0 [5.0-5.3] | 312 MiB | 3.4 [3.4-3.8] | 4.1 [4.0-4.6] |
+| 700 MiB | easy | 3 of 3 | 23.6 [22.6-25.2] | 146 MiB | 3.8 [3.8-4.1] | 4.2 [4.1-4.3] |
+| 700 MiB | hard | 3 of 3 | 8.4 [8.3-8.8] | 568 MiB | 4.0 [3.6-4.1] | 4.3 [4.2-4.4] |
+| 1012 MiB | easy | 3 of 3 | 34.4 [32.5-34.5] | 195 MiB | 4.1 [3.9-4.5] | 4.4 [4.0-4.7] |
+| 1012 MiB | hard | 3 of 3 | 11.3 [10.8-12.5] | 824 MiB | 4.8 [4.0-4.9] | 4.3 [4.0-4.8] |
+| 1636 MiB | easy | 2 of 2 | 58.9 [58.3-59.4] | 323 MiB | 4.5 [4.4-4.6] | 4.0 [4.0-4.0] |
+| 1636 MiB | hard | 1 of 2 | 18.6 | 1504 MiB | 4.6 | 4.0 |
+
+Easy is consecutive integers, hard is random ones: gzip spends longer where it finds something.
+
+- **The limits chosen**: 1 GiB of memory, 256 MiB stored. The restore is never the reason: it stays under 5 s at every size.
+  The save is: at 1.6 GiB it takes 59 of the 60 s it is given. Of the rows above, the hard ones from 500 MiB on are over the
+  stored limit, and are not saved as shipped.
+- **One save did not finish**: 1.6 GiB, hard, repetition 1, still not stored after 10 minutes. Why was not looked into; it
+  is past both limits. That series was then stopped by the test queue's cap of 20 minutes, in repetition 2.
+- **Memory.** The renderer's peak during the restore, over its size with no worker, was 1.2 to 2.0 GiB for 1012 MiB, easy,
+  the new worker and its boot included. At 1012 MiB, hard, where 824 MiB of compressed bytes are held too, it reached 2.9
+  GiB. RSS is a loose measure here: with no worker at all it was between 0.6 and 3.4 GiB, since the browser gives freed
+  pages back late. It fell again between rows, so it is not a leak.
+
 ## What a design would have to record and guarantee
 
 Recorded beside each image:

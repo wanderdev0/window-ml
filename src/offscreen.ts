@@ -605,7 +605,7 @@ async function reapWorker(principal: string, idleMs: number): Promise<void> {
     reportHousekeeping({ subsystem: "pyodide", kind: "reap", key: principal, ms: idleMs, detail: { live: run !== null, ...(between ? { between: true } : {}) } });
     const ofRun = principal.startsWith("run:") ? principal.slice(4) : null;
     if (ofRun && (run || dropped)) {
-        try { chrome.runtime.sendMessage({ type: "PY_REAPED", run: ofRun, live: run !== null, ...(between ? { between: true } : {}), idleMs, ...(dropped ? { dropped } : {}) }).catch(() => { /* no worker listening */ }); } catch { /* context gone */ }
+        try { chrome.runtime.sendMessage({ type: "PY_REAPED", run: ofRun, live: run !== null, ...(between ? { between: true } : {}), ...(write ? { saving: true } : {}), idleMs, ...(dropped ? { dropped } : {}) }).catch(() => { /* no worker listening */ }); } catch { /* context gone */ }
     }
 }
 
@@ -852,8 +852,9 @@ function noteWheels(w: Worker, sent: WheelRef[], ok: boolean): void {
 // else. The steps are snapshot-runs.ts's and the files snapshot-host.ts's; what follows is this document's side of a worker.
 /** How long an idle worker may take to hand over its image: nobody waits for it, and a cell that comes gives it up. */
 const SNAPSHOT_TAKE_MS = 60_000;
-/** The most one image may take on disk, and the most memory it may be made of. */
-const SNAPSHOT_LIMITS = { bytes: 256 * 2 ** 20, heap: 512 * 2 ** 20 };
+/** The most one image may take on disk, and the most memory it may be made of: past 1 GiB a save comes near
+ *  {@link SNAPSHOT_TAKE_MS} (35 s at 1 GiB, 59 s at 1.6; notebooks/python-snapshot/README.md, section 10). */
+const SNAPSHOT_LIMITS = { bytes: 256 * 2 ** 20, heap: 2 ** 30 };
 const stateRuns = new Set<string>();   // state: plumbing — runs whose state may be saved, as the service worker's last message of each said
 const restoredNs = new Map<string, Restored>();   // state: plumbing — a restore the run's next cell tells
 const bridgedWorkers = new WeakSet<Worker>();   // state: plumbing — workers that ran a cell with the JavaScript bridges; python.bridged is the run's own mark

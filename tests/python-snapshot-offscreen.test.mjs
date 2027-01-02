@@ -52,6 +52,7 @@ async function savedRun(run, over) { const c = await cell(run, over); await fini
 
 test("an idle worker is asked for its state, and the run's next one is given it before its first cell, which says so once", async () => {
     await savedRun("a");
+    assert.equal(sent.find((m) => m.type === "PY_REAPED" && m.run === "a").saving, true, "the person is told it is being saved, not that the names are gone");
     const c = await cell("a");
     assert.deepEqual(kinds(c.w), ["restore"]);
     const { restore } = last(c.w);

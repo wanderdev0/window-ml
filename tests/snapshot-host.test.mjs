@@ -119,6 +119,15 @@ for (const [what, reason, change] of [
     assert.deepEqual(reasons(), [["snapshot-refused", reason]]);
 });
 
+for (const [field, over] of [["build", { build: async () => undefined }], ["browser", { browser: async () => ({}) }]])
+    test(`UPGRADE: an image written by a build that recorded no ${field} is refused as ${field}, never read as a match`, async () => {
+        const old = store(over);
+        assert.equal(await old.save("s1", await old.begin("s1"), given(), () => false), true);
+        assert.equal(await store().openFor("s1", []), null);
+        assert.equal(await there(), false);
+        assert.deepEqual(reasons(), [["snapshot-refused", field]]);
+    });
+
 test("a restore that did finish leaves the image as it was, clean or not", async () => {
     await put();
     for (const clean of [true, false]) {
