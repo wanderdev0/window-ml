@@ -158,7 +158,9 @@ async function cardOn(ext, page, shown) {
     return {
         app: async () => frame(),
         text: async () => { const f = frame(); return f ? await f.locator("body").innerText().catch(() => "") : ""; },
-        approve: async () => { await frame().locator(".appr-btn.yes:not(.remember)").click(); },
+        // The press is made when the button can take it: out of its hold, and with the page in front, since a page behind
+        // another tab draws about one frame a second and its card moves into place seconds late.
+        approve: async () => { await page.bringToFront(); await frame().locator(".appr-btn.yes:not(.remember):not(.held)").click(); },
     };
 }
 
