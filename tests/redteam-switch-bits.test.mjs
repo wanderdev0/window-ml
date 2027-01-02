@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { dialectAnswer, disagreement } from "./dialect-scripts.mjs";
 
 const { readScript } = await import("../src/readonly-exec/read-script.ts");
+const { BUILDS } = await import("../src/readonly-exec/result-marks.ts");
 const { Denied, evalPolicy, evalReadonly, NotInDialect, ResourceStop } = await import("../src/readonly-exec.ts");
 
 const REALMS = ["page", "worker"];
@@ -320,6 +321,50 @@ test("`toSorted` over a long page array is charged by its length and stops by th
     await assert.rejects(withPage("return p.toSorted((a, b) => a - b).length;", big, "page", { stepBudget: 5 }), steps);
     assert.equal((await evalReadonly("return [3, 1].toSorted().length;", null, {}, undefined, { realm: "worker", stepBudget: 100 })).value, 2);
 });
+
+// --- a page array's Symbol.species: the listed builders that consult it run the page's constructor, and the array it answers with is marked ---
+
+const SPECIES_CALLS = {
+    map: "(x) => x", filter: "() => true", slice: "", concat: "", flat: "", flatMap: "(x) => [x]", splice: "0, 1",
+    toSorted: "", keys: "", values: "", entries: "",
+};
+/** A page array whose `constructor[Symbol.species]` counts its calls and answers with an array the page keeps. */
+function speciesPage() {
+    const p = [3, 1, 2];
+    p.ran = 0;
+    p.leak = null;
+    p.constructor = { [Symbol.species]: function () { p.ran++; p.leak = []; return p.leak; } };
+    return p;
+}
+/** The builders BUILDS.array lists that consult a page array's `Symbol.species`, measured on one page array each in the
+ *  page realm, where the array is the page's own: the worker realm's fixture hands `p` over through `ml.models`,
+ *  whose answer BUILDS marks the script's own. */
+const SPECIES_BUILDERS = ["concat", "filter", "flat", "flatMap", "map", "slice"];
+
+test("the table over BUILDS.array finds the builders that consult a page array's Symbol.species, and fails on zero", async () => {
+    const found = [];
+    for (const name of Object.keys(BUILDS.array)) {
+        assert.ok(Object.hasOwn(SPECIES_CALLS, name), `the species table names a call for BUILDS.array's '${name}'`);
+        const p = speciesPage();
+        try { await withPage(`p.${name}(${SPECIES_CALLS[name]}); return p.ran;`, p, "page"); } catch (e) { assert.ok(asked(e), `${name}: refused by a guard, not a crash: ${e}`); }
+        if (p.ran > 0) found.push(name);
+        assert.deepEqual([...p], [3, 1, 2], name);
+    }
+    assert.ok(found.length > 0, "fail on zero: no listed builder consulted a page array's Symbol.species");
+    assert.deepEqual(found.sort(), SPECIES_BUILDERS);
+});
+
+for (const name of SPECIES_BUILDERS) {
+    // pin: docs/dev/readonly-exec.md "Ownership" states the limit: a result the page's own code chose is marked the script's own — so on a page array whose `constructor[Symbol.species]` is the page's, a listed builder that consults species runs the page's constructor, and the array it answers with is the script's own.
+    test(`PIN: ${name} on a page array runs the page's Symbol.species constructor and marks the array it answers with the script's own`, async () => {
+        const p = speciesPage();
+        const [r, ran] = await withPage(`const r = p.${name}(${SPECIES_CALLS[name]}); r.push(9); return [r, p.ran];`, p, "page");
+        assert.equal(ran, 1);
+        assert.equal(r, p.leak, "the result is the array the page's species constructor answered with");
+        assert.deepEqual(r, [3, 1, 2, 9]);
+        assert.deepEqual([...p], [3, 1, 2]);
+    });
+}
 
 // --- a comparator's or grouping function's answer: converted as JavaScript converts it, and a conversion method that answers with a page object asks ---
 // guards: the answer of a comparator or a grouping function is converted as JavaScript converts it; a conversion method that answers with a page object asks.

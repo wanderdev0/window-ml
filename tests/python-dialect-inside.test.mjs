@@ -308,7 +308,10 @@ test("DATA ONLY: the walk's type edges (iterators, patterns, partials, classes, 
         "import pandas as pd\ndf = pd.DataFrame({'a': [1]}, index=pd.Index([len], dtype=object))\nreturn 1",
         "import pandas as pd\ns = pd.Series([1, 2], name=len)\nreturn 1",
         "import pandas as pd\ndf = pd.DataFrame({'a': pd.Categorical(['x', 'y'])})\nreturn 1",
-        "import collections\nd = collections.deque([lambda: len])\nreturn 1",
+        "import collections\nd = collections.deque([len])\nreturn 1",
+        "import collections\nd = collections.deque([[len]])\nreturn 1",
+        "import collections\nd = collections.defaultdict(list, {1: len})\nreturn 1",
+        "import collections\nd = collections.OrderedDict({1: len})\nreturn 1",
         "import collections\nc = collections.Counter({1: len})\nreturn 1",
     ];
     for (const code of held) {
@@ -322,6 +325,11 @@ test("DATA ONLY: the walk's type edges (iterators, patterns, partials, classes, 
     // positive control: plain data still crosses (the shapes above are held, not a blanket refusal)
     const ok = await cell(world("none"), "f = [1, 2, 3]\nx = {'k': b'z'}\nreturn f");
     assert.ok(!ok.refused, JSON.stringify(ok));
+    // so does a function of the cell's own, in a deque as in a list
+    const own = await cell(world("none"), "import collections\nd = collections.deque([lambda: 1])\nreturn 1");
+    assert.ok(!own.refused, JSON.stringify(own));
+    const [list, deque] = [await cell(world("none"), "d = [lambda: len]\nreturn 1"), await cell(world("none"), "import collections\nd = collections.deque([lambda: len])\nreturn 1")];
+    assert.deepEqual([deque.refused, deque.value], [list.refused, list.value], "a deque is judged as a list is");
 });
 
 test("CELL FUNCTIONS: a function the cell defined crosses back; it runs in a later inside cell and is refused outside a run (#895)", { timeout: 60000 }, async (t) => {

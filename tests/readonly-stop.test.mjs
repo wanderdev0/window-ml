@@ -46,6 +46,23 @@ test("Stop lands DURING a slow host call, not after it: the survey ends before t
     assert.ok(Date.now() - t0 < 1000, `took ${Date.now() - t0} ms`);
 });
 
+test("a survey that awaits a page thenable that never answers waits until Stop, and nothing the script wrote runs after it", { timeout: 5000 }, async () => {
+    for (const wait of ["await t", "await Promise.all([t])"]) {
+        const ctl = new AbortController(), seen = [], page = doc();
+        let asked = 0, ended = false;
+        page.t = { then() { asked++; } };
+        const p = evalReadonly(`const t = document.t; try { console.log("waits"); ${wait}; console.log("after"); } catch (e) { console.log("caught"); } finally { console.log("finally"); }`,
+            page, {}, undefined, { signal: ctl.signal, stepBudget: 1000, onLog: (l) => seen.push(l) });
+        p.then(() => { ended = true; }, () => { ended = true; });
+        await tick(50);
+        assert.deepEqual([asked, ended, seen], [1, false, ["waits"]], `${wait}: no step is spent, so the budget does not end it`);
+        ctl.abort();
+        await assert.rejects(p, Stopped);
+        await tick(20);
+        assert.deepEqual(seen, ["waits"], wait);
+    }
+});
+
 test("a signal already aborted runs nothing at all", async () => {
     const ctl = new AbortController(); ctl.abort();
     const seen = [];
@@ -220,6 +237,76 @@ test("nothing is emitted after a stopped step's DONE: a late line, and a late re
     sink.discard();         // the host's refusal of the stopped survey (sw-readonly.ts `drop`)
     await tick(200);
     assert.equal(emits.length, after, JSON.stringify(emits.slice(after)));
+});
+
+/** A page-built run's read-only try: the real interpreter under the run's signal, a refusal answered null (ml-agent-run.ts). */
+const pageTry = (signal, ml) => async (_n, a, live) => {
+    try { return { result: String((await evalReadonly(a.js, doc(), ml, undefined, { signal, onLog: (l) => live?.push(l + "\n") })).value) }; }
+    catch (e) { if (readonlyRefused(e)) return null; throw e; }
+};
+
+test("a survey the Stop ended is not a call to ask about: no approval, no run, and the step says it was stopped", { timeout: 10000 }, async () => {
+    for (const js of ["await ml.ps(); return 1", "return ml.ps()", "try { await ml.ps() } catch (e) { return 2 } finally { console.log('f') }", "await Promise.all([ml.ps()]); return 1"]) {
+        const ctl = new AbortController();
+        const { deps, emits, ran, models } = loopDeps([js], { tryReadonly: pageTry(ctl.signal, { ps: never }) });
+        let asked = 0;
+        deps.approve = async () => { asked++; return true; };
+        setTimeout(() => ctl.abort(), 30);
+        const r = await runAgentLoop("x", { tools: [{ name: "exec", requiresApproval: true }], signal: ctl.signal }, deps);
+        assert.deepEqual([asked, ran, r.cancelled, models()], [0, [], true, 1], js);
+        assert.match(done(emits).at(-1).result, /while this survey was running, and it was stopped/, js);
+        const live = loopDeps([js], { tryReadonly: pageTry(new AbortController().signal, { ps: async () => [] }) });
+        await runAgentLoop("x", { tools: [{ name: "exec", requiresApproval: true }], signal: new AbortController().signal }, live.deps);
+        assert.deepEqual([live.models(), done(live.emits)[0].approval], [2, "readonly"], `control, no Stop: the survey is answered: ${js}`);
+    }
+});
+
+test("a Stop while the loop decides about a refused call: nobody is asked and the call does not run", { timeout: 10000 }, async () => {
+    for (const at of ["autoApprove", "autoApprove yes", "precheck"]) for (const stops of [true, false]) {
+        const ctl = new AbortController(), label = `${at}, ${stops ? "stopped" : "control: no Stop"}`;
+        const { deps, emits, ran } = loopDeps(["x"], { tryReadonly: async () => null });
+        let asked = 0;
+        deps.approve = async () => { asked++; return true; };
+        const decide = (v) => async () => { if (stops) ctl.abort(); return v; };
+        if (at === "precheck") deps.precheck = decide(null); else deps.autoApprove = decide(at === "autoApprove" ? null : "session");
+        const r = await runAgentLoop("x", { tools: [{ name: "exec", requiresApproval: true }], signal: ctl.signal }, deps);
+        if (stops) {
+            assert.deepEqual([asked, ran, r.cancelled], [0, [], true], label);
+            assert.equal(done(emits).at(-1).approval, "cancelled", label);
+        } else assert.deepEqual([asked, ran], [at === "autoApprove yes" ? 0 : 1, ["x"]], label);
+    }
+});
+
+test("a refused survey with no Stop still asks, and one that answered in the Stop's own turn keeps its answer", { timeout: 5000 }, async () => {
+    const live = new AbortController();
+    const refused = loopDeps(["document.title = 'x'"], { tryReadonly: pageTry(live.signal, {}) });
+    let asked = 0;
+    refused.deps.approve = async () => { asked++; return true; };
+    await runAgentLoop("x", { tools: [{ name: "exec", requiresApproval: true }], signal: live.signal }, refused.deps);
+    assert.deepEqual([asked, refused.ran.length], [1, 1]);
+    const ctl = new AbortController();
+    const kept = loopDeps(["q"], { tryReadonly: async () => { ctl.abort(); return { result: "value: 1" }; } });
+    await runAgentLoop("x", { tools: [{ name: "exec", requiresApproval: true }], signal: ctl.signal }, kept.deps);
+    assert.equal(done(kept.emits)[0].result, "value: 1");
+});
+
+test("a run the page built: Stop while its survey waits never calls the page's approve()", { timeout: 15000 }, async () => {
+    const turn = (js) => ({ data: { content: "", tool_calls: [{ id: "c0", name: "exec", arguments: { js } }] } });
+    const go = async (js, stop) => {
+        let models = 0, asked = 0;
+        const ctl = new AbortController();
+        const world = helpers.loadPageWorld({ config: { autoApproveReadonly: true }, onRuntimeMessage: (m) => {
+            if (m.type === "GET_CONFIG" || m.type === "MODEL_CAPS") return undefined;
+            if (m.type === "OLLAMA_PS") return never();
+            if (m.payload?.messages) return models++ ? { data: { content: "done", tool_calls: [] } } : turn(js);
+            return undefined;
+        } });
+        if (stop) setTimeout(() => ctl.abort(), 300);
+        await world.ml.agent("x", { vision: false, signal: ctl.signal, approve: () => { asked++; return false; } });
+        return { asked, models };
+    };
+    assert.deepEqual(await go("await ml.ps(); return 1", true), { asked: 0, models: 1 });
+    assert.deepEqual(await go("document.title = 'x'", false), { asked: 1, models: 2 }, "control: this page's approve() is the one asked");
 });
 
 // --- red team: what a page that posts PAGE_TOOL_CANCEL itself gets (run-delegation.ts installToolDelegation) ---

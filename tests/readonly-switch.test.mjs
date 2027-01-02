@@ -288,13 +288,9 @@ test("once a comparator or a grouping function has answered, a later callback ma
     }
 });
 
-test("a grouping function's symbol stays a symbol, and once the call has ended a conversion is an ordinary one", async () => {
+test("a grouping function that answers a symbol asks, and once the call has ended a conversion is an ordinary one", async () => {
     // The dialect has no `Symbol`, so the key is one the script is given.
-    const key = Symbol("k");
-    for (const realm of REALMS) {
-        const groups = await withPage("return Object.groupBy([1, 2], () => p)", key, realm);
-        assert.deepEqual([Object.keys(groups), Object.getOwnPropertySymbols(groups), groups[key]], [[], [key], [1, 2]]);
-    }
+    for (const realm of REALMS) await assert.rejects(withPage("return Object.groupBy([1, 2], () => p)", Symbol("k"), realm), (e) => e instanceof NotInDialect && /^Object\.groupBy with a symbol key/.test(e.message), realm);
     await same([
         "Object.groupBy([1], () => 'k'); const o = { valueOf: () => ({}), toString: () => '7' }; return [+o, `${o}`, o + 1, [2, 1].map((x) => x)]",
         "Object.groupBy([1], () => ({ toString: () => 'k' })); return Object.entries({ a: 1 }).map(([k]) => ({ k }))",
@@ -352,7 +348,9 @@ test("in a policy a rest reads what a spread of the call reads: no credential by
     const spread = read("(c) => { const o = { ...c }; return o.host === 'a.com' }");
     assert.equal(spread[0], undefined);
     for (const src of ["(c) => { const { ...o } = c; return o.host === 'a.com' }", "({ ...o }) => o.host === 'a.com'", "(c) => { const { host, ...o } = c; return host === 'a.com' }"]) assert.deepEqual(read(src), spread, src);
+    for (const src of ["(c) => Object.assign({}, c).host === 'a.com'", "(c) => Object.assign({ n: 1 }, { m: 2 }, c).host === 'a.com'"]) assert.equal(read(src)[0], undefined, src);
     assert.equal(read("(c) => { const { credential, ...o } = c; return o.host === 'a.com' }")[0], true, "control: one the pattern names is read by name");
+    assert.equal(read("(c) => { const named = c.credential === 'none'; return Object.assign({}, c).host === 'a.com' && named }")[0], true, "control: an assign does not take back a read by name");
 });
 
 test("in a policy, after a rest or a spread of the call, the scan for the times a rule names counts a key computed at run time as another read of the time", () => {
