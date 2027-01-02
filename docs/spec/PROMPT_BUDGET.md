@@ -1096,7 +1096,7 @@ user". Characters, counted from the strings.
 
 Not measured against a bench.
 
-## 2027-01-02: a `look` with no tab names the form that needs none (`LOOK_POINTER_CLAUSE`, `src/sw/no-tab.ts`)
+## 2027-01-02: a `look` with no tab names a form that needs none (`LOOK_POINTER_CLAUSE`, `src/sw/no-tab.ts`)
 
 Nothing is added to a request. The result of a `look` refused because the run has no tab gains one sentence, 51 characters
 with its space, paid by the call it answers: "An `@tool:<id>` pointer to an image needs no page."
