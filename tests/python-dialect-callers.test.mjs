@@ -1113,18 +1113,51 @@ test("a function an inside cell left prints when a later inside cell calls it", 
         for (const k of ["_ml_not_in_dialect", "_err", "_json_result"]) ns.set(k, undefined);
         await py.runPythonAsync(wrapUserSetup(false, "run"), { globals: ns });
         await py.runPythonAsync(wrapUserScript(code, "run", { nodes: NODES }), { globals: ns });
-        return { refused: read(ns, "_ml_not_in_dialect"), error: read(ns, "_err"), value: read(ns, "_json_result"), out: read(ns, "_out_text") };
+        return { refused: read(ns, "_ml_not_in_dialect"), error: read(ns, "_err"), value: read(ns, "_json_result"), out: read(ns, "_stdout") };
     };
     const first = await cell("def show(x):\n    print('seen', x)\n    return x + 1\nshow(1)");
     assert.deepEqual([first.refused, first.error, first.value], ["", "", "2"]);
     for (const code of ["show(2)", "[show(x) for x in [1, 2]][-1]", "list(map(show, [1, 2]))[-1]"]) {
         const r = await cell(code);
         assert.deepEqual([r.refused, r.error, r.value], ["", "", "3"], code);
+        assert.ok(r.out.endsWith("seen 2\n"), code);
     }
     // The writer's own name stays out of reach, and out of the run's names.
     assert.equal(ns.has("__cell_print__"), false);
     assert.match((await cell("__cell_print__('x')")).refused, /__cell_print__/);
     assert.match((await cell("show.__globals__")).refused, /__globals__/);
+});
+
+test("no later inside cell reads, calls, rebinds or deletes what print() is compiled to call", { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const ns = py.globals.get("dict")();
+    const cell = async (code) => {
+        for (const k of ["_ml_not_in_dialect", "_err", "_json_result", "_stdout"]) ns.set(k, undefined);
+        await py.runPythonAsync(wrapUserSetup(false, "run"), { globals: ns });
+        await py.runPythonAsync(wrapUserScript(code, "run", { nodes: NODES }), { globals: ns });
+        return { refused: read(ns, "_ml_not_in_dialect"), error: read(ns, "_err"), value: read(ns, "_json_result"), out: read(ns, "_stdout") };
+    };
+    assert.equal((await cell("def show(x):\n    print('seen', x)\n    return x + 1\nshow(1)")).value, "2");
+    for (const code of [
+        // read and called
+        "__cell_print__", "p = __cell_print__\np('x')", "__cell_print__('x')", "(lambda: __cell_print__)()", "def f():\n    return __cell_print__\nf()",
+        // rebound
+        "__cell_print__ = len", "global __cell_print__\n__cell_print__ = len", "def f():\n    global __cell_print__\n    __cell_print__ = len\nf()",
+        "def __cell_print__(*a):\n    return 1", "for __cell_print__ in [1]:\n    pass", "[__cell_print__ := 1]", "(lambda __cell_print__: 1)(2)",
+        // deleted
+        "del __cell_print__", "def f():\n    global __cell_print__\n    del __cell_print__\nf()",
+        // through the kept function
+        "show.__globals__['__cell_print__']", "show.__globals__.pop('__cell_print__')", "getattr(show, '__globals__')", "show.__builtins__", "show.__code__.co_names",
+        // through a names dict
+        "globals()['__cell_print__']", "globals().pop('__cell_print__')", "vars()['__cell_print__']", "locals()['__cell_print__']",
+    ]) {
+        const r = await cell(code);
+        assert.notEqual(r.refused, "", `${code}: ${r.value} ${r.error}`);
+        assert.equal(ns.has("__cell_print__"), false, code);
+        // The kept function prints as before, by our own writer.
+        const after = await cell("show(2)");
+        assert.deepEqual([after.refused, after.error, after.value, after.out], ["", "", "3", "seen 2\n"], code);
+    }
 });
 
 // --- the mounted folder and the ml facade ---
