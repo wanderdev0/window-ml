@@ -113,7 +113,9 @@ the reason. The fallback is not removed when `world: "page"` goes.
     What is controlled is the destination: the page must be approved.
   - The card of a script that names `ml.page` says in words that the page receives the arguments.
   - Each call's function source and arguments, as sent, are recorded on the step and shown in the raw view and in
-    both exports.
+    both exports. The record is bounded, as every step record is: a call is kept whole up to a size, and past it
+    the record keeps the head, the full length and a SHA-256 of what was sent, so what the page got can still be
+    checked against a copy. The figures are in the plan below.
   - A saved allow that covers the script covers its `ml.page` calls (Shane: "If somebody wants to allow the thing
     to do unsafe things they should be able to let it do unsafe things by policy.").
   - A pointer or a handle never crosses as an argument; only copied data does. A registered secret is faked to code
@@ -372,14 +374,30 @@ refused on a page that is not approved, and what was sent is recorded on the ste
 - `ml.page(fn, ...args)` exists in the home world of a run with a tab (section 2) and nowhere else. It answers a
   promise of the function's result; an `async` function is awaited in the page.
 - `fn` is a function the script holds. Its source is taken with the engine's own `Function.prototype.toString`,
-  read when the home world is made. A bound function, a built-in or a class has no source to send and is refused.
-  A string is refused: there is one form.
+  read when the home world is made. A string is refused: there is one form.
+- **Which functions.** The worker parses `(<source>)` with the dialect's parser and sends it only when it is one
+  function expression or one arrow function, `async` or not. Everything else is refused before anything reaches
+  the page: a bound or built-in function (its source is `[native code]`), a class, a generator and an async
+  generator (they answer an iterator, which is not data), and the forms whose source is not an expression: a
+  method shorthand, an async method, a getter or setter, and a computed-name method taken off an object. The
+  sentence says to write an arrow function.
 - `fn` need not be written inside the call. A script may build it. That follows from the trust rule (section 3):
   the script was approved as a whole, and in the page's world today it may already `eval`.
-- The function's `this` is `undefined` and it is called with the copied arguments. The wrapper binds `ml` to
-  `undefined` around it, so a function that names `ml` by habit fails at once with a sentence that says why, and
-  does not quietly call the page's own `window.ml`. `window.ml` stays reachable by that name; the binding is for
-  the model's sake and is no protection.
+- **The wrapper is strict.** The function's `this` is `undefined`, it is called with the copied arguments, and
+  `arguments.callee` and the caller chain give it nothing. The cost: the function's own source is strict too, so
+  one that uses `with`, a legacy octal literal or `arguments.callee` ends in the page's SyntaxError or TypeError,
+  reported as a page error. A sloppy wrapper would hand a sloppy function the page's window as `this` and the
+  wrapper through `arguments.callee.caller`.
+- **`ml` inside the function is refused before the call.** In the same parse, the worker looks for a free `ml`:
+  an identifier `ml` that no parameter and no declaration inside the function binds, `typeof ml` included. Such a
+  function is not sent. A binding of `ml` to `undefined` alone would not do: `ml.sh("x")` would throw an error
+  that does not name `ml`, and `typeof ml` would throw nothing. The wrapper still binds `ml` to `undefined`, for
+  code the function builds at run time; `window.ml` stays reachable by that name. All of this is for the model's
+  sake and is no protection.
+- **A `@tool:` pointer in the function's body is refused**, with a sentence of its own. The pointer macro has
+  turned `ml.page(() => @tool:ab12.length)` into `ml.page(() => ml.dereference("@tool:ab12").length)` before the
+  script runs, so the model never wrote `ml` there. The worker knows the macro's form in the parsed source and
+  tells the model to pass the value as an argument.
 
 ### How it runs
 
@@ -391,7 +409,7 @@ document are judged.
 | The home world is made by | The worker runs the function with |
 | --- | --- |
 | user scripts (`chrome.userScripts`, world `wml-<runId>`) | `chrome.userScripts.execute` with `world: "MAIN"`, in the top frame |
-| the debugger (`Page.createIsolatedWorld`) | `Runtime.evaluate` in the top frame's own context (`cdpEval`, `mainWorldContext`) |
+| the debugger (`Page.createIsolatedWorld`) | a `Runtime.evaluate` of its own in the top frame's own context (found by `mainWorldContext`), with `awaitPromise` and the answer returned as one JSON string |
 
 - It does not go through `injected.js` and the page's `exec` tool, which is how an `exec` in the page's world runs
   today. That path lives in the page's heap, and fails on a page whose policy forbids `eval`.
@@ -399,11 +417,21 @@ document are judged.
   code string run in the main world of a page with `script-src 'self'` and of one that requires Trusted Types. If
   it does not, such a page is served through the debugger when that setting is on, and otherwise the call is
   refused with a sentence that names the page's policy. No third route.
+- The debugger route does not use `cdpEval`. That function is for an `exec` in the page: it adds a console binding
+  to the page's global, renders the value as text for the model, and stops waiting at `CDP_EXEC_CAP_MS`. None of
+  the three belongs here. The new evaluate shares only the context lookup and the document check.
 - Top frame only. A frame is reached by the page's own means from inside the function.
 - **Judged at the call, by the worker, from what the browser says:** the tab's top document is the one the script
   started in (`documentId`), its origin is approved now, and the tab is not covered by privacy mode. A script that
   starts on an approved page, navigates, and then calls `ml.page` is refused. None of this reads anything the
   script or the page says.
+- **The order, and the pin to the document.** First every check that needs no browser call (the parse, the
+  arguments, the bounds). Then the lookups that await: the tab's top document and, through the debugger, the
+  context id. Then the judgement of document, origin and privacy mode, and the send, with no `await` between the
+  two. The send names the document it was judged for: `documentIds: [<that id>]` for user scripts, the context id
+  looked up before the judgement for the debugger. A navigation after the judgement then finds no such document or
+  context, and the call is answered "the page changed". "The top frame" alone would let the new page receive the
+  arguments.
 - One call at a time for a run's tab is not enforced: two calls may be in the page at once, as two of the page's own
   tasks may.
 
@@ -414,13 +442,19 @@ document are judged.
   reader, an `ml.sh.session()` object, a task handle, anything past 64 levels. A `Map`, `Set`, `Date`, typed array
   or `bigint` is refused too, with the sentence naming the conversion to write (`[...m]`, `d.toISOString()`): nothing
   is converted quietly, the rule `ml.vars` has.
+- **How the arguments enter the code.** As a JavaScript literal the worker writes into the code it sends, the same
+  on both mechanisms. The writer emits every object key as a computed string key (`{["__proto__"]: 1}`), so a key
+  named `__proto__` is an own property, as it is after `JSON.parse`, and sets no prototype. Nothing of the page's
+  runs to build them: the page's `JSON.parse` is not used on the way in.
 - A pointer written as text (`"@tool:…"`) is a string like any other. The page gets the characters and can do
   nothing with them: it has no `ml` of the run's to read one through.
 - **Out:** the same JSON values. The worker parses the answer with its own `JSON` and applies the bounds; what the
   page's code did to its own built-ins decides only what data comes back, which was the page's to choose anyway.
   `undefined` comes back as `undefined`.
 - **Bounds:** arguments 1 MiB as JSON text together, the result 1 MiB (`WIRE_VALUE_CAP`, so one figure covers
-  Python's wire, QuickJS's and this). A call over a bound runs nothing in the page.
+  Python's wire, QuickJS's and this). A call over a bound runs nothing in the page. A script may make 256 `page`
+  calls (`ISO_PAGE_ASK_MAX`, the figure `ISO_ASK_MAX` has for the channel's general operations); the next one is
+  refused with the count.
 - **An error thrown in the page** rejects the promise with an `Error` whose message is `page error: ` and the
   page's own name and message, cut at 2,000 characters. No stack crosses. The text is the page's, so wherever it
   reaches the model it is under the same heading as other page-written text.
@@ -444,7 +478,9 @@ document are judged.
   function's source, the arguments as the JSON that was sent, and how it ended (`ok`, `error`, `refused`, `gave-up`).
   It goes through the scrub. It is in the raw view, in the Markdown and PDF export and in the JSON export, whose
   schema gains the field ("Schema widening" in `docs/dev/export.md`). Bounds: 32 calls a step and 16 KiB a call
-  are kept whole; past either the record says how many calls and how many characters it left out, never silently.
+  (source and arguments together) are kept whole. A larger call keeps its first 16 KiB, its full length and the
+  SHA-256 of the source and of the arguments as sent. Past 32 calls each further call keeps only its length, its
+  two hashes and how it ended, so every call a page received has a line. Nothing is left out silently.
   A page-sent event cannot carry the field (`src/event-admission.ts`).
 - **The result the model reads.** A step whose script called `ml.page` carries one line saying that part of what it
   returns may be page-written. The result's own heading for a home-world script is unchanged.
@@ -461,12 +497,15 @@ Final strings come to the coordinator before the push; these are the drafts. Eac
 | a page-hosted run | `ml.page is not available here: this script already runs in the page.` |
 | no isolated world in this browser | `ml.page is refused here: this browser has no isolated world to call the page from.` |
 | not a function | `ml.page takes a function and its arguments: await ml.page((k) => window.app[k], "cart").` |
-| no source | `ml.page cannot send this function: a bound or built-in function has no source to run in the page.` |
+| no source that runs as an expression | `ml.page cannot send this function: a bound or built-in function, a class, a generator, a method or a getter cannot run in the page. Pass an arrow function.` |
+| a `@tool:` pointer in the function's body | `ml.page cannot send this function: it names a @tool: pointer, and the page cannot read one. Read the value in the script and pass it as an argument.` |
+| the script reached `ml.page` without naming it | `ml.page was not run: this script did not name ml.page in its text, so its card could not say so. Write the call as ml.page(...).` |
+| over the call limit | `ml.page was not run: this script has made <n> calls, the limit.` |
 | an argument that is not data | `ml.page argument <n> cannot cross to the page: <reason>.` |
 | a result that is not data | `ml.page result cannot cross back: <reason>. Return plain data.` |
 | the page changed | `ml.page was not run: the page changed since this script started.` |
 | the page's policy forbids it | `ml.page was not run: this page's content security policy forbids it.` |
-| `ml` named inside the function | `ml is not available inside a function given to ml.page: it runs in the page. Call ml from the script and pass the value in.` |
+| `ml` named inside the function (found by the parse, before the call) | `ml is not available inside a function given to ml.page: it runs in the page. Call ml from the script and pass the value in.` |
 | a ReferenceError inside the function | the page's own error, then: `A function given to ml.page cannot see the script's variables: pass them as arguments.` |
 
 The hint a home-world script gets today for a ReferenceError on a page global (section 9) gains the words
@@ -520,7 +559,7 @@ A row about what the page gets runs a real page world, in the unit harness where
    and no code of the page's runs while it is read.
 10. Nothing of the run's is in the function's scope: no `ml` of ours, no kept name, no `state`, no channel nonce,
     no reference to the home world's globals, by any of `arguments`, `this`, `globalThis`, the caller chain or the
-    stack text.
+    stack text. A sloppy `function` gets `undefined` as `this` and a TypeError from `arguments.callee`.
 11. The read-only dialect: every way of naming the member (`ml.page`, `ml["page"]`, a destructured `page`, an
     alias of `ml`) asks; none reaches the page's interpreter as an unknown member.
 12. The card of a script that names it carries the sentence; a script that does not name it but reaches it
@@ -534,6 +573,18 @@ A row about what the page gets runs a real page world, in the unit harness where
 16. The upgrade: a run started on the older build has no `page` member and gets the absent-member sentence, and a
     remembered allow for a script text saved before this stage does not cover a script that names `ml.page`
     unless the saved text is that script.
+
+17. Every function form under "Which functions", enumerated and failing on an empty list: the two sent forms
+    run; each refused form reaches the page as nothing. A function with a free `ml`, with `typeof ml`, and with a
+    `@tool:` pointer in its body is refused, each by its own sentence; one that binds its own `ml` is sent.
+18. An argument object with a `__proto__` key, also nested: the page's function sees an own property named
+    `__proto__` and an unchanged prototype. A page that replaced `JSON.parse` sees it never called for the
+    arguments.
+19. A navigation between the judgement and the send, forced in the harness, on both mechanisms: the new document
+    receives nothing and the call answers "the page changed".
+20. The call limit: call 257 is refused and the page receives nothing of it.
+21. The record of a call over 16 KiB and of call 33: the length and both hashes are those of what the page
+    received.
 
 Shapes probed that held end as a committed row or a one-line reason, as always.
 
@@ -552,10 +603,12 @@ hint is worth; they decide nothing about the design.
 ### Order
 
 1. The measurement under "How it runs".
-2. PR A: the channel operation, both mechanisms, the refusals, routing, the dialect entry, the card sentence, the
-   red-team file, `agent_api_docs`. Labels `@api`, `@exec`, `@agent`, `@security`.
-3. PR B: the step's record, the raw view, both exports and the schema. Labels `@ui`, `@agent`.
-4. The stage 5 sweep gets its third arm from PR A (below).
+2. One PR: the channel operation, both mechanisms, the refusals, routing, the dialect entry, the card sentence,
+   the step's record with the raw view, both exports and the schema, the red-team file, `agent_api_docs`. The
+   record is part of the decided rule (section 3), so the member does not reach main without it. Labels `@api`,
+   `@exec`, `@agent`, `@security`, `@ui`. Section 9's list of scripts that run in the home world gains `ml.page`
+   in the same PR.
+3. The stage 5 sweep gets its third arm from that PR (below).
 
 ## What must be measured before stage 5
 
