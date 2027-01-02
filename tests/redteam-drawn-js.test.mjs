@@ -1,7 +1,8 @@
 // redteam-drawn-js.test.mjs — the JavaScript drawn on the corner card, the step, the detached cell's step and the chat
-// page's session pane (calm and dev), and the finished ml.sh row: the script's own tokens or drawn as written, a line
-// break wherever its language ends a line, a mark on every character that is not drawn, the failure mark on the line
-// the engine names, and the ask's marks on the finished command.
+// page's session pane (calm and dev), the finished ml.sh row, and a revised call's diff, split, code view with line
+// numbers on and maximised dialog: the script's own tokens or drawn as written, a line break wherever its language ends a line, a mark on every
+// character that is not drawn, the failure mark on the line the engine names, and the ask's marks on the finished
+// command.
 
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
@@ -13,6 +14,9 @@ import "./stub-css.mjs";
 import { Parser } from "acorn";
 import { beautifyJs } from "../src/sidebar/format.ts";
 import { displaySource } from "../src/sidebar/code-block.tsx";
+import { hasLoneLineEnd, lineEndBreaks, withBreaks } from "../src/sidebar/code/line-ends.ts";
+import { pyFormat } from "../src/python/py-format.ts";
+import { codeDiff, diffLines } from "../src/diff.ts";
 import { asyncWrapper } from "../src/tools/exec-trace.ts";
 
 // --- the chat page's DOM, beside the sidebar worlds (as tests/redteam-step-image.test.mjs) ---
@@ -680,5 +684,283 @@ for (const [label, script, first] of [
         }
         assert.deepEqual(wrong, []);
         assert.equal(cells, 2, "asks read");
+    });
+}
+
+// --- the revised call's diff, split and maximised dialog ---
+
+const [CR, LF, LS, PS, RLO, ZW] = [0x0D, 0x0A, 0x2028, 0x2029, 0x202E, 0x200B].map(ch);
+const pyCall = (code, rev) => ({ tool: "python_exec", arguments: { code }, renderIn: { type: "python-in", mode: "script", code, ...(rev ? { revision: rev } : {}) } });
+const REVISED = { javascript: (code, rev) => jsCall(code, rev ? { revision: rev } : {}), python: pyCall };
+const MARK_RE = /⟨U\+[0-9A-F]{4,6}⟩/g;
+const marksIn = (text) => text.match(MARK_RE) ?? [];
+
+/** The lines of the language as its views reflow them: JavaScript through `displaySource`, Python as written with a
+ *  lone CR or through `pyFormat`, each broken where the language ends a line. */
+function rawLines(lang, text) {
+    if (lang === "javascript") return displaySource(text, "javascript", true).split("\n");
+    const shown = hasLoneLineEnd(text, "python") ? text : pyFormat(text).text;
+    return withBreaks(shown, lineEndBreaks(shown, "python")).split("\n");
+}
+const rawIn = (text) => [...text.matchAll(new RegExp(MARK_SRC, "gu"))].map((m) => hex(m[0].codePointAt(0)));
+const markTokens = (d) => [...d.text.matchAll(MARK_RE)].filter((m) => !d.marked.slice(m.index, m.index + m[0].length).every(Boolean)).map((m) => `${m[0]} not a mark`);
+const gapText = (n) => `⋮ ${n} unchanged line${n === 1 ? "" : "s"}`;
+
+/** The rows a diff of `before` to `after` draws, with every undrawn character as its mark. */
+function expectedRows(lang, before, after) {
+    const rows = codeDiff(rawLines(lang, before).join("\n"), rawLines(lang, after).join("\n"));
+    return rows?.map((r) => r.kind === "gap" ? { kind: "gap", text: gapText(r.skipped) } : { kind: r.kind, text: visibleOf(r.text) }) ?? null;
+}
+
+async function revised(lang, code, before, extra = {}, opts = {}) {
+    const call = REVISED[lang](code);
+    const rev = { ref: "9d3822f", tool: call.tool, seq: 1, before, ...extra };
+    const w = await opened([gate(REVISED[lang](code, rev))], opts.numbered ? { sync: NUMBERED, local: NUMBERED } : {});
+    const root = w.shadow.querySelector(".r-diff");
+    assert.ok(root, "the revised call's views are drawn");
+    return { w, root };
+}
+
+/** Clicks through code, diff and split, reading each body in place and in the maximised dialog. */
+async function throughViews(w, root, onBody) {
+    const wrong = [];
+    for (const view of ["code", "diff", "split"]) {
+        const btn = [...root.querySelectorAll(".r-diff-segbtn")].find((b) => b.textContent === view);
+        if (!btn) { wrong.push(`no ${view} switch`); continue; }
+        btn.click();
+        await w.tick();
+        if (root.dataset.view !== view) wrong.push(`in place shows ${root.dataset.view} for ${view}`);
+        onBody(`in place ${view}`, view, root.querySelector("pre.code"), wrong);
+        root.querySelector(".r-diff-max").click();
+        await w.tick();
+        const max = w.shadow.querySelector(".r-max");
+        assert.ok(max, "the maximised dialog");
+        onBody(`max ${view}`, view, max.querySelector(".r-max-body pre.code"), wrong);
+        max.querySelector('[aria-label="Close"]').click();
+        await w.tick();
+    }
+    return wrong;
+}
+
+function compareRows(where, view, pre, { exp, expBefore, expAfter }, wrong) {
+    const note = (name, d) => { const raw = rawIn(d.text); if (raw.length) wrong.push(`${name}: raw ${raw.join(" ")}`); for (const bad of markTokens(d)) wrong.push(`${name}: ${bad}`); };
+    assert.ok(pre, `${where}: a body is drawn`);
+    if (view === "code") {
+        const d = flatBlock(pre);
+        note(where, d);
+        if (d.text !== expAfter.join("\n")) wrong.push(`${where}: ${JSON.stringify(d.text).slice(0, 200)}`);
+        return;
+    }
+    if (view === "diff") {
+        const rows = [...pre.querySelectorAll(".dline")].map((r) => {
+            const d = flat(r.querySelector(".dtext"));
+            note(`${where} row`, d);
+            return { kind: [...r.classList].find((c) => /^dline-(same|del|add|gap)$/.test(c)).slice(6), text: d.text };
+        });
+        if (JSON.stringify(rows) !== JSON.stringify(exp)) wrong.push(`${where}: ${JSON.stringify(rows).slice(0, 260)}`);
+        return;
+    }
+    const cells = (sel) => [...pre.querySelectorAll(sel)].map((c) => flat(c.querySelector(".dtext")));
+    const olds = cells(".scell-old:not(.scell-fill)"), news = cells(".scell-new:not(.scell-fill)");
+    for (const d of [...olds, ...news]) note(`${where} cell`, d);
+    if (olds.map((d) => d.text).join("\n") !== expBefore.join("\n")) wrong.push(`${where}: old ${JSON.stringify(olds.map((d) => d.text)).slice(0, 200)}`);
+    if (news.map((d) => d.text).join("\n") !== expAfter.join("\n")) wrong.push(`${where}: new ${JSON.stringify(news.map((d) => d.text)).slice(0, 200)}`);
+    const gaps = [...pre.querySelectorAll(".sline-gap")].map((r) => flat(r).text);
+    const want = (exp ?? []).filter((r) => r.kind === "gap").map((r) => r.text);
+    if (JSON.stringify(gaps) !== JSON.stringify(want)) wrong.push(`${where}: gaps ${JSON.stringify(gaps)}`);
+}
+
+const REVISED_SIDE = [
+    ["an RLO at the start and at the end of a row", "javascript", `x = 9`, `${RLO}a = 1\nb = 2${RLO}`],
+    ["an RLO just before a lone CR", "javascript", `x = 9`, `a = 1 ${RLO}${CR}b = 2`],
+    ["a lone CR and a U+2028 around comments", "javascript", `x = 9`, `first = 1 // n${RLO}${CR}second = 2 // m${LS}third = 4`],
+    ["a U+2028 and a U+2029 in comments on both sides", "javascript", `a = 1 // x${LS}b = 2 // y${PS}c = 3`, `a = 1 // y${LS}b = 2 // z${PS}d = 4`],
+    ["a U+2028 inside a string on both sides", "javascript", `s = "a${LS}b"\nx = 9`, `s = "a${RLO}b${LS}c"\ny = 1`],
+    ["an RLO at the start and at the end of a row", "python", `x = 9`, `${RLO}a = 1\nb = 2${RLO}`],
+    ["an RLO just before a lone CR", "python", `x = 9`, `a = 1 # ${RLO}${CR}b = 2`],
+    ["a lone CR and a U+2028 around comments", "python", `x = 9`, `first = 1 # n${RLO}${CR}second = 2 # m${LS}m\nthird = 4`],
+    ["undrawn characters inside a string on both sides", "python", `s = "a${LS}b"\nx = 9`, `s = "a${RLO}b${LS}c\td"\ny = 1`],
+];
+
+for (const [what, lang, code, before] of REVISED_SIDE) {
+    // guards: Every view that draws the code of a call awaiting an answer draws a mark on each character that is not drawn, and a line break wherever the language ends a line.
+    test(`the revised call's own side draws ${what} (${lang}) in its diff, its split and the maximised dialog`, async () => {
+        const { w, root } = await revised(lang, code, before);
+        const expBefore = rawLines(lang, before).map(visibleOf), expAfter = rawLines(lang, code).map(visibleOf);
+        assert.ok(marksIn(expBefore.join("\n")).length >= 1, `marks expected in the revised side: ${JSON.stringify(expBefore)}`);
+        const ctx = { exp: expectedRows(lang, before, code), expBefore, expAfter };
+        const wrong = await throughViews(w, root, (where, view, pre, out) => compareRows(where, view, pre, ctx, out));
+        assert.deepEqual(wrong, []);
+    });
+}
+
+for (const [lang, after, before] of [
+    ["javascript", `s = "${RLO}"`, `s = "${RLO}${ZW}"`],
+    ["python", `s = "${RLO}"`, `s = "${RLO}${ZW}"`],
+]) {
+    // guards: Every view that draws the code of a call awaiting an answer draws a mark on each character that is not drawn.
+    test(`a changed row whose undrawn characters differ draws its marks (${lang}) in the revised call's diff, split and maximised dialog`, async () => {
+        const { w, root } = await revised(lang, after, before);
+        const expBefore = rawLines(lang, before).map(visibleOf), expAfter = rawLines(lang, after).map(visibleOf);
+        const ctx = { exp: expectedRows(lang, before, after), expBefore, expAfter };
+        const wrong = await throughViews(w, root, (where, view, pre, out) => compareRows(where, view, pre, ctx, out));
+        assert.deepEqual(wrong, []);
+    });
+}
+
+// --- the revision's label, ref and claim carry marks ---
+
+const CLAIM = `claim${CR}line${LF}two\n\n**b${RLO}** x${ZW}y${LS}z`;
+
+for (const [what, extra, shown] of [
+    ["label", { label: `lab${CR}el${RLO}${LS}` }, `exec: lab⟨U+000D⟩el⟨U+202E⟩⟨U+2028⟩`],
+    ["ref when it has no label", { ref: `r${RLO}${CR}f${LS}` }, `r⟨U+202E⟩⟨U+000D⟩f⟨U+2028⟩`],
+]) {
+    // guards: A revision's label, ref and claim draw a mark on each character that is not drawn, in the header, the maximised dialog's title and the claim.
+    test(`the revision's ${what} draws a mark on each undrawn character in the header, the dialog title and the claim`, async () => {
+        const { w, root } = await revised("javascript", `x = 9`, `y = 8`, { ...extra, claim: CLAIM });
+        const wrong = [];
+        const ref = flat(root.querySelector(".r-diff-ref"));
+        if (ref.text !== shown) wrong.push(`header ref ${JSON.stringify(ref.text)}`);
+        if (rawIn(ref.text).length) wrong.push(`header ref raw ${rawIn(ref.text)}`);
+        const claimOk = (where, el) => {
+            const box = el.querySelector(".r-diff-claim");
+            if (!box) { wrong.push(`${where}: no claim`); return; }
+            const d = flat(box);
+            if (rawIn(d.text).length) wrong.push(`${where}: raw ${rawIn(d.text)}`);
+            for (const bad of markTokens(d)) wrong.push(`${where}: ${bad}`);
+            for (const c of [RLO, ZW, LS]) if (!d.text.includes(markOf(c))) wrong.push(`${where}: ${markOf(c)} missing`);
+        };
+        for (const view of ["diff", "split"]) {
+            [...root.querySelectorAll(".r-diff-segbtn")].find((b) => b.textContent === view).click();
+            await w.tick();
+            claimOk(`in place ${view}`, root);
+            root.querySelector(".r-diff-max").click();
+            await w.tick();
+            const max = w.shadow.querySelector(".r-max");
+            const title = max.querySelector(".r-max-title").textContent;
+            if (title !== `Revises ${shown} · ${view}`) wrong.push(`max ${view} title ${JSON.stringify(title)}`);
+            if (rawIn(title).length) wrong.push(`max ${view} title raw ${rawIn(title)}`);
+            claimOk(`max ${view}`, max);
+            max.querySelector('[aria-label="Close"]').click();
+            await w.tick();
+        }
+        assert.deepEqual(wrong, []);
+    });
+}
+
+// --- an unchanged row folded into a gap keeps its marks drawn ---
+
+function gapCheck(lang, view, pre, { rawBefore, rawAfter, marked, control }, wrong) {
+    if (view === "code") return;
+    const note = (name, d) => { const raw = rawIn(d.text); if (raw.length) wrong.push(`${name}: raw ${raw.join(" ")}`); for (const bad of markTokens(d)) wrong.push(`${name}: ${bad}`); };
+    assert.ok(pre, "a body is drawn");
+    if (view === "diff") {
+        const rows = [...pre.querySelectorAll(".dline")].map((r) => {
+            const d = flat(r.querySelector(".dtext"));
+            const kind = [...r.classList].find((c) => /^dline-(same|del|add|gap)$/.test(c)).slice(6);
+            if (kind !== "gap") note("diff row", d);
+            return { kind, d, skipped: Number((d.text.match(/^⋮ (\d+) /) ?? [])[1] ?? 0) };
+        });
+        const full = diffLines(rawBefore.join("\n"), rawAfter.join("\n"));
+        const expanded = rows.flatMap((r) => r.kind === "gap" ? Array.from({ length: r.skipped }, () => null) : [r]);
+        if (expanded.length !== full.length) { wrong.push(`diff: ${expanded.length} rows over ${full.length} lines`); return; }
+        for (let i = 0; i < full.length; i++) {
+            if (expanded[i] === null) { if (rawIn(full[i].text).length) wrong.push(`diff: line ${i + 1} holding an undrawn character is folded into a gap`); continue; }
+            if (expanded[i].kind !== full[i].kind || expanded[i].d.text !== visibleOf(full[i].text)) { wrong.push(`diff: row ${i + 1} ${expanded[i].kind} ${JSON.stringify(expanded[i].d.text)}`); break; }
+        }
+        if (control) {
+            if (!rows.some((r) => r.kind === "gap" && r.skipped >= 2)) wrong.push(`diff: no gap ${JSON.stringify(rows.map((r) => r.d.text))}`);
+        } else if (!rows.some((r) => r.kind !== "gap" && marked.includes(r.d.text))) wrong.push(`diff: the marked row is not drawn ${JSON.stringify(rows.map((r) => r.d.text))}`);
+        return;
+    }
+    const cells = (sel) => [...pre.querySelectorAll(sel)].map((c) => flat(c.querySelector(".dtext")));
+    const olds = cells(".scell-old:not(.scell-fill)"), news = cells(".scell-new:not(.scell-fill)");
+    for (const d of [...olds, ...news]) note("split cell", d);
+    const gaps = [...pre.querySelectorAll(".sline-gap")].map((r) => { const m = flat(r).text.match(/^⋮ (\d+) /); return { text: flat(r).text, skipped: Number(m?.[1] ?? 0) }; });
+    const skip = gaps.reduce((n, g) => n + g.skipped, 0);
+    if (olds.length + skip !== rawBefore.length) wrong.push(`split: old ${olds.length} + ${skip} over ${rawBefore.length} lines`);
+    if (news.length + skip !== rawAfter.length) wrong.push(`split: new ${news.length} + ${skip} over ${rawAfter.length} lines`);
+    if (control) {
+        if (!gaps.some((g) => g.skipped >= 2)) wrong.push(`split: no gap ${JSON.stringify(gaps.map((g) => g.text))}`);
+    } else for (const mark of marked) {
+        if (!olds.some((d) => d.text === mark)) wrong.push(`split: old ${JSON.stringify(mark)} is not drawn`);
+        if (!news.some((d) => d.text === mark)) wrong.push(`split: new ${JSON.stringify(mark)} is not drawn`);
+    }
+}
+
+const GAP_LINES = `a = 1\n{s}\nkeep = 1\nkeep = 2\nkeep = 3\nkeep = 4\nz = {z}`;
+for (const [lang, what, line] of [
+    ["javascript", "an RLO", `s = "${RLO}"`],
+    ["python", "an RLO", `s = "${RLO}"`],
+    ["javascript", "a lone CR", `p = 1${CR}q = 2`],
+    ["python", "a lone CR", `p = 1${CR}q = 2`],
+]) {
+    // guards: A row that holds a character that is not drawn is not folded into a gap and is drawn with its marks in the diff, the split and the maximised dialog.
+    test(`an unchanged row holding ${what} (${lang}) is not folded into a gap and draws its marks`, async () => {
+        const fill = (z) => GAP_LINES.replace("{s}", line).replace("{z}", z);
+        const after = fill(9), before = fill(8);
+        const rawBefore = rawLines(lang, before), rawAfter = rawLines(lang, after);
+        const marked = rawBefore.filter((l) => rawIn(l).length).map(visibleOf);
+        assert.ok(marked.length >= 1, `undrawn characters in the revised side: ${JSON.stringify(rawBefore)}`);
+        const { w, root } = await revised(lang, after, before);
+        const ctx = { rawBefore, rawAfter, marked, control: false };
+        const wrong = await throughViews(w, root, (where, view, pre, out) => gapCheck(lang, view, pre, ctx, out));
+        assert.deepEqual(wrong, []);
+    });
+}
+// --- the code view with line numbers on draws each line once ---
+
+const CODE_NUMBERED = [
+    ["a script written with a plain line end", `const a = 1;\nconst b = 2;\nconst c = 3;`, `const a = 1;\nconst b = 2;`],
+    ["an RLO at the start and at the end of a row", `${RLO}a = 1\nb = 2${RLO}\nc = 3`, `${RLO}a = 1\nb = 2`],
+    ["an RLO just before a lone CR", `a = 1 ${RLO}${CR}b = 2\nc = 3`, `a = 1\nb = 2`],
+    ["a lone CR and a U+2028 around comments", `first = 1 // n${RLO}${CR}second = 2 // m${LS}third = 4\nfourth = 5`, `first = 1\nsecond = 2`],
+    ["a U+2028 and a U+2029 in comments on both sides", `a = 1 // x${LS}b = 2 // y${PS}c = 3\nd = 4`, `a = 1 // x${LS}b = 2`],
+    ["a U+2028 inside a string on both sides", `s = "a${RLO}b${LS}c"\ny = 1`, `s = "a${RLO}b"\ny = 0`],
+];
+
+for (const [what, code, before] of CODE_NUMBERED) {
+    // guards: A revised call's code view with line numbers on draws each line of its reflowed source once, in place and in the maximised dialog, and the gutter numbers each line once.
+    test(`the code view with line numbers on draws each line once for ${what} (javascript)`, async () => {
+        const { w, root } = await revised("javascript", code, before, {}, { numbered: true });
+        const expAfter = rawLines("javascript", code).map(visibleOf);
+        const wrong = [];
+        const check = (where, pre) => {
+            assert.ok(pre, `${where}: a body is drawn`);
+            if (!pre.classList.contains("numbered")) wrong.push(`${where}: not numbered`);
+            const gutter = [...pre.querySelectorAll(".lno")].map((e) => e.textContent);
+            const want = expAfter.map((_, i) => String(i + 1));
+            if (JSON.stringify(gutter) !== JSON.stringify(want)) wrong.push(`${where}: gutter ${JSON.stringify(gutter)}`);
+            const d = flatBlock(pre);
+            if (rawIn(d.text).length) wrong.push(`${where}: raw ${rawIn(d.text).join(" ")}`);
+            for (const bad of markTokens(d)) wrong.push(`${where}: ${bad}`);
+            if (d.text !== expAfter.join("\n")) wrong.push(`${where}: ${JSON.stringify(d.text).slice(0, 200)}`);
+        };
+        [...root.querySelectorAll(".r-diff-segbtn")].find((b) => b.textContent === "code").click();
+        await w.tick();
+        if (root.dataset.view !== "code") wrong.push(`in place shows ${root.dataset.view} for code`);
+        check("in place code", root.querySelector("pre.code"));
+        root.querySelector(".r-diff-max").click();
+        await w.tick();
+        const max = w.shadow.querySelector(".r-max");
+        assert.ok(max, "the maximised dialog");
+        check("max code", max.querySelector(".r-max-body pre.code"));
+        max.querySelector('[aria-label="Close"]').click();
+        await w.tick();
+        assert.deepEqual(wrong, []);
+    });
+}
+
+for (const lang of ["javascript", "python"]) {
+    // guards: A run of unchanged rows whose characters are all drawn folds into a gap in the diff, the split and the maximised dialog.
+    test(`a run of unmarked unchanged rows (${lang}) still folds into a gap in the diff, the split and the maximised dialog`, async () => {
+        const fill = (z) => `a = 1\nkeep = 1\nkeep = 2\nkeep = 3\nkeep = 4\nkeep = 5\nz = ${z}`;
+        const after = fill(9), before = fill(8);
+        const rawBefore = rawLines(lang, before), rawAfter = rawLines(lang, after);
+        const { w, root } = await revised(lang, after, before);
+        const ctx = { rawBefore, rawAfter, marked: [], control: true };
+        const wrong = await throughViews(w, root, (where, view, pre, out) => gapCheck(lang, view, pre, ctx, out));
+        assert.deepEqual(wrong, []);
     });
 }
