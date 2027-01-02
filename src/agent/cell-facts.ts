@@ -13,7 +13,7 @@ export type CellLang = "js" | "python";
 /** Inside the dialect; outside it (asked, or allowed by a policy); or refused before any of its code ran. */
 export type CellRan = "inside" | "outside" | "not-run";
 /** Why a cell was not inside (CELL_FACTS.md, the `why.kind` table). */
-export type CellWhyKind = "not-in-dialect" | "denied" | "budget" | "marked" | "argument" | "routing";
+export type CellWhyKind = "not-in-dialect" | "denied" | "budget" | "marked" | "argument" | "routing" | "no-answer" | "waited";
 /** Where a JS cell ran: the dialect's evaluator in the worker or the page, or, for an approved exec of a run with no tab,
  *  the JS sandbox (docs/spec/JS_SANDBOX.md). The worker decides it before dispatch, never the cell. */
 export type CellRealm = "worker" | "page" | "sandbox";
@@ -77,7 +77,7 @@ export const CELL_NAME_MAX = 120;
 export const CELL_CHARS_MAX = 4096;
 
 const NAME_RE = /^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)*$/;
-const KINDS: ReadonlySet<string> = new Set<CellWhyKind>(["not-in-dialect", "denied", "budget", "marked", "argument", "routing"]);
+const KINDS: ReadonlySet<string> = new Set<CellWhyKind>(["not-in-dialect", "denied", "budget", "marked", "argument", "routing", "no-answer", "waited"]);
 
 /**
  * Whether a string is a name the facts may carry: a dotted identifier of at most {@link CELL_NAME_MAX} characters.
