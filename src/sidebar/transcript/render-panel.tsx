@@ -6,7 +6,7 @@ import type { ComponentChildren } from "preact";
 import { GLYPH, RESOLVED_LABEL, rungLabel, rungMeta } from "../export/fetch-ladder";
 import { IconBack, IconCheck, IconClose, IconCopy, IconExpand, IconEye, IconEyeOff, IconForward, IconRows, IconSummary } from "../icons";
 import { scrollToStepSeq, revisionStepSeq } from "./step-scroll";
-import { useState, useRef, useEffect, useLayoutEffect, useMemo } from "preact/hooks";
+import { useContext, useState, useRef, useEffect, useLayoutEffect, useMemo } from "preact/hooks";
 import { signal } from "@preact/signals";
 import type { RenderDescriptor, LocateSubstep, CodeRevision } from "../../contract/contract-render";
 import type { TableSource } from "../../contract/contract-fetch";
@@ -14,7 +14,7 @@ import type { PauseSite } from "../code-block";
 import { refusedLinesOf, refusedOnShown } from "../code-block";
 import { refusalMarkIn } from "../../refused-at";
 import type { RefusedAt } from "../../contract/contract-debug";
-import { codeDiff, diffStat } from "../../diff";
+import { codeDiff, DIFF_CONTEXT, diffStat } from "../../diff";
 import { downloadBlob } from "../export/download";   // a table too large for the clipboard is saved as a file
 import { elementReference } from "../../dom/dom";
 import { pyFormat, pyLines, lineChanged } from "../../python/py-format";
@@ -45,14 +45,14 @@ import {
     openCtxMenu, ClickableImg, Code, panelCodeLinks, CopyBtn, SheetChip, inlineText, stepKey, cursorTipOn, cursorTipPlain, PointerChip, TipText,
     highlightToken, highlightEl, clearHighlight, tokenHover, pickedHover,
 } from "../ui-kit";
-import { displaySource, lnoWidth } from "../code-block";
+import { displaySource, lnoWidth, reflowedSource } from "../code-block";
 import { outputLinks, hasOutputLink, outputLinkTip } from "../output-links";
 import { DiffLines, SplitLines } from "../code-diff";
-import { SurfaceText, useSurfaceText, VisibleText } from "../visible-text";
+import { ApprovalSurface, SurfaceText, useSurfaceText, VisibleText } from "../visible-text";
 import { RuleCardRender } from "../card/rule-card-view";
 import { RuleDeck } from "../card/rule-deck";
 import { deckRules } from "../card/rule-seen";
-import type { MarkForm } from "../../agent/security";
+import { visibleControls, type MarkForm } from "../../agent/security";
 import { Dialog } from "../dialog";
 import { copyText } from "../clipboard";
 import { PkgCardRender } from "../card/pkg-card-view";
@@ -756,7 +756,7 @@ function RevisionSwitch({ views, picked, narrow, onPick }: { views: [RevisionVie
 /** WHAT CHANGED SINCE THE CALL THIS REVISES. The commonest loop in a run is: a code tool fails, the model
  *  retries with a tweak, and the reader diffs two twenty-line blocks by eye to find the one line that moved.
  *
- *  Both sides are REFLOWED before comparing (the same `displaySource`/`pyFormat` the block itself draws
+ *  Both sides are REFLOWED before comparing (the same `reflowedSource`/`pyFormat` the block itself draws
  *  through), or pure spacing differences drown the real change — a model writes dense on purpose, and two
  *  calls it wrote a minute apart are not spaced the same way.
  *
@@ -778,7 +778,7 @@ function RevisionSwitch({ views, picked, narrow, onPick }: { views: [RevisionVie
  *  @gallery failed step opens on the diff {"revision":{"ref":"9d3822f","tool":"exec","seq":1,"before":"const n = 1;\nreturn n;"},"after":"const n = 2;\nreturn nn;","lang":"javascript","failed":true}
  */
 export function CodeDiff({ revision, after, lang, hash, seq, failed, view: initial, splitMinPx = SPLIT_MIN_PX, tools, children }: { revision: CodeRevision; after: string; lang: string; hash?: string; seq?: number; failed?: boolean; view?: RevisionView; splitMinPx?: number; /** the code view's toolbar, drawn in the header while that view is shown */ tools?: ComponentChildren; children?: ComponentChildren }) {
-    const mark = useSurfaceText();
+    const mark = useSurfaceText(), marks = useContext(ApprovalSurface);
     // THE DIFF IS WHERE IT OPENS ONLY WHEN THE STEP FAILED. That is when "what did I change" is the question you
     // are actually asking — a retry that WORKED is a step whose output you want, and a diff in front of the
     // code answers a question nobody asked. The code is one click away, and the header still says what it
@@ -802,11 +802,12 @@ export function CodeDiff({ revision, after, lang, hash, seq, failed, view: initi
     const atStep = ctxStep({ hash, seq });
     const root = useRef<HTMLDivElement>(null);
     const narrow = useNarrow(root, splitMinPx);
-    const before = lang === "python" ? (hasLoneLineEnd(revision.before, "python") ? revision.before : pyFormat(revision.before).text) : displaySource(revision.before, lang, true);
+    const before = lang === "python" ? (hasLoneLineEnd(revision.before, "python") ? revision.before : pyFormat(revision.before).text) : reflowedSource(revision.before, lang, true);
     const rows = useMemo(() => {
         const lines = (code: string): string => withBreaks(code, lineEndBreaks(code, lang));   // a row is a line of the language
-        return codeDiff(lines(before), lines(after));
-    }, [before, after, lang]);
+        // An unchanged line with a mark on it is shown, never counted into a gap.
+        return codeDiff(lines(before), lines(after), DIFF_CONTEXT, marks ? (text) => visibleControls(text) !== text : undefined);
+    }, [before, after, lang, marks]);
     // Nothing to show is not the same as nothing to say: a retry whose source is IDENTICAL is a fact worth
     // stating, since the model believes it changed something. There is no diff to switch to then.
     const stat = rows ? diffStat(rows) : { added: 0, removed: 0 };
@@ -1945,7 +1946,7 @@ export function CodeRender({ d, failLine, ctx, failed, gate, args, toolsHosted, 
             {/* A rule card's toolbar is positioned against its nearest positioned ancestor, which on a revising call has to
                 be the CODE (`.code-body`), or it sits over the REVISES header above it. */}
             {d.revision
-                ? <CodeDiff revision={d.revision} after={shown} lang={d.lang === "python" ? "python" : "javascript"} hash={ctx?.hash} seq={ctx?.seq} failed={failed}
+                ? <CodeDiff revision={d.revision} after={reflowedSource(d.text, d.lang, d.format, d.marks)} lang={d.lang === "python" ? "python" : "javascript"} hash={ctx?.hash} seq={ctx?.seq} failed={failed}
                     tools={d.card ? null : tools}>
                     <div class="code-body">{inner}</div>
                 </CodeDiff>

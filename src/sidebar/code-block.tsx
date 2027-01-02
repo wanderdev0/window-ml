@@ -64,9 +64,14 @@ const escapeAttr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;
  *  cannot get them from the text it passed in. A line the language ends at a character other than a line feed is
  *  given one (code/line-ends.ts), so the drawn lines are the engine's. */
 export function displaySource(text: string, lang?: string, format?: boolean, marks?: CodeMark[]): string {
-    const js = lang === "javascript" || lang === "js";
-    const shown = format && !marks?.length && js ? beautifyJs(text) : text;
+    const shown = reflowedSource(text, lang, format, marks);
     return withBreaks(shown, lineEndBreaks(shown, lang));
+}
+
+/** {@link displaySource} before its line breaks, for a view that hands the text on to something that adds them: a second
+ *  pass would break after U+2028 and U+2029 twice, as they stay in the text. */
+export function reflowedSource(text: string, lang?: string, format?: boolean, marks?: CodeMark[]): string {
+    return format && !marks?.length && (lang === "javascript" || lang === "js") ? beautifyJs(text) : text;
 }
 
 /** What a screen reader is told of the arrow in the gutter where a cell paused. */

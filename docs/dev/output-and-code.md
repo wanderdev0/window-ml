@@ -325,6 +325,7 @@ away from a search. That is load-bearing rather than incidental — a find repor
 that is visibly right there reads as the find being broken — so it has its own test.
 
 **Code a person approves is drawn with a line break wherever its language ends a line, and with a mark on every character that is not drawn.**
+A line that holds such a character is never folded into a run of unchanged lines.
 The marks are `markedParts`' (src/agent/security.ts), the breaks `lineEndBreaks`' (src/sidebar/code/line-ends.ts). They are
 in the text the block draws, so the gutter's numbers and every mark keyed to a line count the same lines. JavaScript ends
 a line at a carriage return, U+2028 and U+2029, except U+2028 and U+2029 inside a quoted string; CRLF is one line end.

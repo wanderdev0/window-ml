@@ -33,8 +33,8 @@ const gate = (lang, revised) => {
     return agentStep("dc", 1, { seq: 1, pending: true, awaitingApproval: true, ...made });
 };
 
-async function opened(events, card) {
-    const w = await loadSidebarWorld({});
+async function opened(events, card, local = {}) {
+    const w = await loadSidebarWorld({ local });
     if (card) await w.raw({ __mlSidebarSurface: "card" });
     await w.dispatch(agentStart("dc", "t"));
     for (const e of events) await w.dispatch(e);
@@ -52,7 +52,8 @@ function linesOf(pre, side = "") {
     if (rows.length) return rows.map((r) => r.querySelector(".dtext").textContent);
     const own = pre.cloneNode(true);
     for (const e of own.querySelectorAll(".lno, .tt-pop")) e.remove();
-    return own.textContent.split("\n");
+    const numbered = [...own.querySelectorAll(".cline")];
+    return numbered.length ? numbered.map((l) => l.textContent) : own.textContent.split("\n");
 }
 function holds(pre, lang, name, side) {
     const lines = linesOf(pre, side), marks = [...pre.querySelectorAll(".ctl-mark")].map((m) => m.textContent);
@@ -97,6 +98,59 @@ test("the panel, the corner card, and a revised call's three views, in place and
         }
     }
     assert.equal(seen, 16);
+});
+
+test("each view of a revised call draws every line of the code once, numbered as the language counts", async () => {
+    const PS = String.fromCharCode(0x2029), CASES = {
+        javascript: { text: (end) => `a = 1 // n${LS}b = 2 // n${PS}c = 3 // n${CR}d = 4\ne = ${end}`, lines: ["a = 1 // n⟨U+2028⟩", "b = 2 // n⟨U+2029⟩", "c = 3 // n⟨U+000D⟩", "d = 4", "e = 9"] },
+        python: { text: (end) => `a = 1 # n${CR}b = 2 # n${LS}n\nc = ${end}`, lines: ["a = 1 # n⟨U+000D⟩", "b = 2 # n⟨U+2028⟩n", "c = 9"] },
+    };
+    for (const [lang, { text, lines }] of Object.entries(CASES)) {
+        const made = LANGS[lang].call(text(9), { ref: "9d3822f", tool: LANGS[lang].call("").tool, seq: 1, before: text(8) });
+        const w = await opened([agentStep("dc", 1, { seq: 1, pending: true, awaitingApproval: true, ...made })], false, { ml_debug_codelines: true });
+        const shown = w.shadow.querySelector(".r-diff");
+        for (const [view, side] of Object.entries(REVISED)) {
+            [...shown.querySelectorAll(".r-diff-segbtn")].find((b) => b.textContent === view).click();
+            await w.tick();
+            shown.querySelector(".r-diff-max").click();
+            await w.tick();
+            const drawn = [...shown.querySelectorAll("pre.code"), ...w.shadow.querySelectorAll(".r-max pre.code")];
+            assert.equal(drawn.length, 2);
+            for (const [i, pre] of drawn.entries()) {
+                const at = `${lang}, ${view}, ${i ? "full size" : "in place"}`;
+                assert.deepEqual(linesOf(pre, side).map((l) => l.trimEnd()), lines, at);
+                const numbers = [...pre.querySelectorAll(side || ".cline")].map((r) => Number([...r.querySelectorAll(".dno, .lno")].at(-1)?.textContent));
+                assert.deepEqual(numbers, lines.map((_, n) => n + 1), at);
+            }
+            w.shadow.querySelector('.r-max [aria-label="Close"]').click();
+            await w.tick();
+        }
+    }
+});
+
+test("an unchanged line with a character that is not drawn is not folded out of a revised call's diff", async () => {
+    for (const [lang, hash] of [["javascript", "//"], ["python", "#"]]) for (const [char, name] of [[RLO, "⟨U+202E⟩"], [CR, "⟨U+000D⟩"], [LS, "⟨U+2028⟩"]]) {
+        const keeps = (from, to) => Array.from({ length: to - from }, (_, i) => `keep${from + i} = 1`);
+        const text = (end) => [...keeps(0, 5), `marked = 1 ${hash} n${char}m = 2`, ...keeps(5, 12), `last = ${end}`].join("\n");
+        const made = LANGS[lang].call(text(9), { ref: "9d3822f", tool: LANGS[lang].call("").tool, seq: 1, before: text(8) });
+        const w = await opened([agentStep("dc", 1, { seq: 1, pending: true, awaitingApproval: true, ...made })], false);
+        const shown = w.shadow.querySelector(".r-diff");
+        for (const [view, columns] of [["diff", 1], ["split", 2]]) {
+            [...shown.querySelectorAll(".r-diff-segbtn")].find((b) => b.textContent === view).click();
+            await w.tick();
+            shown.querySelector(".r-diff-max").click();
+            await w.tick();
+            const drawn = [...shown.querySelectorAll("pre.code"), ...w.shadow.querySelectorAll(".r-max pre.code")];
+            assert.equal(drawn.length, 2);
+            for (const pre of drawn) {
+                const at = `${lang}, ${name}, ${view}: ${JSON.stringify(pre.textContent)}`;
+                assert.deepEqual([...pre.querySelectorAll(".ctl-mark")].map((m) => m.textContent), Array(columns).fill(name), at);
+                assert.equal(pre.querySelectorAll(".dline-gap, .sline-gap").length, 2, `the plain lines on both sides stay folded: ${at}`);
+            }
+            w.shadow.querySelector('.r-max [aria-label="Close"]').click();
+            await w.tick();
+        }
+    }
 });
 
 test("a finished revised call's full size view has the marks its place in the transcript has", async () => {
