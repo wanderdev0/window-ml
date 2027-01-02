@@ -62,6 +62,7 @@ import { templateSources } from "../code/code-templates";
 import { pageWordsOf, statedAddress, fetchNote } from "../transcript/call-statement";
 import type { RenderDescriptor } from "../../contract/contract-render";
 import { pauseValuesOf } from "../pause-values";
+import { typesetter } from "../typeset";
 import { asMarkdown, codeSpan, fence, mdLine, plainLine, spansOf, standsInSentence, withoutTags, type Markdown, type Text } from "./export-text";
 
 type Sidecar = { name: string; bytes: Uint8Array };
@@ -82,6 +83,7 @@ interface Sink {
     note(text: Text, plain?: boolean): void;         // an aside (italic unless `plain`)
     code(text: string, lang?: string): void;         // a code block
     block(label: Text, text: string, lang?: string): void;     // "In:" + a code block
+    formula(tex: string, html: string): void;        // a formula on its own: its source, and the typesetter's HTML for it
     speech(who: Text, paren: Text | null, text: Markdown, muted?: boolean, raw?: string): void;
     inline(label: Text, value: string, opts?: { code?: boolean; muted?: boolean }): void;
     image(src: string, base: string, alt: Text): void;         // `base` names the sidecar
@@ -102,12 +104,6 @@ const personWords = (text: string): Markdown => asMarkdown(text);
 /** What heads a block of the model's words, and of the person's, as they were. */
 const RAW_MODEL = "raw (as the model wrote it)", RAW_TYPED = "raw (as typed)";
 
-/** What Markdown would read first in a formula: its own characters, any character outside printable ASCII, an address, a
- *  link, a space at an end, and an underscore with no letter or digit before it and a later one with none after it. */
-const READ_FIRST = /[`<$*~@]|[^ -~]|^ | $|:\/\/|www\.|\]\s*[[(]|(?:^|[^a-z0-9])_.*_(?:$|[^a-z0-9])/i;
-/** A cited formula as Markdown: in `$…$`, which a reader typesets, or null where it holds something Markdown would read first. */
-const citedMath = (raw: string): string | null => (READ_FIRST.test(raw) ? null : `$${raw}$`);
-
 // Write an answer, resolving any `@tool:<id>` citation to the ACTUAL output of the step it references —
 // inlined via the sink's own verbs (a real table/image/code), like the live card does with RenderPanel. A
 // hallucinated / unresolvable id → a visible note (never dropped). Then, per the raw-view rule, a collapsed
@@ -120,6 +116,7 @@ function writeAnswer(text: string, s: Session, d: Sink, muted = false, rawLabel 
     // BLOCK citation (a table/image/code) so blocks stand alone while inline values flow in the sentence.
     let buf = "";
     const flush = () => { if (buf.trim()) d.prose(answerWords(buf)); buf = ""; };
+    const draw = typesetter(true);
     for (const seg of splitAnswer(text, isAlias, undefined, isView)) {
         if (seg.kind === "prose") { buf += seg.text; continue; }
         // A bare `@view:` embed exports as the output its record names, as a `| view:` embed does (a view is not drawn
@@ -140,16 +137,17 @@ function writeAnswer(text: string, s: Session, d: Sink, muted = false, rawLabel 
             : (desc?.type === "python-out" ? (desc.value ?? desc.stdout ?? step.result ?? "")
                 : desc?.type === "exec-out" ? (desc.value ?? desc.stdout ?? step.result ?? "")
                 : (step.result ?? ""));
-        // Typeset an explicit `| latex` OR an auto-latex python-out (sympy return, no pipe) — wrap in `$…$` so
-        // the HTML/PDF sink's KaTeX renders it (the `.md` sink keeps the `$…$` literal, which is what a coding
-        // assistant wants). Mirrors the sidebar's autoLatex.
+        // Typeset an explicit `| latex` OR an auto-latex python-out (sympy return, no pipe): drawn in the
+        // print document, and its source, marked as math, in the Markdown file. Mirrors the sidebar's autoLatex.
         const isLatex = raw && (seg.fmt === "latex" || (!seg.fmt && desc?.type === "python-out" && !!desc.latex));
         if (isLatex) {
-            // A formula is typeset, in the sentence when it is plain and otherwise in a paragraph of its own.
-            const math = citedMath(raw);
-            if (math && standsInSentence(raw)) { buf += ` ${math} `; continue; }
+            // In the sentence when it is plain ASCII, and otherwise on its own, where no rule of Markdown's reads it. One
+            // that is not typeset is the value as text.
+            const html = raw.trim() ? draw(raw, true) : null, plain = standsInSentence(raw);
+            if (plain && html === null) { buf += codeSpan(raw); continue; }
+            if (plain && /^[ -~]+$/.test(raw)) { buf += ` $${raw}$ `; continue; }
             flush();
-            if (math) d.prose(answerWords(math)); else d.code(raw);
+            if (html === null) d.code(raw); else d.formula(raw, html);
             continue;
         }
         if (desc && ["image", "look", "table", "code", "python-in", "python-out", "exec-out"].includes(desc.type)) {
@@ -265,6 +263,7 @@ function mdSink() {
         note: (t, plain) => o.push(`> ${em(mdLine(t, plain), !plain)}`, ""),
         code: (t, lang) => o.push(fence(t, lang), ""),
         block: (label, t, lang) => o.push(`**${mdLine(label)}:**`, "", fence(t, lang), ""),
+        formula: (tex) => o.push(fence(tex, "math"), ""),
         // `**User:**` (colon inside the bold) vs `**Assistant** (model):` — the
         // model attribution isn't part of the speaker's name.
         speech: (who, paren, t, muted, raw) => { o.push(paren ? `**${mdLine(who)}** (${mdLine(paren)}):` : `**${mdLine(who)}:**`, ""); words(t, muted, raw); },
@@ -307,6 +306,7 @@ function htmlSink() {
         note: (t, plain) => o.push(`<p class="note">${plain ? line(t) : `<em>${line(t)}</em>`}</p>`),
         code: (t, lang) => o.push(pre(t, lang)),
         block: (label, t, lang) => o.push(`<p class="lbl">${line(label)}:</p>`, pre(t, lang)),
+        formula: (_tex, html) => o.push(`<div class="md">${html}</div>`),
         speech: (who, paren, t, muted) => {
             o.push(`<p class="lbl">${line(who)}${paren ? ` <span class="dim">(${line(paren)})</span>` : ""}:</p>`);
             sink.prose(t, muted);
@@ -930,6 +930,9 @@ export function serializeSession(s: Session): { md: string; images: Sidecar[] } 
 // are the whole reason this isn't just the sidebar's stylesheet: a screenshot or
 // a code block split across a page boundary is unreadable.
 const PRINT_CSS = `
+.katex-display { display: flow-root; overflow: clip; padding: 4px 0; }   /* a formula on its own is drawn inside its own block */
+.katex-display > .katex { white-space: normal; }   /* paper has no scrolling: a wide formula breaks between its parts */
+.katex-display .katex-base { margin: 3px 0; }
 @page { margin: 14mm; }
 * { box-sizing: border-box; }
 body { margin: 0; color: #18181b; background: #fff;

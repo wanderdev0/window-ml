@@ -1171,7 +1171,8 @@ export function ResumeDivider({ r }: { r: NonNullable<Session["resumes"]>[number
 // The DevTools bottom-bar run-stats readout: cumulative in/out token SPEND and the generation rate, with a
 // hover tooltip recording HOW the rate was measured (Ollama generation time vs wall-clock incl. network). Each
 // figure is independently toggled in Settings → Appearance (chrome.storage.local prefs); with both off, or no
-// usage reported yet, it renders nothing. Panel chrome — the HUD card has no such bar.
+// usage reported yet, it renders nothing. Panel chrome — the HUD card has no such bar. The calm chat page draws no
+// totals here: its session Summary has them (session-summary.tsx).
 export function RunStatsBar({ s }: { s: Session }) {
     // SUBSCRIBED TO `rev`, and the read is kept in the output (a bare read is dropped by the minifier). This component reads
     // the stats signals, which makes @preact/signals memoize it on its props, and `s` is the same mutated object for the
@@ -1182,7 +1183,8 @@ export function RunStatsBar({ s }: { s: Session }) {
     // the prompt count and the generation time only arrive with the call's usage.
     const live = liveOutTokens(s);
     const tps = fmtTokPerSec(rs);
-    const showTok = showStatsTokens.value && (rs.calls > 0 || live > 0);
+    const calmPage = focusMode.value && document.documentElement.hasAttribute("data-calm");
+    const showTok = !calmPage && showStatsTokens.value && (rs.calls > 0 || live > 0);
     const showTps = showStatsTps.value && tps != null;
     const drawn = useDrawnWithHistory(showTok || showTps);
     if (!showTok && !showTps) return <span data-rev={r} hidden />;
