@@ -5,7 +5,8 @@
 // survey's own wait limit never fires. The worker's silence cap must still bound the step: ask the person once, tell the
 // one survey, run the approved tool, and record the page as silent. The positive control is a page whose timers are
 // intact (its survey limit shortened): the survey is refused at the page's own limit and the worker's cap never fires.
-// A page that blocks its main thread cannot be driven in node: the page and the test share one thread.
+// A page that blocks its main thread cannot be driven in node (the page and the test share one thread), and the built
+// worker's silence cap has no override; the stalled-timer rows cover the worker-side bound.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { world } from "./offer-tools-harness.mjs";
@@ -65,6 +66,7 @@ async function pageTimerRun(mode) {
     });
     const page = w.join(7, { beforeInjected: TIMERS[mode] });
     page.pageRun(`document.late = { used: false, then(ok) { if (this.used) ok(${JSON.stringify(APPROVED)}); this.used = true; } };`);
+    // pin: only the worker's probe delay is shortened to 2 ms until the tell goes out; the cap is the sum of the probes and is not shortened.
     const set = w.bg.context.setTimeout, tabs = w.bg.context.chrome.tabs, send = tabs.sendMessage;
     w.bg.context.setTimeout = (fn, ms, ...a) => set(fn, ms === TAB_PROBE_MS && told.length === 0 ? 2 : ms, ...a);
     tabs.sendMessage = async (id, msg, ...rest) => {
