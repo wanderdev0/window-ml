@@ -114,3 +114,19 @@ test("a worker gone during a survey's ml.sh.run: the resumed model reads that th
     assert.deepEqual(sent.filter((m) => m.role === "tool").map((m) => m.content), [CUT_RESULT], JSON.stringify(sent.filter((m) => m.role !== "system")).slice(0, 1200));
     assert.equal(host.names().filter((n) => n === "start").length, 1);
 });
+
+test("a worker gone after one call was denied and while the next waits at its card: no program started, and the resumed model still reads that the call may have taken effect", T, async () => {
+    const host = fakeNativeHost();
+    const asked = [];
+    const onStep = async (bg, ev) => {
+        for (const a of ev.asks ?? []) {
+            if (a.state !== "pending" || asked.includes(a.id)) continue;
+            asked.push(a.id);
+            if (asked.length === 1) void bg.send({ type: "SET_APPROVAL", payload: { runId: ev.id, seq: ev.seq, ask: a.id, decision: false } });
+        }
+    };
+    const waiting = async () => { while (asked.length < 2) await new Promise((r) => setTimeout(r, 5)); };
+    const sent = await cutDuring(() => `(async () => { try { await ml.sh.run(["python3", "x.py"]); } catch (e) {} const r = await ml.sh.run(["node", "y.js"]); return r.code; })()`, waiting, { onNative: host.onNative, onStep });
+    assert.deepEqual(sent.filter((m) => m.role === "tool").map((m) => m.content), [CUT_RESULT]);
+    assert.ok(!host.names().includes("start"), "no program started");
+});

@@ -211,7 +211,8 @@ without a result after it**, and the model is never told a call ran when it may 
   emitted under), and after each result is in the history (`pushToolResult`). The mark is written in `runTool`, past the
   gate: a call waiting at its approval card or refused there cannot have taken effect, so a cut there leaves it out as never
   started. A read-only try is marked in flight from its first effect outside itself (`TryCall.firstEffect`, cut-call.ts), and
-  that effect waits for the write: a survey's first `ml.sh.run`, before its judge. A try with no such effect is never
+  that effect waits for the write: a survey's first `ml.sh.run`, before its judge, so the mark stands also when the
+  judge then refuses or a card waits, and the resume's text says "may or may not". A try with no such effect is never
   marked. Not on a START, a DONE or a stream delta: the
   result is not in the history yet at any of them. The in-flight write is the snapshot alone (the saved session's history does not change); the
   others also write the saved session's history (`saveRunHistory`). Before, every emit that was not pending checkpointed
