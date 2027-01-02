@@ -615,15 +615,15 @@ test("the composer's token totals are drawn in the dev view and the panel's focu
 
 const { walkVirtual, largestFiles, fileCounts, WALK_LISTINGS_MAX } = await import("../src/chat/files-usage.ts");
 
-async function filesPage({ tree, roots, host: tune, rt: over = {}, hash = "a1b2c3d4", props = {} } = {}) {
+async function filesPage({ tree, roots, host: tune, rt: over = {}, hash = "a1b2c3d4", props = {}, dialog } = {}) {
     const { JSDOM } = await import("jsdom");
     const { createRequire } = await import("node:module");
     const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { pretendToBeVisual: true, url: "https://chat.test/" });
-    for (const k of ["localStorage", "window", "document", "Node", "FileReader", "Event", "HTMLElement"]) {
+    for (const k of ["localStorage", "window", "document", "Node", "FileReader", "Event", "HTMLElement", "ShadowRoot"]) {
         Object.defineProperty(globalThis, k, { value: dom.window[k], configurable: true, writable: true });
     }
     const { h, render } = createRequire(import.meta.url)("preact");
-    const { SessionSummaryPage } = await import("../src/chat/session-summary.tsx");
+    const { SessionSummaryPage, SessionSummaryDialog, summaryFor, summaryTab } = await import("../src/chat/session-summary.tsx");
     const { ChatStore } = await import("../src/chat/chat-store.ts");
     const { FakeHost } = await import("../src/chat/fake-host.ts");
     const fake = new FakeHost({ runtimes: [rt({ grants: [{ scope: "view" }] })], sessions: [{ summary: row({ id: { runtime: "local", hash } }) }] });
@@ -635,12 +635,18 @@ async function filesPage({ tree, roots, host: tune, rt: over = {}, hash = "a1b2c
     store.start();
     const el = dom.window.document.getElementById("root");
     const tick = () => new Promise((r) => setTimeout(r, 40));
-    render(h(SessionSummaryPage, { s: row({ id: { runtime: "local", hash } }), rt: rt(over), title: "t", store, tab: "files", ...props }), el);
+    // `dialog`: the card a surface mounts, given these props, in place of the page it frames.
+    if (dialog) {
+        summaryFor.value = key;
+        summaryTab.value = "files";
+        render(h(SessionSummaryDialog, { store, ...dialog }), el);
+    } else render(h(SessionSummaryPage, { s: row({ id: { runtime: "local", hash } }), rt: rt(over), title: "t", store, tab: "files", ...props }), el);
     await tick();
-    const text = (field) => el.querySelector(`[data-field="${field}"]`)?.textContent;
+    // A dialog is portaled out of `el`.
+    const text = (field) => (dialog ? dom.window.document.body : el).querySelector(`[data-field="${field}"]`)?.textContent;
     const press = async (label) => { [...el.querySelectorAll("button")].find((b) => b.textContent === label).click(); await tick(); };
     const listed = () => fake.commands.filter((c) => c.type === "files.list");
-    return { el, fake, store, key, tick, text, press, listed, done: () => render(null, el) };
+    return { el, fake, store, key, tick, text, press, listed, done: () => { render(null, el); if (dialog) { summaryFor.value = null; summaryTab.value = "summary"; } } };
 }
 const f = (name, size, extra = {}) => ({ name, size, ...extra });
 const d = (name, children) => ({ name, children });
@@ -753,6 +759,66 @@ test("files tab: a file name with markup is drawn as text", async () => {
     assert.ok(!p.el.querySelector("#sum-panel img, #sum-panel b"));
     assert.match(p.el.querySelector('[data-part="disk"]').textContent, /<b>root<\/b>/);
     assert.ok(!p.el.querySelector("#sum-panel [title]"));
+    p.done();
+});
+
+test("the walk: a folder of more than one page is summed from every page, asked for by its cursor", async () => {
+    const file = (name, size) => ({ name, kind: "file", size });
+    const asked = [];
+    const walk = await walkVirtual(async (path, cursor) => {
+        asked.push([path, cursor]);
+        if (path !== "agent") return { ok: false, error: { code: "not-found", message: "no" } };
+        return { ok: true, data: cursor === "page2" ? { entries: [file("b", 20)] } : { entries: [file("a", 3)], next: "page2" } };
+    });
+    assert.deepEqual(walk.agent, { files: 2, bytes: 23, partial: false });
+    assert.deepEqual(asked.filter(([path]) => path === "agent"), [["agent", undefined], ["agent", "page2"]]);
+});
+
+test("the walk: a file's path ends in the name the listing takes, and its row shows its real name", async () => {
+    const found = [];
+    await walkVirtual(async (path) => path === "agent"
+        ? { ok: true, data: { entries: [{ name: "shown.txt", realName: "real name.txt", kind: "file", size: 1 }] } }
+        : { ok: false, error: { code: "not-found", message: "no" } }, (x) => found.push(x));
+    assert.deepEqual(found.map((x) => [x.path, x.name]), [["agent/shown.txt", "real name.txt"]]);
+});
+
+test("files tab: a change that arrives while the sizes are being read is read after it", async () => {
+    const p = await filesPage({ tree: [d("agent", [f("old.bin", 100)])] });
+    // The next listing of `agent/` answers with what it held when asked, once released.
+    const list = p.store.listFiles.bind(p.store);
+    let release, held = 0;
+    const gate = new Promise((r) => { release = r; });
+    p.store.listFiles = async (key, path, cursor) => {
+        const answer = await list(key, path, cursor);
+        if (path === "agent" && held === 0) { held++; await gate; }
+        return answer;
+    };
+    p.store.filesChanged(p.key);
+    await p.tick();
+    assert.equal(held, 1, "the old read is open");
+    const walks = () => p.listed().filter((c) => c.path === "agent").length;
+    const asked = walks();
+    p.fake.setFiles(p.key, [d("agent", [f("new.bin", 300)])]);
+    p.store.filesChanged(p.key);
+    await p.tick();
+    assert.equal(walks(), asked, "the old read is still open, and no second walk runs beside it");
+    release();
+    await p.tick();
+    assert.equal(p.text("used"), "Files made by runs use 300 B; the limit is not known");
+    p.done();
+});
+
+test("files tab: a sum that could not read every folder is said as at least that much", async () => {
+    const p = await filesPage({ tree: [d("agent", [f("a.bin", 100), d("twin", [f("x", 1)]), d("twin", [f("y", 1)])])] });
+    assert.equal(p.text("used"), "Files made by runs use at least 100 B; the limit is not known");
+    p.done();
+});
+
+test("files tab: the dialog takes the limit from what the surface can read of the runtime", async () => {
+    const asked = [];
+    const p = await filesPage({ tree: TREE, dialog: { extras: { filesQuota: (id) => { asked.push(id); return 10240; } } } });
+    assert.equal(p.text("used"), "Files made by runs use 5.01 KiB of 10.00 KiB");
+    assert.equal(asked[0], "local");
     p.done();
 });
 
