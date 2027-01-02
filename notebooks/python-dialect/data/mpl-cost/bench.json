@@ -1,0 +1,390 @@
+{
+  "commit": "dd31bfab58f72e6aeca1f5d8a82fe1970e8d961e",
+  "extracted_at": "2027-01-02T11:51:23+00:00",
+  "rows": {
+    "admitted": {
+      "Axes": [
+        "bar",
+        "grid",
+        "plot",
+        "scatter",
+        "set_title",
+        "set_xlabel",
+        "xaxis"
+      ],
+      "Figure": [
+        "suptitle"
+      ],
+      "XAxis": [
+        "set_major_formatter"
+      ],
+      "pyplot": [
+        "bar",
+        "figure",
+        "hist",
+        "legend",
+        "plot",
+        "scatter",
+        "show",
+        "subplots",
+        "tight_layout",
+        "title",
+        "xlabel",
+        "ylabel"
+      ]
+    },
+    "files_after_import": {},
+    "files_at_end": {},
+    "import_again": [
+      null,
+      2,
+      0.37729200000047314
+    ],
+    "import_first": [
+      null,
+      1432787,
+      1520.7982920000002
+    ],
+    "meta": {
+      "core": "pyodide-314.0.3-ml-c582a1f3",
+      "cpu": "Apple M5 Pro",
+      "date": "2027-01-02T11:51:22Z",
+      "loadavg_end": [
+        9.8359375,
+        11.2314453125,
+        17.4306640625
+      ],
+      "loadavg_start": [
+        9.28271484375,
+        11.18115234375,
+        17.52294921875
+      ],
+      "node": "v26.12.1",
+      "platform": "darwin arm64",
+      "pyodide": "314.0.3",
+      "seconds": 18.4
+    },
+    "plots": {
+      "bar": {
+        "again": {
+          "draw": {
+            "ms": 49.7,
+            "png_bytes": 8656
+          },
+          "ms": 10.4,
+          "steps": 26859,
+          "why": null
+        },
+        "draw": {
+          "ms": 102.7,
+          "png_bytes": 8656
+        },
+        "left_after_close": {},
+        "left_open": {
+          "figures": [
+            [],
+            [
+              1
+            ]
+          ],
+          "managers": [
+            0,
+            1
+          ]
+        },
+        "ms": 11.5,
+        "names": [
+          "pyplot.subplots",
+          "Axes.bar",
+          "Axes.set_title",
+          "pyplot.show"
+        ],
+        "steps": 26859,
+        "why": null
+      },
+      "frame": {
+        "again": {
+          "draw": {
+            "ms": 77.5,
+            "png_bytes": 13978
+          },
+          "ms": 17.9,
+          "steps": 47004,
+          "why": null
+        },
+        "draw": {
+          "ms": 100,
+          "png_bytes": 13978
+        },
+        "left_after_close": {},
+        "left_open": {
+          "figures": [
+            [],
+            [
+              1
+            ]
+          ],
+          "managers": [
+            0,
+            1
+          ]
+        },
+        "ms": 19.8,
+        "names": [
+          "Axes.plot",
+          "Figure.suptitle"
+        ],
+        "steps": 47004,
+        "why": null
+      },
+      "hist": {
+        "again": {
+          "draw": {
+            "ms": 65.3,
+            "png_bytes": 9879
+          },
+          "ms": 17.1,
+          "steps": 40459,
+          "why": null
+        },
+        "draw": {
+          "ms": 67.6,
+          "png_bytes": 9879
+        },
+        "left_after_close": {},
+        "left_open": {
+          "figures": [
+            [],
+            [
+              1
+            ]
+          ],
+          "managers": [
+            0,
+            1
+          ]
+        },
+        "ms": 16.1,
+        "names": [
+          "pyplot.hist",
+          "pyplot.title"
+        ],
+        "steps": 40459,
+        "why": null
+      },
+      "line": {
+        "again": {
+          "draw": {
+            "ms": 60.9,
+            "png_bytes": 17619
+          },
+          "ms": 14.5,
+          "steps": 25280,
+          "why": null
+        },
+        "draw": {
+          "ms": 65.8,
+          "png_bytes": 17619
+        },
+        "left_after_close": {},
+        "left_open": {
+          "figures": [
+            [],
+            [
+              1
+            ]
+          ],
+          "managers": [
+            0,
+            1
+          ]
+        },
+        "ms": 8.4,
+        "names": [
+          "pyplot.plot",
+          "pyplot.xlabel",
+          "pyplot.ylabel",
+          "pyplot.legend"
+        ],
+        "steps": 25338,
+        "why": null
+      },
+      "scatter": {
+        "again": {
+          "draw": {
+            "ms": 41,
+            "png_bytes": 9351
+          },
+          "ms": 38.9,
+          "steps": 107279,
+          "why": null
+        },
+        "draw": {
+          "ms": 56.4,
+          "png_bytes": 9351
+        },
+        "left_after_close": {},
+        "left_open": {
+          "figures": [
+            [],
+            [
+              1
+            ]
+          ],
+          "managers": [
+            0,
+            1
+          ]
+        },
+        "ms": 46,
+        "names": [
+          "Axes.scatter",
+          "Axes.set_xlabel",
+          "Axes.grid",
+          "pyplot.tight_layout"
+        ],
+        "steps": 107279,
+        "why": null
+      }
+    },
+    "shipped_import": "NotInDialect: not in dialect: import 'matplotlib.pyplot'",
+    "sizes": {
+      "a tick formatter of the cell's own": {
+        "draw_raised": "NotInDialect: not in dialect: f() was defined in a cell that ran inside the read-only dialect, unasked, and runs only there; define it again in this cell to call it here",
+        "ms": 10,
+        "names": [
+          "Axes.xaxis (a property)",
+          "XAxis.set_major_formatter"
+        ],
+        "steps": 22353,
+        "why": null
+      },
+      "bar, 1,000 bars": {
+        "draw": {
+          "ms": 272.6,
+          "png_bytes": 7878
+        },
+        "ms": 461.2,
+        "names": [],
+        "steps": 1094961,
+        "why": null
+      },
+      "bar, 100 bars": {
+        "draw": {
+          "ms": 68.5,
+          "png_bytes": 7654
+        },
+        "ms": 55,
+        "names": [
+          "pyplot.bar"
+        ],
+        "steps": 129282,
+        "why": null
+      },
+      "figsize=(200, 200), two points": {
+        "draw": {
+          "ms": 6796.3,
+          "png_bytes": 1370405
+        },
+        "ms": 6.8,
+        "names": [
+          "pyplot.figure"
+        ],
+        "steps": 22312,
+        "why": null
+      },
+      "hist, 10,000 bins": {
+        "draw": {
+          "ms": 1897.4,
+          "png_bytes": 7831
+        },
+        "ms": 4972,
+        "names": [],
+        "steps": 13002377,
+        "why": null
+      },
+      "hist, 100 bins": {
+        "draw": {
+          "ms": 69.4,
+          "png_bytes": 7893
+        },
+        "ms": 48.8,
+        "names": [],
+        "steps": 152177,
+        "why": null
+      },
+      "line, 1,000 points": {
+        "draw": {
+          "ms": 42,
+          "png_bytes": 17739
+        },
+        "ms": 7.5,
+        "names": [],
+        "steps": 22317,
+        "why": null
+      },
+      "line, 10,000 points": {
+        "draw": {
+          "ms": 41.1,
+          "png_bytes": 18904
+        },
+        "ms": 10,
+        "names": [],
+        "steps": 22334,
+        "why": null
+      },
+      "line, 100,000 points": {
+        "draw": {
+          "ms": 60.3,
+          "png_bytes": 20049
+        },
+        "ms": 29.3,
+        "names": [],
+        "steps": 22334,
+        "why": null
+      },
+      "scatter, 1,000 points": {
+        "draw": {
+          "ms": 51.9,
+          "png_bytes": 23942
+        },
+        "ms": 15.4,
+        "names": [
+          "pyplot.scatter"
+        ],
+        "steps": 54934,
+        "why": null
+      },
+      "scatter, 10,000 points": {
+        "draw": {
+          "ms": 51,
+          "png_bytes": 13600
+        },
+        "ms": 57,
+        "names": [],
+        "steps": 333934,
+        "why": null
+      },
+      "scatter, 100,000 points": {
+        "draw": {
+          "ms": 134.4,
+          "png_bytes": 12218
+        },
+        "ms": 500.4,
+        "names": [],
+        "steps": 3123934,
+        "why": null
+      }
+    },
+    "state_at_end": {},
+    "versions": {
+      "matplotlib": "3.10.8",
+      "numpy": "2.4.3",
+      "python": "3.14.2"
+    }
+  },
+  "source": {
+    "cmd": "node --import tsx notebooks/python-dialect/mpl-cost/one.mjs",
+    "driver": "notebooks/python-dialect/mpl-cost/one.mjs"
+  }
+}
