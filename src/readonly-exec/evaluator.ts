@@ -11,6 +11,7 @@ import { NotInDialect, ResourceStop, Stopped, MAX_STRING, MAX_COLLECTION, Denied
 import { Node } from "./read-script";
 import { regexSteps } from "./regex-cost";
 import { buildsResult } from "./result-marks";
+import type { WaitClock } from "./wait-clock";
 import { replaceSize, replaceWorstCase } from "./replace-size";
 import { isSet, isMap, isError, isStringObject, isRegExpObject, regexKeepsPlace, iteratorPlace, listPlace, type IteratorPlace, walksByIntrinsic, arrayConvertsByIntrinsics, boxWritesByIntrinsics, READS_FIELDS, isWritableTarget, ReadonlyRealm, DENIED_PROPS, isDomCollection, tokenListBrand, SAFE_CONSTRUCTORS, ANSWER_METHODS, SH_READONLY_METHODS, TASKS_READONLY_METHODS, VIEW_READONLY_METHODS, VARS_READONLY_METHODS, FS_READONLY_METHODS, fsAsks, tasksAsks, methodAllowed, kindOf, MUTATING_METHODS, CALLABLE_ROOTS, INTRINSIC_CALLBACKS, INTRINSIC_ROOTS, COERCING_CALLBACKS, convertingArgs, ROOT_CONVERTS, CTOR_CONVERTS, CTOR_ITERABLES, convertsByIntrinsics, argWrites, isBoxedPrimitive } from "./policy";
 import { PrintSwap, abridgeRow, asIs, diffSwap, jsonPathKey } from "./print";
@@ -972,6 +973,8 @@ export class Evaluator {
     /** Each message row, to its index: the print boundary abridges a large one and names how to print it whole. */
     private rows = new Map<object, number>();
     constructor(private ml: Record<string, unknown> | null, private budget: number = STEP_BUDGET, private realm: ReadonlyRealm = "page") { this.fuel = budget; }
+    /** The survey's waiting time, which an `ml` call in flight holds still; null where nothing is awaited (a policy). */
+    waiting: WaitClock | null = null;
     /** The steps spent so far, at most the budget: what a caller that shares one budget across evaluations charges. */
     stepsSpent(): number { return Math.min(this.budget, this.budget - this.fuel); }
     /** The step budget this evaluation runs under. */
@@ -2021,6 +2024,8 @@ export class Evaluator {
             // What `ml.vars.get` and `keys` answer is a fresh copy made for this script, so it is the script's own once it arrives.
             // It may hold more than MAX_COLLECTION elements: the read was charged by its stored size, and every later step by the list's length.
             // The promise itself is handed over, so `Promise.all(names.map((n) => ml.vars.get(n)))` works.
+            // An `ml` call in flight holds the survey's waiting time still (wait-clock.ts), awaited or not.
+            if (this.waiting && (onSh || onTasks || onVars || onFs || onView) && out instanceof Promise) { const answered = this.waiting.call(); void out.then(answered, answered); }
             if (onVars && out instanceof Promise) return buildsResult("vars", key, args, out) ? out.then((v) => this.own(v)) : out;
             // So is what `ml.fs` lists; its text is held to the string cap, as any call's.
             if (onFs && out instanceof Promise) {
@@ -2030,7 +2035,11 @@ export class Evaluator {
             }
             // A STORED table's reads are requests too (POINTER_VALUES slice 7), awaited the same way. Inside a `.map`
             // callback there is nowhere to await, so one there falls out of dialect rather than handing back a promise.
-            if (onMl || isStoredTable(obj)) return done((out != null && typeof (out as { then?: unknown }).then === "function") ? yield out : out);
+            if (onMl || isStoredTable(obj)) {
+                if (out == null || typeof (out as { then?: unknown }).then !== "function") return done(out);
+                const answered = this.waiting?.call();
+                try { return done(yield out); } finally { answered?.(); }
+            }
             // Accommodate a common model mistake: querySelectorAll / getElementsBy* return a NodeList /
             // HTMLCollection, which have no .map/.filter, so `querySelectorAll('x').map(…)` throws (the
             // model forgets to spread). In this read-only dialect it's safe to just hand back a real
@@ -2066,28 +2075,41 @@ export class Evaluator {
 
 /** Run an evaluation to completion, AWAITING every yielded value. The top-level driver. A rejected
  *  awaited value (e.g. an `ml` read that throws) is thrown BACK INTO the generator via `gen.throw`, so a
- *  dialect `try { await … } catch` can catch it; uncaught, it propagates out (→ falls back to approval). */
-export async function runAsync(gen: Ev, stop?: AbortSignal): Promise<unknown> {
+ *  dialect `try { await … } catch` can catch it; uncaught, it propagates out (→ falls back to approval).
+ *  `clock` bounds the time spent waiting; `stop` is the run's Stop. */
+export async function runAsync(gen: Ev, clock: WaitClock, stop?: AbortSignal): Promise<unknown> {
     let sent: unknown, err: unknown, hasErr = false;
     for (;;) {
-        // STOPPED: the generator is never resumed again, not thrown into. A throw into it would run the script's own
-        // `finally` (the Try case runs a finalizer after a guard error), and a finalizer can await and print, so a
-        // stopped survey would go on. Abandoned, nothing of it runs; the host call it was awaiting is left to settle.
+        // STOPPED, or out of waiting time: the generator is never resumed again, not thrown into. A throw into it would run
+        // the script's own `finally` (the Try case runs a finalizer after a guard error), and a finalizer can await and print,
+        // so a stopped survey would go on. Abandoned, nothing of it runs; the host call it was awaiting is left to settle.
         if (stop?.aborted) throw new Stopped("the run was stopped while this survey ran");
+        if (clock.over) throw clock.over;
         const r = hasErr ? gen.throw(err) : gen.next(sent);
         hasErr = false;
-        if (r.done) return stop ? untilStopped(r.value, stop) : r.value;   // what a script returns is waited for too
-        try { sent = await (stop ? untilStopped(r.value, stop) : r.value); }
+        if (r.done) return waited(r.value, clock, stop);   // what a script returns is waited for too
+        try { sent = await waited(r.value, clock, stop); }
         catch (e) { err = e; hasErr = true; }
     }
 }
 
-/** `v` awaited, or a rejection the moment `stop` aborts, so a stop lands during a slow host call too. */
-function untilStopped(v: unknown, stop: AbortSignal): Promise<unknown> {
+/** `v` awaited, or a rejection the moment `stop` aborts or the waiting time is spent, so either lands during a slow wait too. */
+function waited(v: unknown, clock: WaitClock, stop?: AbortSignal): Promise<unknown> {
     return new Promise((resolve, reject) => {
-        const onStop = (): void => reject(new Stopped("the run was stopped while this survey ran"));
-        stop.addEventListener("abort", onStop, { once: true });
-        Promise.resolve(v).then(resolve, reject).finally(() => stop.removeEventListener("abort", onStop));
+        let ended = false;
+        const end = <T>(settle: (x: T) => void) => (x: T): void => {
+            if (ended) return;
+            ended = true;
+            clock.done();
+            stop?.removeEventListener("abort", onStop);
+            settle(x);
+        };
+        const fail = end(reject);
+        const onStop = (): void => fail(new Stopped("the run was stopped while this survey ran"));
+        Promise.resolve(v).then(end(resolve), fail);
+        if (ended) return;   // a page's promise can answer inside its own `then`
+        stop?.addEventListener("abort", onStop, { once: true });
+        clock.wait(fail);
     });
 }
 

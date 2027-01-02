@@ -305,6 +305,11 @@ alone. Absent when it is not known, when its shape is not right, and on every st
 export prints no reason for an ask, so it gives no line. It only accepts more, so `x-schemaVersion` stays 1. What the
 numbers count: `docs/spec/CELL_FACTS.md`, "Where the refusal is". `tests/export.test.mjs`.
 
+**Schema widening, 2027-01-02 (no version bump).** `ExportStep.cell.why.kind` takes two new values: `waited`, the cell
+spent its waiting time on values that did not arrive, and `no-answer`, the page the cell was sent to did not answer in
+time. Either way the call asked. The run log's `cell` takes them too. It only accepts more, so
+`x-schemaVersion` stays 1. `tests/readonly-wait-legs.test.mjs`.
+
 **A code card's note.** The Markdown/PDF export writes it after the code as a `Note:` block of plain text, never markdown, since it can hold text from outside; a proposal of several rules writes each rule's code with its own note under it. The reason on a `change_setting` card and on a `propose_files_rule` card is written the same way, with the card's other sentences and paths.
 
 **A resume is in every surface, and it is not a step.** A session picked up again on a different page
@@ -330,6 +335,10 @@ rate includes the network; that whole matrix (openai/ollama x streamed/not) is p
 `/ollama/api/chat` NDJSON route because only the OpenAI one had ever been exercised end to end.
 
 ## What the model saw, and which artifact to reach for
+
+**A limit: the exports carry code as the model sent it, unmarked.** The Markdown export writes the characters themselves, so a
+viewer may draw direction and control characters its own way; the JSON export is the exact record. The Markdown export's In
+block is reflowed only under the rule in output-and-code.md ("The JavaScript drawn for a script"), and its raw args never are.
 
 **RULE — the log/export ALWAYS carries what the MODEL actually saw.** The exports (Markdown +
 PDF) and the DevTools/debug log exist for DEBUGGABILITY: there must ALWAYS be a view of the raw

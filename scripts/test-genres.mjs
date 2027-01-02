@@ -71,6 +71,9 @@ const GENRES = {
     visible: {
         about: "text on an approval surface: control, direction and invisible characters marked, in arguments, names, reasons, rendered Markdown and tips",
         files: [
+            "drawn-characters.test.mjs",
+            "drawn-code-views.test.mjs",
+            "js-own-tokens.test.mjs",
             "visible-approval-text.test.mjs",
             "visible-outside-readers.test.mjs",
             "visible-outside-text.test.mjs",
@@ -412,6 +415,9 @@ const GENRES = {
             "readonly-switch.test.mjs",
             "readonly-iterators.test.mjs",
             "readonly-tokenlist.test.mjs",
+            "readonly-wait-legs.test.mjs",
+            "readonly-wait-limit.test.mjs",
+            "readonly-wait-worker.test.mjs",
             "worker-ml-answers.test.mjs",
             "readonly-while.test.mjs",
             "sw-survey-sh.test.mjs",

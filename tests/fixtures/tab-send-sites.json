@@ -105,7 +105,7 @@
     {"file":"src/sw/sw-run-host.ts","in":"hostTurn>endOnPage","send":"delegateSend","kind":"message to the content script","count":1},
     {"file":"src/sw/sw-run-host.ts","in":"hostTurn>fanEvent","send":"relayDebugEvent","kind":"to the DevTools panel","count":1},
     {"file":"src/sw/sw-run-host.ts","in":"hostTurn>fanEvent","send":"toPageUi","kind":"message to the content script","count":1},
-    {"file":"src/sw/sw-run-host.ts","in":"hostTurn>readonlyTry>tellStop","send":"chrome.tabs.sendMessage","kind":"message to the content script","count":1},
+    {"file":"src/sw/sw-run-host.ts","in":"hostTurn>readonlyTry>tell","send":"chrome.tabs.sendMessage","kind":"message to the content script","count":1},
     {"file":"src/sw/sw-run-host.ts","in":"hostTurn>send","send":"delegateSend","kind":"message to the content script","count":1},
     {"file":"src/sw/sw-run-host.ts","in":"hostTurn>sendTool>toPage","send":"delegateSend","kind":"message to the content script","count":1},
     {"file":"src/sw/sw-run-host.ts","in":"hostTurn>siteNotice","send":"relayDebugEvent","kind":"to the DevTools panel","count":1},
