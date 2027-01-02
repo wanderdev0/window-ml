@@ -93,6 +93,7 @@ test("math: text, lists, objects and iterators among the numbers ask", T, async 
     for (const [code, why] of [["math.prod([[1], 10**9])", "of anything but numbers"], ["math.prod(['a', 3])", "of anything but numbers"], ["math.prod([2], start=[1])", "from anything but a number"],
         ["math.sumprod(['a'], [3])", "of anything but numbers"], ["math.prod('ab')", "of a text"], ["math.fsum(map(float, [1]))", "of an iterator"], ["math.prod(zip([1]))", "of an iterator"]]) await asks(`import math\nv = ${code}`, why);
     await asks("import math, numpy as np\nv = math.fsum(np.array([1, None], dtype=object))", "");
+    for (const n of ["sqrt", "floor", "isnan"]) await asks(`import math, numpy as np\nv = math.${n}(np.array([2], dtype=object))`, `math.${n}() is handed an array of objects`);
 });
 
 test("math: a call is charged by the size of what it makes, before it runs", T, async (t) => {
@@ -196,6 +197,20 @@ test("json: a cell outside the dialect reads and writes as plain Python does, pa
 });
 
 // --- the re flags ------------------------------------------------------------------------------------------------------------
+
+test("json: what a call that stopped before it read leaves does not reach an approved cell", T, async (t) => {
+    if (skip) return t.skip(skip);
+    const ns = fresh(), deep = JSON_MAX_DEPTH + 1;
+    const r = await cell(`import json\nv = json.loads('\\ufeff' + '[' * ${deep} + ']' * ${deep})`, ns);
+    assert.match(shown(ns, r), /JSONDecodeError: Unexpected UTF-8 BOM/);
+    for (const code of ["json.loads('[1]')", "json.dumps([1])"]) {
+        await cell(`import json\ntry:\n    json.loads('\\ufeff' + '[' * ${deep} + ']' * ${deep})\nexcept ValueError: pass`, ns, false);
+        const own = await cell(`import json\nv = json.loads('\\ufeff' + '[' * ${deep} + ']' * ${deep})`, ns);
+        assert.ok(own.error, code);
+        const next = await cell(`import json\nv = ${code}`, ns, false);
+        assert.deepEqual([next.error, shown(ns, next)], [null, code.includes("loads") ? "[1]" : "'[1]'"], code);
+    }
+});
 
 test("re: every admitted flag, and flags joined, work where re takes them and can be kept", T, async (t) => {
     if (skip) return t.skip(skip);
@@ -412,6 +427,12 @@ test("collections: a refused cell leaves each as it was, a key read into a defau
     const r = await cell("x['c'].update('b')\ny = x['d']['new']\nx['d']['a'].append(2)\nx['q'].extend([3, 4])\nx['o'].move_to_end('a')\nx['o'].pop('b')\nos.system('x')", ns);
     assert.ok(r.refused);
     assert.equal(String(py.globals.get("repr")(ns.get("x"))), was);
+    // Each write alone, by a cell that is refused only after it ran.
+    for (const write of ["x['c'].update('b')", "x['d']['new']", "x['d']['new'].append(1)", "x['d']['a'].append(2)", "x['q'].extend([3, 4])", "x['o'].move_to_end('a')", "x['o'].pop('a')", "x['o']['c'] = 3", "x['o'].clear()"]) {
+        const late = await cell(`import os\n${write}\nos.system('x')`, ns);
+        assert.match(late.refused, /'system'.*\(line 3\)/, write);
+        assert.equal(String(py.globals.get("repr")(ns.get("x"))), was, write);
+    }
 });
 
 test("collections: no library function writes a defaultdict the cell does not own, in any parameter, and one that is not handed it runs", T, async (t) => {
@@ -478,6 +499,33 @@ test("collections: no way of reading a defaultdict the cell does not own writes 
         assert.equal(Boolean(r.refused), ask.includes(e), `${e} of ${d}: ${r.refused}`);
         assert.equal(held(ns, "[dict(d), dict(i), ran]"), "[{'a': 1}, {'a': 1}, []]", e);
     }
+});
+
+test("collections: one defaultdict the cell owns does not vouch for another, and a cell that reaches only its own reads it again", T, async (t) => {
+    if (skip) return t.skip(skip);
+    const ns = fresh();
+    assert.equal((await cell("import collections\nran = []\ndef made():\n    ran.append(1)\n    return 0\nd = collections.defaultdict(made, {'a': 1})\ni = collections.defaultdict(int, {'a': 1})", ns, false)).error, null);
+    assert.equal((await cell(`${FROM}own = defaultdict(int)`, ns)).refused, "");
+    for (let i = 0; i < 2; i++) {
+        assert.equal((await cell(`v = own['k${i}']`, ns)).refused, "");
+        for (const code of ["v = (own['q'], i['zz'])", "v = (i['zz'], own['q'])", "v = (own['q'], d['zz'])", "v = i['zz']", "v = d['zz']", "a, b = own, d\nv = b['zz']"]) {
+            assert.ok((await cell(code, ns)).refused, code);
+            assert.equal(held(ns, "[dict(d), dict(i), ran, 'q' in own]"), "[{'a': 1}, {'a': 1}, [], False]", code);
+        }
+    }
+});
+
+test("collections: a cell may not leave a defaultdict whose factory is an approved cell's function", T, async (t) => {
+    if (skip) return t.skip(skip);
+    const ns = fresh();
+    assert.equal((await cell("import collections\ndef made():\n    return 0\nd = collections.defaultdict(made, {'a': 1})\nf = collections.defaultdict(list, {'a': 1})", ns, false)).error, null);
+    for (const code of ["e = d", "e = [d]", "e = {'k': (d,)}"]) assert.ok((await cell(code, ns)).refused.includes("it leaves 'e' holding a function or class"), code);
+    assert.equal((await cell("e = [f]", ns)).refused, "");
+});
+
+test("collections: the list most_common gives is the cell's own", T, async (t) => {
+    if (skip) return t.skip(skip);
+    for (const n of ["", "2", "1"]) await same(`${FROM}v = Counter('aabbc').most_common(${n})\nv.append(('z', 0))\nv.sort()`);
 });
 
 test("collections: a call is charged by the items it goes through", T, async (t) => {
