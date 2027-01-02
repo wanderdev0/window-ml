@@ -47,3 +47,7 @@ beside it (`make-<name>.py`, the file to edit) and its pinned inputs under `data
   directories of 10 to 10,000 names as step-equivalents, `Path.read_bytes` / `read_text` as bytes per step, and the
   `/files` page overcharge as arithmetic. Timings come from `os-cost/bench.py` (run by `os-cost/one.mjs`, from the repo
   root, on `dist/pyodide`); inputs pinned in `data/os-cost/bench.json`. Generator: `make-os-cost.py`.
+- [mpl-cost.ipynb](mpl-cost.ipynb): what a cell that draws with matplotlib would need inside the dialect (`import
+  matplotlib.pyplot` asks today): the names five usual plots use, their steps, the time the picture takes to draw after the
+  cell, larger inputs, and the state left for the next cell. A measurement only. Produced by `mpl-cost/one.mjs` with
+  `mpl-cost/bench.py` (after `npm run build`); inputs pinned in `data/mpl-cost/bench.json`. Generator: `make-mpl-cost.py`.
