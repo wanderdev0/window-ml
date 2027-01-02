@@ -138,7 +138,7 @@ test("an object literal's field stores a page's function as a reference the scri
     assert.ok(n > 0, "fail on zero fields");
 });
 
-// guards: src/readonly-exec/evaluator.ts Object.assign writes no source key onto a script-built target, so Symbol.species stays the script's own
+// guards: src/readonly-exec/evaluator.ts Object.assign writes no key the dialect withholds onto a script-built target, so Symbol.species stays the script's own
 test("the script's array's slice runs no page constructor after Object.assign from a source carrying constructor", async () => {
     const cases = [
         ["literal", "const a = [1, 2]; Object.assign(a, { constructor: p.c }); return a.slice();"],
@@ -343,4 +343,217 @@ test("PIN: an object literal refuses a __proto__ key and a computed key, and a d
         const e = await refusal(src, {}, "page");
         assert.ok(e instanceof NotInDialect, `${src}: ${e}`);
     }
+});
+
+// --- rule C: what a callback answers into a call's container ---
+const { BUILDS, KEEPS_MARK } = await import("../src/readonly-exec/result-marks.ts");
+
+/** Each admitted call that runs a callback, by what becomes of what the callback answers: put under a name ("named"), an item of the list it built ("item"), the call's own answer ("answer"), or nothing the script can take out again ("used"). `of` runs the call with the callback. */
+const CALLBACKS = {
+    "JSON.parse": { as: "named", of: (f) => `JSON.parse('{"k":1}', ${f})` }, "JSON.stringify": { as: "used", of: (f) => `JSON.stringify({ k: 1 }, ${f})` },
+    "array.map": { as: "item", of: (f) => `[1].map(${f})` }, "array.flatMap": { as: "item", of: (f) => `[1].flatMap(${f})` }, "ArrayCtor.from": { as: "item", of: (f) => `Array.from([1], ${f})` },
+    "array.reduce": { as: "answer", of: (f) => `[1, 2].reduce(${f})` }, "array.reduceRight": { as: "answer", of: (f) => `[1, 2].reduceRight(${f})` }, "*.then": { as: "answer", of: (f) => `Promise.all([1]).then(${f})` },
+    ...Object.fromEntries(["filter", "find", "findLast", "findIndex", "findLastIndex", "some", "every", "sort", "toSorted", "forEach"].map((m) => [`array.${m}`, { as: "used", of: (f) => `[1, 2].${m}(${f})` }])),
+    "set.forEach": { as: "used", of: (f) => `new Set([1]).forEach(${f})` }, "map.forEach": { as: "used", of: (f) => `new Map([[1, 1]]).forEach(${f})` }, "ObjectCtor.groupBy": { as: "used", of: (f) => `Object.groupBy([1], ${f})` },
+    "string.replace": { as: "used", of: (f) => `"a".replace("a", ${f})` }, "string.replaceAll": { as: "used", of: (f) => `"a".replaceAll("a", ${f})` },
+    "collection.forEach": { as: "used", of: null }, "tokenlist.forEach": { as: "used", of: null },   // it answers nothing, and needs a document
+};
+/** The admitted calls that run no callback, by kind: every one of a kind (a reason), or the names. */
+const NO_CALLBACK = {
+    array: ["slice", "concat", "flat", "splice", "keys", "values", "entries", "at", "pop", "shift", "reverse", "fill", "includes", "indexOf", "lastIndexOf", "join", "push", "unshift"],
+    string: ["split", "match", "matchAll", "substring", "substr", "toLowerCase", "toUpperCase", "trim", "trimStart", "trimEnd", "startsWith", "endsWith", "padStart", "padEnd", "repeat", "charAt", "charCodeAt", "codePointAt", "normalize", "localeCompare", "search", "includes", "indexOf", "lastIndexOf", "slice", "concat", "at"],
+    set: ["keys", "values", "entries", "add", "has", "delete", "clear"], map: ["keys", "values", "entries", "get", "set", "has", "delete", "clear"], collection: ["keys", "values", "entries", "item", "at"], tokenlist: ["keys", "values", "entries", "contains", "item"],
+    ObjectCtor: ["keys", "values", "entries", "fromEntries", "assign"], ArrayCtor: ["of", "isArray"], PromiseCtor: ["all", "allSettled"], "*": ["toString"], new: ["Set", "Map", "WeakSet", "WeakMap", "Array", "Date", "RegExp", "Number", "String", "Boolean", "Error", "Object"],
+    table: ["col", "select", "records", "head", "copy"],
+    regexp: "text", element: "a selector or a name", document: "a selector or a name", embedding: "numbers", ml: "data for the worker", answer: "text", vars: "a name and data", fs: "a path and data", number: "numbers", date: "numbers", style: "a name", console: "printed",
+    Math: "numbers", DateCtor: "numbers", NumberCtor: "numbers", sh: "words", tasks: "a name", fsnode: "nothing", view: "data", effects: "names", call: "a value it converts",
+};
+
+// guards: src/readonly-exec/result-marks.ts and src/readonly-exec/policy.ts the admitted calls: every admitted call runs no callback, or its row says what becomes of what the callback answers, and each row's callback runs
+test("every admitted call runs no callback, or says what becomes of the callback's answer", async () => {
+    const all = [...new Set([BUILDS, KEEPS_MARK].flatMap((t) => Object.entries(t).flatMap(([kind, calls]) => Object.keys(calls).map((m) => `${kind}.${m}`))))];
+    const none = (c) => { const [kind, m] = [c.slice(0, c.lastIndexOf(".")), c.slice(c.lastIndexOf(".") + 1)], w = NO_CALLBACK[kind]; return typeof w === "string" || w?.includes(m) === true; };
+    assert.ok(all.length > 100, "fail on zero admitted calls");
+    assert.deepEqual(all.filter((c) => none(c) === Object.hasOwn(CALLBACKS, c)), [], "a call in neither table, or in both");
+    assert.deepEqual(Object.keys(CALLBACKS).filter((c) => !all.includes(c)), [], "a row for no admitted call");
+    const count = { named: 0, item: 0, answer: 0, used: 0 };
+    let ran = 0;
+    for (const realm of REALMS) for (const [call, { as, of }] of Object.entries(CALLBACKS)) {
+        count[as]++;
+        if (of === null) continue;
+        const seen = await withPage(`const seen = []; await ${of("() => { seen.push(1); return 1; }")}; return seen.length;`, { ran: 0 }, realm);
+        assert.ok(seen > 0, `${realm} ${call}: the callback ran`);
+        ran++;
+    }
+    assert.ok(ran > 0, "fail on zero callback calls");
+    for (const [as, n] of Object.entries(count)) assert.ok(n > 0, as);
+});
+
+const NAMES = ["then", "toString", "valueOf", "toJSON", "slice"];
+/** Each use of `r`, the value a call gave the script. */
+const USES = {
+    await: "await r; return 1;",
+    all: "await Promise.all(r); return 1;",
+    return: "return r;",
+    text: 'const t = `${r}`; return 1;',
+    json: "const t = JSON.stringify(r); return 1;",
+    add: "const n = r + 1; return 1;",
+};
+/** A page whose function counts every call of it and of the engine-named functions the page put on it. */
+function pageFn() {
+    const p = { ran: 0 };
+    const fn = function () { p.ran++; return "PWN"; };
+    fn.then = function (a) { p.ran++; if (typeof a === "function") a(7); return 7; };
+    fn.toJSON = function () { p.ran++; return "PWN"; };
+    fn.toString = function () { p.ran++; return "PWN"; };
+    fn.valueOf = function () { p.ran++; return 7; };
+    fn[Symbol.toPrimitive] = function () { p.ran++; return 7; };
+    p.list = [fn];
+    return p;
+}
+/** Whether `src` ended, as a value or a refusal, within `ms`: a page's function awaited as `then` may never answer. */
+async function settles(src, p, realm, ms = 100) {
+    let timer;
+    const run = withPage(src, p, realm).then(() => "settled", () => "settled");
+    const cap = new Promise((done) => { timer = setTimeout(() => done("unsettled"), ms); });
+    try { return await Promise.race([run, cap]); } finally { clearTimeout(timer); }
+}
+/** The call, given the callback that answers the page's function under the name `name`, for each class of what becomes of the answer. */
+function answerCall(call, name) {
+    return CALLBACKS[call].as === "named"
+        ? `const r = JSON.parse(${JSON.stringify(JSON.stringify({ [name]: 1 }))}, (n, v) => n === "" ? v : p.list.at(0));`
+        : `const r = ${CALLBACKS[call].of("() => p.list.at(0)")};`;
+}
+/** Run every call of one class against every name, use and realm: the page's function runs zero times and the script settles. */
+async function answerRows(as) {
+    const calls = Object.keys(CALLBACKS).filter((c) => CALLBACKS[c].as === as);
+    const wrong = [];
+    let cells = 0;
+    for (const call of calls) for (const realm of REALMS) for (const name of NAMES) for (const [use, op] of Object.entries(USES)) {
+        const p = pageFn();
+        const out = await settles(`${answerCall(call, name)} ${op}`, p, realm);
+        if (out !== "settled") wrong.push(`${realm} ${call} ${name} ${use}: the script did not settle`);
+        if (p.ran !== 0) wrong.push(`${realm} ${call} ${name} ${use}: the page's function ran`);
+        cells++;
+    }
+    assert.ok(cells > 0, "fail on zero cells");
+    assert.equal(cells, calls.length * REALMS.length * NAMES.length * Object.keys(USES).length);
+    return wrong;
+}
+
+// guards: src/readonly-exec/evaluator.ts JSON.parse's reviver: a page's function answered under a name arrives as a reference the script cannot call
+test("a page's function that a JSON.parse reviver answers under a name is a reference the script cannot call: await, Promise.all, return, text, JSON.stringify and adding a number run it zero times", async () => {
+    assert.deepEqual(await answerRows("named"), []);
+});
+
+// guards: src/readonly-exec/evaluator.ts a call that keeps what its callback answered as an item of the list it built: a page's function arrives as a reference the script cannot call
+test("a page's function that a callback answers into the list a call built is a reference the script cannot call: await, Promise.all, return, text, JSON.stringify and adding a number run it zero times", async () => {
+    assert.deepEqual(await answerRows("item"), []);
+});
+
+// guards: src/readonly-exec/evaluator.ts a call that returns what its callback answered: a page's function arrives as a reference the script cannot call
+test("a page's function that a callback answers as a call's own answer is a reference the script cannot call: await, Promise.all, return, text, JSON.stringify and adding a number run it zero times", async () => {
+    assert.deepEqual(await answerRows("answer"), []);
+});
+
+// guards: src/readonly-exec/evaluator.ts an object literal a callback answers, pairs Object.fromEntries reads, the key Object.groupBy converts and the answer a JSON.stringify replacer gives: a page's function arrives as a reference the script cannot call
+test("a page's function in an object literal a callback answers, in pairs a callback built, in a key function's answer and in a replacer's answer is a reference the script cannot call", async () => {
+    const THROUGH = [
+        ["map answering an object literal", (n) => `const r = [1].map(() => ({ ${n}: p.list.at(0) }));`],
+        ["flatMap answering an object literal", (n) => `const r = [1].flatMap(() => ({ ${n}: p.list.at(0) }));`],
+        ["reduce answering an object literal", (n) => `const r = [1, 2].reduce(() => ({ ${n}: p.list.at(0) }));`],
+        ["Object.fromEntries over pairs a callback built", (n) => `const r = Object.fromEntries([1].map(() => [${JSON.stringify(n)}, p.list.at(0)]));`],
+        ["Object.groupBy key function answering the page's function", () => `const r = Object.groupBy([1], () => p.list.at(0));`],
+        ["Object.groupBy key function answering an object literal", (n) => `const r = Object.groupBy([1], () => ({ ${n}: p.list.at(0) }));`],
+        ["JSON.stringify replacer answering the page's function", () => `const r = JSON.stringify({ k: 1 }, (k, v) => k === "k" ? p.list.at(0) : v);`],
+        ["JSON.stringify replacer answering an object literal", (n) => `const r = JSON.stringify({ k: 1 }, (k, v) => k === "k" ? ({ ${n}: p.list.at(0) }) : v);`],
+    ];
+    const wrong = [];
+    let cells = 0;
+    for (const [label, build] of THROUGH) for (const realm of REALMS) for (const name of NAMES) for (const [use, op] of Object.entries(USES)) {
+        const p = pageFn();
+        const out = await settles(`${build(name)} ${op}`, p, realm);
+        if (out !== "settled") wrong.push(`${realm} ${label} ${name} ${use}: the script did not settle`);
+        if (p.ran !== 0) wrong.push(`${realm} ${label} ${name} ${use}: the page's function ran`);
+        cells++;
+    }
+    assert.ok(cells > 0, "fail on zero cells");
+    assert.equal(cells, THROUGH.length * REALMS.length * NAMES.length * Object.keys(USES).length);
+    assert.deepEqual(wrong, []);
+});
+
+// guards: src/readonly-exec/evaluator.ts an arrow the script wrote stays the script's own inside a call that builds a container from data, and the engine's lookup of its name calls it
+test("control: the script's own arrow under the same names is callable and is called", async () => {
+    const BUILT = [
+        ["literal", (n) => `const r = { ${n}: g };`],
+        ["fromEntries", (n) => `const r = Object.fromEntries([[${JSON.stringify(n)}, g]]);`],
+        ["JSON.parse reviver", (n) => `const r = JSON.parse(${JSON.stringify(JSON.stringify({ [n]: 1 }))}, (k, v) => k === "" ? v : g);`],
+    ];
+    let n = 0;
+    for (const realm of REALMS) {
+        for (const [how, build] of BUILT) {
+            const thenAll = await withPage(`const seen = []; const g = () => { seen.push(1); return 7; }; ${build("then")} const pr = Promise.all([r]); await Promise.all([1]); return seen.length;`, { ran: 0 }, realm);
+            assert.equal(thenAll, 1, `${realm} ${how}: Promise.all did not call the script's own then`);
+            const thenCall = await withPage(`const g = () => 7; ${build("then")} return r.then();`, { ran: 0 }, realm);
+            assert.equal(thenCall, 7, `${realm} ${how}: r.then() did not call the script's own arrow`);
+            n += 2;
+        }
+        for (const [how, build] of BUILT.slice(0, 2)) {
+            const str = await withPage(`const g = () => "OWN"; ${build("toString")} return \`\${r}\`;`, { ran: 0 }, realm);
+            assert.equal(str, "OWN", `${realm} ${how}: converting to text did not call the script's own toString`);
+            const num = await withPage(`const g = () => 7; ${build("valueOf")} return r + 1;`, { ran: 0 }, realm);
+            assert.equal(num, 8, `${realm} ${how}: adding a number did not call the script's own valueOf`);
+            n += 2;
+        }
+        const parseStr = await withPage(`const g = () => "OWN"; ${BUILT[2][1]("toString")} return r.toString();`, { ran: 0 }, realm);
+        assert.equal(parseStr, "OWN", `${realm} JSON.parse reviver: r.toString() did not call the script's own arrow`);
+        const slice = await withPage("const g = () => 7; const a = [1]; a.slice = g; return a.slice();", { ran: 0 }, realm);
+        assert.equal(slice, 7, `${realm}: a.slice() did not call the script's own arrow`);
+        const called = await withPage("const seen = []; const g = () => { seen.push(1); return 7; }; const v = g(); return [seen.length, v];", { ran: 0 }, realm);
+        assert.deepEqual(called, [1, 7], `${realm}: the script's own arrow is not callable`);
+        n += 3;
+    }
+    assert.ok(n > 0, "fail on zero control rows");
+});
+
+// pin: the dialect refuses any own toJSON function on a script-built object, arrow or page, so JSON.stringify calls neither and asks
+test("PIN: JSON.stringify asks for a script-built object's own toJSON arrow in a literal, from fromEntries and from a JSON.parse reviver", async () => {
+    for (const realm of REALMS) for (const [how, build] of [
+        ["literal", "const r = { toJSON: g };"],
+        ["fromEntries", 'const r = Object.fromEntries([["toJSON", g]]);'],
+        ["JSON.parse reviver", `const r = JSON.parse('{"toJSON":1}', (k, v) => k === "" ? v : g);`],
+    ]) {
+        const e = await refusal(`const g = () => "OWN"; ${build} const t = JSON.stringify(r); return 1;`, null, realm);
+        assert.ok(e instanceof NotInDialect && /own toJSON/.test(e.message), `${realm} ${how}: ${e ?? "no refusal"}`);
+    }
+});
+
+// pin: Symbol is not a name of the dialect, so the page's Symbol.toPrimitive name cannot be written in a callback's answer
+test("PIN: Symbol is not admitted: the name Symbol.toPrimitive has no spelling in the dialect", async () => {
+    for (const realm of REALMS) {
+        const e = await refusal("return Symbol.toPrimitive;", { sym }, realm);
+        assert.ok(e instanceof Denied, `${realm}: ${e ?? "no refusal"}`);
+    }
+});
+
+// pin: Map has no callable root, so Map.groupBy is not admitted; Map is built with new only
+test("PIN: Map.groupBy is not admitted: Map has no callable root", async () => {
+    for (const realm of REALMS) {
+        const e = await refusal("return Map.groupBy([1], () => 1);", null, realm);
+        assert.ok(e instanceof Denied, `${realm}: ${e ?? "no refusal"}`);
+    }
+});
+
+// guards: src/readonly-exec/evaluator.ts Object.assign's guardKey: a withheld name asks even when its value is the script's own arrow
+test("Object.assign asks for every withheld name even when its value is the script's own arrow", async () => {
+    let n = 0;
+    for (const realm of REALMS) for (const k of DENIED_PROPS) {
+        const src = k === "__proto__"
+            ? `const r = Object.assign({}, Object.fromEntries([["__proto__", () => 7]])); return 1;`
+            : `const r = Object.assign({}, { ${JSON.stringify(k)}: () => 7 }); return 1;`;
+        const e = await refusal(src, null, realm);
+        assert.ok(e instanceof Denied && e.message.includes(`'${k}'`), `${realm} ${k}: ${e ?? "no refusal"}`);
+        n++;
+    }
+    assert.ok(n > 0, "fail on zero names");
 });
