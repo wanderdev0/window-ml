@@ -310,6 +310,8 @@ function TokBlock({ node, label, tip, name, onJump }: { node: ComponentChildren;
     const railed = focusMode.value;
     const unfold = (): void => { cancel(); leave.close(() => { setOpening(true); setFolded(false); }); };
     if (railed && folded) {
+        // The name carries `leaving` too: it is what animates away, and the body waits on it (use-close.ts).
+        const nameCls = `tok-fold-name${leave.closing ? " leaving" : ""}`;
         return <span ref={ref} class={`tok-ref tok-block tok-folded${leave.closing ? " leaving" : ""}`} role="button" tabIndex={0} aria-expanded={leave.closing}
             onClick={(e) => { e.stopPropagation(); unfold(); }} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); unfold(); } }}
             {...cursorTipOn("Show this output again")}>
@@ -317,7 +319,7 @@ function TokBlock({ node, label, tip, name, onJump }: { node: ComponentChildren;
                 of its own here: the whole row opens the embed, and a click on the rail reaches it. */}
             <span class="fold-rail fold-rail-cite" aria-hidden="true" />
             <span class="tri" aria-hidden="true"><IconChevron /></span>
-            {label ? <span class="tok-fold-name" dangerouslySetInnerHTML={{ __html: inlineMarkdown(label) }} /> : <span class="tok-fold-name">{name}</span>}
+            {label ? <span class={nameCls} dangerouslySetInnerHTML={{ __html: inlineMarkdown(label) }} /> : <span class={nameCls}>{name}</span>}
         </span>;
     }
     const fold = (): void => close(() => setFolded(true));

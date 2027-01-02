@@ -17,6 +17,8 @@ export const EASE_HEIGHT_MS = 260;
  * it had reached, not from where the last one began. The height it eases FROM is kept current by what the box is actually doing
  * (a resize observer), not by the last time it was drawn: a body that grew by itself (its open, a reformat) between two draws
  * used to be eased from the height it had at the first of them, which on a slow machine is a fold and a re-open in one beat.
+ * Disabled while an ease runs (the box has begun to close), the ease stops and the height it had reached is left on the box as
+ * `--close-from`, which the close's keyframes start from (chat.css): a running ease otherwise draws over the close.
  */
 export function useHeightEase(ref: RefObject<HTMLElement>, sig: string, enabled: boolean, ms = EASE_HEIGHT_MS): void {
     // state: ui — the box's settled height and the signature it had
@@ -38,7 +40,18 @@ export function useHeightEase(ref: RefObject<HTMLElement>, sig: string, enabled:
             }
         }
         if (!el) { last.current = { h: null, sig }; return; }
-        const running = el.getAnimations?.().filter((a) => a.id === "ease") ?? [];
+        let running = el.getAnimations?.().filter((a) => a.id === "ease") ?? [];
+        if (enabled) el.style.removeProperty("--close-from");
+        else if (running.length) {
+            // The height is read with the close's animation held off: once it has started, the read is of the full height, not of
+            // what the ease is drawing. Letting it back starts it again with `--close-from` set (Chrome does not re-read a `var()` in
+            // an animation already started); no frame has drawn the first one, and use-close.ts waits for the one that replaces it.
+            el.style.animationName = "none";
+            el.style.setProperty("--close-from", `${el.getBoundingClientRect().height}px`);
+            running.forEach((a) => a.cancel());
+            running = [];
+            el.style.animationName = "";
+        }
         const changed = last.current.sig !== sig;
         if (!changed) { if (!running.length) last.current.h = el.getBoundingClientRect().height; return; }
         const from = running.length ? el.getBoundingClientRect().height : last.current.h;

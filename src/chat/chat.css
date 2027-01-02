@@ -1082,12 +1082,13 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
     from { height: 0; padding-top: 0; padding-bottom: 0; opacity: .3; overflow: hidden; }
     to { height: auto; opacity: 1; overflow: hidden; }
 }
+/* `--close-from`: the height on screen when a close begins while the body is still easing to a new one (ease-height.ts). */
 @keyframes chat-step-close {
-    from { height: auto; opacity: 1; overflow: hidden; }
+    from { height: var(--close-from, auto); opacity: 1; overflow: hidden; }
     to { height: 0; padding-top: 0; padding-bottom: 0; opacity: .3; overflow: hidden; }
 }
-/* `--astep-close-ms` is how this surface tells the component how long to keep the body mounted on the way out —
-   the component reads it and waits, and a surface that sets nothing closes in the same tick it always has. */
+/* `--astep-close-ms` is how this surface tells the component that it animates the body shut, and for how long: the body
+   stays mounted until that animation ends (use-close.ts), and a surface that sets nothing closes in the same tick it always has. */
 .chat.calm .astep-body { animation: chat-step-open .22s cubic-bezier(.4, 0, .2, 1); --astep-close-ms: 400; }
 /* `.handoff`: a step that has just replaced the call the model was typing out. Its body begins at the live block's last
    height (`--handoff-h`) and eases to its own, so the reformatted code reads as the typed text settling rather than the
