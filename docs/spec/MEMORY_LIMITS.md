@@ -68,7 +68,7 @@ Node, inside the dialect, one run each: adding a Series of 8,000 rows to a DataF
 488 MB by calculation) ran to its end with no ask, also with the result kept in a name. Python lists of 320 MB in all,
 by calculation, asked at the cap. Over nine such cells, of 5,000 to 8,000 rows, the interpreter's wasm heap went from
 167 MB to about 1.7 GB; it does not shrink. The cause is not traced, and no browser was tried. What bounds such a cell
-is the wasm heap's ceiling and the cell's 15 s clock.
+is the wasm heap's ceiling and the cell's clock (15 s, or the person's own longer cap for a leased cell).
 
 Where the worker runs: a dedicated `Worker` per principal in the offscreen document (`src/offscreen.ts:465`); one
 worker serves one run (`docs/spec/FILE_ATTACHMENTS.md:695`, item 4 superseded). The offscreen document holds the
