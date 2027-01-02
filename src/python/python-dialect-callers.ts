@@ -436,6 +436,8 @@ def _ml_names_check(restricted, _refused):
     def _listed(_x):
         # Whether the dialect lists this very object, or it is one of numpy's own ufuncs.
         return id(_x) in _ml_lib["listed"] or id(_x) in _ml_lib["ufuncs"]
+    _datetime, _time = _ml_std["datetime"].datetime, _ml_std["datetime"].time
+    _zones = (_ml_std["datetime"].timezone, __import__("zoneinfo").ZoneInfo)
     def _held(_root, _mine=()):
         # What a value holds that a call the gate allows would run unjudged or set flags on, or None: a decimal context
         # that is not this cell's, a C method already bound to its
@@ -453,6 +455,12 @@ def _ml_names_check(restricted, _refused):
             _strange = id(_t) not in _known
             if not _strange and _t in _scalar:
                 continue
+            # A datetime or a time runs its zone object's methods when it is compared or printed, so that object must be
+            # a stock one, exactly. Read from the C field, never through a property a class can define.
+            if issubclass(_t, (_datetime, _time)):
+                _z = (_datetime if issubclass(_t, _datetime) else _time).__dict__["tzinfo"].__get__(_x)
+                if _z is not None and not any(type(_z) is _k for _k in _zones):
+                    return "a value of the class " + _ml_fact(type(_z), "__name__") + ", which the dialect does not know"
             # A decimal context other than the one this cell runs under, whose flags the run puts back.
             if issubclass(_t, _context) and _x is not _thread_context():
                 return "a decimal context"

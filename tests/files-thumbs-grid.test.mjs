@@ -32,7 +32,8 @@ const frame = () => new Promise((r) => setTimeout(r, 60));
 async function until(done, cap = 400) { for (let i = 0; i < cap && !done(); i++) await flush(1); }
 
 let FilesPanel, FilesPanelView, FilesTree, setFilesMode;
-before(async () => { ({ FilesPanel, FilesPanelView, FilesTree, setFilesMode } = await import("../src/chat/files-panel.tsx")); });
+before(async () => { ({ FilesPanel, FilesPanelView, setFilesMode } = await import("../src/chat/files-panel.tsx"));
+({ FilesTree } = await import("../src/chat/files-tree.ts")); });
 
 const KEY = "r:aaaa0001";
 const runtime = { id: "r", name: "r", kind: "browser", online: true, contractVersion: SESSION_CONTRACT_VERSION, capabilities: { chat: true, agent: true, fileThumbnails: true }, grants: [{ scope: "view" }, { scope: "drive" }] };

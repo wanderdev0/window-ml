@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
  *   (default `"seatbelt"`); `landlockAbi`: the `hello.sandbox.landlockAbi` value (a number on Linux, `null` on
  *   macOS); absent = pre-K3 (the key is not sent); `facts(args)`: the spawn answer for a call (default: the argv
  *   resolved under /usr/bin, everything in the root); `done(id, spawnArgs)`: the done event (default exit 0 with
- *   "out\n"), sent `doneDelayMs` after the start when given; `refuse`: { call: code } answers that call with an error; `startError(id, n)`: an error code for the
+ *   "out\n"), sent `doneDelayMs` after the start when given; `refuse`: { call: code } answers that call with an error; `startError(id, n)`: an error code (or `{ code, message }`) for the
  *   n-th `start` (0-based), as `PinChanged` when a hashed script changed since its spawn; `fs`: the files in the roots, by
  *   absolute path to its sha256, which a path fact's `exists` and `sha256` read (absent: every path exists); a test's
  *   `done` changes it to make a call write; `peek`: true puts `peek: true` in hello (host 0.7.0+); `peekAnswer(args)`:
@@ -55,7 +55,7 @@ export function fakeNativeHost(opts = {}) {
                 if (call === "hello") {
                     const sandbox = { kind: opts.sandboxKind === undefined ? "seatbelt" : opts.sandboxKind, available: opts.sandbox !== false };
                     if (opts.landlockAbi !== undefined) sandbox.landlockAbi = opts.landlockAbi;
-                    return reply({ seq, value: { host: "window-ml-host", version: opts.version ?? "0.2.0", protocol: opts.protocol ?? 1, platform: "macos", sandbox, modes: ["host"], ...(tilde ? { tilde: true } : {}), ...(opts.credentials ? { credentials: opts.credentials } : {}), ...(opts.peek ? { peek: true } : {}), ...("held" in opts ? { held: opts.held } : {}) } });
+                    return reply({ seq, value: { host: "window-ml-host", version: opts.version ?? "0.2.0", protocol: opts.protocol ?? 1, platform: "macos", sandbox, modes: ["host"], ...(tilde ? { tilde: true } : {}), ...(opts.credentials ? { credentials: opts.credentials } : {}), ...(opts.peek ? { peek: true } : {}), ...(opts.grants ? { grants: opts.grants } : {}), ...("held" in opts ? { held: opts.held } : {}) } });
                 }
                 if (call === "configure") roots = args.roots;
                 if (call === "configure") return reply({ seq, value: { roots: args.roots.map((r) => ({ given: r, path: r })), sandboxed: args.sandbox !== false && opts.sandbox !== false } });
@@ -90,7 +90,7 @@ export function fakeNativeHost(opts = {}) {
                 }
                 if (call === "start") {
                     const code = opts.startError?.(args.id, calls.filter((c) => c.call === "start").length - 1);
-                    if (code) return reply({ seq, error: { code, message: `${call} refused` } });
+                    if (code) return reply({ seq, error: typeof code === "string" ? { code, message: `${call} refused` } : code });
                     reply({ seq, value: { id: args.id, pid: 4242 } });
                     const spawned = calls.find((c) => c.call === "spawn" && c.id === args.id);
                     const d = opts.done?.(args.id, spawned?.args) ?? { out: "out\n", err: "", code: 0 };
@@ -98,7 +98,7 @@ export function fakeNativeHost(opts = {}) {
                     const oom = d.killed === "oom";
                     const done = { event: "done", id: args.id, code: oom ? null : d.code, signal: oom ? "SIGKILL" : null, ok: !oom && d.code === 0, timedOut: false, cancelled: false, durationMs: 3,
                         stdout: ptr(d.out), stderr: ptr(d.err), ...(d.peakFootprint !== undefined ? { killed: d.killed ?? null, peakFootprint: d.peakFootprint, memoryBound: d.memoryBound } : {}), ...(d.cpuMs !== undefined ? { cpuMs: d.cpuMs } : {}), ...(d.envelope !== undefined ? { envelope: d.envelope } : {}),
-                        ...(d.protectedChanged !== undefined ? { protectedChanged: d.protectedChanged } : {}), ...(d.protectedChangedTruncated ? { protectedChangedTruncated: true } : {}) };
+                        ...(d.protectedChanged !== undefined ? { protectedChanged: d.protectedChanged } : {}), ...(d.protectedChangedTruncated ? { protectedChangedTruncated: true } : {}), ...(d.grant !== undefined ? { grant: d.grant } : {}) };
                     if (opts.doneDelayMs) { setTimeout(() => reply(done), opts.doneDelayMs); return; }
                     return reply(done);
                 }

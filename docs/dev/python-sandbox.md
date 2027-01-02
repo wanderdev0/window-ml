@@ -379,7 +379,7 @@ worker drives with `autoApprovePython` on:
      name) asks, with "wrap it in list(...)".
    - **`defaultdict`.** Its factory is `bool`, `dict`, `float`, `int`, `list`, `set`, `str`, `tuple`, `Decimal` or None; a
      function of the cell's own asks. Reading a missing key writes it, so a cell that can reach a defaultdict it does not
-     own asks at an item read of any, and a refused cell's added keys are taken out again. A library method handed a
+     own asks at an item read of any, and a refused cell's added keys are taken out again. A pandas method handed a
      defaultdict the cell does not own, or a container holding one, asks. So does a numpy function given one as its
      dtype.
    - **Counter** compares, adds and subtracts as Python code under the gate, so the result is the cell's own.
@@ -417,6 +417,24 @@ worker drives with `autoApprovePython` on:
    it. The registered callable is the one a cell reaches: the prelude's loader redirect (`LOADERS_INSTALL`), which the
    worker installs before `dialectSetup`, since a worker's first cell can be an inside one. The check runs lifted
    before the call and charges the input's bytes to the budget with `_restricted.charge`.
+   **`pd.Timestamp` and `pd.Timedelta`** are `TIMESTAMP_SETUP` (`python-dialect-timestamp.ts`), run after `read_csv`'s
+   setup since both re-admit pandas' names. It replaces `__str__`, `__repr__`, `__hash__`, `__format__` and the
+   operators on the two classes with Python functions. A cell outside the dialect starts by putting the classes' own
+   back (`_ml_time_switch`, called by `CTX_HEAL`) and an inside cell by putting ours on, so an approved cell pays nothing.
+   The switch reads every name by identity and records no state, so one cut short is finished by the next cell. A
+   function that is neither pandas' nor ours (an approved cell put it there) stays, and an inside cell then asks. This
+   is a second layer behind the outside mark, which already stops a worker's inside cells after an approved one. In
+   Jupyter pandas' own methods run everywhere; ours differ only inside, for the gate. One approved cell over 100,000
+   values of an object column, single samples in ms (ours on all the time, and as it is):
+
+   | | pandas' own | ours always on | switched |
+   | --- | --- | --- | --- |
+   | sort | 211 | 2,091 | 213 |
+   | groupby | 407 | 5,513 | 365 |
+   | `s - td` | 294 | 1,032 | 306 |
+
+   `_restricted.active()` is False inside a lifted dunder, so the operator functions look for a
+   `CO_RESTRICTED` frame on the stack. The rules are docs/spec/PYTHON_DIALECT.md's.
    **The `os` subset (ruling 112)** is `_ml_os_reads`: the names `DIALECT_OS_READS` lists of `os`, `os.path`, `glob`
    and `pathlib` (reads and scans, `os.chdir`/`os.getcwd`, `os.environ` read and written through its methods), each
    registered lifted, and the kinds they return readable. Every other name of `os` asks, which

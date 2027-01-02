@@ -29,11 +29,14 @@ function fieldsOf(name) {
 const FACTS = fieldsOf("ShResult").filter((f) => !STREAMS.includes(f));
 
 /** The calls that, between them, carry every fact: one the person let run and the host killed, one that changed a
- *  protected name with more files held unreadable than the answer lists, and one sent with an envelope. */
+ *  protected name with more files held unreadable than the answer lists, one sent with an envelope, and one with the
+ *  temporary grant. */
 const CALLS = {
     killed: { argv: ["python3", "x.py"], host: { done: () => ({ ...LONG, code: 0, killed: "oom", peakFootprint: 140 << 20, memoryBound: 128 << 20, cpuMs: 1520, envelope: { write: "none", exec: "program-only" } }) } },
     asked: { argv: ["ls"], host: { landlockAbi: null, done: () => ({ ...LONG, code: 0 }) } },
     changed: { argv: ["ls"], host: { hiddenSecrets: Array.from({ length: 17 }, (_, i) => `/w/${i}`), done: () => ({ ...LONG, code: 0, protectedChanged: [{ root: "/w", name: ".envrc", change: "created" }], protectedChangedTruncated: true }) } },
+    granted: { argv: ["git", "worktree", "prune"], host: { landlockAbi: null, grants: ["git-worktree"], done: (_id, spawn) => (spawn?.argv?.includes("--version") ? { out: "git version 2.54.0\n", err: "", code: 0 }
+        : { ...LONG, code: 0, grant: { kind: "git-worktree", entry: null, folder: null, unexpected: ["other"] } }) } },
 };
 
 /** One `return await ml.sh.run(argv)`, every ask allowed: the model's text without its notes, and the step's render value. */

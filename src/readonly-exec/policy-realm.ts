@@ -103,7 +103,7 @@ function policyRoot(ev: Evaluator): Record<string, unknown> {
 
 /** Facts the judge reads about a call and no predicate may: left out of `c`, so reading one is reading a field the call
  *  does not have. `annotated`: whether an `sh` call's program has a manifest (`ShFacts.annotated`). */
-const JUDGE_ONLY: ReadonlySet<string> = new Set(["annotated"]);   // state: fixed
+const JUDGE_ONLY: ReadonlySet<string> = new Set(["annotated", "grant", "ignored"]);   // state: fixed
 
 /** Build `c` from the consumer's facts: a deep, frozen copy whose every object and array is a STRICT facade, so
  *  reading a field the call does not have is a refusal. A list holding a `null` marks the evaluation as having read one. `effects`, when present, is the effect set's policy view

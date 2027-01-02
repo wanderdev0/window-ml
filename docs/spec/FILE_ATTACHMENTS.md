@@ -1884,8 +1884,9 @@ gesture on a name in a step that a page sent (no `edits`, stripped at admission)
 - An `.xlsx` file is drawn as a table of its cell values: [XLSX_PREVIEW.md](XLSX_PREVIEW.md).
 
 **The overlay** (Shane, 2026-12-21): the preview is drawn as a full-page overlay in the style of a file viewer, the
-chat page's image lightbox generalised into one shell: the file's name at the left of its top bar, the rendered/raw
-toggle and Close at the right, Esc or a click on the backdrop closes it. Its body is the renderer's `whole text` view
+chat page's image lightbox generalised into one shell: previous and next (when there is another file to step to) and
+then the file's name at the left of its top bar; the rendered/raw toggle, the file's `⋮` and Close at the right. Esc or
+a click on the backdrop closes it. Its body is the renderer's `whole text` view
 when one declares the file's type and parses it, else the text as numbered lines, else "Not a text file" and the
 size; a stopped read adds one line, "Showing the first <read> of <size>", from the reader's figures. A click or Enter
 on a shelf file's row or tile opens it, and so does the edits row's gesture once the panel has gone to the file. When
@@ -1894,7 +1895,14 @@ overlay drops the text and says which.
 
 The name in the bar wraps and is shown whole, with every control character's marker in one piece; one that would fill
 the screen scrolls in the bar. On a phone, when the overlay can step to the previous and next file, the name has its
-own row under the controls. A longer name moves no control.
+own row under the controls, the arrows at the left of the control row. A longer name moves no control.
+
+The `⋮` (2026-12-27) opens the menu of the file's row in the files panel: the same items under the same conditions, the
+same dialogs and commands (FILE_MANAGE.md), Rename's field in the name's place. It is there with the panel closed too (a
+sent file's chip). A file that offers nothing has no button and its room is held. After a rename or move the overlay
+stays on the file under its new name; after a delete it shows the next file, else the previous, else closes; a file
+hidden from the model ends as below, with no `⋮`. Esc closes the menu, then the dialog, then the overlay, and Left and
+Right step no file while a menu or dialog is open.
 
 - "Changed since this cell" is not drawn: the go-to signal carries no `after` size, so that figure is absent rather
   than guessed. It returns when the signal carries the entry's size.
