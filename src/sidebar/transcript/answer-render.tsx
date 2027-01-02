@@ -20,6 +20,7 @@ import type { AnswerSegment } from "../../pointers/answer-tokens";
 import type { Session, AgentStep } from "../store";
 import { focusMode } from "../store";
 import { pretty, markdown, inlineMarkdown } from "../format";
+import { drawsWhole } from "../typeset";
 import { linkKeys, linkTipFor } from "../links";
 import { linkClick, msgOpt, type MsgLinker } from "./msg-links";
 import { fileOpt } from "./file-links";
@@ -194,8 +195,10 @@ function TokenRef({ seg, run, standalone, viewAt, atStep, atTs }: { seg: Extract
     // A python_exec that returned a sympy expression auto-flags `latex` on the descriptor (python-runtime
     // detected the type), so a plain `:out` citation typesets WITHOUT a `| latex` cast. An explicit fmt wins.
     const autoLatex = !seg.fmt && d?.type === "python-out" && !!d.latex;
-    const isLatex = (seg.fmt === "latex" || autoLatex) && !!rawText;
-    const isRaw = seg.fmt === "raw" && !!rawText;   // `| raw` — force the literal value, no table/image/latex render
+    const asFormula = (seg.fmt === "latex" || autoLatex) && !!rawText;
+    const isLatex = asFormula && drawsWhole(rawText);
+    // `| raw` — force the literal value, no table/image/latex render; and so is a formula TeX would not draw all of
+    const isRaw = (seg.fmt === "raw" && !!rawText) || (asFormula && !isLatex);
     // `| img` — render the tool's OWN image output (the descriptor's captured image, else a data:/base64 value).
     // An external http(s) URL is deliberately NOT turned into an <img> (that would beacon the viewer); it falls
     // through to the normal render. So `| img` only ever shows extension-produced pixels.

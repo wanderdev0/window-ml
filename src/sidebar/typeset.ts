@@ -167,6 +167,14 @@ function depthOf(html: string): number {
 /** Whether a formula uses one of {@link DEFINING}. An even run of backslashes is line breaks, so `\\let` is a word; with `\verb` in the formula, which takes any character as its delimiter, every such name counts. */
 const defines = (tex: string): boolean => [...tex.matchAll(/(\\+)([a-zA-Z@]+)/g)].some((m) => (m[1].length % 2 === 1 || tex.includes("\\verb")) && DEFINING.has(m[2]));
 
+/**
+ * Whether TeX draws all of a CITED value: its reader sees only what is drawn, so a value TeX would leave a part of out is
+ * shown as code instead. TeX reads a `%` that no backslash escapes (an even run is line breaks) as the start of a
+ * comment, and drops the white space between two digits, which makes one number of them.
+ * @param value the value, as its step gave it
+ */
+export const drawsWhole = (value: string): boolean => !/(?<!\\)(?:\\\\)*%/.test(value) && !/\p{N}\s+\p{N}/u.test(value);
+
 /** A formula drawn: its HTML or null, the tokens it wrote, and the commands that hold after it. */
 type Drawn = { html: string | null; used: number; after: Commands };
 
