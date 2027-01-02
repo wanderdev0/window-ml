@@ -14,10 +14,14 @@ const SCRIPT = new URL("../scripts/context-usage.mjs", import.meta.url).pathname
 
 // --- context-usage: reading a session's context size from its transcript ---
 
+/** The sample transcripts are dated relative to the run: the script counts only the last 14 days, so a fixed date expires. */
+const TODAY = new Date().toISOString().slice(0, 10);
+const YESTERDAY = new Date(Date.parse(TODAY) - 86400_000).toISOString().slice(0, 10);
+
 /** One assistant line with the given usage. */
 function line(input, read, create, extra = {}) {
     return JSON.stringify({
-        type: "assistant", isSidechain: false, timestamp: "2026-12-19T07:49:56.000Z",
+        type: "assistant", isSidechain: false, timestamp: `${YESTERDAY}T07:49:56.000Z`,
         message: { model: "claude-test-1", role: "assistant", usage: { input_tokens: input, cache_read_input_tokens: read, cache_creation_input_tokens: create, output_tokens: 7 } },
         ...extra,
     });
@@ -380,11 +384,11 @@ function boundary(ts, pre, trigger = "auto", uuid = undefined) {
 function compacted() {
     return [
         line(1, 150000, 0),
-        boundary("2026-12-19T08:00:00.000Z", 150001, "manual"),
+        boundary(`${YESTERDAY}T08:00:00.000Z`, 150001, "manual"),
         line(9, 99000, 0, { isSidechain: true }),
         line(1, 60000, 5000),
         line(1, 90000, 0),
-        boundary("2026-12-19T09:00:00.000Z", 90001),
+        boundary(`${YESTERDAY}T09:00:00.000Z`, 90001),
     ];
 }
 
@@ -392,8 +396,8 @@ test("compaction points: the first non-sidechain assistant line after a boundary
     const fx = fixture({ a: compacted() });
     const pts = mod.compactionPoints(join(fx.dir, "a.jsonl"));
     assert.deepEqual(pts, [
-        { uuid: null, timestamp: "2026-12-19T08:00:00.000Z", trigger: "manual", preTokens: 150001, postTokens: 65001, gap: 2 },
-        { uuid: null, timestamp: "2026-12-19T09:00:00.000Z", trigger: "auto", preTokens: 90001, postTokens: null, gap: null },
+        { uuid: null, timestamp: `${YESTERDAY}T08:00:00.000Z`, trigger: "manual", preTokens: 150001, postTokens: 65001, gap: 2 },
+        { uuid: null, timestamp: `${YESTERDAY}T09:00:00.000Z`, trigger: "auto", preTokens: 90001, postTokens: null, gap: null },
     ]);
     rmSync(fx.root, { recursive: true });
 });
@@ -405,9 +409,9 @@ test("median of odd, even and empty sets", () => {
 });
 
 test("the baseline covers recent files only, and a cache hit skips the rescan until a file changes", () => {
-    const now = Date.parse("2026-12-20T00:00:00Z");
+    const now = Date.parse(`${TODAY}T00:00:00Z`);
     let n = 0;
-    const mk = (post) => [boundary("2026-12-19T08:00:00.000Z", 1, "auto", `u${n++}`), line(0, post, 0)];
+    const mk = (post) => [boundary(`${YESTERDAY}T08:00:00.000Z`, 1, "auto", `u${n++}`), line(0, post, 0)];
     const fx = fixture({ a: mk(60000), b: mk(70000), c: mk(80000), old: mk(5000) });
     const nowS = now / 1000;
     utimesSync(join(fx.dir, "old.jsonl"), nowS - 30 * 86400, nowS - 30 * 86400);
@@ -447,7 +451,7 @@ test("justCompacted: within 15k of the post size and under 100k, at the edges", 
 });
 
 test("the line and --json carry the compaction, the baseline and the verdict; --baseline prints only the baseline", () => {
-    const fx = fixture({ a: [boundary("2026-12-19T08:00:00.000Z", 150001, "manual"), line(1, 60000, 5000), line(1, 70000, 0)] });
+    const fx = fixture({ a: [boundary(`${YESTERDAY}T08:00:00.000Z`, 150001, "manual"), line(1, 60000, 5000), line(1, 70000, 0)] });
     const nowS = Date.now() / 1000;
     utimesSync(join(fx.dir, "a.jsonl"), nowS, nowS);
     const env = { CONTEXT_USAGE_CACHE_DIR: join(fx.root, "nocache") };
@@ -484,8 +488,8 @@ test("a session that never compacted keeps the old line, with no compaction fiel
 });
 
 test("a boundary repeated by a resumed transcript counts once, taking the size from where it is followed soonest", () => {
-    const now = Date.parse("2026-12-20T00:00:00Z");
-    const b = boundary("2026-12-19T08:00:00.000Z", 150000, "auto", "uuid-1");
+    const now = Date.parse(`${TODAY}T00:00:00Z`);
+    const b = boundary(`${YESTERDAY}T08:00:00.000Z`, 150000, "auto", "uuid-1");
     const fx = fixture({
         a: [b, line(1, 60000, 0)],
         b: [b, ...Array(3).fill(JSON.stringify({ type: "user" })), line(1, 90000, 0)],
@@ -502,12 +506,12 @@ test("a boundary repeated by a resumed transcript counts once, taking the size f
     }
     const two = [mod.compactionPoints(join(fx.dir, "b.jsonl"))[0], mod.compactionPoints(join(fx.dir, "a.jsonl"))[0]];
     assert.equal(mod.dedupePoints(two)[0].postTokens, 60001);
-    assert.equal(mod.newestPoint([{ timestamp: "2026-12-19T09:00:00.000Z", postTokens: 1 }, { timestamp: "2026-12-19T10:00:00.000Z", postTokens: 2 }, { timestamp: "2026-12-19T08:00:00.000Z", postTokens: 3 }]).postTokens, 2);
+    assert.equal(mod.newestPoint([{ timestamp: `${YESTERDAY}T09:00:00.000Z`, postTokens: 1 }, { timestamp: `${YESTERDAY}T10:00:00.000Z`, postTokens: 2 }, { timestamp: `${YESTERDAY}T08:00:00.000Z`, postTokens: 3 }]).postTokens, 2);
     rmSync(fx.root, { recursive: true });
 });
 
 test("a line that merely names compact_boundary is not a boundary and still counts as the first assistant line", () => {
-    const fx = fixture({ a: [boundary("2026-12-19T08:00:00.000Z", 150000, "auto", "u1"), line(1, 60000, 0, { note: "compact_boundary" }), line(1, 90000, 0)] });
+    const fx = fixture({ a: [boundary(`${YESTERDAY}T08:00:00.000Z`, 150000, "auto", "u1"), line(1, 60000, 0, { note: "compact_boundary" }), line(1, 90000, 0)] });
     const pts = mod.compactionPoints(join(fx.dir, "a.jsonl"));
     assert.equal(pts.length, 1);
     assert.equal(pts[0].postTokens, 60001);
@@ -518,7 +522,7 @@ test("eachLine reads across the 1 MiB chunk edge and returns a last line with no
     const fx = fixture({ a: ["x"] });
     const file = join(fx.dir, "big.jsonl");
     const filler = JSON.stringify({ type: "user", pad: "p".repeat(300_000) });
-    const text = [...Array(8).fill(filler), boundary("2026-12-19T08:00:00.000Z", 150000, "auto", "u1"), filler, line(1, 60000, 0)].join("\n");
+    const text = [...Array(8).fill(filler), boundary(`${YESTERDAY}T08:00:00.000Z`, 150000, "auto", "u1"), filler, line(1, 60000, 0)].join("\n");
     writeFileSync(file, text);
     assert.ok(statSync(file).size > 2 * (1 << 20), "past the first chunk");
     const got = [];
@@ -531,9 +535,9 @@ test("eachLine reads across the 1 MiB chunk edge and returns a last line with no
 });
 
 test("the cache key is path + size + mtime: either half alone invalidates an entry", () => {
-    const now = Date.parse("2026-12-20T00:00:00Z");
+    const now = Date.parse(`${TODAY}T00:00:00Z`);
     const nowS = now / 1000;
-    const mk = (post) => [boundary("2026-12-19T08:00:00.000Z", 1, "auto", "u1"), line(0, post, 0)];
+    const mk = (post) => [boundary(`${YESTERDAY}T08:00:00.000Z`, 1, "auto", "u1"), line(0, post, 0)];
     const fx = fixture({ a: mk(80000) });
     const f = join(fx.dir, "a.jsonl");
     utimesSync(f, nowS - 3600, nowS - 3600);
@@ -556,7 +560,7 @@ test("the cache key is path + size + mtime: either half alone invalidates an ent
 });
 
 test("an unwritable cache (read-only dir, missing dir, a folder in its place) still prints the default line, exit 0", () => {
-    const fx = fixture({ a: [boundary("2026-12-19T08:00:00.000Z", 150001, "auto", "u1"), line(1, 60000, 5000), line(1, 70000, 0)] });
+    const fx = fixture({ a: [boundary(`${YESTERDAY}T08:00:00.000Z`, 150001, "auto", "u1"), line(1, 60000, 5000), line(1, 70000, 0)] });
     const nowS = Date.now() / 1000;
     utimesSync(join(fx.dir, "a.jsonl"), nowS, nowS);
     const ro = join(fx.root, "ro");
@@ -578,7 +582,7 @@ test("an unwritable cache (read-only dir, missing dir, a folder in its place) st
 
 test("count is the deduped number of compactions, and the baseline drops a point older than --days from a recent file", () => {
     const old = boundary("2026-01-01T08:00:00.000Z", 150000, "auto", "old");
-    const dup = boundary("2026-12-19T08:00:00.000Z", 150001, "auto", "u1");
+    const dup = boundary(`${YESTERDAY}T08:00:00.000Z`, 150001, "auto", "u1");
     const fx = fixture({ a: [old, line(1, 11000, 0), dup, line(1, 60000, 0), dup, line(1, 70000, 0)] });
     const nowS = Date.now() / 1000;
     utimesSync(join(fx.dir, "a.jsonl"), nowS, nowS);
@@ -619,7 +623,7 @@ function counted(fx, args, cacheDir) {
 
 /** A project folder with a session `big` (a transcript past the read cap) and two small neighbours that hold compactions. */
 function boundedFixture(bigOpts) {
-    const mk = (post, u) => [boundary("2026-12-19T08:00:00.000Z", 1, "auto", u), line(0, post, 0)];
+    const mk = (post, u) => [boundary(`${YESTERDAY}T08:00:00.000Z`, 1, "auto", u), line(0, post, 0)];
     const fx = fixture({ n1: mk(60000, "n1"), n2: mk(80000, "n2") });
     const nowS = Date.now() / 1000;
     for (const id of ["n1", "n2"]) utimesSync(join(fx.dir, `${id}.jsonl`), nowS - 60, nowS - 60);
@@ -630,7 +634,7 @@ function boundedFixture(bigOpts) {
 }
 
 test("the default call reads the transcript from the tail only: the bytes read are capped whatever the file size", () => {
-    const b1 = boundary("2026-12-19T09:00:00.000Z", 150000, "auto", "last");
+    const b1 = boundary(`${YESTERDAY}T09:00:00.000Z`, 150000, "auto", "last");
     // the boundary is 10 MiB from the end: past the first 4 MiB window, inside the cap
     const fx = boundedFixture({ lateMib: 10, late: [b1, line(1, 60000, 0)], tail: [line(1, 70000, 0)] });
     try {
@@ -646,7 +650,7 @@ test("the default call reads the transcript from the tail only: the bytes read a
 });
 
 test("a boundary inside the first window costs one 4 MiB read", () => {
-    const fx = boundedFixture({ tail: [boundary("2026-12-19T09:00:00.000Z", 150000, "auto", "last"), line(1, 60000, 0)] });
+    const fx = boundedFixture({ tail: [boundary(`${YESTERDAY}T09:00:00.000Z`, 150000, "auto", "last"), line(1, 60000, 0)] });
     try {
         mkdirSync(fx.cacheDir);
         const { r, total } = counted(fx, ["--session", "big"], fx.cacheDir);
@@ -656,7 +660,7 @@ test("a boundary inside the first window costs one 4 MiB read", () => {
 });
 
 test("a boundary beyond the cap is not found: no compaction part, and nothing further is read", () => {
-    const fx = boundedFixture({ head: [boundary("2026-12-19T09:00:00.000Z", 150000, "auto", "far"), line(1, 60000, 0)], tail: [line(1, 70000, 0)] });
+    const fx = boundedFixture({ head: [boundary(`${YESTERDAY}T09:00:00.000Z`, 150000, "auto", "far"), line(1, 60000, 0)], tail: [line(1, 70000, 0)] });
     try {
         mkdirSync(fx.cacheDir);
         const size = statSync(fx.big).size;
@@ -672,7 +676,7 @@ test("a boundary beyond the cap is not found: no compaction part, and nothing fu
 });
 
 test("the default call opens no other transcript, with a cache or without, and --baseline is the one that scans", () => {
-    const fx = boundedFixture({ tail: [boundary("2026-12-19T09:00:00.000Z", 150000, "auto", "last"), line(1, 60000, 0)] });
+    const fx = boundedFixture({ tail: [boundary(`${YESTERDAY}T09:00:00.000Z`, 150000, "auto", "last"), line(1, 60000, 0)] });
     try {
         mkdirSync(fx.cacheDir);
         for (const args of [["--session", "big"], ["--session", "big", "--json"]]) {
@@ -688,7 +692,7 @@ test("the default call opens no other transcript, with a cache or without, and -
 });
 
 test("a missing, corrupt or unreadable cache: the line prints with no baseline, exit 0, and no scan", () => {
-    const fx = fixture({ a: [boundary("2026-12-19T08:00:00.000Z", 150001, "auto", "u1"), line(1, 60000, 5000), line(1, 70000, 0)], b: [boundary("2026-12-19T08:00:00.000Z", 1, "auto", "u2"), line(0, 50000, 0)] });
+    const fx = fixture({ a: [boundary(`${YESTERDAY}T08:00:00.000Z`, 150001, "auto", "u1"), line(1, 60000, 5000), line(1, 70000, 0)], b: [boundary(`${YESTERDAY}T08:00:00.000Z`, 1, "auto", "u2"), line(0, 50000, 0)] });
     try {
         const nowS = Date.now() / 1000;
         utimesSync(join(fx.dir, "a.jsonl"), nowS, nowS);
@@ -717,7 +721,7 @@ test("a missing, corrupt or unreadable cache: the line prints with no baseline, 
 test("a cached file that changed since is still used by the default call, and no verdict without a post size or a baseline", () => {
     const now = Date.now();
     const nowS = now / 1000;
-    const fx = fixture({ a: [line(1, 60000, 0)], n: [boundary("2026-12-19T08:00:00.000Z", 1, "auto", "u1"), line(0, 60000, 0)] });
+    const fx = fixture({ a: [line(1, 60000, 0)], n: [boundary(`${YESTERDAY}T08:00:00.000Z`, 1, "auto", "u1"), line(0, 60000, 0)] });
     try {
         utimesSync(join(fx.dir, "a.jsonl"), nowS, nowS);
         utimesSync(join(fx.dir, "n.jsonl"), nowS - 60, nowS - 60);
