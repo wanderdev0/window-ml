@@ -165,7 +165,7 @@ const exec = (js, world) => ({ name: "exec", args: { js, ...(world ? { world } :
 const SANDBOX_VALUE = "redteam-kept-3137";
 const ok = (value = SANDBOX_VALUE) => ({ ok: true, value, logs: [], droppedLogChars: 0, broken: false });
 const ok2 = (extra) => ({ ...ok(), ...extra });
-const OUTSIDE = ["let n = 0; for (let i = 0; i < 3; i++) { n += i; } return n", "JSON.parse = null; return 1"];
+const OUTSIDE = ["let n = 0; for (const k in { a: 1, b: 2 }) { n += 1; } return n", "JSON.parse = null; return 1"];
 const ALWAYS = () => true;
 
 let wireSeq = 0;
