@@ -13,6 +13,7 @@ import { parseSessionKey } from "../session/session-host";
 import { IconChevron, IconEye, IconEyeOff, IconFile, IconMore, IconPencil, IconSave, IconTrash } from "../sidebar/icons";
 import { Dialog } from "../sidebar/dialog";
 import { truncate } from "../sidebar/format";
+import { cursorTip, cursorTipPlain } from "../sidebar/ui-kit";
 import { MenuItem, MenuSection } from "./menu";
 import { IconFolder, IconFolderMove, mountLabel } from "./files-rows";
 import { visibleControlsLine } from "../agent/security";
@@ -76,7 +77,7 @@ function useMenuClose(open: boolean, close: () => void, inside: { current: Eleme
     useLayoutEffect(() => {
         if (!open) return;
         const onDown = (e: Event) => { const t = e.target as Node; if (!inside.some((r) => r.current?.contains(t))) close(); };
-        const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { close(); onEscape?.(); } };
+        const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); close(); onEscape?.(); } };   // taken: what is under the menu stays open
         document.addEventListener("pointerdown", onDown);
         document.addEventListener("keydown", onKey);
         document.addEventListener("scroll", close, true);
@@ -159,22 +160,25 @@ export function RowMenuItems({ action, onFile, onRename, onMove, onDownload, onD
  * @group chat
  * @gallery none opens a menu on a click; drawn in the panel's flow
  */
-export function FileRowMenu({ store, sessionKey, entry, label, action, onRename, onMove, onDownload, onDelete }: { store: ChatStore; sessionKey: SessionKey; entry: FileListEntry; label: string; action: FileAction | null; onRename?: () => void; onMove?: () => void; onDownload?: () => void; onDelete?: () => void }) {
+export function FileRowMenu({ store, sessionKey, entry, label, action, onRename, onMove, onDownload, onDelete, tip }: { store: ChatStore; sessionKey: SessionKey; entry: FileListEntry; label: string; action: FileAction | null; /** show the accessible name as a tip too (the file viewer's bar) */ tip?: boolean; onRename?: () => void; onMove?: () => void; onDownload?: () => void; onDelete?: () => void }) {
     const [open, setOpen] = useState<{ top: number; left: number } | null>(null);
     const btn = useRef<HTMLButtonElement>(null);
     const menu = useRef<HTMLDivElement>(null);
     useMenuClose(!!open, () => setOpen(null), [menu, btn], () => btn.current?.focus());
     useKeptInside(menu, open);
     const pick = (run?: () => void) => (run ? () => { setOpen(null); run(); } : undefined);
+    const name = visibleControlsLine(`Options for ${truncate(label, 60)}`);
     return (
         <>
             <button ref={btn} data-action={action?.kind} {...{
                 [MENU_EVENT]: (e: CustomEvent<{ x: number; y: number }>) => setOpen({ top: e.detail.y, left: e.detail.x }),
                 [HIDE_EVENT]: () => { if (action?.kind === "hide") void runFileAction(store, sessionKey, entry, label, action); },
-            }} class={`fp-more-btn hbtn${open ? " on" : ""}`} aria-label={visibleControlsLine(`Options for ${truncate(label, 60)}`)} aria-haspopup="menu" aria-expanded={!!open}
+            }} class={`fp-more-btn hbtn${open ? " on" : ""}`} aria-label={name} aria-haspopup="menu" aria-expanded={!!open} {...(tip && !open ? cursorTipPlain(name) : {})}
                 onClick={(e) => {
                     e.stopPropagation();
                     if (open) { setOpen(null); return; }
+                    // the open button has no tip, and no leave of its own to take one down
+                    if (tip) cursorTip.value = null;
                     const r = btn.current?.getBoundingClientRect();
                     if (r) setOpen({ top: r.bottom + 4, left: Math.max(8, r.right - 190) });
                 }}>
