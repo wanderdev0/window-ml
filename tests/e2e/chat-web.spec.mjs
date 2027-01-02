@@ -1534,6 +1534,124 @@ test("desktop: a run whose tab is still open gets its composer, not a resume", a
     await page.close();
 });
 
+// --- the session's ⋮ floats over the messages, and the column keeps out from under it ---
+
+const WORDS = "a longer cell of words that wraps";
+const WIDE_TABLE = "The figures.\n\n| Region | What happened in it | What is planned next | Who owns it |\n|---|---|---|---|\n" +
+    ["North", "South", "East", "West"].map((r) => `| ${r} | ${WORDS} | ${WORDS} | Team ${r} |`).join("\n") + "\n\n" +
+    Array.from({ length: 14 }, (_, i) => `Paragraph ${i + 1} after the table, long enough to fill the line and wrap in the column.`).join("\n\n");
+/** A session whose reply is a table as wide as the column, with enough under it to scroll its header row up to the ⋮. */
+async function openWideTable(width) {
+    const { page, errors } = await open({ width, height: 800 });
+    await page.evaluate((summary) => {
+        const f = globalThis.__chatFake, h = "f0110416";
+        f.addSession({ id: { runtime: "laptop", hash: h }, kind: "agent", status: "done", createdTs: Date.now(), lastTs: Date.now(), pendingApprovals: 0, saved: true, task: "Quarterly figures" });
+        const emit = (e) => f.emit("laptop:" + h, { id: h, ts: Date.now(), save: true, session: { hash: h, turn: 0 }, ...e });
+        emit({ kind: "agent", task: "Quarterly figures", model: "fake", maxSteps: 10 });
+        emit({ kind: "agent-result", steps: 1, hitCap: false, summary });
+    }, WIDE_TABLE);
+    await page.goto(server.url + "#/s/laptop%3Af0110416");
+    await page.locator(".md-table").waitFor();
+    return { page, errors };
+}
+/** Scroll the table's header row to 14px under the transcript's top, which is level with the ⋮. */
+async function headerToTheTop(page) {
+    await expect.poll(() => page.evaluate(() => {
+        const s = document.querySelector(".chat-transcript");
+        const off = () => document.querySelector(".md-table tr").getBoundingClientRect().top - s.getBoundingClientRect().top - 14;
+        s.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+        s.scrollTop += off();
+        return Math.abs(off()) <= 1;
+    })).toBe(true);
+}
+/** The boxes that share the pane's top and foot. `barred` is the transcript's scrollbar, which the foot does not have. */
+const cornerBoxes = (page) => page.evaluate(() => {
+    const box = (sel) => document.querySelector(sel)?.getBoundingClientRect().toJSON() ?? null;
+    const t = document.querySelector(".chat-transcript");
+    return { main: box(".chat-main"), btn: box(".chat-more-corner .hbtn"), col: box(".chat-transcript > div"), wrap: box(".md-table-wrap"), head: box(".md-table tr"),
+        foot: box(".composer-row") ?? box(".chat-resume") ?? box(".chat-notab") ?? box(".chat-readonly"), barred: t.offsetWidth - t.clientWidth };
+});
+/** The same boxes with the class the room hangs on taken off and put back: what the pane draws with no room kept. */
+async function withoutTheRoom(page) {
+    await page.evaluate(() => document.querySelector(".chat-main").classList.remove("has-corner"));
+    const boxes = await cornerBoxes(page);
+    await page.evaluate(() => document.querySelector(".chat-main").classList.add("has-corner"));
+    return boxes;
+}
+/** In a pane that makes room, what stands at the foot has the column's edges (the scrollbar apart). A wide pane draws it
+ *  narrower than the column, and the control below holds that unchanged. */
+function expectFootInLine(b, what = "the box") {
+    expect(Math.abs(b.foot.left - b.col.left), `${what} starts where the column does`).toBeLessThanOrEqual(1);
+    expect(Math.abs(b.foot.right - b.barred - b.col.right), `${what} ends where it does`).toBeLessThanOrEqual(1);
+}
+/** The ⋮ lies on neither the column nor the table, and a press at the header row's right end reaches the table. */
+async function expectClearOfTheCorner(page) {
+    const b = await cornerBoxes(page);
+    const shown = Math.min(b.head.right, b.wrap.right);
+    expect(b.head.top, "the header row is level with the button").toBeLessThan(b.btn.bottom);
+    expect(b.col.right, "the column ends before the button").toBeLessThan(b.btn.left);
+    expect(shown, "so does what shows of the table").toBeLessThan(b.btn.left);
+    expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest(".md-table-wrap"), [shown - 2, b.head.top + b.head.height / 2])).toBe(true);
+    return b;
+}
+
+test("the ⋮ lies on no part of a wide table or its column at 1280 with the files panel open, nor in the narrowest pane", async () => {
+    const { page, errors } = await openWideTable(1280);
+    await openFilesPanel(page);
+    await page.locator(".fp").waitFor();
+    await headerToTheTop(page);
+    const open1280 = await expectClearOfTheCorner(page);
+    expectFootInLine(open1280);
+    expect(Math.abs((open1280.col.left - open1280.main.left) - (open1280.main.right - open1280.col.right - open1280.barred)), "the column stays centred").toBeLessThanOrEqual(1);
+
+    const edge = await page.locator(".chat-dock-right > .dock-edge").boundingBox();
+    await page.mouse.move(edge.x + edge.width / 2, edge.y + 300);
+    await page.mouse.down();
+    await page.mouse.move(10, edge.y + 300, { steps: 5 });
+    await page.mouse.up();
+    await headerToTheTop(page);
+    const narrowest = await expectClearOfTheCorner(page);
+    expectFootInLine(narrowest);
+    expect(narrowest.main.width, "the panel took all it may").toBeLessThan(open1280.main.width / 2);
+    const bare = await withoutTheRoom(page);
+    expect(Math.abs(narrowest.col.left - bare.col.left), "nothing is on the left to avoid, so the column gives none of it up").toBeLessThanOrEqual(1);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("a pane with room for the ⋮ already draws the column and the box where they were: 1280 closed, 1600 with the files panel open", async () => {
+    for (const [width, panel] of [[1280, false], [1600, true]]) {
+        const { page, errors } = await openWideTable(width);
+        if (panel) { await openFilesPanel(page); await page.locator(".fp").waitFor(); }
+        await headerToTheTop(page);
+        const kept = await expectClearOfTheCorner(page), bare = await withoutTheRoom(page);
+        for (const name of ["col", "wrap", "head", "foot"]) expect(kept[name], `${name} at ${width}`).toEqual(bare[name]);
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
+test("what stands where the composer does keeps the column's edges in a pane that makes room for the ⋮", async () => {
+    const noTab = (page) => setBackground(page, CAPPED, { running: 1, waiting: 0, noTab: true });
+    for (const [key, bar, arrange] of [[WATCHED, ".chat-readonly"], [CAPPED, ".chat-notab", noTab], [CAPPED, ".chat-resume", beforeDetachedResume]]) {
+        const { page, errors } = await open({ width: 1000, height: 800 }, `#/s/${encodeURIComponent(key)}`);
+        await arrange?.(page);
+        await page.locator(`.chat-main > ${bar}`).waitFor();
+        // The second pane is under the width where the two insets differ, so the bar is shifted to stay in line.
+        for (const pane of [null, 300]) {
+            if (pane) await page.evaluate((w) => { Object.assign(document.querySelector(".chat-main").style, { flex: "none", width: `${w}px` }); }, pane);
+            // `.chat-notab` stands beside the composer, so the bar is measured by its own name.
+            const b = { ...await cornerBoxes(page), foot: await page.evaluate((sel) => document.querySelector(sel).getBoundingClientRect().toJSON(), `.chat-main > ${bar}`) };
+            const at = `${bar} in ${pane ? `a ${pane}px pane` : "the whole pane"}`;
+            if (pane) expect(b.main.width, `${at}: the pane took its width`).toBe(pane);
+            expect(b.col.right, `${at}: the column ends before the button`).toBeLessThan(b.btn.left);
+            expectFootInLine(b, at);
+        }
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
 // --- pinned sessions: the Pinned section's order, and a row's menu ---
 
 test("desktop: pinned rows are put in order by dragging them or with Alt+arrows, and keep it across a reload", async () => {
@@ -5237,6 +5355,40 @@ test("an open chat session's footer usage figure follows a new usage sample with
     await page.close();
 });
 
+// --- the running token totals: off the calm page's composer line, on the session's Summary ---
+
+test("the calm page draws no token totals under the composer and keeps the gauge in its place; the dev view and the Summary tab give the same figures", async () => {
+    for (const viewport of [{ width: 1100, height: 800 }, PHONE]) {
+        const at = `#s=${encodeURIComponent(CHAT)}`;
+        const foot = async (page) => {
+            await expect(page.locator(".composer-foot .usage-gauge")).toBeVisible();
+            return page.locator(".composer-foot").evaluate((f) => {
+                const g = f.querySelector(".usage-gauge").getBoundingClientRect(), box = f.parentElement.querySelector(".composer-row").getBoundingClientRect();
+                // What the line is taller than the tallest thing still on it (14 px is its min-height): empty height.
+                const tallest = Math.max(14, ...[...f.children].map((c) => c.getBoundingClientRect().height));
+                return { spare: Math.round(f.getBoundingClientRect().height - tallest), gap: Math.round(box.right - g.right) };
+            });
+        };
+        const dev = await open(viewport, at, { "view.calm": false });
+        const stats = dev.page.locator(".composer-foot .run-stats");
+        await expect(stats).toContainText(/[\d,]+ in\s*[\d,]+ out/);
+        const [, inn, out] = (await stats.locator(".rstat").allTextContents()).join(" ").match(/([\d,]+) in ([\d,]+) out/).map(String);
+        const before = await foot(dev.page);
+        await dev.page.close();
+
+        const { page, errors } = await open(viewport, at);
+        await expect(page.locator(".composer-foot .run-stats")).toHaveCount(0);
+        // Polled: the calm page's gauge slides in from the right (`chat-foot-from-right`), and each read takes both edges at once.
+        await expect.poll(async () => (await foot(page)).gap, { message: "the gauge ends where it did against the message box" }).toBe(before.gap);
+        expect((await foot(page)).spare, "the line holds no empty height").toBe(0);
+        await page.getByRole("button", { name: "Session options" }).click();
+        await page.getByRole("menuitem", { name: /^Summary/ }).click();
+        await expect(page.locator('.sum-line[data-field="tokens"] dd')).toHaveText(`${inn} in, ${out} out`);
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
 // --- a task's output box: a new read leaves the reader where they are ---
 
 /** `line 000 …` to `line 0nn …`, as a cell prints them, one of them per `[from, to)`. */
@@ -6792,6 +6944,247 @@ test("files panel preview: a long name wraps and is shown whole with every marke
         expect(errors).toEqual([]);
         await page.context().close();
     }
+});
+
+// --- the file viewer's bar: previous and next at the left, and the file's own ⋮ menu beside Close ---
+
+const BAR_LONG = `b ${"quarterly sales by region ".repeat(6)}.txt`;
+const barTree = () => [{ name: "agent", children: [
+    ...["a.txt", BAR_LONG, "c.txt"].map((name) => ({ name, size: 10, mtimeMs: 1795100000000, preview: { text: `body of ${name[0]}\n` } })),
+    { name: "keep", children: [] },
+] }];
+/** A session's files set to `tree`, the panel open at `agent/`, and the viewer opened on `name` by its row. */
+async function viewing(name, { viewport = DESKTOP, touch = false, tree = barTree() } = {}) {
+    const opened = await open(viewport, `#/s/${encodeURIComponent(CHAT)}`, touch ? { "view.files": true } : null, touch);
+    const { page } = opened;
+    await page.evaluate(([k, t]) => { globalThis.__chatFake.setFiles(k, t); globalThis.__chatFake.filesChanged(k); }, [CHAT, tree]);
+    if (!touch) await openFilesPanel(page);
+    await page.locator(".fp-row", { hasText: "agent" }).locator(".tri")[touch ? "tap" : "click"]();
+    await page.locator(".fp-row", { hasText: name })[touch ? "tap" : "dblclick"]();
+    const viewer = page.locator(".chat-overlay-named");
+    await expect(viewer.locator(".chat-overlay-name")).toHaveText(name);
+    return { ...opened, viewer, name: viewer.locator(".chat-overlay-name"), body: viewer.locator(".chat-overlay-body"), more: viewer.locator(".chat-overlay-more button") };
+}
+const menuItems = (page) => page.locator(".fp-menu .chat-menu-item");
+const pick = (page, label) => menuItems(page).filter({ hasText: label }).click();
+
+test("files viewer: previous and next are left of the name and neither moves from a short name to a very long one", async () => {
+    const { page, viewer, errors } = await viewing("a.txt");
+    const look = () => viewer.locator(".chat-overlay-bar").evaluate((el) => [".chat-preview-steps", ".chat-overlay-name", ".chat-overlay-more", ".chat-overlay-ctl > button"].map((s) => { const r = el.querySelector(s).getBoundingClientRect(); return { x: Math.round(r.x), right: Math.round(r.right), y: Math.round(r.y) }; }));
+    await expect(viewer.locator(".chat-overlay-more button")).toHaveCount(1);
+    const [steps, name, more, close] = await look();
+    expect(steps.right, "the steps end before the name starts").toBeLessThanOrEqual(name.x);
+    expect(steps.x).toBeLessThan(20);
+    expect(more.right, "the ⋮ is directly left of Close").toBeLessThanOrEqual(close.x);
+    expect(close.x - more.right).toBeLessThan(16);
+    await viewer.getByRole("button", { name: "Next file" }).click();
+    await expect(viewer.locator(".chat-overlay-name")).toHaveText(BAR_LONG);
+    await expect(viewer.locator(".chat-overlay-more button")).toHaveCount(1);
+    const [steps2, , more2, close2] = await look();
+    expect([steps2, more2, close2]).toEqual([steps, more, close]);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files viewer: the ⋮ holds the same items as the file's row in the files panel, for a file of the agent's and an attached one, on every kind of runtime", async () => {
+    const ALL = ["Hide from the model", "Rename…", "Move to…", "Download", "Delete…"];
+    // what the runtime may do, and the whole list for each file; no list is no button, in the row and in the viewer
+    const shapes = [
+        { what: "it manages and reads files", caps: {}, agent: ALL, attached: ["Hide from the model", "Download", "Delete…"] },
+        { what: "it manages no files", caps: { manageFiles: false }, agent: ["Hide from the model", "Download"], attached: ["Hide from the model", "Download"] },
+        { what: "it neither manages nor reads files", caps: { manageFiles: false, readFiles: false }, agent: ["Hide from the model"], attached: ["Hide from the model"] },
+        { what: "it lists without detail, as over a hub", caps: {}, hub: true, agent: null, attached: null },
+    ];
+    for (const shape of shapes) for (const folder of ["agent", "attached"]) await test.step(`${shape.what}: ${folder}`, async () => {
+        const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
+        await page.evaluate(([caps, hub]) => {
+            const fake = globalThis.__chatFake;
+            fake.setRuntime("laptop", { capabilities: { ...fake._runtimes.find((r) => r.id === "laptop").capabilities, ...caps } });
+            if (hub) fake.filesDetail = false;
+        }, [shape.caps, !!shape.hub]);
+        await openFilesPanel(page);
+        const file = folder === "attached" ? "notes.txt" : "out.json", expected = shape[folder];
+        await page.locator(`.fp-body [data-sel='${folder}'] .tri`).click();
+        const button = page.locator(".fp-row", { hasText: file }), row = page.locator(".fp-body .fp-row-wrap", { hasText: file });
+        await button.hover();
+        let label = null;
+        if (expected) {
+            await row.locator(".fp-more-btn").click();
+            await expect(menuItems(page)).toHaveText(expected);
+            label = await row.locator(".fp-more-btn").getAttribute("aria-label");
+            await page.keyboard.press("Escape");
+        } else await expect(page.locator(".fp-more-btn")).toHaveCount(0);
+        await button.dblclick();
+        await expect(page.locator(".chat-overlay-named .chat-overlay-name")).toHaveText(file);
+        await expect(page.locator(".chat-overlay-named .chat-overlay-body")).not.toBeEmpty();
+        const more = page.locator(".chat-overlay-more button");
+        if (expected) {
+            await expect(more).toHaveAttribute("aria-label", label);
+            await more.click();
+            await expect(menuItems(page)).toHaveText(expected);
+        } else await expect(more).toHaveCount(0);
+        expect(errors).toEqual([]);
+        await page.close();
+    });
+});
+
+test("files viewer: Rename and Move from the ⋮ keep the viewer on the file under its new name and place", async () => {
+    const { page, viewer, name, body, more, errors } = await viewing("a.txt");
+    await more.click();
+    await pick(page, "Rename…");
+    const field = viewer.getByRole("textbox", { name: "Rename" });
+    await expect(field).toBeFocused();
+    await field.fill("z.txt");
+    await field.press("Enter");
+    await expect(name).toHaveText("z.txt");
+    await expect(body).toContainText("body of a");
+    await expect(more).toHaveAttribute("aria-label", "Options for z.txt");
+    await expect(more).toBeFocused();
+    await more.click();
+    await pick(page, "Move to…");
+    const dialog = page.getByRole("dialog", { name: /^Move/ });
+    await dialog.getByRole("combobox").fill("agent/keep");
+    await dialog.getByRole("button", { name: "Move", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(more).toHaveAttribute("aria-label", "Options for z.txt");
+    await expect(body).toContainText("body of a");
+    await expect(name).toHaveText("z.txt");
+    expect(await page.evaluate(() => globalThis.__chatFake.commands.filter((c) => c.type === "files.rename").map((c) => [c.from, c.to]))).toEqual([["agent/a.txt", "agent/z.txt"], ["agent/z.txt", "agent/keep/z.txt"]]);
+    await expect(viewer.getByText("no longer listed")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files viewer: Delete goes to the next file, else the previous, else closes", async () => {
+    const { page, viewer, name, body, more, errors } = await viewing(BAR_LONG);
+    const remove = async () => {
+        await more.click();
+        await pick(page, "Delete…");
+        await page.getByRole("alertdialog").getByRole("button", { name: "Delete", exact: true }).click();
+        await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    };
+    await remove();
+    await expect(name).toHaveText("c.txt");
+    await expect(body).toContainText("body of c");
+    await expect(more).toBeFocused();
+    await remove();
+    await expect(name).toHaveText("a.txt");
+    await expect(body).toContainText("body of a");
+    await remove();
+    await expect(viewer).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files viewer: Esc closes the menu, then the dialog, then the viewer, and no arrow steps under either", async () => {
+    const { page, viewer, name, more, errors } = await viewing("a.txt");
+    await more.click();
+    await expect(menuItems(page).first()).toBeVisible();
+    await page.keyboard.press("ArrowRight");
+    await expect(name).toHaveText("a.txt");
+    await page.keyboard.press("Escape");
+    await expect(menuItems(page)).toHaveCount(0);
+    await expect(viewer).toHaveCount(1);
+    await expect(more).toBeFocused();
+    for (const [item, role] of [["Delete…", "alertdialog"], ["Move to…", "dialog"]]) {
+        await more.click();
+        await pick(page, item);
+        const dialog = page.locator(`.chat-dialog[role="${role}"]`);
+        await expect(dialog).toBeVisible();
+        // drawn over the viewer: what is at the card's middle is the card
+        expect(await dialog.evaluate((el) => { const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })).toBe(true);
+        await dialog.getByRole("button", { name: "Cancel" }).focus();
+        await page.keyboard.press("ArrowRight");
+        await expect(name).toHaveText("a.txt");
+        await page.keyboard.press("Escape");
+        await expect(dialog).toHaveCount(0);
+        await expect(viewer).toHaveCount(1);
+        await expect(more).toBeFocused();
+    }
+    await page.keyboard.press("Escape");
+    await expect(viewer).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files viewer: Hide from the model ends the text with the same sentence, and the ⋮ goes", async () => {
+    const { page, viewer, body, more, errors } = await viewing("a.txt");
+    await more.click();
+    await pick(page, "Hide from the model");
+    await expect(body).toHaveText("This file is hidden from the model now.");
+    await expect(more).toHaveCount(0);
+    await expect(viewer).toHaveCount(1);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files viewer: a sent file's chip, with the files panel never opened, has the ⋮, and Download and Delete work from it", async () => {
+    const { page, errors } = await sentFiles([["sent.txt", "the sent text\n"]]);
+    await page.getByRole("button", { name: "Open sent.txt" }).click();
+    const viewer = page.getByRole("dialog", { name: "File sent.txt" });
+    await expect(page.locator(".fp")).toHaveCount(0);
+    await expect(viewer).toContainText("the sent text");
+    expect(await attachedListings(page), "the press's listing is all the ⋮ is decided from").toBe(1);
+    const more = viewer.locator(".chat-overlay-more button");
+    await more.click();
+    await expect(menuItems(page)).toHaveText(["Hide from the model", "Download", "Delete…"]);
+    const [download] = await Promise.all([page.waitForEvent("download"), pick(page, "Download")]);
+    expect(download.suggestedFilename()).toBe("sent.txt");
+    await more.click();
+    await pick(page, "Delete…");
+    await page.getByRole("alertdialog").getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(viewer).toHaveCount(0);
+    await expect(page.locator(".file-pill-gone")).toHaveCount(1);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files viewer: a file in a folder on disk has no ⋮, its room held beside the switch", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
+    await page.evaluate((k) => { const host = globalThis.__chatFake; host.setRoots(k, [{ name: "work", children: ["a.txt", "b.txt"].map((name) => ({ name, size: 5, preview: { text: "on disk\n" } })) }]); host.filesChanged(k); }, CHAT);
+    await openFilesPanel(page);
+    await page.locator(".fp-root").click();
+    await page.locator(".fp-root-menu").getByText("work", { exact: true }).click();
+    await page.locator(".fp-row", { hasText: "a.txt" }).dblclick();
+    const viewer = page.locator(".chat-overlay-named");
+    await expect(viewer.locator(".chat-overlay-body")).toContainText("on disk");
+    await expect(viewer.getByRole("button", { name: /^Options for/ })).toHaveCount(0);
+    expect(await viewer.locator(".chat-overlay-more").evaluate((el) => el.getBoundingClientRect().width)).toBe(34);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files viewer: the ⋮'s tip goes when its menu opens, so it covers no row", async () => {
+    const { page, more, errors } = await viewing("a.txt");
+    const tip = page.locator(".cursor-tip");
+    await more.hover();
+    await expect(tip).toHaveText("Options for a.txt");
+    await more.click();
+    await expect(page.locator(".fp-menu")).toBeVisible();
+    await expect(tip).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files viewer on a phone: the arrows are at the left of the control row, the ⋮ beside Close, the name on its own row, and the menu is on screen", async () => {
+    const { page, viewer, more, errors } = await viewing(BAR_LONG, { viewport: PHONE, touch: true });
+    const box = async (s) => viewer.locator(s).boundingBox();
+    await expect(more).toHaveCount(1);
+    const [steps, name, m, close] = [await box(".chat-preview-steps"), await box(".chat-overlay-name"), await box(".chat-overlay-more"), await box(".chat-overlay-ctl > button")];
+    expect(steps.x).toBeLessThan(20);
+    expect(name.y, "the name is under the control row").toBeGreaterThanOrEqual(steps.y + steps.height);
+    expect(steps.x + steps.width).toBeLessThanOrEqual(m.x);
+    expect(m.x + m.width).toBeLessThanOrEqual(close.x);
+    expect(Math.abs(m.y - steps.y)).toBeLessThan(4);
+    const mid = (b) => b.y + b.height / 2, dots = await more.boundingBox();
+    expect(Math.abs(mid(dots) - mid(close)), "the ⋮ and Close stand on one line").toBeLessThan(1);
+    expect(close.x + close.width).toBeLessThanOrEqual(PHONE.width);
+    await more.tap();
+    const menu = await page.locator(".fp-menu").boundingBox();
+    expect(menu.x).toBeGreaterThanOrEqual(0);
+    expect(menu.x + menu.width).toBeLessThanOrEqual(PHONE.width);
+    expect(errors).toEqual([]);
+    await page.context().close();
 });
 
 // --- narrow width (a desktop browser's split view, ~460px): header buttons are round, a full-screen panel closes with a button, a submenu does not move the page ---
@@ -9944,10 +10337,10 @@ test("a runtime restart that lost the person's answer brings the answers of the 
 
 // --- the line under the composer at a narrow width ---
 
-/** A chat whose counts are long, open under a mouse at `vp`: the page, its errors and the line under its composer. */
+/** A chat whose counts are long, open under a mouse at `vp` in the dev view, which draws them: the page, its errors and the line under its composer. */
 async function longCounts(vp) {
     const hash = "f0110413", key = `laptop:${hash}`;
-    const { page, errors } = await open(vp);
+    const { page, errors } = await open(vp, undefined, { "view.calm": false });
     await page.evaluate(([k, h]) => globalThis.__chatFake.addSession({ id: { runtime: "laptop", hash: h }, kind: "chat", status: "done", createdTs: Date.now(), lastTs: Date.now(), pendingApprovals: 0, saved: true, task: "Long count" }), [key, hash]);
     const emit = (e) => page.evaluate(([k, h, ev]) => globalThis.__chatFake.emit(k, { id: `${h}-0`, ts: Date.now(), save: true, session: { hash: h, turn: 0 }, ...ev }), [key, hash, e]);
     await emit({ kind: "chat", streaming: false, request: { model: "a-cloud-model", extend: null, messages: [{ role: "user", content: "hello" }], images: null, toolIds: null, schema: false, think: null, maxTokens: null }, config: { system: null, model: "a-cloud-model", think: null, schema: false, toolIds: null, maxTokens: null, save: true } });
