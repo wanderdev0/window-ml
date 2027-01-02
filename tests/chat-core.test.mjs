@@ -3,6 +3,7 @@
 // cursors, so these exercise what a local or hub host will send (docs/spec/SESSION_CONTRACT.md).
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { SessionFeed } from "../src/chat/session-feed.ts";
 import { ChatStore } from "../src/chat/chat-store.ts";
 import { CompositeHost } from "../src/chat/composite-host.ts";
@@ -990,6 +991,41 @@ test("view prefs: group-all is ON unless this device turned it off, and it write
     setGroupAll(true);
     assert.equal(groupAllTools.value, true);
     assert.equal(prefs.all.get(GROUP_ALL_KEY), true, "written back, so the next load opens the same way");
+});
+
+// --- a failed command's notice: plain for an ordinary refusal, red for what broke ---
+
+test("a command the runtime answered and did not do is told in the plain note; one that broke, was not reached or is not allowed is red", () => {
+    const src = fs.readFileSync(new URL("../src/session/session-host.ts", import.meta.url), "utf8");
+    const codes = /interface CommandError \{[\s\S]*?\n    code: ([^;]+);/.exec(src)[1].match(/[a-z-]+/g);
+    const store = new ChatStore(new FakeHost({ runtimes: [], sessions: [] }));
+    const said = Object.fromEntries(codes.map((code) => {
+        store.notices.value = [];
+        store.notifyFailure({ code, message: "m" });
+        return [code, store.notices.value[0]?.tone ?? "nothing said"];
+    }));
+    assert.deepEqual(said, {
+        unsupported: "info", "not-found": "info", invalid: "info", conflict: "info",
+        forbidden: "error", unavailable: "error", failed: "error", aborted: "nothing said",
+    });
+    store.notices.value = [];
+    store.notifyFailure({ code: "a-code-of-a-newer-runtime", message: "m" });
+    assert.equal(store.notices.value[0].tone, "error", "a code this page does not know");
+});
+
+// guards: src/chat/session-groups-ui.tsx addToGroup, openNewGroup
+test("a full group, and the most groups, are told in the plain note, and nothing changes", async () => {
+    const { addToGroup, openNewGroup, TOO_MANY_GROUPS, TOO_MANY_MEMBERS } = await import("../src/chat/session-groups-ui.tsx");
+    const { MAX_GROUPS, MAX_MEMBERS } = await import("../src/chat/session-groups.ts"), { sessionGroups } = await import("../src/chat/view-mode.tsx");
+    const store = new ChatStore(new FakeHost({ runtimes: [], sessions: [] })), before = sessionGroups.value;
+    const group = (i, members) => ({ id: `g${i}`, name: `n${i}`, color: "blue", keys: Array.from({ length: members }, (_, k) => `r:${i}-${k}`) });
+    const told = (act) => { const kept = sessionGroups.value; store.notices.value = []; act(); assert.equal(sessionGroups.value, kept); return store.notices.value.map((n) => [n.text, n.tone]); };
+    try {
+        sessionGroups.value = [group(0, MAX_MEMBERS)];
+        assert.deepEqual(told(() => addToGroup(store, "r:one-more", "g0")), [[TOO_MANY_MEMBERS, "info"]]);
+        sessionGroups.value = Array.from({ length: MAX_GROUPS }, (_, i) => group(i, 1));
+        assert.deepEqual(told(() => openNewGroup(store, "r:one-more")), [[TOO_MANY_GROUPS, "info"]]);
+    } finally { sessionGroups.value = before; }
 });
 
 // --- the send hint retires once this device has shown it knows the keys ---

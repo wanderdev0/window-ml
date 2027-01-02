@@ -67,6 +67,12 @@ export function failureText({ code, message }: CommandError): string | null {
     return bare ? message : `${FAILURE[code as keyof typeof FAILURE] ?? "Failed"}${message ? `: ${message}` : ""}`;
 }
 
+/** The tone of a failed command's notice. A command the runtime answered and did not do is an ordinary refusal, told in the plain note; red is for what broke, cannot be reached or is not allowed. */
+const FAILURE_TONE: Record<CommandError["code"], Notice["tone"]> = {
+    conflict: "info", unsupported: "info", "not-found": "info", invalid: "info",
+    failed: "error", unavailable: "error", forbidden: "error", aborted: "error",
+};
+
 let noticeSeq = 0;
 /** How many pages the store fetches on its own to find a session's start, before leaving it to the reader. */
 const AUTO_PAGES = 5;
@@ -811,7 +817,7 @@ export class ChatStore {
     /** The page's notice for a failed command, for a caller that sent it quietly; a command abandoned says nothing. */
     notifyFailure(error: CommandError): void {
         const text = failureText(error);
-        if (text !== null) this.notify(text, "error");
+        if (text !== null) this.notify(text, FAILURE_TONE[error.code] ?? "error");
     }
 
     /** Show a notice. */

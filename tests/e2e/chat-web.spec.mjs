@@ -1792,7 +1792,7 @@ test("desktop: a row's menu pins a session to the top, and deletes one only afte
     await page.evaluate(() => { globalThis.__chatFake.handlers["session.pin"] = () => ({ ok: false, error: { code: "conflict", message: "at most 100 sessions can be pinned; unpin one first" } }); });
     await menuOf(CAPPED).click();
     await page.getByRole("menuitem", { name: "Pin to the top" }).click();
-    await expect(page.locator(".chat-notice.error")).toContainText("at most 100 sessions can be pinned");
+    await expect(page.locator(".chat-notice:not(.error)")).toContainText("at most 100 sessions can be pinned");
     await expect(page.locator(".chat-pinned").locator(`.chat-row[data-session="${CAPPED}"]`)).toHaveCount(0);
     await page.evaluate(() => { delete globalThis.__chatFake.handlers["session.pin"]; });
 
@@ -3140,7 +3140,7 @@ test("a session's model is at the top of its page and switches it; a runtime or 
         await page.evaluate(() => { globalThis.__chatFake.handlers["session.model"] = () => ({ ok: false, error: { code: "unsupported", message: "the page script owns this session's model" } }); });
         await pill().click();
         await list.getByRole("option", { name: "qwen3:32b" }).click();
-        await expect(page.locator(".chat-notice.error")).toContainText("the page script owns");
+        await expect(page.locator(".chat-notice:not(.error)")).toContainText("the page script owns");
         await pill().click();
         await expect(list.getByRole("note")).toContainText("belongs to the page script");
         await expect(list.getByRole("option").first()).toHaveAttribute("aria-disabled", "true");
@@ -7742,7 +7742,7 @@ test("desktop: 30 groups that draw nothing fill the bound; New group says so, an
     await page.getByRole("menuitem", { name: "Add to group…" }).click();
     await expect(page.getByRole("menuitemcheckbox", { name: /Ghost 0/ })).toContainText("not in the list");
     await page.getByRole("menuitem", { name: "New group…" }).click();
-    await expect(page.locator(".chat-notice.error")).toContainText("at most 30 groups");
+    await expect(page.locator(".chat-notice:not(.error)")).toContainText("at most 30 groups");
     await expect(page.getByLabel("Group name")).toHaveCount(0);
     await menuOf(CHAT).click();
     await page.getByRole("menuitem", { name: "Add to group…" }).click();

@@ -24,7 +24,7 @@ export const TOO_MANY_MEMBERS = `A group holds at most ${MAX_MEMBERS} sessions. 
 
 /** Open the dialog that makes a new group around session `key`; at the most groups, say so instead. */
 export function openNewGroup(store: ChatStore, key: string): void {
-    if (groupsFull(sessionGroups.value)) { store.notify(TOO_MANY_GROUPS, "error"); return; }
+    if (groupsFull(sessionGroups.value)) { store.notify(TOO_MANY_GROUPS); return; }
     naming.value = { mode: "new", key };
 }
 
@@ -36,7 +36,7 @@ export const GroupDot = ({ color }: { color: string }) => <span class="sg-dot" a
 
 /** Put session `key` in group `id` at the end, or at place `at` among `shown` (the keys the group is drawing). */
 export function addToGroup(store: ChatStore, key: string, id: string, shown: readonly string[] = [], at?: number): void {
-    if (groupFull(sessionGroups.value, id, key)) { store.notify(TOO_MANY_MEMBERS, "error"); return; }
+    if (groupFull(sessionGroups.value, id, key)) { store.notify(TOO_MANY_MEMBERS); return; }
     editGroups((g) => joinGroup(g, id, key, shown, at));
 }
 
