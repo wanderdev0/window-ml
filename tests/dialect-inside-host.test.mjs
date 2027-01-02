@@ -69,6 +69,7 @@ async function run(code, { pyInside, cfg = {}, local = {}, external = false, arg
 test("a cell the sandbox runs inside the dialect is the call's result with no card, approved as sandbox, and never runs on the full path", T, async () => {
     const r = await run("return 1 + 1", { pyInside: (msg) => ({ ok: true, value: msg.code === "pass" ? null : "INSIDE 2", stdout: "" }) });
     assert.deepEqual(r.inside.map((m) => m.code), ["pass", "return 1 + 1"], "the probe, then the cell, both inside");
+    assert.deepEqual(r.inside.map((m) => m.probe), [true, undefined], "only the probe says it is one: it takes no loss or restored line (tests/python-snapshot-offscreen.test.mjs)");
     assert.equal(r.asked.length, 0, "no card");
     assert.equal(r.full.length, 0, "nothing ran on the full path");
     assert.equal(r.done.approval, "sandbox");

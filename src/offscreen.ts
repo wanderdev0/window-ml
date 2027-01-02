@@ -295,7 +295,7 @@ defineState({
 });
 let nextId = 1;
 // `worker`: the stamp came from the service worker (not a content script), so the cell's start may be told for it (PY_STARTED `client`).
-type WireStamp = { client: string; run: string | null; worker?: true };
+type WireStamp = { client: string; run: string | null; worker?: true; probe?: true };
 // `cell` names a worker-hosted run's LEASED cell (the service worker's id for it, py-lease.ts): its start is told to the
 // service worker, its cap is the detached ceiling, its output is kept in `ring` for `task tail`, and a cancel reaches it
 // by that id. `stopOnStart` is a cancel that came before the cell started, done when it does. `cancel` answers that
@@ -773,8 +773,10 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
                 runNsVars.set(runId, { id: result.bench.id, vars: result.bench.vars.map(({ name, type }) => ({ name, type })) });
                 if (entry.principal) (runPrincipals.get(runId) ?? runPrincipals.set(runId, new Set()).get(runId)!).add(entry.principal);
             }
-            // A cell refused as outside the dialect is discarded and asked again outside it: the line waits for that one.
-            const loss = (result as { notInDialect?: string }).notInDialect ? undefined : nsLoss.get(runId);
+            // A cell refused as outside the dialect is discarded and asked again outside it: the line waits for that one. So
+            // it does past the service worker's own probe of the sandbox, whose answer no model reads.
+            const unread = !!(result as { notInDialect?: string }).notInDialect || entry.wire.probe === true;
+            const loss = unread ? undefined : nsLoss.get(runId);
             if (loss) {
                 nsLoss.delete(runId);
                 const line = nsResetLine(loss.at, loss.reason);
@@ -782,7 +784,7 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
                 Object.assign(result, { stdout: result.stdout ? `${line}\n${result.stdout}` : line, nsReset: line, nsResetAt: loss.at });
             }
             // The same for a state that came back: told once, by the first cell that runs (PYTHON_SNAPSHOT.md, Conditions 4).
-            const back = (result as { notInDialect?: string }).notInDialect ? undefined : restoredNs.get(runId);
+            const back = unread ? undefined : restoredNs.get(runId);
             if (back) {
                 restoredNs.delete(runId);
                 const line = restoredLine(back);
@@ -1279,7 +1281,7 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     // on each `ML_CALL`; the worker is told only `wire: true` + the run id (LANE_1_PR2_DESIGN.md).
     // The listener's sender check comes first; these hold if a handler is ever called another way.
     const wireStamp: WireStamp | undefined = msg.wire && typeof msg.wire.client === "string"
-        ? { client: String(msg.wire.client), run: msg.wire.run ?? null, ...(!sender.tab ? { worker: true as const } : {}) }
+        ? { client: String(msg.wire.client), run: msg.wire.run ?? null, ...(!sender.tab ? { worker: true as const } : {}), ...(!sender.tab && msg.probe === true ? { probe: true as const } : {}) }
         : undefined;
     // A KEEP (py-reap.ts) is a live turn's, on its own worker: only a cell of a worker-hosted run carries one.
     // Only the service worker may arm one, and only for a turn `PY_DELETE_RUN` has not ended: its cell says so with `turnLive`
@@ -1328,7 +1330,7 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
                 // A cell's edits as diffs (FILE_ATTACHMENTS.md): only the service worker asks, and only for its run's own cell.
                 msg.edits === true && ownLive && sender.id === chrome.runtime.id);
             if (w) noteWheels(w, sent, !(r as { installFailed?: boolean }).installFailed);
-            if (state?.on && r.notInDialect) snapshots.uncount(wireStamp!.run!);
+            if (state?.on && (r.notInDialect || wireStamp!.probe)) snapshots.uncount(wireStamp!.run!);
             const told = await storeReturnedTable(r, msg.valueBudget);   // a copy of the result, so its `ml.vars` relay follows it
             const cellVars = varsOfResult.get(r);
             if (cellVars) varsOfResult.set(told, cellVars);

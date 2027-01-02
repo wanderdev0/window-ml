@@ -240,6 +240,9 @@ export interface PythonCaller {
      *  `mode`"): a run the worker drives trying it before its own gate. Honoured only with `runGated`. A cell outside
      *  comes back as `notInDialect` and nothing it did is kept. */
     inside?: boolean;
+    /** The worker's own empty cell, asking only what the sandbox can do (`pythonDialectReady`): no model reads its answer, so
+     *  the offscreen document keeps the run's loss or restored line for the next cell. Set only by worker code. */
+    probe?: boolean;
     /** The caller's record of page tool answers cut before the cell received them (page-tool-text.ts), kept on its wire client. */
     cuts?: import("./page-tool-text").AnswerCuts;
     /** The compiles of the step the cell runs in, kept on its wire client: what gives it `ml.view.compile` (sw-ml-view.ts).
@@ -434,7 +437,7 @@ export async function runPython(payload: any, requestId: string | undefined, cal
     // The lift, only for the exact code the person approved, and only outside the dialect (an inside cell needs none).
     const bridges = outside && caller.bridges === true && !!caller.pyCodeOk?.(String(payload?.code ?? ""));
     if (keep && !keptRuns.has(caller.wireRun!)) { keptRuns.add(caller.wireRun!); recordRunLog(caller.wireRun!, { subsystem: "python", kind: "keep" }); }
-    const run = { type: "PY_RUN", principal, ...(wire ? { wire: { client: wire.handle, run: caller.wireRun ?? null } } : {}), ...(valueBudget ? { valueBudget } : {}), code: payload?.code, image: payload?.image ?? null, hardened: true, stream: !!streamId, streamId, ...(noTimeout ? { noTimeout: true } : {}), ...(payload?.env ? { env: true } : {}), ...(complete ? { complete } : {}), ...(persist ? { persist: true } : {}), ...(benchReset ? { benchReset: true } : {}), ...(inside ? { inside: true } : {}), ...(keep ? { keep: true } : {}), ...(bridges ? { bridges: true } : {}), ...(caller.edits && caller.wireRun && caller.runGated && !complete ? { edits: true } : {}), ...(cell ? { cell, ...(typeof caller.detachedMaxMs === "number" ? { detachedMaxMs: caller.detachedMaxMs } : {}) } : {}) };
+    const run = { type: "PY_RUN", principal, ...(wire ? { wire: { client: wire.handle, run: caller.wireRun ?? null } } : {}), ...(valueBudget ? { valueBudget } : {}), code: payload?.code, image: payload?.image ?? null, hardened: true, stream: !!streamId, streamId, ...(noTimeout ? { noTimeout: true } : {}), ...(payload?.env ? { env: true } : {}), ...(complete ? { complete } : {}), ...(persist ? { persist: true } : {}), ...(benchReset ? { benchReset: true } : {}), ...(inside ? { inside: true } : {}), ...(caller.probe ? { probe: true } : {}), ...(keep ? { keep: true } : {}), ...(bridges ? { bridges: true } : {}), ...(caller.edits && caller.wireRun && caller.runGated && !complete ? { edits: true } : {}), ...(cell ? { cell, ...(typeof caller.detachedMaxMs === "number" ? { detachedMaxMs: caller.detachedMaxMs } : {}) } : {}) };
     // The packages the run installed (python_install) ride every cell of its own worker, which unpacks the ones it lacks.
     if (caller.wireRun && principal === `run:${caller.wireRun}` && !complete) {
         const installs = await runInstalls(caller.wireRun).catch(() => []);

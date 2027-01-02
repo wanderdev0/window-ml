@@ -357,7 +357,7 @@ export function pythonDialectReady(runId: string): Promise<string> {
     const ctx = runs.get(runId);
     if (!ctx) return Promise.resolve("the run's tools are not built here");
     return pyDialectReady ??= runPython({ code: "pass" }, `wpy-${crypto.randomUUID()}`, {
-        ownSurface: false, tabId: ctx.tabId, disclose: false, untrusted: async () => true, runGated: true, inside: true, wireRun: ctx.runId, tabUrl: ctx.tabUrl,
+        ownSurface: false, tabId: ctx.tabId, disclose: false, untrusted: async () => true, runGated: true, inside: true, probe: true, wireRun: ctx.runId, tabUrl: ctx.tabUrl,
     }).then((r) => {
         const why = (r.data as { notInDialect?: unknown; marked?: unknown } | undefined)?.notInDialect;
         if (r.error !== undefined) { pyDialectReady = null; return `the sandbox did not answer (${r.error})`; }

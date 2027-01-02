@@ -79,6 +79,23 @@ test("a restored worker of a marked image takes no inside cell, and no worker is
     assert.match((await finish(await cell("m"))).stdout, /^Python names restored as of \S+\. Files/, "the line waits for the cell that runs, and the refused try is not a cell since the save");
 });
 
+test("the worker's own probe of the sandbox takes neither line, and is not a cell since the save", async () => {
+    await savedRun("p1");
+    const c = await cell("p1", { probe: true });
+    c.w.reply({ id: last(c.w).id, ok: true, stdout: "", restore: { restored: true } });
+    await settle();
+    const probe = await finish(c);
+    assert.equal(probe.stdout, ""); assert.equal(probe.nsRestored, undefined);
+    assert.match((await finish(await cell("p1"))).stdout, /^Python names restored as of \S+\. Files/);
+
+    const lost = await cell("p2", { state: undefined });
+    await finish(lost); await idle(lost.w);
+    const again = await finish(await cell("p2", { state: undefined, probe: true }));
+    assert.equal(again.stdout, ""); assert.equal(again.nsResetAt, undefined);
+    assert.match((await finish(await cell("p2", { state: undefined }), { stdout: "1" })).stdout, /^namespace reset at \S+: idle/);
+    assert.equal((await finish(await cell("p2", { state: undefined }), { stdout: "2" })).stdout, "2");
+});
+
 test("two cells sent together keep their order behind one restore", async () => {
     await savedRun("o");
     const a = await cell("o", { code: "1" }), b = await cell("o", { code: "2" });
