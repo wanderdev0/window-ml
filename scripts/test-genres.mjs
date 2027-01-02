@@ -442,6 +442,7 @@ const GENRES = {
             "review-media.test.mjs",
             "worker-media.test.mjs",
             "worker-verify.test.mjs",
+            "look-held-image.test.mjs",
             "worker-vision-host.test.mjs",
             "worker-vision.test.mjs",
         ],

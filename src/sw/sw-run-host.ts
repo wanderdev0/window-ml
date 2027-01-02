@@ -128,7 +128,7 @@ import { EMPTY_TEXT } from "../tools/tool-answer";
 import { GATED_BUILTINS, pageRealm } from "../tools/tool-registry";
 import { runJsCell, endJsRun } from "./sw-js-run";
 import { formatReadonlyExec } from "../agent/approval";
-import { isNoTab, needsPage, noPageText, NO_TAB, offNoTab, missingInSandbox, namesPage, noTabExecFsReads, noTabExecMissing, noTabExecNoPage, noTabExecOnly as noTabExecOnlyWrap, type NoTabExecOffer, type NoTabSurvey } from "./no-tab";
+import { isNoTab, looksOffPage, namesOffPage, needsPage, noPageText, NO_TAB, offNoTab, missingInSandbox, namesPage, noTabExecFsReads, noTabExecMissing, noTabExecNoPage, noTabExecOnly as noTabExecOnlyWrap, type NoTabExecOffer, type NoTabSurvey } from "./no-tab";
 import { refreshTaskRow } from "./sw-task-rows";
 import { navigateFromNoTab, NO_TAB_RELATIVE, noTabNavRender, noTabNavTarget } from "./no-tab-nav";
 import { checkVerifyRequest, verifyAsked, verifyVerb, withoutPageVision, workerVerify, VERIFY_REFUSED, VERIFY_WITHHELD, type VerifyOutcome, type WorkerVerify } from "./worker-verify";
@@ -146,7 +146,7 @@ import { pageTurnText } from "../agent-start";
 import { toPageUi } from "./sw-side-panel";
 import { checkInstall, installApproved, installRequest, judgeAnswer, MISMATCH_TEXT, noteInstallOutcome, type PkgCheck } from "./sw-pkg-install";
 import { coveredNow, PRIVACY_REFUSAL, PrivacyRefused, privacyRefusal, tabCovered } from "./sw-privacy";
-import { runCovered, runCoveredNow, shownUrl, warmRunCover } from "./run-covered";
+import { runCovered, runCoveredNow, shownUrl, warmRunCover, whileUncovered } from "./run-covered";
 import { keptAskValues } from "./sw-ask-values";
 import { changeJsNames, jsNameCopies, jsNamesKey, jsNames } from "./sw-js-names";
 import { touchJsNames, usingJsNames } from "./sw-js-idle";
@@ -1069,15 +1069,18 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         }
         // Nor anything at all for a run with NO tab (no-tab.ts): a page tool is answered with how the run gets a page, and
         // stays in the tool list so the model learns there is one (TABLESS_RUN.md). The worker's own tools run as ever.
-        if (isNoTab(tabId) && needsPage(payload.name, payload.args, p.tools.some((t) => t.name === payload.name && !!t.remote))) {
-            if (payload.renderOnly || payload.precheck || payload.readonlyTry) throw new Error("the run has no page");
+        const remoteTool = p.tools.some((t) => t.name === payload.name && !!t.remote);
+        const preview = !!(payload.renderOnly || payload.precheck || payload.readonlyTry);
+        if (isNoTab(tabId) && (needsPage(payload.name, payload.args, remoteTool) || (preview && payload.name === "look" && !remoteTool))) {
+            if (preview) throw new Error("the run has no page");
             return { result: noPageText(payload.name, p.tools.some((t) => t.name === "navigate")) };
         }
         // Nor anything to a tab privacy mode covers (PRIVACY_MODE.md, gate 1): the same shape as a run with no tab, answered
         // with the fixed text. The worker's own tools run as ever. `delegateSend` decides again at the send and on the answer.
         // Judged by the run's recorded pages too (`runCovered`), so a stale tab id reaches no tab and no page.
-        if (!isNoTab(tabId) && needsPage(payload.name, payload.args, p.tools.some((t) => t.name === payload.name && !!t.remote)) && await runCovered(runId, tabId)) {
-            if (payload.renderOnly || payload.precheck || payload.readonlyTry) throw new PrivacyRefused("delegate");
+        // `look` is asked in every form, with a tab and without one: an image the run holds may show a page that is covered now.
+        if (((payload.name === "look" && !remoteTool) || (!isNoTab(tabId) && needsPage(payload.name, payload.args, remoteTool))) && await runCovered(runId, tabId)) {
+            if (preview) throw new PrivacyRefused("delegate");
             return { result: privacyRefusal("delegate", { tabId, runId }) };
         }
         // A call built for the page-built run, whose run is the worker's now: built again (`againIfHandedOver`).
@@ -1107,15 +1110,21 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             if (payload.renderOnly || payload.precheck || payload.readonlyTry) payload = { ...payload, args: lookPreviewArgs(payload.args) };
             else {
                 noteLocalStep(runId, payload.name);
-                // Pages of an attached document (the loop drew them, `_images`) are not on the tab: nothing to wait for.
-                const pages = payload.name === "look" && Array.isArray(payload.args?._images);
+                // An image the run holds or an attached document's pages (the loop handed them down) are not on the tab: nothing to wait for.
+                const offPage = payload.name === "look" && looksOffPage(payload.args);
                 // A renderer that died while the tab navigated never re-adopts: say so now, not after the barrier's bound.
-                if (!pages) { await refuseIfCrashed(tabId, { payload }); await navBarrier.whenReady(tabId); }
-                const doc = pages ? null : await topDocument(tabId);
+                if (!offPage) { await refuseIfCrashed(tabId, { payload }); await navBarrier.whenReady(tabId); }
+                const doc = offPage ? null : await topDocument(tabId);
                 const vision = await visionFacts();
-                return payload.name === "look"
-                    ? workerLook(runId, tabId, doc, payload.args, { ...vision, hasTool: offered }, tabUrl, { stopped: turnStopped, late: subTally.addLate })
-                    : workerLocate(runId, tabId, doc, payload.args, { ...vision, hasTool: offered }, tabUrl, { stopped: turnStopped, late: subTally.addLate });
+                if (payload.name === "look") {
+                    const args = payload.args;
+                    // Judged again once the reader answered: a cover that began meanwhile drops what it said.
+                    const seen = await whileUncovered([runId], tabId, () => workerLook(runId, tabId, doc, args, { ...vision, hasTool: offered }, tabUrl, { stopped: turnStopped, late: subTally.addLate }));
+                    if ("covered" in seen) return { result: privacyRefusal("delegate", { tabId, runId }) };
+                    if ("failed" in seen) throw seen.failed;
+                    return seen.ok;
+                }
+                return workerLocate(runId, tabId, doc, payload.args, { ...vision, hasTool: offered }, tabUrl, { stopped: turnStopped, late: subTally.addLate });
             }
         }
         // An attached document's drawn pages never go to the page: its run's `look` is the worker's (files are on worker-built runs only).
@@ -2953,6 +2962,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // `exec` with no tab goes on to the gate (JS_SANDBOX.md): approved, it is the survey's or the JS sandbox's
                     // (`noTabExec` in delegateTool). `needsPage` keeps it a page tool for every other check.
                     : name === "exec" && !p.tools.some((t) => t.name === name && !!t.remote) ? null
+                    // Nor is a `look` at an image the run holds or an attached file: the loop resolves it after this.
+                    : name === "look" && namesOffPage(args) ? null
                     : needsPage(name, args, p.tools.some((t) => t.name === name && !!t.remote)) ? noPageText(name, p.tools.some((t) => t.name === "navigate"))
                     // A navigate from no tab to a URL it cannot go to (a relative one) is refused before any card (no-tab-nav.ts).
                     : name === "navigate" && !noTabNavTarget(String(args.url ?? "")) ? NO_TAB_RELATIVE : null),
