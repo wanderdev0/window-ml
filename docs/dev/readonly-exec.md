@@ -605,6 +605,7 @@ Two parts, either of which alone would leave the other half of the bug:
   any other call "may not have stopped", since an approved exec is the page's own JavaScript and nothing can halt it),
   the rest of that message's calls answer `cancelled` without running, and the run ends. No pointer is minted for a
   stopped call, and its stream fan is closed, so a line or a discard arriving after the step's DONE changes nothing.
+  A call the Stop reached before it was answered neither runs nor asks for approval.
 - **The interpreter halts** (`runAsync`'s `stop`, `evalReadonly`'s `signal`). Once the signal aborts, the driver never
   resumes the generator again, and an await in progress rejects at once. A value a script returns is waited for under
   Stop as an awaited one is (`tests/stopped-call-return.test.mjs`). It throws `Stopped`, a `NotInDialect`, so
