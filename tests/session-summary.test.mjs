@@ -675,7 +675,7 @@ test("files tab: at the limit it says runs cannot write", async () => {
 test("files tab: folders on disk are named, said to be outside the limit, and never listed", async () => {
     const p = await filesPage({ tree: TREE, roots: [{ name: "work", children: [f("huge.iso", 9e9)] }] });
     const disk = p.el.querySelector('[data-part="disk"]').textContent;
-    assert.match(disk, /work.*on disk, not counted in the limit/);
+    assert.match(disk, /Folders on disk.*not counted in the limit.*work/);
     assert.ok(!p.listed().some((c) => c.mount), "no listing names a mount");
     assert.doesNotMatch(p.el.textContent, /huge\.iso|GB/);
     p.done();

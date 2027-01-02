@@ -5757,7 +5757,15 @@ button.sum-files-row:focus-visible { outline: 2px solid var(--accent); outline-o
 .sum-files-name { flex: 0 1 auto; min-width: 4em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sum-files-where { flex: 1 1000 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-faint); font-size: .86em; }
 .sum-files-size { flex: none; margin-left: auto; color: var(--fg-faint); font-size: .86em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+h4.sum-files-h { margin-top: 6px; }
 @media (pointer: coarse) { .sum-files-row, .chat-dialog .sum-files-btn { min-height: 40px; } }
+/* A phone has no room for a file's name and its folder side by side: the folder goes under the name, and both wrap. */
+@media (max-width: 600px) {
+    .sum-files-row.file { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px; row-gap: 0; }
+    .sum-files-row.file .sum-files-name, .sum-files-row.file .sum-files-where { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+    .sum-files-row.file .sum-files-where { grid-column: 2 / -1; grid-row: 2; }
+    .sum-files-row.file .sum-files-size { grid-column: 3; grid-row: 1; }
+}
 /* A BACKGROUND TASK, one per row (task-list.tsx): on the chat page's tasks page and the summary's tasks tab, both surfaces.
    What it runs leads; its kind and where it stands follow on a quiet line. The id, run, step and start time are in the
    row's tip and its detail. */

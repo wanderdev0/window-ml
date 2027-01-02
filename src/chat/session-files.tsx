@@ -110,19 +110,18 @@ export function FilesStatsView({ stats, quotaBytes, mounts = [], largest, onLarg
                                 </>;
                                 // By position: two files may share a shown path.
                                 return <li key={i}>{onOpenFile
-                                    ? <button type="button" class="sum-files-row" onClick={() => onOpenFile(f.path)}>{body}</button>
-                                    : <div class="sum-files-row">{body}</div>}</li>;
+                                    ? <button type="button" class="sum-files-row file" onClick={() => onOpenFile(f.path)}>{body}</button>
+                                    : <div class="sum-files-row file">{body}</div>}</li>;
                             })}</ol> : <p class="sum-files-note">{largest.partial ? "No files were read." : "No files."}</p>}
                         </> : null}
                 </>}
             </section>
             <section class="sum-files-part" data-part="disk" aria-label="Folders on disk">
-                <h3 class="sum-files-h">Folders on disk</h3>
+                <h3 class="sum-files-h">Folders on disk <span>not counted in the limit</span></h3>
                 {mounts.length ? <ul class="sum-files-list">{mounts.map((m) => (
                     <li key={m}><div class="sum-files-row">
                         <span class="sum-files-kind" aria-hidden="true"><IconFolder /></span>
                         <span class="sum-files-name" {...cursorTipPlain(visibleControlsLine(mountLabel(m)), { delayMs: 500, onlyIf: truncated })}><Name text={mountLabel(m)} /></span>
-                        <span class="sum-files-size">on disk, not counted in the limit</span>
                     </div></li>
                 ))}</ul> : <p class="sum-files-note">None mounted.</p>}
             </section>
