@@ -291,11 +291,12 @@ test("a matchAll iterator the PAGE holds is refused by each of them, and keeps i
 
 test("matchAll answers as the engine does for every kind of pattern, and for a regex of the page or of a frame", async () => {
     for (const p of ["/b/g", "'b'", "'.'", "undefined", "null", "", "1", "new RegExp('B', 'gi')", "/(?:)/g"]) await same(`return [..."abc1null".matchAll(${p})].map((m) => [m[0], m.index]);`);
-    await same(`const re = /b/g; re.lastIndex = 2; return [..."abcb".matchAll(re)].map((m) => m.index);`);
     for (const p of ["/b/", "new RegExp('b')"]) await assert.rejects(dialect(`return "abc".matchAll(${p})`), (e) => !readonlyRefused(e) && /non-global/.test(e.message), p);
     const doc = page(), frame = new JSDOM("<p>x</p>", { runScripts: "outside-only" }).window;
     class Sub extends RegExp {}
     for (const re of [/b/g, new Sub("b", "g"), frame.eval("/b/g")]) { doc.re = re; assert.equal(await dialect(`return [..."abcb".matchAll(document.re)].length`, doc), 2); assert.equal(re.lastIndex, 0); }
+    doc.re = Object.assign(/b/g, { lastIndex: 2 });
+    assert.deepEqual([await dialect(`return [..."abcb".matchAll(document.re)].map((m) => m.index)`, doc), doc.re.lastIndex], [[3], 2], "it starts where the regex stands, and leaves it there");
 });
 
 test("a matcher that answers two ways is judged by the one that ran: a getter that gives the engine's once, then the page's", async () => {
