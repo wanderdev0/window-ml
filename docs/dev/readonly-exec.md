@@ -402,7 +402,7 @@ flags are read by the intrinsic accessors, never the object's own. An iterator i
 (`Array.from`, `Object.groupBy` and the collection constructors take neither that nor a `matchAll` iterator), and a call
 that hands back an iterator it did not build returns it as it is, never walked. An iterator the script made is walked
 once, as in JavaScript: a loop left by `break` or `return` leaves the rest for the next walk, and `it.next()` answers.
-Its other methods ask (`it.map`, `it.toArray`). Every walk goes by the intrinsic `next`, never the object's own
+Its other methods ask (`it.map`, `it.toArray`). Every walk of it goes by the intrinsic `next`, never the object's own
 (`taken`, `nextOf`). Printed, returned or given to an `ml` member it is the list of what it has left, which uses nothing
 up. Its place lives as long as the script does: a script that runs again makes its iterators anew, and no name keeps one
 for the next `exec`. An array, a Set, a Map, a string or a DOM list starts an iterator of its own at each walk and stays

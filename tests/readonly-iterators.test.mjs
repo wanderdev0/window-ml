@@ -6,6 +6,7 @@ import assert from "node:assert";
 import { JSDOM } from "jsdom";
 import { evalReadonly, NotInDialect, ResourceStop } from "../src/readonly-exec.ts";
 import { METHODS_BY_KIND } from "../src/readonly-exec/policy.ts";
+import { MAX_COLLECTION } from "../src/readonly-exec/limits.ts";
 import { Stopped } from "../src/readonly-exec.ts";
 import { readonlyRefused } from "../src/agent/approval.ts";
 
@@ -182,8 +183,11 @@ test("PRINTED: a large Map's iterator is charged by its length, each time it is 
 });
 
 test("CAPS: an iterator over more than a collection may hold is stopped by each walk that makes a list of it", async () => {
-    for (const walk of [`[...it]`, `Array.from(it)`, `new Set(it)`, `it`, `[1].concat([...it])`])
-        await assert.rejects(dialect(`const it = Array(50000000).keys(); return ${walk}`), (e) => e instanceof ResourceStop, walk);
+    // The page's list, since the script may not build one so long.
+    const doc = page(); doc.big = Array(MAX_COLLECTION + 1);
+    const walks = ["[...it]", "Array.from(it)", "new Set(it)", "it", "await Promise.all(it)", "(() => { const [...all] = it; return 1 })()", "(() => { const [a, ...rest] = it; return a })()"];
+    for (const walk of walks) await assert.rejects(dialect(`const it = document.big.keys(); return ${walk}`, doc), (e) => e instanceof ResourceStop && e.kind === "collection", walk);
+    assert.equal(await dialect(`const it = document.big.keys(); const [a, b] = it; return b + it.next().value`, doc), 3, "control: what takes a few of it runs");
 });
 
 test("CHARGED: walking an iterator to a list costs at least what copying the list does", async () => {
@@ -199,7 +203,8 @@ test("CHARGED: walking an iterator to a list costs at least what copying the lis
     const walk = (what) => cost(`const a = Array.from({ length: 20000 }); let n = 0; for (let i = 0; i < 40; i++) n += ${what}; return n`);
     const none = await walk("a.length"), copy = await walk("[...a].length"), iterator = await walk("[...a.values()].length");
     assert.ok(copy - none > 40 * 20000 / 1024, `control: a copy is charged: ${copy} against ${none}`);
-    assert.ok(iterator >= copy, `${iterator} against ${copy}`);
+    // The list is made from the iterator, then spread: the walk itself is charged a copy more.
+    assert.ok(iterator - copy > 0.9 * 40 * 20000 / 128, `${iterator} against ${copy}`);
 });
 
 test("PAGE CODE: no walk reaches a next, a Symbol.iterator or a toStringTag the page put on the iterators' prototypes", async () => {
