@@ -6257,6 +6257,69 @@ test("files panel, by touch: a row of a folder on disk is as tall as a row of th
     }
 });
 
+// The longest a list row prints: a ten-character size, a two-digit day and hour, and a name far past the column.
+/** The dock width of the mouse row below: narrower than the table needs on an unfixed build. */
+const LIST_NARROW_DOCK = 340;
+const LIST_LONG = { size: 1048474, mtimeMs: new Date(2026, 10, 28, 12, 58).getTime() };
+const LIST_NAMES = ["calibration-dump-of-the-second-sensor-array-kept-for-the-audit.csv", "photograph-of-the-second-sensor-array-as-it-was-mounted.png"];
+const LIST_FILES = [
+    { name: "agent", children: LIST_NAMES.map((name) => ({ name, ...LIST_LONG })) },
+    { name: "attached", readonly: true, children: [{ name: "a1b2c3d", readonly: true, children: [{ name: LIST_NAMES[0], ...LIST_LONG, turn: 1, readonly: true, hidden: true }] }] },
+];
+/** Open each folder of `LIST_FILES` in the list view and check the table against the panel, and with a mouse the name's tip. */
+async function listStaysInside(page, touch) {
+    await page.evaluate(([k, t]) => { globalThis.__chatFake.setFiles(k, t); globalThis.__chatFake.filesChanged(k); }, [CHAT, LIST_FILES]);
+    for (const folder of ["agent", "attached"]) {
+        const dir = page.locator(`.fp-lrow[data-sel="${folder}"] .fp-name`);
+        await (touch ? dir.tap() : dir.dblclick());
+        const row = page.locator(".fp-lrow.fp-file").first();
+        await expect(row.locator(".fp-size")).toHaveText("1023.9 KiB");
+        if (folder === "attached") await expect(row.locator(".fp-handle")).toHaveText("a1b2c3d");
+        const got = await page.locator(".fp-body").evaluate((body) => ({
+            over: body.scrollWidth - body.clientWidth,
+            right: body.getBoundingClientRect().right,
+            menus: [...body.querySelectorAll(".fp-lrow.fp-file .fp-more-btn")].map((b) => b.getBoundingClientRect().right),
+            name: body.querySelector(".fp-lrow.fp-file .fp-name").getBoundingClientRect().width,
+        }));
+        expect(got.over, `${folder}: the table is wider than the panel by this`).toBe(0);
+        if (folder === "agent") expect(got.menus.length).toBe(LIST_NAMES.length);
+        for (const right of got.menus) expect(right).toBeLessThanOrEqual(got.right);
+        expect(got.name, `${folder}: px of the name left`).toBeGreaterThanOrEqual(30);
+        if (!touch) {
+            await row.locator(".fp-name").hover();
+            await expect(page.locator(".cursor-tip")).toHaveText(LIST_NAMES[0]);
+            await page.mouse.move(0, 0);
+        }
+        await page.getByRole("button", { name: "Up to the parent folder" }).click();
+    }
+}
+
+for (const width of [390, 360]) {
+    test(`files panel list at ${width} px by touch: the table stays inside the panel with the longest size and time`, async () => {
+        const { page, errors } = await open({ width, height: 844 }, `#/s/${encodeURIComponent(CHAT)}`, { "view.files": true, "view.filesMode": "list" }, true);
+        await page.locator(".fp-lrow", { hasText: "agent" }).first().waitFor();
+        await listStaysInside(page, true);
+        expect(errors).toEqual([]);
+        await page.close();
+    });
+}
+
+test("files panel list in a narrow dock with a mouse: the table stays inside the panel, and a cut name has its tip", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`, { "view.filesMode": "list" });
+    await openFilesPanel(page);
+    const dock = page.locator(".chat-dock-right");
+    const edge = await dock.locator(".dock-edge").boundingBox();
+    const from = (await dock.boundingBox()).width;
+    await page.mouse.move(edge.x + edge.width / 2, edge.y + 200);
+    await page.mouse.down();
+    await page.mouse.move(edge.x + edge.width / 2 + (from - LIST_NARROW_DOCK), edge.y + 200, { steps: 4 });
+    await page.mouse.up();
+    expect(Math.round((await dock.boundingBox()).width)).toBe(LIST_NARROW_DOCK);
+    await listStaysInside(page, false);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 test("files panel: a selected row of a folder on disk keeps its highlight under the pointer, in the tree, the list and the grid", async () => {
     for (const mode of ["tree", "list", "grid"]) {
         const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`, { "view.files": true, "view.filesMode": mode });

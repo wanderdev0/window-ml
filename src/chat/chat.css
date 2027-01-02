@@ -3022,6 +3022,8 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .fp-lrow > td { padding: 3px 6px; vertical-align: middle; }
 .fp-lrow.fp-dir:not(.fp-shared) { cursor: pointer; }
 .fp-lrow.fp-file { cursor: pointer; }
+/* The name cell adds nothing to the column's narrowest width, so a long size takes room from the name, not from past the panel. */
+.fp-lcell { display: grid; grid-template-columns: minmax(0, auto); }
 .fp-lname { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 14em; }
 .fp-lrow > .fp-size, .fp-lrow > .fp-time, .fp-lkind { white-space: nowrap; }
 .fp-lkind { color: var(--fg-faint); font-size: .86em; }
