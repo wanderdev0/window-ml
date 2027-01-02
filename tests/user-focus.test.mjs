@@ -8,7 +8,7 @@ import { formatRoute } from "../src/chat/route.ts";
 
 const CHAT = "chrome-extension://abc/chat.html";
 const at = new Date(2026, 8, 19, 11, 52, 3).getTime();
-const ctx = (over = {}) => ({ agentTabId: 7, runHash: "5e6f7a80", chatPageUrl: CHAT, detail: "full", ...over });
+const ctx = (over = {}) => ({ agentTabId: 7, runHash: "5e6f7a80", ownsRuntime: (id) => id === "local" || id === "a:runtime", chatPageUrl: CHAT, detail: "full", ...over });
 const tab = (over = {}) => ({ browserFocused: true, tab: { tabId: 9, url: "https://github.com/x/y/pull/3?token=SECRET", title: "Fix the thing", incognito: false, ...over }, at });
 
 test("nothing is said when the user is on the agent's own tab", () => {

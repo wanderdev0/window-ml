@@ -2,7 +2,8 @@
 
 import { bgRuns, isWorkerRun, runControllers, runInboxes, runRebuilds, heldForSend, startingControllers } from "./sw-runs";
 import { moveRun, type MoveOutcome } from "./move-run";
-import { localRuntimeId, runSessionCommand, sessionServer } from "./sw-sessions";
+import { runSessionCommand, sessionServer } from "./sw-sessions";
+import { localRuntimeId } from "./local-runtime";
 import { THIS_BROWSER } from "../session/session-commands";
 import { BRING_HERE_ORDER, originOf, type BringableSession } from "./bring-order";
 import { placementRefusal } from "./sw-privacy";

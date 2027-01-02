@@ -3,19 +3,20 @@
 
 import { focusWhere, userFocusLine, type FocusDetail, type FocusSnapshot } from "./user-focus";
 import type { CurrentFocus, CurrentSnapshot } from "../agent/current-context";
+import { isLocalRuntime } from "./local-runtime";
 import { getConfig } from "./sw-llm";
 import { tabCovered } from "./sw-privacy";
 
 /**
  * A tab's address. The browser withholds the address of an extension page (the chat page), so such a tab is looked up
- * among this extension's own open pages; "" when it is none of them.
+ * among this extension's own open pages, by the page itself and not a frame inside it; "" when it is none of them.
  * @throws when the browser does not list them, so the tab may be the chat page or not
  */
 async function tabUrl(t: chrome.tabs.Tab): Promise<string> {
     const url = t.url || t.pendingUrl;
     if (url) return url;
     const own = await chrome.runtime.getContexts({ contextTypes: [chrome.runtime.ContextType.TAB] });
-    return own.find((c) => c.tabId === t.id)?.documentUrl ?? "";
+    return own.find((c) => c.tabId === t.id && c.frameId === 0)?.documentUrl ?? "";
 }
 
 /** The browser's focus right now. Never rejects: a browser that will not say is "nothing to report". */
@@ -43,7 +44,7 @@ export async function readFocus(): Promise<FocusSnapshot | null> {
  * the browser would not answer. `agentTabId` is null for a run with no tab.
  */
 export async function focusLineFor(runHash: string, agentTabId: number | null, detail: FocusDetail): Promise<string | null> {
-    return userFocusLine(await allowedFocus(), { agentTabId, runHash, detail, chatPageUrl: chrome.runtime.getURL("chat.html") });
+    return userFocusLine(await allowedFocus(), { agentTabId, runHash, detail, ownsRuntime: isLocalRuntime, chatPageUrl: chrome.runtime.getURL("chat.html") });
 }
 
 /** The focus a run may be told of: null when the person turned `agentSeesFocus` off, a covered tab has it, or the
@@ -69,6 +70,6 @@ export const namesFocus = (js: unknown): boolean => typeof js === "string" && ne
  */
 export async function withFocus(current: CurrentSnapshot, runHash: string, agentTabId: number | null, wanted: boolean): Promise<CurrentSnapshot> {
     if (!wanted) return current;
-    const where: CurrentFocus["where"] | null = focusWhere(await allowedFocus(), { agentTabId, runHash, chatPageUrl: chrome.runtime.getURL("chat.html") });
+    const where: CurrentFocus["where"] | null = focusWhere(await allowedFocus(), { agentTabId, runHash, ownsRuntime: isLocalRuntime, chatPageUrl: chrome.runtime.getURL("chat.html") });
     return where ? { ...current, [CURRENT_FOCUS]: { where } } : current;
 }

@@ -32,6 +32,9 @@ export interface FocusContext {
     agentTabId: number | null;
     /** the run's session hash, to tell "reading this run in the chat page" from "reading another" */
     runHash: string;
+    /** whether a session key's runtime is this browser (`isLocalRuntime`): another runtime may hold a copy of the session
+     *  under the same hash, and that copy is another session */
+    ownsRuntime: (runtime: string) => boolean;
     chatPageUrl: string;
     detail: FocusDetail;
 }
@@ -75,7 +78,7 @@ export function focusWhere(f: FocusSnapshot | null, c: Omit<FocusContext, "detai
     if (!t) return "no-tab";
     if (c.agentTabId != null && t.tabId === c.agentTabId) return null;
     const chat = chatPageSession(t.url, c.chatPageUrl);
-    if (chat !== undefined) return chat && chat.hash === c.runHash ? "chat-this-session" : "chat-other";
+    if (chat !== undefined) return chat && chat.hash === c.runHash && c.ownsRuntime(chat.runtime) ? "chat-this-session" : "chat-other";
     // A private window and a browser page are "another tab" too: that a private window is open is itself something the
     // page has no business learning.
     return "other-tab";

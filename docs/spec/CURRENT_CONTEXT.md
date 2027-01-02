@@ -510,7 +510,8 @@ What `chat_metadata` reports and `ml.current` did not hold. Each comes from the 
   `agentSeesFocus` is off, when privacy mode covers the tab they are on, and when the browser does not answer. The four
   read the same on purpose: a value for "on your tab" would make an absent key mean a covered tab. `focusWhere`
   (`user-focus.ts`) is the one decision behind the field and the tool's line. A tab whose address the browser withholds
-  is looked up among the extension's own pages; when that fails too, there is no key.
+  is looked up among the extension's own pages; when that fails too, there is no key. A copy of the session on
+  another runtime, under the same hash, is `chat-other`.
 - **`focus` is asked for by name.** The browser is read only when the script's source holds the word `focus`, a string
   or a comment included. A script that takes `ml.current` whole, or by a computed key, gets no key.
 - `focus` is not `presence` (next section): presence is when the person last did something, per surface; focus is what
@@ -866,7 +867,7 @@ being deleted or released, and it learns no URL, title or tab.
 
 Each row's `link` is built by the worker, never by the model: `window-ml:s/<runtime:hash>`, the session address of
 [`LINKS.md`](LINKS.md) ("Addresses"), which `parseViewAddress` (`src/link-address.ts`) accepts. The runtime part is
-always `local` (`LOCAL_RUNTIME`, `sw-sessions.ts`), never a hub runtime id. A model that writes it in its reply gives
+always `local` (`LOCAL_RUNTIME`, `local-runtime.ts`), never a hub runtime id. A model that writes it in its reply gives
 the person a button that opens the session's view. LINKS.md rule 1: a link opens a view for the person and never
 acts; no address starts, resumes, steers, stops or cancels anything, and its threat 5 opens a session only where the
 viewing surface already lists it. Its status says the session address is not yet resolved on a click; slice 2

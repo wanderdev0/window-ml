@@ -60,7 +60,8 @@ const subtle = { digest: async (alg, data) => {
 Object.defineProperty(globalThis, "crypto", { configurable: true, value: { subtle, getRandomValues: (a) => webcrypto.getRandomValues(a), randomUUID: () => webcrypto.randomUUID() } });
 
 const P = await import("../src/sw/sw-privacy.ts");
-const { sessionServer, sessionStore, sessionPageMoved, runSessionCommand, sessionsLoaded, localRuntimeId, configureSessionCommands, keepSession, renameSession, ingestSessionEvent } = await import("../src/sw/sw-sessions.ts");
+const { sessionServer, sessionStore, sessionPageMoved, runSessionCommand, sessionsLoaded, configureSessionCommands, keepSession, renameSession, ingestSessionEvent } = await import("../src/sw/sw-sessions.ts");
+const { localRuntimeId } = await import("../src/sw/local-runtime.ts");
 // The command handler, as background.ts installs it; no row here starts, steers or adopts a run.
 const noRun = () => { throw new Error("not in this test"); };
 configureSessionCommands({ steer: noRun, cancelRun: noRun, resolveApproval: noRun, setRunModel: noRun, forgetRun: noRun, startUserRun: noRun, userRunAction: noRun, adoptOnTab: noRun });
