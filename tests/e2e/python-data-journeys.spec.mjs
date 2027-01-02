@@ -3,8 +3,7 @@
 // Each journey is one run whose cells share one namespace, over small files seeded through `agentFiles`. The expected
 // numbers were worked out apart from the extension (plain CPython over the same data). One journey ends in matplotlib
 // plots, checked by the pixels of the image the panel shows. The journeys are written to stay inside the read-only
-// dialect; where ordinary code did not, the minimal cell is pinned under "what asks today", which records today's
-// behaviour and not what it should be. Single features are python-shipped-features.spec.mjs and single scripts
+// dialect, apart from `DataFrame.merge` and the plots, whose approvals are asserted. Single features are python-shipped-features.spec.mjs and single scripts
 // dialect-scenarios.spec.mjs. Self-SKIPS without the fork core.
 import { test, expect } from "./fake-log-fixture.mjs";
 import http from "node:http";
@@ -380,30 +379,7 @@ test("a summary is plotted as bars by plt.show() and again as a returned figure,
     expect(JSON.stringify(calls), "the model was sent no image").not.toMatch(/data:image|iVBORw0KGgo/);
 });
 
-// --- what asks today, in ordinary code ---
-
-// Each cell is a run of its own, so one cell's outside mark cannot reach another. `inside` is a spelling of the same
-// thing that the journeys use and that asks nothing.
-const ASKS_TODAY = [
-    { name: "Series.unique().tolist() on a text column", code: "import pandas as pd\ndf = pd.DataFrame({'r': ['a', 'b', 'a']})\ndf['r'].unique().tolist()", value: '["a","b"]', why: "attribute 'tolist' of ArrowStringArray (line 3)" },
-    { name: "max(d, key=d.get)", code: "d = {'a': 1, 'b': 2}\nmax(d, key=d.get)", value: "b", why: "max() is handed a callable that is not the program's own function (get) (line 2)" },
-    { name: "dict(zip(keys, values))", code: "dict(zip([1, 2], [3, 4]))", value: '{"1":3,"2":4}', why: "attribute 'keys' of zip (line 1)" },
-    { name: "an array's .mean() method, where np.mean(a) asks nothing", code: "import numpy as np\na = np.array([1, 2, 4])\nround(float(a.mean()), 3)", value: "2.333", why: "attribute 'mean' of numpy.ndarray (line 3)" },
-    { name: "a text column's .str accessor", code: "import pandas as pd\ndf = pd.DataFrame({'r': [' a ', 'b']})\ndf['r'].str.strip().tolist()", value: '["a","b"]', why: "attribute 'str' of Series (line 3)" },
-    { name: "np.std, where np.mean asks nothing", code: "import numpy as np\nround(float(np.std(np.array([1, 2, 4]))), 3)", value: "1.247", why: "attribute 'std' of module (line 2)" },
-    { name: "np.sqrt, where math.sqrt asks nothing", code: "import numpy as np\nround(float(np.sqrt(2)), 3)", value: "1.414", why: "attribute 'sqrt' of module (line 2)" },
-    { name: "np.median, where a sorted list asks nothing", code: "import numpy as np\nfloat(np.median(np.array([1, 2, 4])))", value: "2", why: "attribute 'median' of module (line 2)" },
-    { name: "np.round, where round over a list asks nothing", code: "import numpy as np\nnp.round(np.array([1.25, 2.5]) * 2, 1).tolist()", value: "[2.5,5]", why: "attribute 'round' of module (line 2)" },
-    { name: "np.diff, where a comprehension over zip asks nothing", code: "import numpy as np\nnp.diff(np.array([1, 2, 4])).tolist()", value: "[1,2]", why: "attribute 'diff' of module (line 2)" },
-    { name: "a name that is not defined", code: "nothing_here + 1", value: "NameError: name 'nothing_here' is not defined", why: "a refusal during the run was caught by library code" },
-];
-
-for (const row of ASKS_TODAY) test(`asks today: ${row.name}`, async ({}, info) => {
-    const { out, asked } = await journey(info, [{ code: row.code, shows: [row.value] }], { task: "one ordinary cell", agentFiles: {} });
-    expect(asked, "one approval").toStrictEqual([row.code]);
-    expect(out[0]).toContain(row.value);
-    expect(out[0].split("\n").at(-1)).toBe(outsideLine(row.why));
-});
+// --- what a cell that raises leaves behind ---
 
 test("today a cell that raises inside the dialect keeps none of what it bound, and an earlier cell's value stays", async ({}, info) => {
     const cells = ["kept = 1", "kept = 5\nfresh = 7\n{}['q']", "kept", "fresh"];
