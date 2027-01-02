@@ -469,29 +469,32 @@ function decodePng(buf) {
 }
 
 // Two rasters of the same glyph differ by at most this much per channel when Chromium re-rasterizes a tile: the
-// anti-aliasing rounding moves by a few counts, an ink difference is hundreds. Every block outside the batch is hidden
-// whole in both screenshots, so no neighbour ink is drawn between them to rasterize differently when the batch toggles.
+// anti-aliasing rounding moves by a few counts, an ink difference is hundreds. In both screenshots nothing inside the
+// body is drawn but the batch's own formulas (the body keeps its own background), so no other ink is drawn between
+// them to rasterize differently when the batch toggles.
 const AA_TOLERANCE = 8;
 
-/** Pixels that differ between two screenshots outside the rects [x0, x1) x [y0, y1); a shape difference is one too. */
-function diffOutside(A, B, rects) {
-    if (A.w !== B.w || A.h !== B.h) return { shape: `${A.w}x${A.h} vs ${B.w}x${B.h}`, count: -1, first: null };
-    if (A.bpp !== B.bpp) return { shape: `pixel width ${A.bpp} vs ${B.bpp}`, count: -1, first: null };
+/** Pixels that differ between two screenshots outside the rects [x0, x1) x [y0, y1); a shape difference is one too. Returns the first `maxSamples` differing pixels with both colours. */
+function diffOutside(A, B, rects, maxSamples = 8) {
+    if (A.w !== B.w || A.h !== B.h) return { shape: `${A.w}x${A.h} vs ${B.w}x${B.h}`, count: -1, first: null, samples: [] };
+    if (A.bpp !== B.bpp) return { shape: `pixel width ${A.bpp} vs ${B.bpp}`, count: -1, first: null, samples: [] };
     const mask = new Uint8Array(A.w * A.h);
     for (const r of rects) {
         const x0 = Math.max(0, r.x0), x1 = Math.min(A.w, r.x1), y0 = Math.max(0, r.y0), y1 = Math.min(A.h, r.y1);
         for (let y = y0; y < y1; y++) mask.fill(1, y * A.w + x0, y * A.w + x1);
     }
     let count = 0, first = null;
+    const samples = [];
     for (let y = 0; y < A.h; y++) for (let x = 0; x < A.w; x++) {
         if (mask[y * A.w + x]) continue;
         const i = (y * A.w + x) * A.bpp, j = (y * B.w + x) * B.bpp;
         if (Math.max(Math.abs(A.data[i] - B.data[j]), Math.abs(A.data[i + 1] - B.data[j + 1]), Math.abs(A.data[i + 2] - B.data[j + 2])) > AA_TOLERANCE) {
             count++;
             if (!first) first = { x, y };
+            if (samples.length < maxSamples) samples.push({ x, y, a: [A.data[i], A.data[i + 1], A.data[i + 2]], b: [B.data[j], B.data[j + 1], B.data[j + 2]] });
         }
     }
-    return { count, first };
+    return { count, first, samples };
 }
 
 /** Serves one print document at /doc with KaTeX's fonts under it, on a local port. */
@@ -753,8 +756,8 @@ function settledScrollInFrame({ marker }) {
 
 /**
  * Runs the pixel comparison over one surface: waits for the blocks, assigns their markers, then for each visible
- * batch hides every other block whole and screenshots the surface with the batch's formulas drawn and again with
- * those pieces hidden, and compares every pixel outside the batch's boxes (as measureInFrame returns them).
+ * batch hides everything inside the body but the batch's own formulas and screenshots the surface with those drawn
+ * and again with them hidden, and compares every pixel outside the batch's boxes (as measureInFrame returns them).
  * `control` sets the repair aside and stops at the first block that differs.
  */
 async function surfaceRun({ label, page, frame, frameRect, blocks, mode, topPad, bottomPad, control }) {
@@ -784,6 +787,38 @@ async function surfaceRun({ label, page, frame, frameRect, blocks, mode, topPad,
     }
     const off = { x: frameRect.x - clip.x, y: frameRect.y - clip.y };
     const res = { label, root: assigned.root, pixelBad: [], overlapBad: [], reachBad: [], differs: null, blocks: 0, batches: 0, maxReachV: 0, maxReachH: 0 };
+    // Hides everything inside the body but what the batch itself draws, leaving the body's own background as the
+    // canvas. "ink": every element inside the body is hidden and the batch's .tex-piece elements and their
+    // descendants are marked visible -- only the ones already drawn, so an element KaTeX hides itself stays hidden.
+    // "hide": the pieces are hidden too. "restore": remove the style and the marks, touching no inline style. Layout
+    // and clips are unchanged.
+    const onlyInFrame = (markers, mode) => frame.evaluate(({ rootSel, markers, mode }) => {
+        const root = document.querySelector(rootSel);
+        for (const el of document.querySelectorAll("[data-e4-ink]")) el.removeAttribute("data-e4-ink");
+        const old = document.getElementById("e4-only");
+        if (old) old.remove();
+        if (mode === "restore") return true;
+        if (mode === "ink") {
+            const shown = [];
+            for (const mk of markers) {
+                const el = root.querySelector(`[data-e4="${mk}"]`);
+                if (!el) continue;
+                for (const p of el.querySelectorAll(".tex-piece")) {
+                    for (const d of [p, ...p.querySelectorAll("*")]) {
+                        if (getComputedStyle(d).visibility !== "hidden") shown.push(d);
+                    }
+                }
+            }
+            for (const d of shown) d.setAttribute("data-e4-ink", "");
+        }
+        const st = document.createElement("style");
+        st.id = "e4-only";
+        st.textContent = mode === "ink"
+            ? "html body *{visibility:hidden !important}html body [data-e4-ink]{visibility:visible !important}"
+            : "html body *{visibility:hidden !important}";
+        (document.head || document.documentElement).appendChild(st);
+        return true;
+    }, { rootSel, markers, mode });
     let i = 0;
     while (i < blocks.length) {
         await frame.evaluate(scrollBlockInFrame, { marker: blocks[i].marker, topPad }).then((r) => { if (r && r.error) throw new Error(`${label}: ${r.error}`); });
@@ -809,40 +844,24 @@ async function surfaceRun({ label, page, frame, frameRect, blocks, mode, topPad,
             }
         }
         const batchMarkers = batch.map((m) => m.marker);
-        const hide = (markers, hidden) => frame.evaluate(({ rootSel, markers, hidden }) => {
-            const root = document.querySelector(rootSel);
-            for (const mk of markers) {
-                const el = root.querySelector(`[data-e4="${mk}"]`);
-                if (!el) continue;
-                for (const p of el.querySelectorAll(".tex-piece")) {
-                    if (hidden) p.style.setProperty("visibility", "hidden", "important");
-                    else p.style.removeProperty("visibility");
-                }
-            }
-        }, { rootSel, markers, hidden });
-        const hideOutside = (markers, hidden) => frame.evaluate(({ rootSel, markers, hidden }) => {
-            const root = document.querySelector(rootSel);
-            for (const el of root.querySelectorAll("[data-e4]")) {
-                if (markers.includes(el.getAttribute("data-e4"))) continue;
-                if (hidden) el.style.setProperty("visibility", "hidden", "important");
-                else el.style.removeProperty("visibility");
-            }
-        }, { rootSel, markers, hidden });
-        await hideOutside(batchMarkers, true);
+        await onlyInFrame(batchMarkers, "ink");
         await frame.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
         const shotA = decodePng(await page.screenshot({ clip, caret: "hide" }));
-        await hide(batchMarkers, true);
+        await onlyInFrame(batchMarkers, "hide");
         await frame.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
         const shotB = decodePng(await page.screenshot({ clip, caret: "hide" }));
         const rects = [];
         for (const m of batch) for (const bx of m.boxes) rects.push({
             x0: Math.floor(bx.x0 + off.x), x1: Math.ceil(bx.x1 + off.x), y0: Math.floor(bx.y0 + off.y), y1: Math.ceil(bx.y1 + off.y),
         });
+        await onlyInFrame(batchMarkers, "restore");
+        await frame.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
         const d = diffOutside(shotA, shotB, rects);
         let diffHere = null;
         if (d.shape) diffHere = `document shape ${d.shape}`;
         else if (d.count !== 0) {
             const first = d.first ? { x: +(d.first.x - off.x).toFixed(1), y: +(d.first.y - off.y).toFixed(1) } : null;
+            const samples = d.samples.map((s) => ({ x: +(s.x - off.x).toFixed(1), y: +(s.y - off.y).toFixed(1), drawn: s.a, hidden: s.b }));
             const dbg = first ? await frame.evaluate(({ x, y, batchMarkers }) => {
                 const all = document.elementsFromPoint(x, y);
                 const top = all[0] || null;
@@ -854,11 +873,8 @@ async function surfaceRun({ label, page, frame, frameRect, blocks, mode, topPad,
                     vis: top ? getComputedStyle(top).visibility : null,
                 };
             }, { x: first.x, y: first.y, batchMarkers }).catch((e) => ({ err: String(e) })) : null;
-            diffHere = `${d.count} pixels differ outside the formula's boxes, first at ${JSON.stringify(first)} in the frame, at ${JSON.stringify(dbg)}`;
+            diffHere = `${d.count} pixels differ outside the formula's boxes, first at ${JSON.stringify(first)} in the frame; first differing pixels (x, y in the frame, colour with the batch's formulas drawn, colour with them hidden): ${JSON.stringify(samples)}, at ${JSON.stringify(dbg)}`;
         }
-        await hide(batchMarkers, false);
-        await hideOutside(batchMarkers, false);
-        await frame.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
         if (diffHere) res.pixelBad.push(`${batch[0].marker}..${batch[batch.length - 1].marker}: ${diffHere}`);
         if (!res.differs && (diffHere || overlapHere)) {
             const firstM = batch.find((m) => m.overlaps.length) || batch[0];
