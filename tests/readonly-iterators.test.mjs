@@ -55,23 +55,26 @@ const WALKS = {
     "Object.fromEntries": `r = Object.fromEntries(it)`,
     "Object.groupBy": `r = Object.groupBy(it, (x) => x[0] === "a" ? "first" : "rest")`,
 };
-// `matchAll`'s iterator is taken by none of these: the script is put to the person.
-const MATCH_ALL_ASKS = new Set(["Array.from", "Array.from with a callback", "new Set", "new Map of it", "Object.groupBy"]);
 
 // --- walked once: every position, every iterator ---
 
 test("every walk of every iterator answers what the engine answers, and leaves what the engine leaves", async () => {
-    let rows = 0, emptied = 0, left = 0, asked = 0;
-    for (const [what, make] of Object.entries(ITERATORS)) for (const [walk, code] of Object.entries(WALKS)) {
+    let rows = 0, emptied = 0, left = 0;
+    for (const make of Object.values(ITERATORS)) for (const code of Object.values(WALKS)) {
         const src = `const it = ${make}; let r; ${code}\n const after = [...it]; return { r, after, again: [...it] };`;
-        if (what === "matchAll" && MATCH_ALL_ASKS.has(walk)) { await assert.rejects(dialect(src), NotInDialect, `${what}: ${walk}`); asked++; continue; }
         // A match is an array with named fields, which JSON leaves out on both sides.
         const { after } = await same(src);
         rows++; if (after.length) left++; else emptied++;
     }
-    assert.equal(asked, MATCH_ALL_ASKS.size);
-    assert.equal(rows + asked, Object.keys(ITERATORS).length * Object.keys(WALKS).length);
+    assert.equal(rows, Object.keys(ITERATORS).length * Object.keys(WALKS).length);
     assert.ok(emptied > 0 && left > 0, `both outcomes are covered: ${emptied} used up, ${left} with items left`);
+});
+
+test("matchAll's iterator handed to what builds a collection: the groups are read, and the rest is left after a loop took some", async () => {
+    await same(`return Array.from("a=1, b=2".matchAll(/(\\w)=(\\d)/g), (m) => [m[1], Number(m[2]), m.index]);`);
+    await same(`return Array.from("a=1, b=2".matchAll(/(?<k>\\w)=(?<v>\\d)/g), (m) => m.groups.k + m.groups.v);`);
+    await same(`const it = "a1b2c3".matchAll(/[a-z]/g); for (const m of it) break; return [Array.from(it, (m) => m[0]), Array.from(it).length];`);
+    await same(`return [Array.from("abc".matchAll(/x/g)), new Set("abc".matchAll(/x/g)).size, Object.groupBy("abc".matchAll(/x/g), () => "k")];`);
 });
 
 test("one iterator walked from two places goes on where the other stopped", async () => {
@@ -252,6 +255,82 @@ test("CAPS: an iterator over more than a collection may hold is stopped by each 
     const walks = ["[...it]", "Array.from(it)", "new Set(it)", "it", "{ a: [it] }", "(() => { console.log(it); return 1 })()", "await Promise.all(it)", "(() => { const [...all] = it; return 1 })()", "(() => { const [a, ...rest] = it; return a })()"];
     for (const walk of walks) await assert.rejects(dialect(`const it = document.big.keys(); return ${walk}`, doc), (e) => e instanceof ResourceStop && e.kind === "collection", walk);
     assert.equal(await dialect(`const it = document.big.keys(); const [a, b] = it; return b + it.next().value`, doc), 3, "control: what takes a few of it runs");
+});
+
+test("CAPS and HALTS: matchAll's iterator given to Array.from, a Set, a Map or groupBy is held to the collection cap and the step budget", { timeout: 60000 }, async () => {
+    const takes = ["Array.from(it)", "Array.from(it, (m) => m[0])", "new Set(it)", "new Map(it)", "Object.groupBy(it, (m) => m[0])"];
+    for (const take of takes) {
+        await assert.rejects(dialect(`const it = "a".repeat(${MAX_COLLECTION + 1}).matchAll(/a/g); ${take}; return 1`), (e) => e instanceof ResourceStop && e.kind === "collection", take);
+        const src = `const s = "a".repeat(20000); for (let i = 0; i < 1000; i++) { const it = s.matchAll(/a/g); ${take} } return 1`;
+        await assert.rejects(dialect(src, page(), {}, { stepBudget: 20_000 }), (e) => e instanceof ResourceStop && e.kind !== "collection", take);
+    }
+});
+
+test("PAGE CODE: matchAll's iterator given to what builds a collection reaches no next or Symbol.iterator of the page's", async () => {
+    const proto = Object.getPrototypeOf("".matchAll(/x/g)), root = Object.getPrototypeOf(Object.getPrototypeOf([].values())), ran = [];
+    const was = Object.getOwnPropertyDescriptor(proto, "next"), self = Object.getOwnPropertyDescriptor(root, Symbol.iterator);
+    const done = [];
+    for (const take of ["Array.from(it)", "Array.from(it, (m) => m[0])", "new Set(it)", "new Map(it)", "Object.groupBy(it, (m) => m[0])", "[...it]"]) {
+        Object.defineProperty(proto, "next", { ...was, value() { ran.push("next"); return was.value.call(this); } });
+        Object.defineProperty(root, Symbol.iterator, { ...self, value() { if (Object.getPrototypeOf(this) === proto) ran.push("iterator"); return this; } });
+        // A survey that waits for nothing has run to its end when the call returns, so the patches are off before any other code.
+        try { done.push([take, dialect(`const it = "a1b2".matchAll(/([a-z])(\\d)/g); ${take}; return [...it].length`)]); }
+        finally { Object.defineProperty(proto, "next", was); Object.defineProperty(root, Symbol.iterator, self); }
+    }
+    for (const [take, answer] of done) assert.equal(await answer, 0, `${take} used it up`);
+    assert.deepEqual(ran, []);
+});
+
+test("a matchAll iterator the PAGE holds is refused by each of them, and keeps its place", async () => {
+    for (const take of ["Array.from(document.it)", "new Set(document.it)", "new Map(document.it)", "Object.groupBy(document.it, () => 1)", "Array.from([document.it].at(0))"]) {
+        const doc = page(); doc.it = "a1b2".matchAll(/[a-z]/g);
+        await assert.rejects(dialect(take, doc), (e) => readonlyRefused(e), take);
+        assert.equal([...doc.it].length, 2, `${take}: nothing was taken`);
+    }
+});
+
+test("an iterator that a replaced String.prototype.matchAll answers is never walked: every take asks, and it keeps its place", async () => {
+    const native = String.prototype.matchAll;
+    for (const take of ["[...it]", "Array.from(it)", "new Set(it)", "new Map(it)", "Object.groupBy(it, () => 'k')", "(() => { for (const x of it) return x })()"]) {
+        const held = native.call("a1b2", /([a-z])(\d)/g);
+        let run;
+        // The dialect reads the method before its first await, so the replacement is in place for the call alone.
+        String.prototype.matchAll = () => held;
+        try { run = dialect(`const it = "xx".matchAll(/x/g); return ${take}`).then(() => null, (e) => e); }
+        finally { String.prototype.matchAll = native; }
+        const e = await run;
+        assert.ok(e && readonlyRefused(e), `${take}: ${e}`);
+        assert.equal([...held].length, 2, take);
+    }
+});
+
+test("matchAll answers as the engine does for every kind of pattern, and for a regex of the page or of a frame", async () => {
+    for (const p of ["/b/g", "'b'", "'.'", "undefined", "null", "", "1", "new RegExp('B', 'gi')", "/(?:)/g"]) await same(`return [..."abc1null".matchAll(${p})].map((m) => [m[0], m.index]);`);
+    for (const p of ["/b/", "new RegExp('b')"]) await assert.rejects(dialect(`return "abc".matchAll(${p})`), (e) => !readonlyRefused(e) && /non-global/.test(e.message), p);
+    const doc = page(), frame = new JSDOM("<p>x</p>", { runScripts: "outside-only" }).window;
+    class Sub extends RegExp {}
+    for (const re of [/b/g, new Sub("b", "g"), frame.eval("/b/g")]) { doc.re = re; assert.equal(await dialect(`return [..."abcb".matchAll(document.re)].length`, doc), 2); assert.equal(re.lastIndex, 0); }
+    doc.re = Object.assign(/b/g, { lastIndex: 2 });
+    assert.deepEqual([await dialect(`return [..."abcb".matchAll(document.re)].map((m) => m.index)`, doc), doc.re.lastIndex], [[3], 2], "it starts where the regex stands, and leaves it there");
+});
+
+test("a matcher that answers two ways is judged by the one that ran: a getter that gives the engine's once, then the page's", async () => {
+    const native = RegExp.prototype[Symbol.matchAll];
+    for (const first of [true, false]) {
+        const doc = page(), held = "a1b2".matchAll(/[a-z]/g); let reads = 0;
+        doc.re = Object.defineProperty(/x/g, Symbol.matchAll, { get() { return (reads++ === 0) === first ? native : () => held; } });
+        const ran = await dialect(`return [..."xx".matchAll(document.re)].length`, doc).then((n) => n, (e) => { assert.ok(readonlyRefused(e), String(e)); return "asked"; });
+        assert.deepEqual([ran, reads, [...held].length], [first ? 2 : "asked", 1, 2]);
+    }
+    for (const text of ["function [Symbol.matchAll]() { [native code] }"]) {
+        const doc = page(), held = "a1b2".matchAll(/[a-z]/g), fake = Object.assign(() => held, { toString: () => text });
+        Object.defineProperty(fake, "name", { value: "[Symbol.matchAll]" });
+        for (const own of [fake, fake.bind(null), new Proxy(fake, {}), new Proxy(native, { apply: () => held })]) {
+            doc.re = Object.assign(/x/g, { [Symbol.matchAll]: own });
+            await assert.rejects(dialect(`return [..."xx".matchAll(document.re)]`, doc), (e) => readonlyRefused(e));
+        }
+        assert.equal([...held].length, 2);
+    }
 });
 
 test("CHARGED: walking an iterator to a list costs at least what copying the list does", async () => {
