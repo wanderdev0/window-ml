@@ -257,8 +257,8 @@ test("CAPS: an iterator over more than a collection may hold is stopped by each 
     assert.equal(await dialect(`const it = document.big.keys(); const [a, b] = it; return b + it.next().value`, doc), 3, "control: what takes a few of it runs");
 });
 
-test("CAPS and HALTS: matchAll's iterator given to Array.from, a Set or groupBy is held to the collection cap and the step budget", { timeout: 60000 }, async () => {
-    const takes = ["Array.from(it)", "Array.from(it, (m) => m[0])", "new Set(it)", "Object.groupBy(it, (m) => m[0])"];
+test("CAPS and HALTS: matchAll's iterator given to Array.from, a Set, a Map or groupBy is held to the collection cap and the step budget", { timeout: 60000 }, async () => {
+    const takes = ["Array.from(it)", "Array.from(it, (m) => m[0])", "new Set(it)", "new Map(it)", "Object.groupBy(it, (m) => m[0])"];
     for (const take of takes) {
         await assert.rejects(dialect(`const it = "a".repeat(${MAX_COLLECTION + 1}).matchAll(/a/g); ${take}; return 1`), (e) => e instanceof ResourceStop && e.kind === "collection", take);
         const src = `const s = "a".repeat(20000); for (let i = 0; i < 1000; i++) { const it = s.matchAll(/a/g); ${take} } return 1`;
