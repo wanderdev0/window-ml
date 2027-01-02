@@ -378,11 +378,13 @@ did. Nor is one that hands back an argument: `new Object(o)` is `o` itself when 
 admitted method, `ml` member, constructor and bare root and fails for one in neither table or in both; at run time a
 name in neither is not marked, so a write to its result asks (`tests/readonly-owned-result.test.mjs`). The limit: a page
 that replaced a listed method on its own object (`list.slice = () => other`, or a regex's own `Symbol.matchAll`) chooses
-what the call returns, and that object is marked. `Object.assign` is the one allowed static that WRITES an argument, so
-its target meets the same rule as `o[k] = v` (owned, a plain object or array, not being iterated). Until 2026-10-15 it
-did not: the method gate is scoped by RECEIVER (`Object`), never looked at the target, and an auto-approved survey could
-assign into `document.body` (`innerHTML`) or into the host's own `Math`, `JSON` and `Array`, which outlive the survey
-and which every later guard calls. Found by the red-team pass on the policy realm.
+what the call returns, and that object is marked. A page array whose `constructor[Symbol.species]` is the page's does
+the same in `concat`, `filter`, `flat`, `flatMap`, `map` and `slice`: each runs that constructor, and the array it
+answers with is marked. `Object.assign` is the one allowed static that WRITES an argument, so its target meets the same
+rule as `o[k] = v` (owned, a plain object or array, not being iterated). Until 2026-10-15 it did not: the method gate is
+scoped by RECEIVER (`Object`), never looked at the target, and an auto-approved survey could assign into `document.body`
+(`innerHTML`) or into the host's own `Math`, `JSON` and `Array`, which outlive the survey and which every later guard
+calls. Found by the red-team pass on the policy realm.
 
 **What a name on the script's own object holds.** A written field and `Object.assign` follow one rule: a key the dialect
 withholds asks, and a page's function arrives as a reference the script cannot call. A call that builds an object from
@@ -615,6 +617,7 @@ Two parts, either of which alone would leave the other half of the bug:
   any other call "may not have stopped", since an approved exec is the page's own JavaScript and nothing can halt it),
   the rest of that message's calls answer `cancelled` without running, and the run ends. No pointer is minted for a
   stopped call, and its stream fan is closed, so a line or a discard arriving after the step's DONE changes nothing.
+  A call the Stop reached before it was answered neither runs nor asks for approval.
 - **The interpreter halts** (`runAsync`'s `stop`, `evalReadonly`'s `signal`). Once the signal aborts, the driver never
   resumes the generator again, and an await in progress rejects at once. A value a script returns is waited for under
   Stop as an awaited one is (`tests/stopped-call-return.test.mjs`). It throws `Stopped`, a `NotInDialect`, so

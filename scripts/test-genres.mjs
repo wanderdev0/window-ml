@@ -414,6 +414,7 @@ const GENRES = {
             "readonly-wait-legs.test.mjs",
             "readonly-wait-limit.test.mjs",
             "readonly-wait-worker.test.mjs",
+            "worker-ml-answers.test.mjs",
             "readonly-while.test.mjs",
             "sw-survey-sh.test.mjs",
         ],
