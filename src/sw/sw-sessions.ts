@@ -901,7 +901,8 @@ export const sessionStore = (() => {
                 move: async (row, events, history) => {
                     // The latch's row, never one naming a page a pass has yet to judge (rows-latch.ts `archivedSummary`).
                     const summary = await archivedSummary(row.summary, { latch: rowsLatch, settled: () => rowsPassInFlight ?? startRowsPass() ?? Promise.resolve(), held: (h) => sessionServer.index.get(h) ?? undefined, boundMs: ARCHIVE_PASS_WAIT_MS });
-                    await archiveCall<boolean>("put", { input: { summary, events, history, split: row.split, bytes: row.bytes, folder: row.folder ?? null }, archivedTs: Date.now() });
+                    const filed = await archiveCall<boolean>("put", { input: { summary, events, history, split: row.split, bytes: row.bytes, folder: row.folder ?? null }, archivedTs: Date.now() });
+                    if (filed === false) throw new Error("the archive holds events of this session that the live copy does not, and keeps them");
                     scheduleFolderSync();
                 },
                 takeBack: async (hash) => { if (await archiveCall<boolean>("remove", { hash })) scheduleFolderSync(); },

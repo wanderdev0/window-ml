@@ -419,32 +419,42 @@ export class SessionStore {
         const now = this.now();
         const rows = hashes.map((h) => this.rows.get(h)).filter((r): r is StoredSessionRow => !!r);
         const archive = this.opts.archive?.enabled() ? this.opts.archive : null;
-        const gone: { row: StoredSessionRow; outcome: StoreEviction["outcome"] }[] = [];
+        const dropped: string[] = [];
+        /** These have left this store: whoever else lists them hears now, not once the other sessions are moved. */
+        const said = (gone: StoredSessionRow[], outcome: StoreEviction["outcome"]): void => {
+            dropped.push(...gone.map((r) => r.hash));
+            this.opts.onEvict?.(gone.map((r) => r.hash));
+            for (const row of gone) this.opts.onEvicted?.({ hash: row.hash, reason, outcome, bytes: row.bytes, idleMs: Math.max(0, now - row.lastTs) });
+        };
+        if (!archive) {
+            await this.forget(rows.map((r) => r.hash));
+            if (rows.length) said(rows, "deleted");
+            return dropped;
+        }
         for (const row of rows) {
-            if (!archive) { gone.push({ row, outcome: "deleted" }); continue; }
             // A move that failed recently is not retried on every write, which would log the same failure each time.
             if (now - (this.archiveFailed.get(row.hash) ?? -Infinity) < ARCHIVE_RETRY_MS) continue;
+            // Judged again: an earlier session's move takes time, and this one may be deleted, opened or used by now.
+            if (this.rows.get(row.hash) !== row || this.pending.get(row.hash)?.length || this.protected().includes(row.hash)) continue;
             try {
                 const unchanged = this.watch(row);
                 await archive.move(row, await this.read(row.hash), await this.readHistory(row));
                 this.archiveFailed.delete(row.hash);
-                if (!unchanged()) {
-                    // The archive's copy is short, or is of a session deleted meanwhile: it goes, and what is live stays.
+                if (!unchanged() || this.protected().includes(row.hash)) {
+                    // The archive's copy is short, or is of a session deleted or opened meanwhile: it goes, and what is live stays.
                     await archive.takeBack?.(row.hash);
                     continue;
                 }
-                // In this same tick, so nothing arrives between the check and the delete.
-                await this.forget([row.hash]);
-                gone.push({ row, outcome: "archived" });
+                // In this same tick, so nothing arrives between the check and the delete, nor before the session's row is
+                // out of the list too. A delete that fails leaves it in both until the next start moves it again.
+                const forgotten = this.forget([row.hash]).catch((err) => this.opts.onError?.(err));
+                said([row], "archived");
+                await forgotten;
             } catch (err) {
                 this.archiveFailed.set(row.hash, now);
                 this.opts.onEvicted?.({ hash: row.hash, reason, outcome: "kept", bytes: row.bytes, idleMs: Math.max(0, now - row.lastTs), error: String((err as Error)?.message || err).slice(0, 200) });
             }
         }
-        const dropped = gone.map((g) => g.row.hash);
-        await this.forget(gone.filter((g) => g.outcome === "deleted").map((g) => g.row.hash));
-        if (dropped.length) this.opts.onEvict?.(dropped);
-        for (const { row, outcome } of gone) this.opts.onEvicted?.({ hash: row.hash, reason, outcome, bytes: row.bytes, idleMs: Math.max(0, now - row.lastTs) });
         return dropped;
     }
 

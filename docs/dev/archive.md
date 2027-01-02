@@ -50,7 +50,14 @@ here instead. Decided with Shane on 2026-09-19; the design and the probe behind 
 - **A failed move KEEPS the session.** Deleting what someone asked to have archived is the one outcome that cannot be
   undone. It is logged as `sessions/archive-failed` and not retried for an hour (`ARCHIVE_RETRY_MS`).
 - **The live copy is deleted only once the archive holds everything the store and its queue held.** A move runs on the
-  store's write lock; a session that changes or is deleted while it is being moved is taken back out of the archive.
+  store's write lock; a session that changes, is opened or is deleted while it is being moved is taken back out of the
+  archive, and one still waiting its turn behind another is judged again first.
+- **A move never replaces archived events it does not hold.** A live session can have begun again under an archived
+  one's id. `fileSession` then writes nothing (compared by each event's kind and time, in order), and the move has failed: the
+  live session stays, `sessions/archive-failed` says why, and the archived copy stays whole. Nothing merges the two. The
+  live one is tried again at most once an hour, fails each time, and counts toward the store's budget until it is
+  deleted; `session.unarchive` answers "live" meanwhile. An ordinary session never gets there: stored events are only
+  added, or deleted with their session, so one brought back from the archive still begins with all it was archived with.
 - **Nothing starts SQLite unless the archive is on.** A delete, and the Storage report, ask the archive only then.
 
 ## The folder
