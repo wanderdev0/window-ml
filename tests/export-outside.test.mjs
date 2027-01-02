@@ -536,6 +536,53 @@ test("the formulas one answer cites share a text's limits, and no command of one
     assert.deepEqual([drawn.length, drawn[0], /evil/.test(drawn[1])], [2, "evil", false]);
 });
 
+/** What the print document shows between the words around a cited formula: its text, and whether that is code or typeset. */
+function printedFormula(value) {
+    const { body } = new JSDOM(between(inPrint(formulaCited(`so ZZTOP ${CITED} ZZEND ok`, value)))).window.document;
+    return { text: body.textContent.replace("ZZTOP", "").trim(), code: [...body.querySelectorAll("code")].some((c) => c.textContent === value.replace(/\r\n?/g, "\n")), drawn: !!body.querySelector(".katex") };
+}
+const isCode = (v) => {
+    const { md } = serializeSession(formulaCited(`so ${CITED} ok`, v)), p = printedFormula(v);
+    assert.ok(md.includes(standsInSentence(v) ? `so \`${v}\` ok` : `\n\n\`\`\`\n${v}\n\`\`\`\n\n`), `${JSON.stringify(v)} is code in the file`);
+    assert.ok(p.code && !p.drawn, `${JSON.stringify(v)} is code in print: ${JSON.stringify(p)}`);
+};
+const isFormula = (v) => {
+    assert.ok(typeset(v), `${JSON.stringify(v)} is a formula in the file`);
+    assert.ok(!printedFormula(v).code, `${JSON.stringify(v)} is a formula in print`);
+};
+
+// guards: src/sidebar/typeset.ts drawsWhole
+test("ENUMERATED: a cited formula with a % that no backslash escapes is code whole, in both exports; an escaped one is a formula", () => {
+    for (const [slashes, escaped] of [["", false], ["\\", true], ["\\\\", false], ["\\\\\\", true]]) {
+        const pct = `${slashes}%`;
+        for (const v of [pct, `${pct}5`, `5${pct}`, `5${pct}0`, `a${pct}b`, `a\n${pct}b`, `a${pct}\nb`, `\\%${pct}`]) (escaped ? isFormula : isCode)(v);
+    }
+});
+
+// guards: src/sidebar/typeset.ts drawsWhole
+test("a cited formula with white space between two digits is code whole, in both exports; white space elsewhere leaves it a formula", () => {
+    for (const v of ["3 4", "1 000", "1 000 000", "3  4", "3\t4", "3\n4", "3\r\n4", "x + 3 4", "\u0663 \u0664"]) isCode(v);
+    for (const v of ["3 x", "x 3", "2 x + 3", "3 + 4", "2 \\cdot 3", "\\frac{1}{2} 3", "1000"]) isFormula(v);
+    isFormula("\\begin{matrix}1 & 2\\\\ 3 & 4\\end{matrix}");
+});
+
+/** The characters TeX gives a meaning of their own, which a cited formula keeps: each with what is drawn where it stands. */
+const TEX_MEANS = { "_": "", "^": "", "~": "", " ": "", "`": "\u2018", "'": "\u2032", "-": "\u2212", "*": "\u2217", "|": "\u2223" };
+test("ENUMERATED: every printable ASCII symbol in a cited formula, in four places, is drawn or the value is code", () => {
+    const symbols = Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)).filter((c) => !/[a-zA-Z0-9]/.test(c));
+    assert.equal(symbols.length, 33);
+    let drawn = 0, code = 0;
+    for (const c of symbols) for (const v of [c, `5${c}`, `5${c}0`, `a${c}b`]) {
+        if (!v.trim()) continue;
+        const p = printedFormula(v), tight = (t) => t.replace(/[\s\u200b]/g, "");
+        if (p.code) { code++; continue; }
+        drawn++;
+        const want = tight([...v].map((x) => (x in TEX_MEANS ? TEX_MEANS[x] : x)).join(""));
+        assert.ok(tight(p.text) === want || tight(p.text) === tight(v), `${JSON.stringify(v)} is drawn as ${JSON.stringify(p.text)}`);
+    }
+    assert.ok(drawn > 0 && code > 0, `control: ${drawn} drawn, ${code} code`);
+});
+
 test("a session an older build stored is written with its formula in both files", () => {
     const s = JSON.parse(JSON.stringify(formulaCited(`so ${CITED} ok`, "\\hat{x}_{1} + \\hat{y}_{2}")));
     assert.ok(serializeSession(s).md.includes(mathBlock("\\hat{x}_{1} + \\hat{y}_{2}")));

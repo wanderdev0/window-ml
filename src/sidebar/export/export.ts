@@ -60,7 +60,7 @@ import { shownText } from "../../python/pkg-card";
 import { settingValueLines } from "../../setting-text";
 import { templateSources } from "../code/code-templates";
 import { pauseValuesOf } from "../pause-values";
-import { typesetter } from "../typeset";
+import { drawsWhole, typesetter } from "../typeset";
 import { asMarkdown, codeSpan, fence, mdLine, plainLine, spansOf, standsInSentence, withoutTags, type Markdown, type Text } from "./export-text";
 
 type Sidecar = { name: string; bytes: Uint8Array };
@@ -141,7 +141,7 @@ function writeAnswer(text: string, s: Session, d: Sink, muted = false, rawLabel 
         if (isLatex) {
             // In the sentence when it is plain ASCII, and otherwise on its own, where no rule of Markdown's reads it. One
             // that is not typeset is the value as text.
-            const html = raw.trim() ? draw(raw, true) : null, plain = standsInSentence(raw);
+            const html = raw.trim() && drawsWhole(raw) ? draw(raw, true) : null, plain = standsInSentence(raw);
             if (plain && html === null) { buf += codeSpan(raw); continue; }
             if (plain && /^[ -~]+$/.test(raw)) { buf += ` $${raw}$ `; continue; }
             flush();

@@ -438,6 +438,22 @@ test("answer render (sidebar): a STANDALONE `| latex` citation → a green DISPL
     assert.ok(tok.querySelector(".katex") && !tok.querySelector(".katex-display"), "…inline-mode KaTeX, not display");
 });
 
+// guards: src/sidebar/typeset.ts drawsWhole
+test("answer render (sidebar): a cited formula with a % that no backslash escapes, or white space between two digits, is the value as code; its escaped and spaceless forms typeset", async () => {
+    const CASES = [["5%", true], ["5%0", true], ["a\\\\%b", true], ["1 000", true], ["3\t4", true], ["5\\%", false], ["1000", false], ["3 x", false]];
+    for (const [value, code] of CASES) for (const cast of ["", " | latex"]) for (const alone of [false, true]) {
+        const w = await loadSidebarWorld(), what = `${JSON.stringify(value)}${cast}${alone ? ", on its own line" : ""}`;
+        await w.dispatch(agentStart("pct", "compute"));
+        await w.dispatch(agentStep("pct", 1, { seq: 1, tool: "python_exec", token: OUT, result: value, renderOut: { type: "python-out", value, latex: true } }));
+        await w.dispatch({ ...agentResult("pct", `It is${alone ? ":\n\n" : " "}![v](@tool:${OUT}:out${cast})${alone ? "\n\nDone." : " ok."}`, 1), answer: "" });
+        await openRun(w);
+        const tok = w.shadow.querySelector(".msg.asst .answer-rendered .tok-ref");
+        assert.equal(!!tok.querySelector(".katex"), !code, what);
+        assert.equal(tok.classList.contains("tok-block"), alone, `${what}: its place`);
+        if (code) assert.ok([...tok.querySelectorAll("code")].some((c) => c.textContent.trim() === value), `${what}: ${tok.innerHTML.slice(0, 300)}`);
+    }
+});
+
 test("answer render (sidebar): `| raw` forces the literal value (no table/latex/image derivation)", async () => {
     const w = await loadSidebarWorld();
     await w.dispatch(agentStart("rw", "compute"));
