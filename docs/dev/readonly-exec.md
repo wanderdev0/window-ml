@@ -377,14 +377,14 @@ of the script or of the page, is not a builder for that call: `JSON.parse` with 
 did. Nor is one that hands back an argument: `new Object(o)` is `o` itself when `o` is an object. A test walks every
 admitted method, `ml` member, constructor and bare root and fails for one in neither table or in both; at run time a
 name in neither is not marked, so a write to its result asks (`tests/readonly-owned-result.test.mjs`). The limit: a page
-that replaced a listed method on its own object (`list.slice = () => other`) chooses what the call returns, and that
-object is marked. A page array whose `constructor[Symbol.species]` is the page's does the same in `concat`, `filter`,
-`flat`, `flatMap`, `map` and `slice`: each runs that constructor, and the array it answers with is marked.
-`Object.assign` is the one allowed static that WRITES an argument, so its target meets the same rule as `o[k] = v`
-(owned, a plain object or array, not being iterated). Until 2026-10-15 it did not: the method gate is scoped by RECEIVER
-(`Object`), never looked at the target, and an auto-approved survey could assign into `document.body` (`innerHTML`) or
-into the host's own `Math`, `JSON` and `Array`, which outlive the survey and which every later guard calls. Found by the
-red-team pass on the policy realm.
+that replaced a listed method on its own object (`list.slice = () => other`, or a regex's own `Symbol.split` or
+`Symbol.match`) chooses what the call returns, and that object is marked. A page array whose
+`constructor[Symbol.species]` is the page's does the same in `concat`, `filter`, `flat`, `flatMap`, `map` and `slice`:
+each runs that constructor, and the array it answers with is marked. `Object.assign` is the one allowed static that
+WRITES an argument, so its target meets the same rule as `o[k] = v` (owned, a plain object or array, not being
+iterated). Until 2026-10-15 it did not: the method gate is scoped by RECEIVER (`Object`), never looked at the target,
+and an auto-approved survey could assign into `document.body` (`innerHTML`) or into the host's own `Math`, `JSON` and
+`Array`, which outlive the survey and which every later guard calls. Found by the red-team pass on the policy realm.
 
 **What a name on the script's own object holds.** A written field and `Object.assign` follow one rule: a key the dialect
 withholds asks, and a page's function arrives as a reference the script cannot call. A call that builds an object from
