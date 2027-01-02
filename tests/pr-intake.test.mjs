@@ -27,6 +27,11 @@ test("a PR is exactly one class", () => {
     assert.equal(m.classifyFiles([]), "product");
 });
 
+test("a red-team spec under tests/e2e is a red-team file, another e2e spec is not", () => {
+    const files = ["tests/e2e/redteam-x.spec.mjs", "tests/e2e/other.spec.mjs", "tests/redteam.test.js", "tests/e2e/site-access.spec.mjs"];
+    assert.deepEqual(files.filter(m.isRedTeamFile), ["tests/e2e/redteam-x.spec.mjs", "tests/redteam.test.js", "tests/e2e/site-access.spec.mjs"]);
+});
+
 // --- closing keywords ---
 
 test("only a keyword adjacent to a reference closes; a keyword and a number apart on one line is near", () => {

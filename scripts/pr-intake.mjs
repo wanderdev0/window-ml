@@ -96,6 +96,14 @@ export function classifyFiles(names) {
 }
 
 /**
+ * Whether a changed path is a red-team file: `tests/redteam*`, `tests/e2e/redteam*`, or the site-access spec.
+ * @param {string} f changed file path
+ */
+export function isRedTeamFile(f) {
+    return /^tests\/(e2e\/)?redteam/.test(f) || f === "tests/e2e/site-access.spec.mjs";
+}
+
+/**
  * Walk a unified diff and call `onLine(file, "+"|"-"|" ", text, hunk)` for each added, removed or unchanged (context)
  * line inside a hunk; `hunk` counts the hunks from 1.
  */
@@ -1012,7 +1020,7 @@ function intake(n, repo, session, gh = GH, memo = {}) {
         const delta = base && !base.notAncestor ? { sha: base.sha, lines: removedLinesSince(whole, removedLines(g(...prDiffArgs(baseRef, base.sha, "tests")))) } : base;
         commitChecks.push(judgeRemovedTestLines(whole, delta));
 
-        const rt = files.map((f) => f.filename).filter((f) => /^tests\/redteam/.test(f) || f === "tests/e2e/site-access.spec.mjs");
+        const rt = files.map((f) => f.filename).filter(isRedTeamFile);
         const rtItems = [];
         for (const f of rt) {
             rtItems.push(f);
