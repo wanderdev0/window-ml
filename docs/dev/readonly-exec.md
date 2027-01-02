@@ -395,24 +395,24 @@ page's function among them as that same reference (`tests/readonly-fields.test.m
 **What a call writes besides a container.** Two values change by being USED, so the same rule covers them: a script that
 was not asked about uses only its own. A regex with the `g` or `y` flag keeps its place in `lastIndex`: as the receiver
 of `test`/`exec`, or as the pattern of `match`, `replace` or `replaceAll`, one the script did not build asks. As the
-pattern of `matchAll`, `split` or `search` it is free, because the first two work on a copy and `search` puts `lastIndex`
-back. A literal and `new RegExp(re)` are the script's, and a regex with neither flag writes nothing and is free. The
-flags are read by the intrinsic accessors, never the object's own. An iterator is used up by walking it: a spread,
-`for…of`, destructuring, `Object.fromEntries`, `Promise.all` and `Promise.allSettled` ask for one the script did not make
-(`Array.from`, `Object.groupBy` and the collection constructors take neither that nor a `matchAll` iterator), and a call
-that hands back an iterator it did not build returns it as it is, never walked. An iterator the script made is walked
-once, as in JavaScript: a loop left by `break` or `return` leaves the rest for the next walk, and `it.next()` answers.
-Its other methods ask (`it.map`, `it.toArray`). Every walk of it goes by the intrinsic `next`, never the object's own
-(`taken`, `nextOf`). Printed, returned or given to an `ml` member it is the list of what it has left, at any depth of
-what the script built (`listed`). A later use goes on with that list, and asks once the script has written to the
-collection (`writesTo`); a change the page itself makes to its own collection in between is not seen. Its place lives
-as long as the script does: a script that runs again makes its iterators anew, and no name keeps one
-for the next `exec`. An array, a Set, a Map, a string or a DOM list starts an iterator of its own at each walk and stays
-free. The remaining admitted methods write nothing but an `owned` receiver, and `Object.assign` its target: a test calls
-each admitted method on and with a page's array, Map, Set, Date, regex, iterator and object and compares them after
-(`tests/readonly-owned-result.test.mjs`). Two limits. Any regex use, the script's own included, updates the legacy
-statics (`RegExp.$1`, `RegExp.lastMatch`) of the realm the interpreter runs in. Awaiting a page's promise, or calling
-`then` on it, marks it handled, so a later rejection of it raises no `unhandledrejection` event.
+pattern of `matchAll`, `split` or `search` it is free, because the first two work on a copy and `search` puts
+`lastIndex` back. A literal and `new RegExp(re)` are the script's, and a regex with neither flag writes nothing and is
+free. The flags are read by the intrinsic accessors, never the object's own. An iterator is used up by walking it: a
+spread, `for…of`, destructuring, `Array.from`, the collection constructors, `Object.groupBy`, `Object.fromEntries`,
+`Promise.all` and `Promise.allSettled` ask for one the script did not make, and a call that hands back an iterator it
+did not build returns it as it is, never walked. An iterator the script made is walked once, as in JavaScript: a loop
+left by `break` or `return` leaves the rest for the next walk, and `it.next()` answers. Its other methods ask (`it.map`,
+`it.toArray`). Every walk of it goes by the intrinsic `next`, never the object's own (`taken`, `nextOf`). Printed,
+returned or given to an `ml` member it is the list of what it has left, at any depth of what the script built
+(`listed`). A later use goes on with that list, and asks once the script has written to the collection (`writesTo`); a
+change the page itself makes to its own collection in between is not seen. Its place lives as long as the script does: a
+script that runs again makes its iterators anew, and no name keeps one for the next `exec`. An array, a Set, a Map, a
+string or a DOM list starts an iterator of its own at each walk and stays free. The remaining admitted methods write
+nothing but an `owned` receiver, and `Object.assign` its target: a test calls each admitted method on and with a page's
+array, Map, Set, Date, regex, iterator and object and compares them after (`tests/readonly-owned-result.test.mjs`). Two
+limits. Any regex use, the script's own included, updates the legacy statics (`RegExp.$1`, `RegExp.lastMatch`) of the
+realm the interpreter runs in. Awaiting a page's promise, or calling `then` on it, marks it handled, so a later
+rejection of it raises no `unhandledrejection` event.
 
 **A list handed to `ml.table` is read unasked only when it is the script's own all through.** `ownRecords` asks it of
 the list, of each record and of each object held in a record, before the preflight walks the arguments and before

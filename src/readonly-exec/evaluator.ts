@@ -580,7 +580,7 @@ export class Evaluator {
      *  Anything else, a page's iterable included, is `NotInDialect`. Answers the value to use. */
     private iterates(via: string, v: unknown, arrayLike = false): unknown {
         if (v == null || typeof v === "string") return v;
-        if (this.isIterator(v) && !this.made.has(v)) return this.taken(v);   // `matchAll`'s is taken by none of these
+        if (this.isIterator(v)) return this.taken(v);
         if (typeof v === "object") {
             if (isStringObject(v)) return String.prototype.valueOf.call(v);
             if ((Array.isArray(v) || isSet(v) || isMap(v)) && !Object.hasOwn(v, Symbol.iterator)) return walksByIntrinsic(v) ? v : this.contents(via, v);
@@ -618,7 +618,7 @@ export class Evaluator {
     }
     /** What `Object.fromEntries` is handed instead of the iterable it was given: a list of the same pairs, read once as data, with
      *  each key judged by {@link converts}, since the host makes a name of it. The iterable is judged as a collection constructor's
-     *  is ({@link iterates}), or is the script's own `matchAll`. A pair is an array; a primitive is left for the host to refuse. */
+     *  is ({@link iterates}). A pair is an array; a primitive is left for the host to refuse. */
     private pairs(from: unknown): unknown {
         const via = "Object.fromEntries";
         if (from === null || typeof from !== "object") return from;
@@ -838,8 +838,8 @@ export class Evaluator {
     // already existed (KEEPS_MARK: .at/.find/.reduce/Map.get/…), is not marked by that: it is here only if the script
     // built it earlier.
     private owned = new WeakSet<object>();
-    // What the script MADE that is no container: a regex literal, and the iterator `matchAll` hands back. Using one changes
-    // it (`lastIndex`, the position), which is the script's to do only here; no property of either may be written.
+    // The regex literals the script made, which are no container: using one changes its `lastIndex`, which is the script's to
+    // do only here; no property of one may be written.
     private made = new WeakSet<object>();
     /** Refuse a call that would move the `lastIndex` of a regex the script did not build: a `g` or `y` regex as the receiver of
      *  `test`/`exec`, or as the pattern of `match`, `replace` or `replaceAll`. `matchAll` and `split` work on a copy and `search`
@@ -2005,7 +2005,6 @@ export class Evaluator {
                     const place = iteratorPlace(out);
                     if (place) { this.iterators.set(out, { ...place, of: obj }); this.builtIterators = true; }
                 }
-                if (kind === "string" && key === "matchAll" && !onMl && out !== null && typeof out === "object") this.made.add(out);
                 // Each group is an array the call built too.
                 if (kind === "ObjectCtor" && key === "groupBy") for (const g of Object.values(out as object)) { this.tick(); this.own(g); }
                 // A NEW array is charged its length: what `slice`, `map` or `split` built is a copy proportional to it.
