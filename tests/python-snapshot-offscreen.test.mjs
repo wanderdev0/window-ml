@@ -22,7 +22,13 @@ Object.defineProperty(globalThis.navigator, "userAgentData", { value: { getHighE
 await import("../src/offscreen.ts");
 
 const send = (msg) => new Promise((resolve) => { for (const fn of listeners) if (fn(msg, { id: "test" }, resolve) === true) return; resolve(undefined); });
-const settle = async () => { for (let i = 0; i < 60; i++) await new Promise((r) => setImmediate(r)); };
+/** How many reads, hashes and key operations are under way: they end on other threads, after however many turns a loaded machine takes. */
+let under = 0;
+const counted = (on, name) => { const was = on[name]; Object.defineProperty(on, name, { configurable: true, writable: true, value: async function (...a) { under++; try { return await was.apply(this, a); } finally { under--; } } }); };
+for (const k of ["digest", "sign", "verify", "encrypt", "decrypt", "generateKey"]) counted(crypto.subtle, k);
+counted(Blob.prototype, "arrayBuffer");
+/** Until nothing is under way and nothing has begun for 60 turns. */
+const settle = async () => { for (let quiet = 0; quiet < 60; quiet++) { await new Promise((r) => setImmediate(r)); if (under) quiet = -1; } };
 const STATE = { on: true, libraries: [] };
 let n = 0;
 /** Post a run's cell; resolves with what it is waiting on. */
@@ -32,7 +38,8 @@ async function cell(run, over = {}) {
     return { w: workers.at(-1), answer };
 }
 const last = (w) => w.posts.at(-1);
-const finish = async ({ w, answer }, result = {}) => { w.reply({ id: last(w).id, ok: true, stdout: "", ...result }); return answer; };
+/** Answer the cell a worker was posted. Another last post would leave the cell unanswered for good, so it fails here. */
+const finish = async ({ w, answer }, result = {}) => { assert.equal(kinds(w).at(-1), "cell"); w.reply({ id: last(w).id, ok: true, stdout: "", ...result }); return answer; };
 const image = (loads = []) => ({ state: {}, seed: 1, loads, notes: { ns: "x", cells: 1, dialect: true, completer: false } });
 /** Let the run's worker go idle and answer the reap; `saved` is its answer to `takeImage`. */
 async function idle(w, saved = { image: image(), packed: new Blob(["heap"]) }) {
