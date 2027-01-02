@@ -217,7 +217,7 @@ test("the gate test (node 26) needs the unit work and requires success from it, 
 
 // --- the CLI and test.mjs's refusal paths, before any queue slot is taken ---
 
-test("`test-shards.mjs list 1/4` prints exactly shard 1's files", () => {
+test("`test-shards.mjs list 1/6` prints exactly shard 1's files", () => {
     const out = execFileSync(process.execPath, [path.join(ROOT, "scripts", "test-shards.mjs"), "list", `1/${SHARD_COUNT}`], { cwd: ROOT, encoding: "utf8" });
     const printed = out.trim().split("\n").filter(Boolean).sort();
     assert.deepEqual(printed, [...partition(ALL, SHARD_COUNT, loadWeights())[0]].sort());
