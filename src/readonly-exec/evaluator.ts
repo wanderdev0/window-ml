@@ -12,7 +12,7 @@ import { Node } from "./read-script";
 import { regexSteps } from "./regex-cost";
 import { buildsResult } from "./result-marks";
 import { replaceSize, replaceWorstCase } from "./replace-size";
-import { isSet, isMap, isError, isStringObject, isRegExpObject, regexKeepsPlace, drainIterator, walksByIntrinsic, arrayConvertsByIntrinsics, boxWritesByIntrinsics, READS_FIELDS, isWritableTarget, ReadonlyRealm, DENIED_PROPS, isDomCollection, tokenListBrand, SAFE_CONSTRUCTORS, ANSWER_METHODS, SH_READONLY_METHODS, TASKS_READONLY_METHODS, VIEW_READONLY_METHODS, VARS_READONLY_METHODS, FS_READONLY_METHODS, fsAsks, tasksAsks, methodAllowed, kindOf, MUTATING_METHODS, CALLABLE_ROOTS, INTRINSIC_CALLBACKS, INTRINSIC_ROOTS, COERCING_CALLBACKS, convertingArgs, ROOT_CONVERTS, CTOR_CONVERTS, CTOR_ITERABLES, convertsByIntrinsics, argWrites, isBoxedPrimitive } from "./policy";
+import { isSet, isMap, isError, isStringObject, isRegExpObject, regexKeepsPlace, iteratorPlace, listPlace, type IteratorPlace, walksByIntrinsic, arrayConvertsByIntrinsics, boxWritesByIntrinsics, READS_FIELDS, isWritableTarget, ReadonlyRealm, DENIED_PROPS, isDomCollection, tokenListBrand, SAFE_CONSTRUCTORS, ANSWER_METHODS, SH_READONLY_METHODS, TASKS_READONLY_METHODS, VIEW_READONLY_METHODS, VARS_READONLY_METHODS, FS_READONLY_METHODS, fsAsks, tasksAsks, methodAllowed, kindOf, MUTATING_METHODS, CALLABLE_ROOTS, INTRINSIC_CALLBACKS, INTRINSIC_ROOTS, COERCING_CALLBACKS, convertingArgs, ROOT_CONVERTS, CTOR_CONVERTS, CTOR_ITERABLES, convertsByIntrinsics, argWrites, isBoxedPrimitive } from "./policy";
 import { PrintSwap, abridgeRow, asIs, diffSwap, jsonPathKey } from "./print";
 
 /** Per-frame set of names declared `const`, kept off the frame's own enumerable keys. */
@@ -579,6 +579,7 @@ export class Evaluator {
      *  Anything else, a page's iterable included, is `NotInDialect`. Answers the value to use. */
     private iterates(via: string, v: unknown, arrayLike = false): unknown {
         if (v == null || typeof v === "string") return v;
+        if (this.isIterator(v) && !this.made.has(v)) return this.taken(v);   // `matchAll`'s is taken by none of these
         if (typeof v === "object") {
             if (isStringObject(v)) return String.prototype.valueOf.call(v);
             if ((Array.isArray(v) || isSet(v) || isMap(v)) && !Object.hasOwn(v, Symbol.iterator)) return walksByIntrinsic(v) ? v : this.contents(via, v);
@@ -622,7 +623,7 @@ export class Evaluator {
         if (from === null || typeof from !== "object") return from;
         if (this.owned.has(from) && !(Symbol.iterator in from)) return from;   // the script's own mistake, which the host names
         this.noteNulls(from);
-        const list = this.made.has(from) ? Array.from(from as Iterable<unknown>) : this.iterates(via, from);
+        const list = this.iterates(via, from);   // an iterator of the script's came as its list (`walked`)
         if (typeof list !== "object" || list === null) return list;
         const walk = { parts: 0 };   // one count for all the keys: many pairs may share one long array
         return this.contents(via, list).map((pair) => {
@@ -853,11 +854,52 @@ export class Evaluator {
         if (!isRegExp(re) || !regexKeepsPlace(re) || this.owned.has(re) || this.made.has(re)) return;
         throw new Denied(`'${key}' would change the lastIndex of a regex the script did not build (it has the g or y flag): use a copy, new RegExp(re)`, { name: key });
     }
+    // The Array, Set, Map and `matchAll` iterators the script's calls built (`m.keys()`), each to where its walk stands. Every walk goes through
+    // here, never through the object: its `next` and `Symbol.iterator` are found on a prototype a page can write.
+    private iterators = new WeakMap<object, IteratorPlace>();
+    private builtIterators = false;
+    private isIterator(v: unknown): v is object { return v !== null && typeof v === "object" && this.iterators.has(v); }
+    /** The next item of a script's iterator, which uses it up by one. */
+    private nextOf(it: object): IteratorResult<unknown> {
+        const { at, next } = this.iterators.get(it)!;
+        try { return next.call(at); } catch { throw new NotInDialect("a value that is no iterator of a list, a Set, a Map or matchAll was walked as one"); }
+    }
+    /** Up to `most` items of a script's iterator, used up by it and charged as a copy. */
+    private taken(it: object, most = Infinity): unknown[] {
+        const items: unknown[] = [];
+        while (items.length < most) {
+            const r = this.nextOf(it);
+            if (r.done) break;
+            if (items.push(r.value) > MAX_COLLECTION) throw new ResourceStop("collection");
+        }
+        this.tick(Math.floor(items.length / HOST_COPY_ELEMENTS_PER_STEP));
+        return this.own(items);
+    }
+    /** `v` with each iterator of the script's in it, at any depth of what the script built, shown as the list of what it has
+     *  left: for a print, the returned value and an `ml` member's argument. Showing uses nothing up. */
+    listed(v: unknown, depth = 0, budget = { n: 20_000 }): unknown {
+        if (!this.builtIterators || v === null || typeof v !== "object" || depth > 6 || --budget.n < 0) return v;
+        if (this.isIterator(v)) {
+            const items = this.taken(v);
+            this.iterators.set(v, listPlace(items));
+            return this.listed(items.slice(), depth + 1, budget);
+        }
+        if (!this.owned.has(v) || !(Array.isArray(v) || isWritableTarget(v))) return v;
+        let out: Record<string, unknown> | null = null;
+        for (const k of Object.keys(v)) {
+            const was = (v as Record<string, unknown>)[k], now = this.listed(was, depth + 1, budget);
+            if (now === was) continue;
+            out ??= (Array.isArray(v) ? (v as unknown[]).slice() : { ...(v as object) }) as Record<string, unknown>;
+            out[k] = now;
+        }
+        return out === null ? v : this.own(out);
+    }
     /** What a walk of `v` (`for…of`, a spread, destructuring, `Promise.all`) is given. An ITERATOR the script did not make is refused:
      *  reading one uses it up, for whoever holds it. A collection is not one: each walk of an array, a Set, a Map, a string or a
      *  DOM list starts an iterator of its own. A String object is its primitive, since the String iterator converts what it walks. */
     private walked(via: string, v: unknown): unknown {
-        if (v === null || typeof v !== "object" || Array.isArray(v) || isSet(v) || isMap(v) || isTable(v) || this.made.has(v)) return v;
+        if (this.isIterator(v)) return this.taken(v);
+        if (v === null || typeof v !== "object" || Array.isArray(v) || isSet(v) || isMap(v) || isTable(v)) return v;
         if (isStringObject(v)) return String.prototype.valueOf.call(v);
         if (typeof (v as { next?: unknown }).next === "function") throw new Denied(`${via} would use up an iterator the script did not build`);
         return v;
@@ -1214,6 +1256,8 @@ export class Evaluator {
         const bind = (name: string, v: unknown): void => { scope[name] = v; if (isConst) this.markConst(scope, name); };
         if (pattern.type === "ArrayPattern") {
             const arr = Array.isArray(val) ? val
+                // Only as many as there are names, so the rest stays in the iterator.
+                : this.isIterator(val) ? this.taken(val, pattern.rest ? Infinity : (pattern.elems as unknown[]).length)
                 : (val != null && typeof (val as any)[Symbol.iterator] === "function") ? this.sized(this.copied(val))
                     : (() => { throw new TypeError("cannot destructure a non-iterable value"); })();
             (pattern.elems as (string | null)[]).forEach((name, i) => { if (name) bind(name, this.prop(arr, String(i))); });
@@ -1383,7 +1427,9 @@ export class Evaluator {
                     return undefined;
                 }
                 case "ForOf": {
-                    const iterable = this.walked("for…of", yield* this.eval(node.iter, scope));
+                    const over = yield* this.eval(node.iter, scope);
+                    // One item a turn, so a loop that is left leaves the rest for the next walk.
+                    const iterable = this.isIterator(over) ? { [Symbol.iterator]: () => ({ next: () => this.nextOf(over) }) } : this.walked("for…of", over);
                     // Must be iterable — a non-iterable throws a catchable TypeError, not a guard error. Every
                     // iterable reachable here is FINITE (arrays, NodeLists, strings, Array(n).keys()…): no
                     // generator syntax, and `Symbol` isn't in scope, so no infinite iterator can be built — the
@@ -1796,6 +1842,11 @@ export class Evaluator {
                 if (!FS_READONLY_METHODS.has(key)) throw fsAsks(key);
             } else if (onView) {
                 if (!VIEW_READONLY_METHODS.has(key)) throw new NotInDialect(`ml.view.${key} is not in the read-only dialect: it is put to the person`, { name: `ml.view.${key}` });
+            } else if (key === "next" && this.isIterator(obj)) {
+                yield* this.evalArgs(node.args, scope);
+                this.tick();
+                const { done, value } = this.nextOf(obj);
+                return this.own({ value, done: done === true });
             } else if (!methodAllowed(obj, key, this.isTokenList)) {
                 // WHICH KIND OF "no" IS THIS? The distinction decides whether a human gets interrupted.
                 //
@@ -1844,6 +1895,7 @@ export class Evaluator {
             // while genuine denials (Denied / method-not-allowed NotInDialect) still bypass catch.
             if (typeof fn !== "function") throw new TypeError(`${obj == null ? String(obj) : "value"} has no callable '${key}'`);
             const args = yield* this.evalArgs(node.args, scope);
+            if (onMl || onAnswer || onSh || onTasks || onVars || onFs || onView || kindOf(obj, this.isTokenList) === "console") args.forEach((a, i) => { args[i] = this.listed(a); });
             this.onlyOurFunctions(key, obj, args);
             // Found by which object it is, so a date is never found among dates.
             if (((ARRAY_SCANS.has(key) && Array.isArray(obj)) || isSet(obj) || isMap(obj)) && dateMs(args[0]) !== undefined) throw new NotInDialect(dateLookup(key));
@@ -1908,10 +1960,12 @@ export class Evaluator {
                     : revives ? [args[0], (k: string, v: unknown) => this.inert(revives(k, v))] : args;
                 if (key === "stringify") this.looped = false;
                 try { out = kind === "ObjectCtor" && key === "assign" ? this.assigned(given) : fn.apply(obj, given); } finally { for (const h of held) this.release(h); this.coercingAt = wasCoercing; this.coercingFor = wasFor; this.groupingAt = wasGrouping; this.replacing = wasReplacing; }
-                // A Map, Set or Array ITERATOR is materialised into an array when a host call returns one: a walk cannot see
-                // through an iterator without consuming it, and a Map's could carry a shared-part key into `Object.fromEntries`.
-                // Only one the call MADE: `[it].at(0)` hands back an iterator somebody else holds, and draining it would use it up.
-                if (out !== null && typeof out === "object" && buildsResult(builder, key, args, out)) out = drainIterator(out) ?? out;
+                // An Array, Set, Map or `matchAll` ITERATOR is kept with its place, and every walk of it goes by that (`taken`).
+                // Only one the call MADE: `[it].at(0)` hands back an iterator somebody else holds, and a walk would use it up.
+                if (out !== null && typeof out === "object" && !Array.isArray(out) && buildsResult(builder, key, args, out)) {
+                    const place = iteratorPlace(out);
+                    if (place) { this.iterators.set(out, place); this.builtIterators = true; }
+                }
                 if (kind === "string" && key === "matchAll" && !onMl && out !== null && typeof out === "object") this.made.add(out);
                 // Each group is an array the call built too.
                 if (kind === "ObjectCtor" && key === "groupBy") for (const g of Object.values(out as object)) { this.tick(); this.own(g); }
