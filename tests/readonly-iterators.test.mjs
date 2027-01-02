@@ -204,6 +204,7 @@ test("an iterator is listed wherever it stands: in another's items, however deep
     assert.deepEqual(plain(self[2]), ["x"]);
     const twice = await dialect("const row = { c: ['x'].values() }, rest = [1]; return [row, row, rest]");
     assert.equal(twice[0], twice[1], "one object in two places stays one");
+    assert.deepEqual(plain(await dialect("const row = { c: ['x'].values() }; return [{ row }, { row }]")), [{ row: { c: ["x"] } }, { row: { c: ["x"] } }], "one object two others hold is listed in both");
 });
 
 test("showing looks at no property of an object the script did not build, and its walk is charged", async () => {
