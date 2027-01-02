@@ -359,16 +359,16 @@ row("A method that writes its value asks when the cell does not own the value: o
     assert.equal(String(py.runPython('import os; repr(os.environ.get("ML_WRITE_OWNER_A"))')), "None");
 });
 
-row("A method that writes its value asks when the cell does not own the value: a path's property, a known subclass and a collection the dialect does not know keep their own answers", async () => {
+row("A method that writes its value asks when the cell does not own the value: a path's property, a known subclass and a listed collection keep their own answers", async () => {
     const p = await unowned('import pathlib\nx = pathlib.Path("/a/b")');
     assert.equal((await cell("x.name", p)).ran, '"b"');
     assert.equal((await cell("no = 0\nif no:\n    f = x.name\nx.name", p)).ran, '"b"');
     const c = await unowned('import collections\nx = collections.defaultdict(list)');
-    assert.match((await cell('no = 0\nif no:\n    f = x.update\nx.update({"b": 2})\n1', c)).ask, /attribute 'update' of collections.defaultdict/);
+    assert.ok((await cell('no = 0\nif no:\n    f = x.update\nx.update({"b": 2})\n1', c)).ask.startsWith(ASK("defaultdict", "update")));
     const c2 = await unowned("import collections\nx = collections.deque([1, 2])");
-    assert.match((await cell("no = 0\nif no:\n    f = x.extend\nx.extend([3])\n1", c2)).ask, /attribute 'extend' of collections.deque/);
+    assert.ok((await cell("no = 0\nif no:\n    f = x.extend\nx.extend([3])\n1", c2)).ask.startsWith(ASK("deque", "extend")));
     const c3 = await unowned('import collections\nx = collections.OrderedDict({"a": 1})');
-    assert.match((await cell('x.update({"b": 2})\n1', c3)).ask, /attribute 'update' of collections.OrderedDict/);
+    assert.ok((await cell('x.update({"b": 2})\n1', c3)).ask.startsWith(ASK("collections.OrderedDict", "update")));
     const sub = await unowned("class L(list):\n    pass\nx = L([1, 2])"), wasSub = shown(sub);
     assert.match((await cell(HOLD("extend") + "x.extend([3])\n1", sub)).ask, /the class L, which the dialect does not know/);
     assert.equal(shown(sub), wasSub);

@@ -214,6 +214,15 @@ so a method a later Python adds fails there until someone sorts it.
   Four encodings a cell may want are not among them: `cp1252`, `utf-8-sig`, `utf-16-le` and `utf-16-be`. Plan B's
   `open(path, encoding=...)` takes those.
 
+**A name of the standard library is admitted by what it does, and a name not in the table asks** (2027-01-01). Three kinds are
+in it: a constant, which is read and never called; a function that reads its arguments and returns a new value; and a class whose
+instances are the cell's own, with each of its methods listed beside it. A function that takes a callable, keeps one for later,
+reads the process, the clock, the locale or a file, or changes its module asks. What a call goes through or makes is charged
+before it runs, with the exceptions python-sandbox.md lists as not charged. Its arguments are of built-in, standard-library, numpy or pandas classes: a value of any other class asks,
+since reading it would run that class's code. A method that writes follows the rule above for built-in types. The names, by module,
+are in `docs/dev/python-sandbox.md`, held to the code by a test. Covered so far: `math`, `json`, the flags of `re`, and `Counter`,
+`defaultdict`, `deque` and `OrderedDict` of `collections`.
+
 **A scan is charged by the length it reads, before it runs** (Plan A, 2026-12-26). A method of a built-in
 type that reads its whole receiver or argument (`find`, `split`, `replace`, `join`, `lower`, `list.index`,
 `set.update`, …) spends steps in proportion to that length, and one whose result is as long as an argument says (`center`,

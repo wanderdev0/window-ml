@@ -347,6 +347,49 @@ worker drives with `autoApprovePython` on:
    after the call. Time per item for `extend`, `set.update` and `join` on the shipped core (Node, 200,000 items, the best
    of 3 runs, the slowest of the three): numbers and dates in an array up to 180 ns, texts in one up to 316 ns, a `Series`
    up to 1,311 ns, an `Index` up to 1,430 ns. One step is 18.1 ns.
+   **The standard library's names a cell may use** are two tables in code: `STDLIB_MEMBERS` (`python-dialect-stdlib.ts`:
+   a name, what it does, what it is charged by) and `COLLECTION_MEMBERS` (`python-dialect-collections.ts`: the methods of
+   the four container classes). A public name of a covered module that is in neither, nor in `manifest-stdlib.json`, stands
+   in `STDLIB_LEFT_OUT` with its reason; `tests/python-dialect-stdlib.test.mjs` fails until each has a place. A name in no
+   table asks. Each call is checked before it runs: its argument is of a built-in, standard-library, numpy or pandas
+   class, and its cost is charged by `STDLIB_STEPS` and `COLLECTION_STEPS`, the slowest input measured. What the tables
+   admit now (the same test holds this list to the code):
+
+<!-- stdlib-members -->
+   - `math`: `e`, `inf`, `nan`, `pi`, `tau`, `acos`, `acosh`, `asin`, `asinh`, `atan`, `atan2`, `atanh`, `cbrt`, `ceil`, `copysign`, `cos`, `cosh`, `degrees`, `erf`, `erfc`, `exp`, `exp2`, `expm1`, `fabs`, `floor`, `fma`, `fmod`, `frexp`, `gamma`, `isclose`, `isfinite`, `isinf`, `isnan`, `ldexp`, `lgamma`, `log`, `log10`, `log1p`, `log2`, `modf`, `nextafter`, `pow`, `radians`, `remainder`, `sin`, `sinh`, `sqrt`, `tan`, `tanh`, `trunc`, `ulp`, `dist`, `fsum`, `hypot`, `comb`, `factorial`, `gcd`, `isqrt`, `lcm`, `perm`, `prod`, `sumprod`.
+   - `collections`: `Counter`, `OrderedDict`, `defaultdict`, `deque`.
+   - `json`: `loads`, `dumps`.
+   - `re`: `A`, `ASCII`, `DOTALL`, `I`, `IGNORECASE`, `M`, `MULTILINE`, `NOFLAG`, `S`, `U`, `UNICODE`, `VERBOSE`, `X`.
+   - of a `Counter`: `copy`, `get`, `items`, `keys`, `most_common`, `subtract`, `total`, `update`, `values`, `x[k]`, `x[k] = v`.
+   - of a `defaultdict`: `clear`, `copy`, `get`, `items`, `keys`, `pop`, `popitem`, `setdefault`, `update`, `values`, `x[k]`, `x[k] = v`.
+   - of a `deque`: `append`, `appendleft`, `clear`, `copy`, `count`, `extend`, `extendleft`, `index`, `insert`, `maxlen`, `pop`, `popleft`, `remove`, `reverse`, `rotate`, `x[k]`, `x[k] = v`.
+   - of an `OrderedDict`: `clear`, `copy`, `get`, `items`, `keys`, `move_to_end`, `pop`, `popitem`, `setdefault`, `update`, `values`, `x[k]`, `x[k] = v`.
+<!-- /stdlib-members -->
+
+   - **`json`.** `json.loads` and `json.dumps` raise `RecursionError` past 1,000 levels of nesting, before the call. Plain
+     CPython 3.14 parses 100,000 levels and raises RecursionError when its stack runs out; here the stack is smaller and
+     ends the interpreter instead, so an inside cell gets the RecursionError at 1,000. The words "maximum recursion depth
+     exceeded" are ours, since 3.14 says "Stack overflow". An approved cell has no such bound ("how deep a value may nest",
+     below). Hooks (`object_hook=`, `default=`, `cls=`, `parse_*=`) ask. What `json.loads` makes is the
+     cell's own. It takes a `str` or `bytes`, and `bytes` are charged by their length in bytes, before they are decoded.
+   - **A generator expression** handed to `Counter`, `deque`, `OrderedDict`, `math.fsum` or `math.prod` is made into a list
+     first, as for `sum` and `list`: under the function's own name, through its module, or under an alias this cell's own
+     imports give either. An alias an earlier cell imported asks, and a function of the cell's own that is named `Counter`
+     is handed the list too. Any other iterator (`map`, `zip`, `filter`, `enumerate`, `reversed`, a generator held in a
+     name) asks, with "wrap it in list(...)".
+   - **`defaultdict`.** Its factory is `bool`, `dict`, `float`, `int`, `list`, `set`, `str`, `tuple`, `Decimal` or None; a
+     function of the cell's own asks. Reading a missing key writes it, so a cell that can reach a defaultdict it does not
+     own asks at an item read of any, and a refused cell's added keys are taken out again. A library method handed a
+     defaultdict the cell does not own, or a container holding one, asks. So does a numpy function given one as its
+     dtype.
+   - **Counter** compares, adds and subtracts as Python code under the gate, so the result is the cell's own.
+     `Counter.elements()` and `del c[k]` ask, and so does `c -= d` where it would drop a key; `c = c - d` runs.
+   - **What `+`, `*` and `|` make of a `deque`, a `defaultdict` or an `OrderedDict` is read and not written**: a write to the
+     result asks, and `|` with an `OrderedDict` asks at once. `copy()`, then `extend` or `update`, gives one the cell may write.
+   - **Not charged:** reading an item in the middle of a long deque, hashing a key whose hash is not kept (a long whole
+     number, a tuple of many items), comparing keys that share a hash, and the operators, as on the built-in types. The
+     memory cap and the 15 s watchdog are their bound.
+
    **The fork's `load_manifests` admits reading each standard-library name but registers no call**, so `decimal.Decimal`,
    `io.StringIO` or `csv.reader` was refused inside although `manifest-stdlib.json` lists it. `_ml_stdlib` registers
    each listed callable from its row (lifted; fresh when the row returns fresh), its kind's listed methods, and a listed
