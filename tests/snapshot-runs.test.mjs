@@ -59,6 +59,17 @@ test("cells after the save are counted, a refused try is not, and a document tha
     assert.deepEqual(await before(), { at: 0, clean: false, cells: null, bridged: false });
 });
 
+test("UPGRADE: an image stored under other limits is restored: they are read at a save only", async () => {
+    const at = { lower: { bytes: 1, heap: 1 }, higher: { bytes: 1e9, heap: 1e12 } };
+    for (const [stored, now] of [["lower", "higher"], ["higher", "lower"]]) {
+        open({ limits: at[stored] });
+        await save(); await before();   // the restore waits for the write
+        open({ limits: at[now] });
+        assert.deepEqual(await before(), { at: 0, clean: true, cells: 0, bridged: false }, `${stored}, then ${now}`);
+    }
+    assert.deepEqual(notes, []);
+});
+
 // --- nothing restored ---
 
 test("with the setting off an image found is deleted, with a record, and nothing is posted", async () => {
