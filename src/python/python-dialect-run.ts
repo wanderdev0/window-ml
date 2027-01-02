@@ -767,8 +767,6 @@ def _ml_out_args(_restricted, restricted, _names):
             if _own is not None:
                 _own(func, self, args, kwargs)
         _restricted.allow_call(_f, True, _check)
-        if _name in restricted._FRESH["numpy"]:
-            _restricted.allow_fresh(_f)
     return ""
 
 def _ml_os_reads(_restricted, restricted, _admitted):

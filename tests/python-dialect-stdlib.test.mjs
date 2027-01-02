@@ -137,6 +137,20 @@ test("math: each part of a charge that grows with the input is in it", T, async 
     }
 });
 
+test("math: a strings column with a value that is not text asks, and one of text and missing floats gives plain Python's error", T, async (t) => {
+    if (skip) return t.skip(skip);
+    const setup = "import pandas as pd\ns = pd.Series(['a', None])";
+    for (const call of ["math.fsum(x)", "math.prod(x)", "math.sumprod(x, x)", "math.dist(x, x)"]) {
+        const ns = fresh();
+        assert.equal((await cell(setup, ns, false)).error, null);
+        const odd = await cell(`import math\nx = s.astype('string')\nv = ${call}`, ns);
+        assert.ok(odd.refused.includes("of a pandas value that holds objects"), `${call}: ${odd.refused || shown(ns, odd)}`);
+        const text = await cell(`import math\nx = s.astype('str')\nv = ${call}`, ns);
+        assert.equal(text.refused, "", call);
+        assert.match(shown(ns, text), /^TypeError: /, call);
+    }
+});
+
 test("json: each part of a charge that grows with the input is in it", T, async (t) => {
     if (skip) return t.skip(skip);
     const S = STDLIB_STEPS, grew = async (setup, big, small, code, least) => {
@@ -550,6 +564,43 @@ test("collections: beside a defaultdict the cell does not own, a library functio
     assert.equal((await cell(setup, ns, false)).error, null);
     const r = await cell("v = series.isin(map(int, ['1'])).tolist()", ns);
     assert.deepEqual([r.refused, r.error, held(ns, "v")], ["", null, "[True, False]"]);
+});
+
+test("collections: numpy.array handed a defaultdict as its dtype, by position or keyword, asks, and its result is the cell's own", T, async (t) => {
+    if (skip) return t.skip(skip);
+    for (const arg of ["d", "dtype=d", "{'names': d}"]) {
+        const ns = fresh();
+        assert.equal((await cell("import collections\nd = collections.defaultdict(list)", ns, false)).error, null);
+        const r = await cell(`import numpy as np\nv = np.array([1, 2], ${arg})`, ns);
+        assert.ok(r.refused.includes("array() is handed a defaultdict the cell does not own"), `${arg}: ${r.refused || r.error || "ran inside"}`);
+        assert.equal(held(ns, "dict(d)"), "{}");
+    }
+    await same("import numpy as np\na = np.array([1, 2], float)\na[0] = 5\nv = a.tolist()");
+    // None of the numpy functions whose dtype is looked at is one the fork checks for callables, so that look drops no check.
+    const checked = JSON.parse(py.runPython("import json, restricted; json.dumps(sorted(restricted._ENTRY_CHECKED))"));
+    assert.ok(checked.includes("agg"));
+    const listed = JSON.parse(FILES["manifest-numpy.json"]).functions;
+    assert.deepEqual(listed.filter((n) => checked.includes(n)), []);
+    // The signature of each can be read, so the place of its dtype is known.
+    assert.deepEqual(JSON.parse(py.runPython(`
+import inspect, json, numpy
+def _unread(n):
+    try:
+        inspect.signature(getattr(numpy, n))
+    except (TypeError, ValueError):
+        return True
+json.dumps([n for n in ${JSON.stringify(listed)} if _unread(n)])`)), []);
+});
+
+test("collections: a method handed a zone it does not take beside a defaultdict the cell does not own asks for the zone", T, async (t) => {
+    if (skip) return t.skip(skip);
+    const ns = fresh();
+    assert.equal((await cell("import collections, pandas as pd\nd = collections.defaultdict(list)\ns = pd.Series([1, 2])", ns, false)).error, null);
+    for (const [dtype, why] of [["'datetime64[ns, Foo]'", "takes a zone only as a fixed offset or an Area/Name text"], ["'int64'", "is handed a defaultdict the cell does not own"]]) {
+        const r = await cell(`v = s.astype(${dtype}, errors=d)`, ns);
+        assert.ok(r.refused.includes(why), `${dtype}: ${r.refused || r.error || "ran inside"}`);
+        assert.equal(held(ns, "dict(d)"), "{}");
+    }
 });
 
 test("collections: no way of reading a defaultdict the cell does not own writes it", T, async (t) => {
