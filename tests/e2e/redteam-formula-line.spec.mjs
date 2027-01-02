@@ -1,7 +1,8 @@
 // A formula in a sentence is drawn inside its own line: in a sidebar transcript, on the chat page, in the corner card
-// and in the print document, every pixel outside the formula's boxes, each grown by the reach its stylesheet gives it,
-// is the same paragraph with the formula hidden, for every admitted TeX command that moves or sizes, its compositions
-// and shapes, and the paragraph's own lines of words never overlap.
+// and in the print document, every pixel outside the formula's boxes, each with the reach its stylesheet gives it (the
+// piece's border box on screen, which holds the padding; in print the base box grown by its clip-path reach), is the
+// same paragraph with the formula hidden, for every admitted TeX command that moves or sizes, its compositions and
+// shapes, and the paragraph's own lines of words never overlap.
 import { test, expect, chromium } from "./fake-log-fixture.mjs";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -468,8 +469,8 @@ function decodePng(buf) {
 }
 
 // Two rasters of the same glyph differ by at most this much per channel when Chromium re-rasterizes a tile: the
-// anti-aliasing rounding moves by a few counts, an ink difference is hundreds. The formulas of blocks outside the
-// batch are hidden in both screenshots, so toggling the batch's pieces re-rasters no neighbour between them.
+// anti-aliasing rounding moves by a few counts, an ink difference is hundreds. Every block outside the batch is hidden
+// whole in both screenshots, so no neighbour ink is drawn between them to rasterize differently when the batch toggles.
 const AA_TOLERANCE = 8;
 
 /** Pixels that differ between two screenshots outside the rects [x0, x1) x [y0, y1); a shape difference is one too. */
@@ -602,8 +603,10 @@ function applyControlInFrame({ rootSel, mode }) {
 }
 
 /**
- * Measures the blocks that fit the visible band from `markers` on: each formula's box grown by the reach its
- * stylesheet gives it, the vertical reach in em, and every overlap between two word rects of a block. Runs in the frame.
+ * Measures the blocks that fit the visible band from `markers` on: each formula's box with the reach its stylesheet
+ * gives it (on screen the piece's border box already holds the padding, so the box itself is the allowed area; in print
+ * the base box is grown by its clip-path reach), the vertical reach in em, and every overlap between two word rects of
+ * a block. Runs in the frame.
  */
 function measureInFrame({ rootSel, markers, topPad, bottomPad, mode }) {
     const root = document.querySelector(rootSel);
@@ -643,7 +646,7 @@ function measureInFrame({ rootSel, markers, topPad, bottomPad, mode }) {
             const pcs = getComputedStyle(piece);
             const fs = parseFloat(pcs.fontSize);
             if (!(fs > 0)) return { error: `block ${m.marker}: font size ${pcs.fontSize}` };
-            let box, reachV, reachH;
+            let box, reachV, reachH, growV, growH;
             if (mode === "print") {
                 const base = piece.querySelector(":scope > .katex-base");
                 if (!base) return { error: `block ${m.marker}: a .tex-piece without a .katex-base` };
@@ -665,17 +668,20 @@ function measureInFrame({ rootSel, markers, topPad, bottomPad, mode }) {
                     reachV = Math.max(0, -top, -bottom);
                     reachH = Math.max(0, -left, -right);
                 }
+                growV = reachV; growH = reachH;
             } else {
                 box = piece.getBoundingClientRect();
+                // The border box already holds the padding, which is the reach: the box itself is the allowed area.
                 reachV = Math.max(0, parseFloat(pcs.paddingTop) || 0, parseFloat(pcs.paddingBottom) || 0);
                 reachH = Math.max(0, parseFloat(pcs.paddingLeft) || 0, parseFloat(pcs.paddingRight) || 0);
+                growV = 0; growH = 0;
             }
             if (!(Number.isFinite(box.width) && Number.isFinite(box.height) && box.width >= 0 && box.height >= 0)) return { error: `block ${m.marker}: a .tex-piece box is ${box.width}x${box.height}` };
             maxV = Math.max(maxV, reachV / fs);
             maxH = Math.max(maxH, reachH / fs);
             boxes.push({
-                x0: Math.floor(box.left - reachH), x1: Math.ceil(box.right + reachH),
-                y0: Math.floor(box.top - reachV), y1: Math.ceil(box.bottom + reachV),
+                x0: Math.floor(box.left - growH), x1: Math.ceil(box.right + growH),
+                y0: Math.floor(box.top - growV), y1: Math.ceil(box.bottom + growV),
             });
         }
         const rects = [];
@@ -747,8 +753,8 @@ function settledScrollInFrame({ marker }) {
 
 /**
  * Runs the pixel comparison over one surface: waits for the blocks, assigns their markers, then for each visible
- * batch hides the formulas of every other block and screenshots the surface with the batch's formulas drawn and
- * again with those pieces hidden, and compares every pixel outside the pieces' boxes, each grown by its reach.
+ * batch hides every other block whole and screenshots the surface with the batch's formulas drawn and again with
+ * those pieces hidden, and compares every pixel outside the batch's boxes (as measureInFrame returns them).
  * `control` sets the repair aside and stops at the first block that differs.
  */
 async function surfaceRun({ label, page, frame, frameRect, blocks, mode, topPad, bottomPad, control }) {
@@ -818,10 +824,8 @@ async function surfaceRun({ label, page, frame, frameRect, blocks, mode, topPad,
             const root = document.querySelector(rootSel);
             for (const el of root.querySelectorAll("[data-e4]")) {
                 if (markers.includes(el.getAttribute("data-e4"))) continue;
-                for (const p of el.querySelectorAll(".tex-piece")) {
-                    if (hidden) p.style.setProperty("visibility", "hidden", "important");
-                    else p.style.removeProperty("visibility");
-                }
+                if (hidden) el.style.setProperty("visibility", "hidden", "important");
+                else el.style.removeProperty("visibility");
             }
         }, { rootSel, markers, hidden });
         await hideOutside(batchMarkers, true);
