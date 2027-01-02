@@ -289,6 +289,21 @@ test("a matchAll iterator the PAGE holds is refused by each of them, and keeps i
     }
 });
 
+test("an iterator that a replaced String.prototype.matchAll answers is never walked: every take asks, and it keeps its place", async () => {
+    const native = String.prototype.matchAll;
+    for (const take of ["[...it]", "Array.from(it)", "new Set(it)", "new Map(it)", "Object.groupBy(it, () => 'k')", "(() => { for (const x of it) return x })()"]) {
+        const held = native.call("a1b2", /([a-z])(\d)/g);
+        let run;
+        // The dialect reads the method before its first await, so the replacement is in place for the call alone.
+        String.prototype.matchAll = () => held;
+        try { run = dialect(`const it = "xx".matchAll(/x/g); return ${take}`).then(() => null, (e) => e); }
+        finally { String.prototype.matchAll = native; }
+        const e = await run;
+        assert.ok(e && readonlyRefused(e), `${take}: ${e}`);
+        assert.equal([...held].length, 2, take);
+    }
+});
+
 test("matchAll answers as the engine does for every kind of pattern, and for a regex of the page or of a frame", async () => {
     for (const p of ["/b/g", "'b'", "'.'", "undefined", "null", "", "1", "new RegExp('B', 'gi')", "/(?:)/g"]) await same(`return [..."abc1null".matchAll(${p})].map((m) => [m[0], m.index]);`);
     for (const p of ["/b/", "new RegExp('b')"]) await assert.rejects(dialect(`return "abc".matchAll(${p})`), (e) => !readonlyRefused(e) && /non-global/.test(e.message), p);
