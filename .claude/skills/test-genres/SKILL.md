@@ -5,8 +5,8 @@ description: Run a subset of the test suite by genre (core/panel/ext/python/live
 
 # Test genres
 
-`npm test` is several minutes in parallel (CI runs it as four time-balanced shards, `unit (N/4)`, via
-`node scripts/test.mjs --shard=N/4`), which is usually not what you just changed.
+`npm test` is several minutes in parallel (CI runs it as six time-balanced shards, `unit (N/6)`, via
+`node scripts/test.mjs --shard=N/6`), which is usually not what you just changed.
 
 ```bash
 npm run test:core      # ~8s, 1,394 tests — pure modules. The default while iterating.
@@ -20,7 +20,7 @@ node scripts/test.mjs --list      # what each genre holds
 node scripts/test.mjs --timings   # per-file durations, slowest first. SERIAL: the total is a sum, not a wall clock
 node scripts/test.mjs panel ext   # more than one
 node scripts/test.mjs --timings-baseline   # refresh tests/test-times-baseline.json from this machine's history (refuses a thin one; --force)
-node scripts/test.mjs --shard=1/4          # one CI unit shard: the time-balanced slice of the whole suite (or of a genre)
+node scripts/test.mjs --shard=1/6          # one CI unit shard: the time-balanced slice of the whole suite (or of a genre)
 ```
 
 **Read the end of the output.** A block starting `test timings — warnings for whoever ran this` means a test file outlived its

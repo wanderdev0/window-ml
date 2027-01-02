@@ -1,5 +1,5 @@
 // tests/test-shards.test.mjs — the CI unit-shard split (scripts/test-shards.mjs): the partition covers every test
-// file once, weights and artifacts carry only what they need, and tests.yml runs four shards behind a gate that
+// file once, weights and artifacts carry only what they need, and tests.yml runs SHARD_COUNT shards behind a gate that
 // still reports the required `test (node 26)` check.
 
 import test from "node:test";
@@ -96,8 +96,8 @@ test("only CI's split of a long list counts the extra steps: a short list or ano
     assert.deepEqual(shardStart(most * SHARD_COUNT + SHARD_COUNT, SHARD_COUNT), [...SHARD_EXTRA_MS]);
     assert.deepEqual(shardStart(most * SHARD_COUNT, SHARD_COUNT), new Array(SHARD_COUNT).fill(0), "an even share no larger than the extra");
     assert.deepEqual(shardStart(most * 100, SHARD_COUNT + 1), new Array(SHARD_COUNT + 1).fill(0));
-    const few = partition(["a.test.mjs", "b.test.mjs", "c.test.mjs", "d.test.mjs"], SHARD_COUNT, { default: 2000, files: {} });
-    assert.deepEqual(few, [["a.test.mjs"], ["b.test.mjs"], ["c.test.mjs"], ["d.test.mjs"]], "no shard of a short list is left empty");
+    const short = Array.from({ length: SHARD_COUNT }, (_, i) => `short-${i + 1}.test.mjs`);
+    assert.deepEqual(partition(short, SHARD_COUNT, { default: 2000, files: {} }), short.map((f) => [f]), "no shard of a short list is left empty");
 });
 
 test("the shard with extra time is the one whose job has steps of its own", () => {
@@ -191,6 +191,10 @@ test("unit-shard runs SHARD_COUNT shards, each its --shard=k/N slice, and upload
     assert.match(job, new RegExp(`shard: \\[${Array.from({ length: SHARD_COUNT }, (_, i) => i + 1).join(", ")}\\]`), "the matrix matches SHARD_COUNT");
     assert.match(job, new RegExp(`^\\s*- run: npm test -- --shard=\\$\\{\\{ matrix\\.shard \\}\\}/${SHARD_COUNT} --times-out=unit-times-\\$\\{\\{ matrix\\.shard \\}\\}\\.jsonl\\s*$`, "m"),
         "the run step itself passes --shard and --times-out, not only the failure-summary echo");
+    const named = [...job.matchAll(/matrix\.shard \}\}\/(\d+)/g)].map((m) => Number(m[1]));
+    assert.ok(named.length > 1, "the job's name and its run step both name the shard count");
+    assert.deepEqual([...new Set(named)], [SHARD_COUNT], "everything the job prints or passes as k/N names SHARD_COUNT");
+    assert.match(job, /^ {4}name: unit \(\$\{\{ matrix\.shard \}\}\/\d+\)$/m, "the job's own name is unit (k/N)");
     assert.match(job, /name: unit-times-\$\{\{ matrix\.shard \}\}/);
     assert.match(job, /fail-fast: false/);
 });
@@ -217,8 +221,8 @@ test("the gate test (node 26) needs the unit work and requires success from it, 
 
 // --- the CLI and test.mjs's refusal paths, before any queue slot is taken ---
 
-test("`test-shards.mjs list 1/4` prints exactly shard 1's files", () => {
-    const out = execFileSync(process.execPath, [path.join(ROOT, "scripts", "test-shards.mjs"), "list", "1/4"], { cwd: ROOT, encoding: "utf8" });
+test("`test-shards.mjs list 1/6` prints exactly shard 1's files", () => {
+    const out = execFileSync(process.execPath, [path.join(ROOT, "scripts", "test-shards.mjs"), "list", `1/${SHARD_COUNT}`], { cwd: ROOT, encoding: "utf8" });
     const printed = out.trim().split("\n").filter(Boolean).sort();
     assert.deepEqual(printed, [...partition(ALL, SHARD_COUNT, loadWeights())[0]].sort());
 });

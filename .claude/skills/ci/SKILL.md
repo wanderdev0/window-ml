@@ -198,7 +198,7 @@ the job's own work, and the arithmetic is written beside the caps in tests.yml. 
 
 | Job | Catches |
 | --- | --- |
-| `unit (N/4)` | one time-balanced quarter of the fast suite (`npm test -- --shard=N/4`, `scripts/test-shards.mjs`), including real-CPython tests when the pyodide wheels cache hits. Shard 1 also runs `npm run typecheck` and the tools' suites against injected-isolated.js (the old `unit (isolated bundle)` job, folded into shard 1 on 2026-12-23). Read the failing SHARD's log |
+| `unit (N/6)` | one time-balanced sixth of the fast suite (`npm test -- --shard=N/6`, `scripts/test-shards.mjs`), including real-CPython tests when the pyodide wheels cache hits. Shard 1 also runs `npm run typecheck` and the tools' suites against injected-isolated.js (the old `unit (isolated bundle)` job, folded into shard 1 on 2026-12-23). Read the failing SHARD's log |
 | `test (node 26)` | the gate over the unit work: green only when every unit shard reported success (a failed, cancelled or skipped one fails it on a code change). Its own log says which result it saw |
 | `build` | that `dist/` still builds, and uploads a loadable extension |
 | `tools` | the repo checks (index, JSDoc, state, tools, links, sizes) on every change; on a code change also the component gallery's check and `tests/gallery.test.mjs` (the old `gallery` job) |
