@@ -181,7 +181,11 @@
     .card-bring-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: st-pulse 1s 3; }
     @keyframes st-pulse { 50% { opacity: .3; } }
     .card-bring-empty { color: var(--fg-dim); font-size: 12px; line-height: 1.45; padding: 6px 8px 6px 24px; }
-    .card-cmp-err { margin: 6px 0 0 24px; padding-left: 8px; border-left: 3px solid var(--err); color: var(--err); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+    /* A refused move, or a list that cannot be drawn: the empty list's quiet line, with an amber sign in the gutter so its words
+       start where the other lines' do. The sign is centred on the first line. */
+    .st-bring-warn { display: flex; align-items: flex-start; gap: 8px; color: var(--fg-dim); font-size: 12px; line-height: 1.45; padding: 6px 8px 6px 0; }
+    .st-bring-warn .ic { width: 16px; height: 1.45em; color: var(--warn); }
+    .st-bring-warn-t { min-width: 0; overflow-wrap: anywhere; }
 
     /* A segmented choice (sidebar/seg.tsx) with a thumb that slides to the chosen option. */
     .seg { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 2px; border-radius: 9px;

@@ -31,7 +31,9 @@ const body = (p) => byId(p, "siteBringBody");
 const titles = (p) => [...body(p).querySelectorAll(".card-bring-row .cmp-model-row-name")].map((e) => e.textContent);
 const count = (p) => row(p).querySelector(".st-count").textContent;
 const pick = (p, title) => [...body(p).querySelectorAll(".card-bring-row")].find((b) => b.textContent.includes(title));
-const err = (p) => [...body(p).querySelectorAll(".card-cmp-err")].map((e) => e.textContent);
+const notes = (p) => [...body(p).querySelectorAll(".st-bring-warn")];
+const err = (p) => notes(p).map((e) => e.textContent);
+const before = (a, b) => !!(a.compareDocumentPosition(b) & a.ownerDocument.defaultView.Node.DOCUMENT_POSITION_FOLLOWING);
 
 // --- the row, its count, and opening it ---
 
@@ -193,6 +195,33 @@ test("popup bring: shutting the list after a queued move still closes the popup"
     assert.equal(row(p).getAttribute("aria-expanded"), "false");
     await p.flush(8);
     assert.equal(p.closed.value, true);
+});
+
+// --- a refusal is a note above the list ---
+
+test("popup bring: a refused move's note comes before the search box and the rows, and says its sentence once", async () => {
+    const sessions = Array.from({ length: 7 }, (_, i) => ({ ...ROWS[0], hash: `s${i}`, title: `Session ${i}` }));
+    const REFUSED = "The tab changed, so no session was brought here. Choose again.";
+    const p = await open({ answers: { LIST_BRINGABLE: lists({ sessions }), MOVE_RUN: () => ({ error: REFUSED }) } });
+    await click(p, row(p));
+    await click(p, pick(p, "Session 3"), 5);
+    const [note] = notes(p);
+    assert.ok(note, "the note is drawn");
+    assert.equal(note.getAttribute("role"), "status");
+    assert.ok(note.querySelector("svg"), "with its icon");
+    assert.ok(before(note, body(p).querySelector(".card-bring-search")), "before the search box");
+    assert.ok(before(note, body(p).querySelector(".card-bring-row")), "before the rows");
+    assert.equal(body(p).textContent.split(REFUSED).length - 1, 1);
+});
+
+test("popup bring: a refused move and a list error are the same note, and neither is the card's red line", async () => {
+    for (const answers of [{ MOVE_RUN: () => ({ error: "no" }) }, { LIST_BRINGABLE: () => ({ error: "no" }) }]) {
+        const p = await open({ answers });
+        await click(p, row(p));
+        if (answers.MOVE_RUN) await click(p, pick(p, "Summarise"), 5);
+        assert.deepEqual(notes(p).map((n) => [n.textContent, n.getAttribute("role"), !!n.querySelector("svg")]), [["no", "status", true]]);
+        sameNode(p.doc.querySelector(".card-cmp-err"), null);
+    }
 });
 
 // --- what is not a list ---

@@ -1,4 +1,5 @@
 // card-bring.tsx — the HUD composer's "bring a session here": this browser's settled sessions, and moving one to this tab.
+import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { services } from "../services";
 import { fmtAgeShort } from "../timestamps";
@@ -42,13 +43,14 @@ function Marked({ text, query }: { text: string; query: string }) {
  * @group card
  * @param props.rows the list, from a host that has already fetched it (the popup, the gallery); omitted, it is fetched from the worker
  * @param props.error what the last refusal said, for a list drawn anew after it
+ * @param props.drawError draws a refusal its own way, above the list; omitted, it is a red line after the list
  * @param props.bringHere brings one session; omitted, the installed services do
  * @param props.now the clock the ages are read against, for the gallery
  * @param props.query the search box's starting text, for the gallery
  * @param props.onDone called once a session was brought here, or, for a running one, about 2.5 s after the worker queued its move
  * @param props.onBack back to the task input; omitted where something else switches back (the composer's header tabs), and then no Back link
  */
-export function BringHereList({ onDone, onBack, rows: given, now: clock, query: q0, error, bringHere }: { onDone: () => void; onBack?: () => void; rows?: Bringable[]; now?: number; query?: string; error?: string; bringHere?: (hash: string) => Promise<{ ok: true; queued?: string } | { error: string }> }) {
+export function BringHereList({ onDone, onBack, rows: given, now: clock, query: q0, error, bringHere, drawError }: { onDone: () => void; onBack?: () => void; rows?: Bringable[]; now?: number; query?: string; error?: string; drawError?: (text: string) => ComponentChildren; bringHere?: (hash: string) => Promise<{ ok: true; queued?: string } | { error: string }> }) {
     // A host that passes `rows` may replace them (the popup asks again after a refusal), so they are read, never copied.
     const [fetched, setRows] = useState<Bringable[] | null>(null);
     const rows = given ?? fetched;
@@ -76,6 +78,7 @@ export function BringHereList({ onDone, onBack, rows: given, now: clock, query: 
     const shown = rows ? searchSessions(rows, q).rest : [];
     return (
         <div class="card-bring">
+            {err && drawError ? drawError(err) : null}
             {searchable ? (
                 <input class="cmp-model-filter card-bring-search" type="search" value={query} placeholder="Search sessions…"
                     aria-label="Search sessions to bring here" autoFocus
@@ -98,7 +101,7 @@ export function BringHereList({ onDone, onBack, rows: given, now: clock, query: 
                             </button>
                         ))}
                     </div>}
-            {err ? <div class="card-cmp-err">{err}</div> : null}
+            {err && !drawError ? <div class="card-cmp-err">{err}</div> : null}
             {info ? <div class="card-bring-empty" role="status">{info}</div> : null}
             {onBack ? <button type="button" class="card-bring-back" onClick={() => { clearDone(); onBack(); }}>Back to a new task</button> : null}
         </div>

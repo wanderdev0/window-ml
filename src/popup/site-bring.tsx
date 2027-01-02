@@ -4,7 +4,7 @@ import { signal } from "@preact/signals";
 import { useRef, useState } from "preact/hooks";
 import type { PopupBringList } from "../sw/bring-order";
 import { BringHereList } from "../sidebar/card/card-bring";
-import { IconBringHere, IconChevron } from "../sidebar/icons";
+import { IconBringHere, IconChevron, IconWarn } from "../sidebar/icons";
 import { Collapse, send, type Reply } from "./common";
 
 /** The worker's last answer to `LIST_BRINGABLE`, whole, so the rows and the token are always the same answer's. Null until the first. */
@@ -46,6 +46,11 @@ async function move(runId: string, token: string, follow: (site: string) => Prom
 const ELSEWHERE = "The tab changed. Close this popup and open it again.";
 const NOTE = "A session you bring here may work on this page. The site itself still can't use window.ml.";
 
+/** Draws why a move was refused, or why there is no list: a quiet note with a warning icon. */
+const bringWarn = (text: string) => (
+    <div key={text} class="st-bring-warn" role="status"><span class="ic"><IconWarn /></span><span class="st-bring-warn-t">{text}</span></div>
+);
+
 /**
  * The row with its count, and the list under it.
  * @group popup
@@ -62,7 +67,7 @@ export function SiteBring({ site, allowed, reload }: { site: string; allowed: bo
     const a = answer.value;
     const list = a?.data && a.data.site === site ? a.data : null;
     // With no list drawn, a refused move's sentence has nowhere else to stay.
-    const errors = list ? [] : [...new Set([refused.value, a?.error])].filter(Boolean);
+    const errors = list ? [] : [...new Set([refused.value, a?.error])].filter((e): e is string => !!e);
     if (a?.data && !list && !asking.value && !errors.length) errors.push(ELSEWHERE);
     const follow = async (now: string): Promise<void> => { if (now !== site) await reload(); };
     const toggle = (): void => {
@@ -82,8 +87,8 @@ export function SiteBring({ site, allowed, reload }: { site: string; allowed: bo
                 {opened ? (
                     <div class="st-list" ref={body} inert={asking.value}>
                         {!a ? <div class="card-bring-empty">Loading sessions…</div>
-                            : list ? <BringHereList rows={list.sessions} error={refused.value} bringHere={(hash) => move(hash, list.token, follow)} onDone={() => window.close()} />
-                                : errors.map((e) => <div class="card-cmp-err">{e}</div>)}
+                            : list ? <BringHereList rows={list.sessions} error={refused.value} drawError={bringWarn} bringHere={(hash) => move(hash, list.token, follow)} onDone={() => window.close()} />
+                                : errors.map(bringWarn)}
                     </div>
                 ) : null}
                 {allowed ? null : <div class="st-bring-note">{NOTE}</div>}
