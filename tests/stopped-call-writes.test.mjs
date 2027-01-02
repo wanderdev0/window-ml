@@ -9,7 +9,8 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { READOPT_TIMEOUT_MS } from "../src/sw/nav-barrier.ts";
 
-const { loadBackground, jsonResponse } = createRequire(import.meta.url)("./helpers");
+const { loadBackground, jsonResponse, runIdOf } = createRequire(import.meta.url)("./helpers");
+const R1 = runIdOf("r1"), R2 = runIdOf("r2");
 
 const T = { timeout: 60000 };
 const ORIGIN = "https://site.example", U = `${ORIGIN}/page`, V = `${ORIGIN}/next`, NAMED = "https://named.example/data.txt";
@@ -92,7 +93,7 @@ async function given(kind, held, by) {
     let stage = "", answers;
     const asks = async () => { const out = []; for (const m of K.asks) out.push(await w.bg.send(m, page())); return out; };
     const w = pageWorld({ one: K, two: { name: "exec", args: { js: "document.body.remove()" } } }, async (p) => {
-        if (p.runId === "r2") answers = await asks();
+        if (p.runId === R2) answers = await asks();
         return { result: "ok" };
     });
     w.bg.context.__mlStartAskTimeoutMsForTest = 3000;
@@ -103,13 +104,13 @@ async function given(kind, held, by) {
         else if (stage === "on" && st.includes("documentOn")) { stage = "went on"; await second.wait; }
     });
     try {
-        w.start("r1", "one", K.tools);
+        w.start(R1, "one", K.tools);
         await until(() => stage === held, "the call is held");
         const during = held === "after" ? await asks() : [];
-        w.stop("r1");
-        await until(() => !w.live("r1"), "the turn ended");
+        w.stop(R1);
+        await until(() => !w.live(R1), "the turn ended");
         if (held === "before") { stage = "on"; first.open(); await sleep(150); }
-        if (by === "run") { stage = "over"; w.start("r2", "two", [tool("exec", { requiresApproval: true })]); await until(() => answers, "the other run's script ran"); }
+        if (by === "run") { stage = "over"; w.start(R2, "two", [tool("exec", { requiresApproval: true })]); await until(() => answers, "the other run's script ran"); }
         else answers = await asks();
         return { during, answers };
     } finally { first.open(); second.open(); await w.end(); }
@@ -139,20 +140,20 @@ async function endOfCall(how) {
     proto.removeEventListener = function (type, fn, ...r) { if (mine.has(fn)) removed++; return off.call(this, type, fn, ...r); };
     const probe = () => w.bg.send({ type: "FETCH_URL", payload: { url: NAMED } }, page());
     try {
-        w.start("r1", "one", [tool("exec", { requiresApproval: true })]);
+        w.start(R1, "one", [tool("exec", { requiresApproval: true })]);
         await until(() => out, "the page runs the script");
         const during = await probe();
         how(finish, w);
-        await until(() => !w.live("r1"), "the turn ended"); await sleep(50);
+        await until(() => !w.live(R1), "the turn ended"); await sleep(50);
         return { during, after: await probe(), added, removed, read: w.read("one") };
     } finally { finish.res({ result: "x" }); await w.end(); Object.assign(proto, { addEventListener: on, removeEventListener: off }); }
 }
 const ENDS = {
     "answered": ({ res }) => res({ result: "ran" }),
     "failed in the page": ({ rej }) => rej(new Error("no such frame")),
-    "stopped, then answered": ({ res }, w) => { w.stop("r1"); setTimeout(() => res({ result: "ran" }), 30); },
-    "stopped in the tick it answered": ({ res }, w) => { res({ result: "ran" }); w.stop("r1"); },
-    "answered in the tick it was stopped": ({ res }, w) => { w.stop("r1"); res({ result: "ran" }); },
+    "stopped, then answered": ({ res }, w) => { w.stop(R1); setTimeout(() => res({ result: "ran" }), 30); },
+    "stopped in the tick it answered": ({ res }, w) => { res({ result: "ran" }); w.stop(R1); },
+    "answered in the tick it was stopped": ({ res }, w) => { w.stop(R1); res({ result: "ran" }); },
 };
 for (const [name, how] of Object.entries(ENDS)) test(`the grant a call was given is dropped when it is over, and its stop listener with it: ${name}`, T, async () => {
     const { during, after, added, removed } = await endOfCall(how);
@@ -169,7 +170,7 @@ async function nextPage(stop) {
     let fail, end, out = false;
     const held = new Promise((r, j) => { end = r; fail = j; }); held.catch(() => {});
     const w = pageWorld({ one: { name: "scroll", args: {} }, two: { name: "navigate", args: { url: V } } }, async (p) => {
-        if (p.runId === "r1") { out = true; return await held; }
+        if (p.runId === R1) { out = true; return await held; }
         if (p.name !== "navigate") return { result: "ok" };
         setTimeout(() => {
             w.bg.commit(7, { documentId: "doc-8", url: V });
@@ -180,11 +181,11 @@ async function nextPage(stop) {
     });
     try {
         w.bg.commit(7, { documentId: "doc-7", url: U });
-        w.start("r1", "one", [tool("scroll")], w.crossPage("one", [tool("scroll")]));
+        w.start(R1, "one", [tool("scroll")], w.crossPage("one", [tool("scroll")]));
         await until(() => out, "the first call is in the page");
-        if (stop) w.stop("r1"); else end({ result: "ok" });
-        await until(() => !w.live("r1"), "the first run ended");
-        w.start("r2", "two", [tool("navigate")], w.crossPage("two", [tool("navigate")]));
+        if (stop) w.stop(R1); else end({ result: "ok" });
+        await until(() => !w.live(R1), "the first run ended");
+        w.start(R2, "two", [tool("navigate")], w.crossPage("two", [tool("navigate")]));
         await until(() => w.bodies.filter((b) => b.id === "two").length >= 2, "the navigate was answered", 30000);
         return w.read("two");
     } finally { end({ result: "x" }); await w.end(); }
@@ -197,21 +198,21 @@ async function reachAfterStop(ticks, reach) {
     let fail, out = false, reached = false; const later = gate();
     const held = new Promise((_r, j) => { fail = j; }); held.catch(() => {});
     let onAbort = () => {};
-    const w = pageWorld({ one: { name: "scroll", args: {} }, two: { name: "look", args: {}, wait: later.wait } }, async (p) => { if (p.runId === "r1") { out = true; return await held; } reached = true; return { result: "ok" }; });
+    const w = pageWorld({ one: { name: "scroll", args: {} }, two: { name: "look", args: {}, wait: later.wait } }, async (p) => { if (p.runId === R1) { out = true; return await held; } reached = true; return { result: "ok" }; });
     try {
         w.bg.commit(7, { documentId: "doc-7", url: U });
-        w.start("r2", "two", [tool("look")], w.crossPage("two", [tool("look")]));
+        w.start(R2, "two", [tool("look")], w.crossPage("two", [tool("look")]));
         await until(() => w.bodies.length === 1, "the other run asked its model");
         w.bg.context.AbortController = class extends AbortController { abort(...r) { onAbort(); return super.abort(...r); } };
-        w.start("r1", "one", [tool("scroll")], w.crossPage("one", [tool("scroll")]));
+        w.start(R1, "one", [tool("scroll")], w.crossPage("one", [tool("scroll")]));
         await until(() => out, "the call is in the page");
         const order = [], timer = w.bg.context.setTimeout;
         w.bg.context.setTimeout = (fn, ms, ...r) => { if (ms === READOPT_TIMEOUT_MS) order.push("waits"); return timer(fn, ms, ...r); };
         onAbort = () => { if (!order.includes("stopped")) order.push("stopped"); };
         fail(new Error(GONE));
         for (let i = 0; i < ticks; i++) await null;
-        w.stop("r1");
-        await until(() => !w.live("r1"), "the stopped run ended"); await sleep(20);
+        w.stop(R1);
+        await until(() => !w.live(R1), "the stopped run ended"); await sleep(20);
         onAbort = () => {};
         const seen = [...order];
         if (reach) { later.open(); await until(() => reached, "the other run's call reaches the page", 3000); }
@@ -233,12 +234,12 @@ test("a stopped call's sub-call spend, arriving before the turn has settled, is 
     let end, out = false; const held = new Promise((r) => { end = r; });
     const w = pageWorld({ one: { name: "look", args: {} }, two: { name: "scroll", args: {} } }, async (p) => { if (p.name !== "look") return { result: "ok" }; out = true; return await held; });
     try {
-        w.start("r1", "one", [tool("look")]);
+        w.start(R1, "one", [tool("look")]);
         await until(() => out, "the call is in the page");
-        w.stop("r1"); end({ result: "seen", subUsage: { prompt: 700, completion: 30, calls: 1, byModel: [{ model: "v", prompt: 700, completion: 30, calls: 1 }] } });
-        await until(() => !w.live("r1"), "the turn ended"); await sleep(50);
+        w.stop(R1); end({ result: "seen", subUsage: { prompt: 700, completion: 30, calls: 1, byModel: [{ model: "v", prompt: 700, completion: 30, calls: 1 }] } });
+        await until(() => !w.live(R1), "the turn ended"); await sleep(50);
         const from = w.events.length, step = () => w.events.slice(from).find((e) => e?.kind === "agent-step" && e.tool);
-        w.start("r1", "two", [tool("scroll")], { resumeMessages: [{ role: "system", content: "S" }, { role: "user", content: "task one" }, { role: "assistant", content: "ok" }], stepBase: 1, seqBase: 1 });
+        w.start(R1, "two", [tool("scroll")], { resumeMessages: [{ role: "system", content: "S" }, { role: "user", content: "task one" }, { role: "assistant", content: "ok" }], stepBase: 1, seqBase: 1 });
         await until(step, "the next turn has a step");
         assert.deepEqual([step().subUsage?.prompt, step().subUsage?.completion, step().subUsage?.calls], [700, 30, 1]);
     } finally { end({ result: "x" }); await w.end(); }

@@ -19,6 +19,7 @@ import { loadInOrder, startPackages, PY_PACKAGE_LOADS, PY_LAZY_LOADS, PY_BENCH_B
 import { DIALECT_FILES, DIALECT_MODULES, DIALECT_NODES } from "./dialect-data";
 import { cellParts, LOADERS_INSTALL, COMPLETE_HELPER, completeIn, RESET, injectInputs, stdoutWriter, bindTableBytes, bytesOut, takeIpc, releaseNamespace, hostRunScript, type PyCompletion } from "./python-runtime";
 import { importPath, ODD_PATH, type ImportPath } from "./python-import-path";
+import { launchHold, type Held, type LaunchHold } from "./launch-hold";
 import { cellNames, runNames, ODD_BUILTIN, ODD_KEY, type CellNames } from "./python-cell-names";
 import { nameRecorder, type NameRecord, type NameRecorder } from "./name-record";
 import { dialectSetup, libraryLoad, libraryShape, listingSteps, type DialectLibrary } from "./python-dialect-run";
@@ -26,7 +27,7 @@ import { loadRecord, trackLibraries, trackWheel } from "./load-record";
 import { lockdownReadonly } from "./lockdown";
 import { makeFilesMount, FILES_OPEN_WORDS } from "./files-mount";
 import { restrictedCharge, chargeMemfsListings } from "./listing-charge";
-import { SLEEP_INSTALL } from "./sleep";
+import { LOOP_WAIT_INSTALL, SLEEP_INSTALL } from "./sleep";
 import { makeRequester, type FilesShared } from "./files-wire";
 import { cellBoundary, cellDropped, onSpending } from "./cell-gate";
 import { OTHER_TEXT, repiece } from "./py-traceback";
@@ -68,6 +69,7 @@ let packages: SharedPackages | null = null;   // state: plumbing — made once a
 // reads the first): `endInterrupt` sets it when a run ends with the stop never taken, so the offscreen's kill timer can
 // tell that ending from a cell that took the interrupt and kept running (`stopWhyOf`, docs/dev/async-calls.md).
 let interruptFlag: Int32Array | null = null;   // state: plumbing — set once, from the first message
+let hold: LaunchHold | null = null;   // state: plumbing — made once at boot, before any cell
 // `/files` (files-host.ts): the channel's memory, posted once before the runtime boots, to a worker-hosted run's worker only.
 let filesShared: FilesShared | null = null;   // state: plumbing — set once, from the offscreen document
 let filesHome: string | undefined;   // state: plumbing — where the run writes (the reader's `home`), posted with `filesShared`
@@ -177,7 +179,8 @@ function getPyodide(by: "prewarm" | "run" = "run"): Promise<any> {
         // guards: the Python worker's start-up imports from the library folders only.
         imports = importPath(py);
         // A sleep a Stop can end, in a namespace of its own: before the packages, so a library that binds `sleep` gets this one.
-        { const own = py.globals.get("dict")(); try { py.runPython(SLEEP_INSTALL, { globals: own }); } finally { own.destroy(); } }
+        { const own = py.globals.get("dict")(); try { py.runPython(SLEEP_INSTALL, { globals: own }); py.runPython(LOOP_WAIT_INSTALL, { globals: own }); } finally { own.destroy(); } }
+        hold = launchHold(py);
         // Every directory listing is charged to the cell running inside the dialect, before it lists (listing-charge.ts);
         // outside a run the fork's charge is nothing. Null on a core without the fork, which never runs a cell inside.
         const charge = restrictedCharge(py._module);
@@ -412,6 +415,7 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
     let was: any = inside ? names!.aside(ns) : null;
     if (inside && !was) { endInterrupt(); watch?.close(); return timed({ ok: false, stdout: "", notInDialect: ODD_KEY }); }
     let at = ns;   // where the script's results are read
+    let held: Held | null = null;   // what holds a Stop while this cell is launched
     const putBack = () => { if (!was) return; const w = was; was = null; at = names!.back(ns, w); w.destroy(); };
     try {
         if (!kept || keptRun) {
@@ -451,6 +455,10 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         if (inside && names!.changed()) return timed({ ok: false, stdout: "", notInDialect: ODD_BUILTIN });
         if (!inside) imports!.working();
         watch?.start();
+        // From here to the cell's first statement a Stop is held (launch-hold.ts). The script lets go of it; the `finally`
+        // below does for a cell that never got there.
+        held = hold!.begin();
+        if (held) ns.set("_ml_launched", held);
         // THE USER'S CELL IS ABOUT TO RUN. Said out loud so the offscreen watchdog swaps the generous START
         // bound for the script's own 15s at the only moment that 15s is meant to measure.
         onStarted?.();
@@ -465,7 +473,7 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         lift?.(true);
         try {
             if (path === "host") {
-                cancelled = await hostRunScript(harness, script, ns);
+                cancelled = await hostRunScript(harness, script, ns, held);
                 if (cancelled.error) throw new Error(cancelled.error);
             } else await py.runPythonAsync(script, { globals: ns });
         } finally { lift?.(false); spendingFor = 0; putBack(); }
@@ -530,6 +538,7 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         return timed({ ok: false, stdout: cancelled?.out ?? "", error: String((e && e.message) || e) + (cancelled?.refusal ? `\n${cancelled.refusal}` : ""), ...keptCatch });
     } finally {
         endInterrupt();
+        if (held) { try { hold!.release(held); } catch { /* a Stop after the cell ended, or the interpreter is gone */ } }
         putBack();
         watch?.close();
         if (at !== ns) at.destroy();

@@ -99,7 +99,8 @@ const { runLog } = await import("../src/sw/sw-run-log.ts");
 const FL = await import("../src/agent/fetch-lease.ts");
 const { fetchTool } = await import("../src/ml/ml-tool-factories.ts");
 const { forModel } = await import("../src/sw/sw-scrub.ts");
-const { shownUrl, __resetPrivacyCopy, privacyState } = await import("../src/sw/sw-privacy.ts");
+const { shownUrl } = await import("../src/sw/run-covered.ts");
+const { __resetPrivacyCopy, privacyState } = await import("../src/sw/sw-privacy.ts");
 const { NO_TAB } = await import("../src/sw/no-tab.ts");
 const { runAgentLoop } = await import("../src/agent/agent-loop.ts");
 const { TokenStore } = await import("../src/pointers/token-pipe.ts");
@@ -739,7 +740,7 @@ async function setPrivacy(state) {
 }
 
 test("a tab covered by privacy mode while the fetch is detached: the result is delivered exactly as an attached fetch's is", T, async () => {
-    const r = run({ tabUrl: () => shownUrl(TAB_ID, TAB) });
+    const r = run({ tabUrl: () => shownUrl(undefined, TAB_ID, TAB) });
     await setPrivacy({ all: false, tabs: [], urls: {}, pending: [] });
     try {
         const body = "same words either way";
@@ -750,7 +751,7 @@ test("a tab covered by privacy mode while the fetch is detached: the result is d
         const { u, h, p } = started(r, "covered");
         const id = idOf(await p);
         await setPrivacy({ all: false, tabs: [TAB_ID], urls: {}, pending: [] });
-        assert.equal(shownUrl(TAB_ID, TAB), "", "positive control: the tab is covered");
+        assert.equal(shownUrl(undefined, TAB_ID, TAB), "", "positive control: the tab is covered");
         await wait(30);
         assert.equal(h.aborted, false, "the cover does not touch a fetch of another URL");
         h.release(body);

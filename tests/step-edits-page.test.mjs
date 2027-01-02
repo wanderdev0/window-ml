@@ -16,8 +16,9 @@ import { withoutStepEdits } from "../src/session/step-edits.ts";
 import { wireRun, SITE } from "./ml-wire-harness.mjs";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground, pageKey, FakeMessageChannel, FakeMessageEvent } = require("./helpers");
+const { jsonResponse, loadBackground, pageKey, FakeMessageChannel, FakeMessageEvent, runIdOf } = require("./helpers");
 const { JSDOM } = require("jsdom");
+const BUILT_RUN = runIdOf("pagebuilt7"), PAGE_RUN = runIdOf("page-run");
 
 const T = { timeout: 30000 };
 const CANARY = "PAGEROWCANARY-9v";
@@ -104,7 +105,7 @@ async function pageBuiltPyRun() {
         },
     });
     const rebuild = { toolNames: ["python_exec"], model: "m", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: true };
-    void bg.send({ type: "START_RUN", payload: { runId: "pagebuilt7", task: "t", systemPrompt: "S",
+    void bg.send({ type: "START_RUN", payload: { runId: BUILT_RUN, task: "t", systemPrompt: "S",
         tools: [{ name: "python_exec", description: "run python", parameters: { type: "object", properties: {} }, requiresApproval: true, capabilities: [], precheck: false }],
         model: "m", think: null, maxSteps: 3, autoApprovePython: true, autoApproveReadonly: false, surface: "off", rebuild } }, B);
     await flush(300);
@@ -126,13 +127,13 @@ test("DUMP_EVENTS: the page that built a session reads its steps with no `edits`
     // the session (pageDebugDump's reader rule).
     const { B, OTHER, dumpOf } = await pageBuiltPyRun();
     const mine = await dumpOf(B);
-    const steps = mine.filter((e) => e?.kind === "agent-step" && e.tool === "python_exec" && e.session?.hash === "pagebuilt7" && e.result !== undefined);
+    const steps = mine.filter((e) => e?.kind === "agent-step" && e.tool === "python_exec" && e.session?.hash === BUILT_RUN && e.result !== undefined);
     assert.ok(steps.length > 0, `control: the builder's dump holds the run's python_exec steps (${JSON.stringify(mine.map((e) => e?.kind))})`);
     assert.ok(steps.some((e) => String(e.result).includes("RESULT-KEPT")), "control: a step's result is kept");
     for (const e of mine) assert.equal("edits" in e, false, `an event of the builder's dump carries \`edits\` (${e?.kind})`);
     assert.ok(!JSON.stringify(mine).includes(CANARY), "a row's text is in the builder's dump");
     const other = await dumpOf(OTHER);
-    assert.deepEqual(other.filter((e) => (e?.session?.hash ?? e?.id) === "pagebuilt7"), [], "a page of another origin read an event of the session");
+    assert.deepEqual(other.filter((e) => (e?.session?.hash ?? e?.id) === BUILT_RUN), [], "a page of another origin read an event of the session");
 });
 
 test("withoutStepEdits removes a top-level `edits` and keeps the rest; it never edits the event it was given, and leaves a nested `edits`", () => {
@@ -229,6 +230,29 @@ for (const [mode, type] of [["devtools", "ML_DEBUG_EVENT"], ["overlay", "ML_SESS
     });
 }
 
+/** An event's fields only the worker may say about a call that asks, each with the canary. */
+const SAID = { line: CANARY, detail: CANARY, cause: "outside-dialect", at: { line: 1, col: 0, endLine: 1, endCol: 1 } };
+const ASK = { id: "1", kind: "fetch", state: "pending" };
+const ASKED = { ...ASK, values: [{ name: "a", text: CANARY }], at: SAID.at, why: SAID };
+for (const [mode, type] of [["devtools", "ML_DEBUG_EVENT"], ["overlay", "ML_SESSION_EVENT"]]) {
+    test(`the sidebar shell (${mode} mode) forwards a page's event of every kind without why a call asks or what its asks held`, T, async () => {
+        const kinds = ["agent", "agent-step", "agent-result", "agent-stream", "agent-turn", "agent-say", "chat", "chat-result", "sh"];
+        for (const kind of kinds) for (const [name, over] of Object.entries({ askWhy: { askWhy: SAID }, usesNames: { usesNames: [{ name: CANARY, step: 1 }] }, asks: { asks: [ASKED] }, ask: { ask: ASKED } })) {
+            const world = shellWorld(mode);
+            await flush(4);
+            world.post({ __mlDebug: ev("bbbb0009", kind, { step: 1, seq: 1, tool: "exec", result: "RESULT-KEPT", ...over }) });
+            await flush(4);
+            const got = world.sent.filter((m) => m?.type === type);
+            assert.equal(got.length, 1, `control: forwarded, ${kind}`);
+            assert.equal(got[0].event.result, "RESULT-KEPT", `control: the rest is kept, ${kind}`);
+            assert.equal(JSON.stringify(got[0].event).includes(CANARY), false, `${kind} with ${name}`);
+            if (name === "asks") assert.equal(JSON.stringify(got[0].event.asks), JSON.stringify([ASK]));
+            if (name === "ask") assert.equal(JSON.stringify(got[0].event.ask), JSON.stringify(ASK));
+            world.close();
+        }
+    });
+}
+
 // --- the page's end of a turn it was refused, at the shell ---
 
 for (const [mode, type] of [["devtools", "ML_DEBUG_EVENT"], ["overlay", "ML_SESSION_EVENT"]]) {
@@ -282,7 +306,7 @@ test("a page's held events, replayed when its START_RUN registers the run, come 
         onTabsGet: (id, answer) => { if (id === 7) answer.url = `${A}/`; },
     });
     const page = { tab: { id: 7, url: `${A}/` }, url: `${A}/`, origin: A, frameId: 0 };
-    const hash = "bbbb0004";
+    const hash = runIdOf("bbbb0004");
     const both = openIndex(bg, K(7, hash));
     const raw = openIndex(bg, hash);
     const post = (event) => bg.send({ type: "ML_SESSION_EVENT", event }, page);
@@ -330,6 +354,29 @@ test("tripwire: the router's page-event entry points are exactly ML_DEBUG_EVENT 
     assert.match(relay, /PAGE_RELAYED_EXTRA = \[[^\]]*"ML_DEBUG_EVENT"[^\]]*"ML_SESSION_EVENT"[^\]]*\]/, "the relayed page events are the two");
     const adm = read("src/event-admission.ts");
     assert.match(adm, /function withoutPageWhy[\s\S]*?withoutPageCuts\(ev\)/, "withoutPageWhy goes through withoutPageCuts, where the worker-only fields are removed");
+});
+
+test("tripwire: the shell passes every event of a page through withoutPageWhy before it goes anywhere", () => {
+    const src = read("src/sidebar/shell.ts").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/.*$/gm, "$1");
+    const count = (re) => [...src.matchAll(re)].length;
+    // One way in: the page's message is handed to feedDebug as a page's, and nothing else reads an event off a message.
+    assert.equal(count(/if \(d\.__mlDebug\) \{ feedDebug\(d\.__mlDebug, false\); return; \}/g), 1);
+    assert.equal(count(/\.__mlDebug\b/g) - count(/\?\.__mlDebug\b/g), 2, "a second reader of a page's event");
+    assert.deepEqual([...src.matchAll(/(?<!function )\bfeedDebug\(([^()]*), (\w+)\)/g)].map((c) => c[2]).sort(), ["false", "true", "true"], "a caller of feedDebug this test does not know");
+    // Inside it: the strip is the last word of the page's branch, and nothing before it sends or keeps the event.
+    const at = src.indexOf("function feedDebug("), body = src.slice(at, src.indexOf("\n}", at));
+    const out = body.indexOf("const d = { __mlDebug: ev };");
+    assert.ok(at > 0 && out > 0, "where this row looks");
+    const before = body.slice(0, out);
+    assert.match(before, /\} else \{[\s\S]*\n\s*ev = withoutPageWhy\(ev\);\s*\}\s*$/, "the page's branch ends in the strip");
+    assert.doesNotMatch(before, /toApp\(|pushBg\(|sendMessage\(|postMessage\(/, "nothing leaves before the strip");
+    assert.doesNotMatch(body.slice(out), /\bev = /, "the event is not replaced after the strip");
+    // One way out: no other code of the shell builds or sends a session event.
+    assert.equal(count(/\{ __mlDebug:/g), 1, "a second sender of a session event to the app");
+    for (const type of ["ML_DEBUG_EVENT", "ML_SESSION_EVENT"]) {
+        assert.equal(count(new RegExp(`"${type}"`, "g")), 1, `a second sender of ${type}`);
+        assert.ok(body.slice(out).includes(`{ type: "${type}", event: ev }`), type);
+    }
 });
 
 // --- D: the page-hosted loop ---
@@ -386,7 +433,7 @@ async function pageBuiltRun(answer) {
         },
     });
     const tool = { name, description: name, parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] };
-    void bg.send({ type: "START_RUN", payload: { runId: "page-run", task: "do it", systemPrompt: "sys", tools: [tool], model: "m", think: null, maxSteps: 5, surface: "off", toolTokens: true, autoApprovePython: true,
+    void bg.send({ type: "START_RUN", payload: { runId: PAGE_RUN, task: "do it", systemPrompt: "sys", tools: [tool], model: "m", think: null, maxSteps: 5, surface: "off", toolTokens: true, autoApprovePython: true,
         rebuild: { toolNames: [name], model: "m", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: false } } },
         { tab: { id: PAGE.id, url: PAGE.url }, url: PAGE.url, frameId: 0 });
     for (let i = 0; i < 3000 && bodies.length < 2; i++) {

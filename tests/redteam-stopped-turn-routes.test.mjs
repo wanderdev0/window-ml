@@ -13,7 +13,7 @@ import { createRequire } from "node:module";
 import { wireRun, wireCall, plain, OFFSCREEN, SITE } from "./ml-wire-harness.mjs";
 
 const require = createRequire(import.meta.url);
-const { loadBackground, loadPageWorld, jsonResponse, aimAnswer } = require("./helpers");
+const { loadBackground, loadPageWorld, jsonResponse, aimAnswer, runIdOf } = require("./helpers");
 const T = { timeout: 60000 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (f, ms = 5000) => { const t0 = Date.now(); while (!(await f())) { if (Date.now() - t0 > ms) throw new Error("timed out waiting"); await sleep(10); } return true; };
@@ -143,7 +143,7 @@ test("Stop before a page-built run's ring verify: no verify is sent to the page"
             onDebuggerCommand: async (method, params) => {
                 if (stopAtRelease && !hit && method === "Input.dispatchMouseEvent" && params?.type === "mouseReleased") {
                     hit = true;
-                    void bg.send({ type: "CANCEL_RUN", payload: { runId: "page-run" } }, { ...EXT });
+                    void bg.send({ type: "CANCEL_RUN", payload: { runId: runIdOf("page-run") } }, { ...EXT });
                     await sleep(STOP_LANDS_MS);
                     resumed = true;
                 }
@@ -173,7 +173,7 @@ test("Stop before a page-built run's ring verify: no verify is sent to the page"
             },
         });
         const tool = (name) => ({ name, description: name, parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] });
-        void bg.send({ type: "START_RUN", payload: { runId: "page-run", task: "do it", systemPrompt: "sys", tools: ["click"].map(tool), model: "text-driver", think: null, maxSteps: 40, surface: "off",
+        void bg.send({ type: "START_RUN", payload: { runId: runIdOf("page-run"), task: "do it", systemPrompt: "sys", tools: ["click"].map(tool), model: "text-driver", think: null, maxSteps: 40, surface: "off",
             rebuild: { toolNames: ["click"], model: "text-driver", driverSees: false, visionModel: "reader-vl", groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: true, crossOrigin: false } } },
             { tab: { id: SITE7.id, url: SITE7.url }, url: SITE7.url, frameId: 0 });
         try {

@@ -143,7 +143,7 @@ export type MlWireAnswer =
  *  `PAGE_TOOL_RESULT` envelope via sendResponse. */
 export type ContentMessageType =
     | "RUN_TOOL_IN_PAGE"   // background → page: run a named tool from an active run's toolset
-    | "CANCEL_TOOL_IN_PAGE"   // background → page: the run was stopped; halt its read-only survey in flight, re-posted as PAGE_TOOL_CANCEL
+    | "CANCEL_TOOL_IN_PAGE"   // background → page: the run was stopped, or the worker no longer waits for the one `survey` names; halt its read-only surveys in flight, or that one, re-posted as PAGE_TOOL_CANCEL
     | "ML_DEBUG_TO_PAGE";  // background → page: a debug event from a background-hosted run, re-posted as __mlDebug for the overlay
 
 /** START_RUN payload — everything the background needs to run an ml.agent loop with tool execution
@@ -339,7 +339,7 @@ export interface SetApprovalPayload {
     /** The NESTED ask inside step `seq` this answers (src/sw/sw-asks.ts); absent for the step's own gate. */
     ask?: string;
     /** On approving a python_install card: the rows it showed (src/python/pkg-card.ts). The worker approves only when
-     *  they equal the rows it froze, field by field; absent or different, the answer is a denial. */
+     *  they equal the rows it froze, field by field; absent or different, the worker refuses the call. */
     files?: import("./contract-render").PkgRow[] | null;
     /** The person's "Deny the rest" for a detached task's ask (ASYNC_CALLS.md, "The contract"); read only on a denial. */
     rest?: true;

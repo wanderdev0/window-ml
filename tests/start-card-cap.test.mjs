@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 const { START_REFUSED, START_ASKS_MAX, PAGE_TURN_BUDGET } = await import("../src/agent-start.ts");
 
 const T = { timeout: 30000 };
@@ -47,7 +47,7 @@ function world({ levels = {}, timeoutMs = 20000 } = {}) {
     /** Ask to start: `{ card }` once its card is up, else the answer the page got. */
     const start = async (origin, tab, runId = `r${tab}`, extra = {}, type = "START_RUN") => {
         let answer = null;
-        const done = bg.send({ type, payload: type === "START_RUN" ? payload(runId, extra) : { runId, ...extra } }, page(origin, tab)).then((r) => { answer = r; return r; });
+        const done = bg.send({ type, payload: type === "START_RUN" ? payload(runIdOf(runId), extra) : { runId: runIdOf(runId), ...extra } }, page(origin, tab)).then((r) => { answer = r; return r; });
         const had = cards().length;
         await until(() => answer || cards().length > had);
         return cards().length > had ? { card: cards().at(-1), done } : { answer, done };

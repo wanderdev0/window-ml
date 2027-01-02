@@ -3370,7 +3370,7 @@
           "type": "string"
         },
         "now": {
-          "description": "`policy` only: the UTC instant the policies were judged at, present when a policy read `c.now`.",
+          "description": "`policy` only: the UTC instant the policies were judged at, present when a policy read the time (`c.now`, `Date`).",
           "type": "string"
         }
       },
@@ -3612,7 +3612,7 @@
           "type": "string"
         },
         "now": {
-          "description": "The instant the call was judged at, UTC to the second, when a policy read `c.now`.",
+          "description": "The instant the call was judged at, UTC to the second, when a policy read the time (`c.now`, `Date`).",
           "type": "string"
         },
         "argv": {
@@ -3754,7 +3754,7 @@
           "type": "number"
         },
         "now": {
-          "description": "The instant the policy was judged at, UTC to the second, when it or another policy read `c.now`.",
+          "description": "The instant the policy was judged at, UTC to the second, when it or another policy read the time (`c.now`, `Date`).",
           "type": "string"
         },
         "ask": {
@@ -3818,7 +3818,9 @@
                 "budget",
                 "marked",
                 "argument",
-                "routing"
+                "routing",
+                "no-answer",
+                "waited"
               ]
             },
             "name": {

@@ -13,7 +13,7 @@ import vm from "node:vm";
 import { sameNode } from "./same-node.mjs";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 const { IDBFactory } = require("fake-indexeddb");
 const { PAGE_CONTEXT_HEAD } = require("../src/agent/output-clip.ts");
 const { ValueStore } = await import("../src/pointers/value-store.ts");
@@ -72,7 +72,7 @@ async function run(steps, { page, idb = new IDBFactory(), builtBy = "worker", on
     await committed?.(bg);   // the document is in: what was disclosed to the tab before it is gone (pageValueSession)
     if (builtBy === "worker") ({ hash } = await bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 20 }));
     else {
-        hash = "pagerun1";
+        hash = runIdOf("pagerun1");
         const sender = { tab: { id: 7, url: tabUrl }, url: tabUrl, origin: new URL(tabUrl).origin, frameId: 0, documentId: "doc-1" };
         const tool = { name: "probe", description: "probe", parameters: { type: "object", properties: { token: {} } }, requiresApproval: false, capabilities: [] };
         // `deref`: the page's run also offers `dereference`, which the loop answers itself from the run's pointers.

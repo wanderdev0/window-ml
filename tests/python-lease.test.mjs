@@ -456,7 +456,9 @@ test("each why the sandbox reports reaches the model as its own sentence: an int
     const none = pyCancelText({ how: "killed", why: "no-channel" });
     assert.match(none, /no way to interrupt/);
     assert.doesNotMatch(none, /inside a C function|C call held|SIGINT/);
-    for (const t of [unread, swallowed, none]) assert.match(t, /names are lost/, `the cost stays stated: ${t}`);
+    const crashed = pyCancelText({ how: "killed", why: "crashed" });
+    assert.equal(crashed, "the Python interpreter crashed before the cell ended, so the sandbox was terminated; this run's names are lost.");
+    for (const t of [unread, swallowed, none, crashed]) assert.match(t, /names are lost/, `the cost stays stated: ${t}`);
 });
 
 // --- what a stop that is not the model's says of the run's names ---

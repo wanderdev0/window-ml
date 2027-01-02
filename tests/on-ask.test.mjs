@@ -12,8 +12,9 @@ import { wireRun, wireCall, plain, OFFSCREEN, SITE } from "./ml-wire-harness.mjs
 import { fakeNativeHost } from "./fake-native-host.mjs";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 const { IDBFactory } = require("fake-indexeddb");
+const PAGE_RUN = runIdOf("on-ask-page");
 
 // The units' imports read `chrome` at load; the vm workers have their own.
 globalThis.chrome = {
@@ -170,7 +171,7 @@ test("a page-built run the worker does not drive is sent on_ask nowhere, though 
     const r = worker({ openTabs: [{ ...SITE, url: BUILDER, documentId: "doc-1" }] });
     try {
         const sender = { tab: { id: SITE.id, url: BUILDER }, url: BUILDER, origin: new URL(BUILDER).origin, frameId: 0, documentId: "doc-1" };
-        void r.bg.send({ type: "START_RUN", payload: payload("on-ask-page") }, sender);
+        void r.bg.send({ type: "START_RUN", payload: payload(PAGE_RUN) }, sender);
         await until(() => r.bodies.length > 0, "the model's request");
         assert.deepEqual(having(r.bodies[0], "expect_ms"), ["exec", "fetch_url", "python_exec"], "control: the page's three tools reached the model");
         assert.deepEqual(having(r.bodies[0], "on_ask"), []);

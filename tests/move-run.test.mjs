@@ -8,7 +8,8 @@ import assert from "node:assert";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
+const PAGE_RUN1 = runIdOf("pagerun1"), PAGE_RUN2 = runIdOf("pagerun2");
 
 const SITE_URL = "https://site.example/page";
 const HUD_URL = "chrome-extension://test/sidebar.html";
@@ -652,14 +653,14 @@ test("the HUD's list does not offer a running run a page script started, with a 
     const page = { tab: { id: 7, url: SITE_URL }, url: SITE_URL, origin: "https://site.example", frameId: 0 };
     const tools = [{ name: "findByText", description: "find", parameters: { type: "object", properties: { text: { type: "string" } } }, requiresApproval: false, capabilities: [] }];
     const rebuild = { toolNames: ["findByText"], model: "m", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: false };
-    for (const [runId, extra] of [["pagerun1", { rebuild }], ["pagerun2", {}]]) {
+    for (const [runId, extra] of [[PAGE_RUN1, { rebuild }], [PAGE_RUN2, {}]]) {
         r.script.unshift({ name: "findByText", args: { text: "x" } });
         void r.bg.send({ type: "START_RUN", payload: { runId, task: "x", systemPrompt: "S", tools, model: "m", think: null, maxSteps: 3, surface: "off", autoApproveReadonly: false, ...extra } }, page);
-        assert.ok(await until(() => n === (runId === "pagerun1" ? 1 : 2)), `${runId}'s page call is out`);
+        assert.ok(await until(() => n === (runId === PAGE_RUN1 ? 1 : 2)), `${runId}'s page call is out`);
     }
     const state = r.bg.context.__mlRunStateForTest();
-    assert.ok(state.controllers.includes("pagerun1") && state.controllers.includes("pagerun2"), "both page runs are running");
-    assert.ok(state.rebuilds.includes("pagerun1") && !state.rebuilds.includes("pagerun2"), "one has a rebuild, one has none");
+    assert.ok(state.controllers.includes(PAGE_RUN1) && state.controllers.includes(PAGE_RUN2), "both page runs are running");
+    assert.ok(state.rebuilds.includes(PAGE_RUN1) && !state.rebuilds.includes(PAGE_RUN2), "one has a rebuild, one has none");
     assert.deepEqual((await listed(r.bg, 8)).map((x) => x.hash), [r.hash], "only the settled worker run is offered, neither page run");
     release();
 });

@@ -258,6 +258,67 @@ row("a library's function that holds a method asks in every cell that calls it",
     assert.deepEqual(await once('"12".isdigit()'), { ask: "", err: "", ran: "true" });
 });
 
+// --- a method that writes its value ---
+
+/** Arguments for a call of each writing method, on [1, 2], {"a": 1} or {1, 2}. */
+const WRITES = {
+    list: { append: "3", clear: "", extend: "[3]", insert: "0, 3", pop: "", remove: "1", reverse: "", sort: "reverse=True" },
+    dict: { clear: "", pop: '"a"', popitem: "", setdefault: '"b", 1', update: '{"b": 1}' },
+    set: { add: "3", clear: "", difference_update: "{1}", discard: "1", intersection_update: "{1}", pop: "", remove: "1", symmetric_difference_update: "{1}", update: "{3}" },
+};
+/** The ways one cell, or a function it can call, holds the name `m` of `x` beside the direct call: [an earlier cell, whether it is inside, lines of the cell]. */
+const BESIDE = {
+    "no other read": [null, true, ""],
+    "a def that returns it": [null, true, "def g():\n    return x.m\n"],
+    "a def that holds it": [null, true, "def g():\n    f = x.m\n    return f()\n"],
+    "a lambda": [null, true, "g = lambda: x.m\n"],
+    "a branch not taken": [null, true, "no = 0\nif no:\n    f = x.m\n"],
+    "a list in a branch not taken": [null, true, "no = 0\nif no:\n    f = [x.m]\n"],
+    "a call with *": [null, true, "no = 0\nif no:\n    x.m(*[])\n"],
+    "a call with **": [null, true, "no = 0\nif no:\n    x.m(**{})\n"],
+    "a function an earlier cell inside left": ["def g():\n    return x.m", true, "g\n"],
+    "a function an approved cell left": ["def g():\n    return x.m", false, "g\n"],
+};
+const START = { list: "x = [1, 2]", dict: 'x = {"a": 1}', set: "x = {1, 2}" };
+const shownX = (ns) => String(py.globals.get("repr")(ns.get("x")));
+
+row("the table has every writing method the dialect lists", async () => {
+    const all = JSON.parse(py.runPython("import json, restricted\njson.dumps({t.__name__: sorted(n) for t, n in restricted.MUTATORS.items()})"));
+    for (const [type, calls] of Object.entries(WRITES)) {
+        const listed = new Set([...SCAN_METHODS[type], ...FIXED_METHODS[type], ...WL.builtin_kinds[type], ...(type === "list" ? ["sort"] : [])]);
+        assert.deepEqual(Object.keys(calls).sort(), all[type].filter((n) => listed.has(n)), type);
+    }
+});
+
+for (const [beside, [earlier, inside, lines]] of Object.entries(BESIDE)) row(`a method that writes its value, beside ${beside}: it asks when the cell does not own the value`, async () => {
+    let n = 0;
+    for (const [type, calls] of Object.entries(WRITES)) for (const [m, args] of Object.entries(calls)) {
+        n++;
+        const at = (code) => code.replaceAll("x.m", `x.${m}`), call = `x.${m}(${args})\n`;
+        const run = async (own) => {
+            const ns = await space();
+            assert.equal((await cell(START[type], ns, own)).err, "");
+            if (earlier) assert.equal((await cell(at(earlier), ns, inside && m !== "sort")).err, "", `${type}.${m}`);
+            return ns;
+        };
+        const other = await run(false), was = shownX(other);
+        const r = await cell(`${at(lines)}${call}1`, other);
+        // .sort has a rule of its own: read any other way than to call it, it asks whoever owns the list.
+        if (m === "sort" && lines) { assert.match(r.ask, /\.sort (read other than to call it|as a value)/); assert.equal(shownX(other), was); continue; }
+        assert.ok(r.ask.startsWith(`not in dialect: a method that writes a value the cell does not own: '${m}' of ${type}`), `${type}.${m}: ${JSON.stringify(r)}`);
+        assert.equal(shownX(other), was, `${type}.${m}`);
+        // The cell's own: it runs, and a cell refused after it leaves the value as it was.
+        const own = await run(true);
+        const late = await cell(`import os\n${at(lines)}${call}os.system("x")`, own);
+        assert.match(late.ask, /attribute 'system' of module/, `${type}.${m}`);
+        assert.equal(shownX(own), was, `${type}.${m}`);
+        const ok = await cell(`${at(lines)}${call}1`, own);
+        assert.deepEqual([ok.ask, ok.err, ok.ran], ["", "", "1"], `${type}.${m}`);
+        assert.notEqual(shownX(own), was, `${type}.${m}`);
+    }
+    assert.equal(n, 22);
+});
+
 // --- what is not charged by length ---
 
 row("dict.update from a list of pairs asks, as before: it looks for the list's keys", async () => {
@@ -268,4 +329,22 @@ row("dict.update from a list of pairs asks, as before: it looks for the list's k
 row("join and set.update over an iterator run, uncharged by its length", async () => {
     const r = await once('d = set([0])\nd.update(map(int, ["1", "2"]))\n[",".join(map(str, [1, 2])), len(d)]');
     assert.deepEqual([r.ask, r.err, r.ran.replace(/, /g, ",")], ["", "", '["1,2",3]']);
+});
+
+// --- a library's function that holds a writing method: last, since such a name stays off the list for every later cell ---
+
+row("a method that writes its value, beside a library's function that holds it: it asks when the cell does not own the value", async () => {
+    const source = "def g(s):\n    f = s.remove\n    return f(1)\n";
+    const { createHash } = await import("node:crypto");
+    const lib = { name: "writelib", source, sha256: createHash("sha256").update(source).digest("hex"), names: ["g"] };
+    assert.deepEqual(JSON.parse(String(await py.runPythonAsync(libraryLoad([lib], WL.nodes, [])))), [{ name: "writelib", why: "" }]);
+    for (const type of ["list", "set"]) {
+        const ns = await space();
+        await cell("x = " + (type === "list" ? "[1, 2]" : "{1, 2}"), ns, false);
+        const was = shownX(ns), r = await cell("x.remove(1)\n1", ns);
+        assert.match(r.ask, /a method that writes a value the cell does not own: 'remove'/);
+        assert.equal(shownX(ns), was);
+        await cell("y = [1, 2]", ns);
+        assert.equal((await cell("y.remove(1)\ny", ns)).ran, "[2]");
+    }
 });

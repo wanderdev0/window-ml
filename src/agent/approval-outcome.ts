@@ -3,14 +3,14 @@
 import type { Approval } from "./agent-loop";
 
 /**
- * The `approval` a gate's answer is written as, by who answered. An answer from a policy or from the worker is no
- * person's Deny, so a refusal from either reads `refused`; a person's or the approvals channel's reads `denied`.
+ * The `approval` a gate's answer is written as, by who answered. An answer from a policy or from the worker (a
+ * card it closed, an approval that does not match its card) is no person's Deny, so a refusal from either reads `refused`; a person's or the approvals channel's reads `denied`.
  * @param approved whether the answer lets the call run
  * @param source the answer's `source` (ApprovalDecision); absent is a person's
  */
 export function gateApproval(approved: boolean, source: string | undefined): Extract<Approval, "consented" | "user" | "refused" | "denied"> {
     if (approved) return source === "policy" ? "consented" : "user";
-    return source === "policy" || source === "worker" ? "refused" : "denied";
+    return source === "policy" || source === "worker" || source === "mismatch" ? "refused" : "denied";
 }
 
 /**

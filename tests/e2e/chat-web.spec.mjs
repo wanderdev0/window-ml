@@ -4456,6 +4456,26 @@ for (const pointer of ["mouse", "touch"]) {
         await t.done();
     });
 
+    if (pointer === "touch") test("touch: a tap whose click comes well after its release opens what was under the finger @mobile", async () => {
+        const t = await tapped("f01105a1");
+        const head = t.w.head(1), at = (await head.boundingBox()).y, p = await lineMiddle(head);
+        // The browser sends a tap's click on its own, later than the release, to what stands at the point by then.
+        const send = (type) => t.page.evaluate(([type, p]) => document.elementFromPoint(p.x, p.y).dispatchEvent(
+            new PointerEvent(type, { bubbles: true, pointerType: "touch", clientX: p.x, clientY: p.y, buttons: type === "pointerdown" ? 1 : 0 })), [type, p]);
+        await send("pointerdown");
+        await t.w.stream();
+        await t.w.grew(await t.w.height(), 20);
+        await t.w.hush();
+        await send("pointerup");
+        await t.page.waitForTimeout(150);
+        expect(Math.abs((await head.boundingBox()).y - at), "the transcript waits for the click").toBeLessThan(2);
+        await t.page.evaluate((p) => document.elementFromPoint(p.x, p.y).click(), p);
+        await expect(head).toHaveAttribute("aria-expanded", "true");
+        await t.page.waitForTimeout(700);
+        expect(Math.abs((await head.boundingBox()).y - at)).toBeLessThan(2);
+        await t.done();
+    });
+
     test(`${pointer}: a JSON tree branch opened while text streams stops the follow, and its row stays where it was${tag}`, async () => {
         const t = await tapped("f0110519", { result: JSON.stringify({ fares: Array.from({ length: 6 }, (_, i) => ({ leg: i, price: 100 + i })) }) });
         // Open the step (the reading view draws its value as a tree) with no tap of the reader's, then back to the bottom.
@@ -10210,4 +10230,118 @@ test("pause marks: the values wrap inside a narrow code block, widen no scroll, 
         await page.close();
         expect(errors).toEqual([]);
     }
+});
+
+// --- code on an approval card: every character that does not show has a mark, and a line ends where the engine ends it ---
+
+test("at a phone's width a waiting exec paints its marks, and the statement after a comment that ends its line on the next one @mobile", async () => {
+    const hash = "c0de2028", key = `laptop:${hash}`;
+    const LS = String.fromCharCode(0x2028), RLO = String.fromCharCode(0x202E);
+    const js = `// note${LS}const label = "ab${RLO}cd";`;
+    const { page, errors } = await open(PHONE, "", null, true);
+    await page.evaluate(([k, h, code]) => {
+        const fake = globalThis.__chatFake, base = { id: h, ts: Date.now(), save: true, session: { hash: h, turn: 0 } };
+        fake.addSession({ id: { runtime: "laptop", hash: h }, kind: "agent", status: "waiting", createdTs: Date.now(), lastTs: Date.now(), pendingApprovals: 1, saved: true, task: "Label the row" });
+        fake.emit(k, { ...base, kind: "agent", task: "Label the row", model: "fake", maxSteps: 10 });
+        fake.emit(k, { ...base, kind: "agent-step", step: 1, seq: 1, pending: true, awaitingApproval: true, tool: "exec", arguments: { js: code }, renderIn: { type: "code", text: code, lang: "javascript", format: true } });
+    }, [key, hash, js]);
+    await page.goto(server.url + `#/s/${encodeURIComponent(key)}`);
+    const step = page.locator('.astep.tool[data-astep-seq="1"]');
+    await expect(step.locator(".astep-approve .appr-btn.yes").first()).toBeVisible();
+    const block = step.locator("pre.code");
+    await expect(block.locator(".ctl-mark")).toHaveText(["⟨U+2028⟩", "⟨U+202E⟩"]);
+    for (const mark of await block.locator(".ctl-mark").all()) await expect(mark).toBeVisible();
+    const said = await step.evaluate((s) => s.textContent);
+    expect([LS, RLO].filter((c) => said.includes(c))).toEqual([]);
+    // Where each is painted: the box of a Range over the word in the comment, and over the statement's first word.
+    const boxes = await block.evaluate((pre) => {
+        const boxOf = (word) => {
+            const walker = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT);
+            for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+                const at = n.data.indexOf(word);
+                if (at < 0) continue;
+                const range = document.createRange();
+                range.setStart(n, at);
+                range.setEnd(n, at + word.length);
+                const { top, bottom, width } = range.getBoundingClientRect();
+                return { top, bottom, width };
+            }
+            return null;
+        };
+        return { comment: boxOf("note"), statement: boxOf("const") };
+    });
+    expect(boxes.comment?.width, "the comment is painted").toBeGreaterThan(0);
+    expect(boxes.statement?.width, "the statement is painted").toBeGreaterThan(0);
+    expect(boxes.statement.top, "the statement is on a lower line than the comment").toBeGreaterThanOrEqual(boxes.comment.bottom);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("a waiting revised exec paints its marks and its lines in each view, in place and full size", async () => {
+    const hash = "c0de202e", key = `laptop:${hash}`, [CR, LS, RLO] = [0x0D, 0x2028, 0x202E].map((n) => String.fromCharCode(n));
+    const js = `first = 1 // n${RLO}${CR}second = 2 // m${LS}third = 3`, before = `first = 1\nthird = 4`;
+    const { page, errors } = await open(DESKTOP);
+    await page.evaluate(([k, h, code, was]) => {
+        const fake = globalThis.__chatFake, base = { id: h, ts: Date.now(), save: true, session: { hash: h, turn: 0 } };
+        const revision = { ref: "9d3822f", tool: "exec", seq: 1, before: was };
+        fake.addSession({ id: { runtime: "laptop", hash: h }, kind: "agent", status: "waiting", createdTs: Date.now(), lastTs: Date.now(), pendingApprovals: 1, saved: true, task: "Count the rows" });
+        fake.emit(k, { ...base, kind: "agent", task: "Count the rows", model: "fake", maxSteps: 10 });
+        fake.emit(k, { ...base, kind: "agent-step", step: 1, seq: 1, pending: true, awaitingApproval: true, tool: "exec", arguments: { js: code }, renderIn: { type: "code", text: code, lang: "javascript", format: true, revision } });
+    }, [key, hash, js, before]);
+    await page.goto(server.url + `#/s/${encodeURIComponent(key)}`);
+    const shown = page.locator('.astep.tool[data-astep-seq="1"] .r-diff');
+    const painted = async (pre, name) => {
+        for (const mark of ["⟨U+202E⟩", "⟨U+000D⟩", "⟨U+2028⟩"]) await expect(pre.locator(".ctl-mark", { hasText: mark }).first(), `${name}: ${mark}`).toBeVisible();
+        const tops = await pre.evaluate((el) => ["first", "second", "third"].map((word) => {
+            const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            let top = null;
+            for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+                const at = n.data.indexOf(word);
+                if (at < 0) continue;
+                const range = document.createRange();
+                range.setStart(n, at);
+                range.setEnd(n, at + word.length);
+                top = range.getBoundingClientRect().top;
+            }
+            return top;
+        }));
+        expect(tops[1], `${name}: the second statement is on a lower line`).toBeGreaterThan(tops[0]);
+        expect(tops[2], `${name}: the third statement is on a lower line`).toBeGreaterThan(tops[1]);
+    };
+    for (const view of ["code", "diff", "split"]) {
+        await shown.locator(".r-diff-segbtn", { hasText: view }).click();
+        await painted(shown.locator("pre.code"), `${view} in place`);
+        await shown.locator(".r-diff-max").click();
+        await painted(page.locator(".r-max pre.code"), `${view} full size`);
+        await page.locator('.r-max [aria-label="Close"]').click();
+        await expect(page.locator(".r-max")).toHaveCount(0);
+    }
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("a waiting exec that names a pointer draws it marked in its code as written, in the calm view and out of it", async () => {
+    const hash = "c0deab12", key = `laptop:${hash}`, from = "@tool:ab12", before = "a=1; r=", mid = `ml.dereference("${from}")`;
+    const { page, errors } = await open(DESKTOP);
+    await page.evaluate(([k, h, args, text, marks]) => {
+        const fake = globalThis.__chatFake, base = { id: h, ts: Date.now(), save: true, session: { hash: h, turn: 0 } };
+        fake.addSession({ id: { runtime: "laptop", hash: h }, kind: "agent", status: "waiting", createdTs: Date.now(), lastTs: Date.now(), pendingApprovals: 1, saved: true, task: "Read the row" });
+        fake.emit(k, { ...base, kind: "agent", task: "Read the row", model: "fake", maxSteps: 10 });
+        fake.emit(k, { ...base, kind: "agent-step", step: 1, seq: 1, pending: true, awaitingApproval: true, tool: "exec", arguments: args, renderIn: { type: "code", text, lang: "javascript", format: true, marks } });
+    }, [key, hash, { js: `${before}${from}` }, `${before}${mid}`, [{ start: before.length, end: before.length + mid.length, from }]]);
+    await page.goto(server.url + `#/s/${encodeURIComponent(key)}`);
+    const block = page.locator('.astep.tool[data-astep-seq="1"] pre.code');
+    const check = async () => {
+        await expect(block.locator(".expanded .tt-pop")).toHaveText([`Expanded from ${from}`]);
+        const drawn = await block.evaluate((pre) => { const own = pre.cloneNode(true); for (const tip of own.querySelectorAll(".tt-pop, .lno")) tip.remove(); return { all: own.textContent, marked: own.querySelector(".expanded").textContent }; });
+        expect(drawn).toEqual({ all: `${before}${mid}`, marked: mid });
+    };
+    await expect(page.locator(".chat")).toHaveClass(/calm/);
+    await check();
+    await reading(page);
+    await calmRow(page).click();
+    await expect(page.locator(".chat")).not.toHaveClass(/calm/);
+    await check();
+    expect(errors).toEqual([]);
+    await page.close();
 });

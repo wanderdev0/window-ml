@@ -54,12 +54,21 @@ The standing constraints:
 | --- | --- | --- | --- |
 | wasm heap ceiling (python_exec) | 4,294,901,760 bytes (4 GiB minus 64 KiB) | `getHeapMax` in the built `pyodide.asm.mjs` of a local build of 2026-10-15; the pinned restricted core (`tools/pyodide-dist.json`, Pyodide 314.0.3, emscripten 5.0.3): not checked | `malloc` fails, Python raises `MemoryError`; worker survives (accepted as an outcome in `tests/python-spend-queue.test.mjs:247`). Whether the browser refuses to grow earlier than the ceiling: not checked |
 | worker JS heap (python_exec) | none configured; one measurement: death at 2.6 GB | `docs/dev/python-sandbox.md:256`, `docs/spec/FILE_ATTACHMENTS.md:754` | worker `onerror`; `killWorker` (`src/offscreen.ts:356`) terminates it and every queued cell on it |
-| per-cell byte cap, read-only Python dialect | 256 MiB on the desktop host; the Pyodide value: not checked (fork's `restricted.DEFAULT_BUDGET`, passed at `src/python/python-dialect-run.ts:700`) | `docs/spec/PYTHON_DIALECT.md:62` | `NotInDialect`, cell rolled back, then asked again outside the dialect (`docs/dev/python-sandbox.md:358`). The collector does not run during an inside cell, so its own reference cycles count until it ends and are freed after it (Jupyter leaves the collector on) |
+| per-cell byte cap, read-only Python dialect | 256 MiB (268,435,456 bytes, the same in Pyodide) of what goes through Python's own allocators; in one measurement it did not stop a pandas table of 488 MB, see [below](#the-byte-cap-and-arrays) (fork's `restricted.DEFAULT_BUDGET`, passed at `src/python/python-dialect-run.ts:700`) | `docs/spec/PYTHON_DIALECT.md:62` | `NotInDialect`, cell rolled back, then asked again outside the dialect (`docs/dev/python-sandbox.md:358`). The collector does not run during an inside cell, so its own reference cycles count until it ends and are freed after it (Jupyter leaves the collector on) |
 | read-only `exec` survey (JS) | `STEP_BUDGET` 3,000,000; `MAX_COLLECTION` 1,000,000; `MAX_STRING` 10,000,000; `MAX_STORED_CELLS` 5,000,000; `MAX_EXPANDED_CHARS` 100,000,000 | `src/readonly-exec/limits.ts:117-194` | `ResourceStop`, naming the bound and its figure (`limits.ts:62-71`) |
 | approved `exec` (JS, page or isolated world) | the tab's renderer heap; none set by us | not checked | not checked (a renderer crash; what the model is told: not checked) |
 | `@tool:` pointers in worker memory | 200 per session (`TokenStore.CAP`, `src/pointers/token-pipe.ts:200`), 24 sessions (`MAX_TOKEN_SESSIONS`, `src/sw/sw-runs.ts:638`); `full` capture up to `UI_OUT_CAP` 12,000 chars (`src/contract/contract-chat.ts:152`); an `image` data URL: size cap not checked | `tokensByRun`, `src/sw/sw-runs.ts:634` | LRU by count, a read counts as a use; all lost on an MV3 worker eviction (`docs/dev/state.md:43`) |
 | large pointer values (IndexedDB `ml-values`) | `valueStoreBudgetMB` 1024, lowered to half the origin quota (`src/sw/sw-values.ts:39-44`, `src/contract/contract-config.ts:376`); idle 24 h (`IDLE_MS`, `src/pointers/value-store.ts:71`) | disk, not memory; listed because the model thinks of it as "what I hold" | evicted with a tombstone; a write that cannot fit is `ValueTooLarge` |
 | the Python namespace itself | no bound but the worker's memory | `docs/dev/python-sandbox.md:575` ("Not done: an eviction rule by size") | dies with the worker; also the idle reap, 30 min live (`REAP_LIVE_MS`, `src/python/py-reap.ts:29`) |
+
+### The byte cap and arrays
+
+The per-cell byte cap counts what goes through Python's own allocators. Measured on 2027-01-02, in the shipped core in
+Node, inside the dialect, one run each: adding a Series of 8,000 rows to a DataFrame of 8,000 rows (`f + s`, a table of
+488 MB by calculation) ran to its end with no ask, also with the result kept in a name. Python lists of 320 MB in all,
+by calculation, asked at the cap. Over nine such cells, of 5,000 to 8,000 rows, the interpreter's wasm heap went from
+167 MB to about 1.7 GB; it does not shrink. The cause is not traced, and no browser was tried. What bounds such a cell
+is the wasm heap's ceiling and the cell's clock (15 s, or the person's own longer cap for a leased cell).
 
 Where the worker runs: a dedicated `Worker` per principal in the offscreen document (`src/offscreen.ts:465`); one
 worker serves one run (`docs/spec/FILE_ATTACHMENTS.md:695`, item 4 superseded). The offscreen document holds the

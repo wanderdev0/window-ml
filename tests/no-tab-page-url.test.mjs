@@ -326,6 +326,21 @@ test("no tab: a credentialed RENDERED fetch_url of the page the run was on, appr
     assert.deepEqual([...r.siteRequests()], [], "nothing was requested of the site");
 });
 
+test("no tab, the page the run is recorded at held by privacy mode: a credentialed rendered fetch_url of it, approved, is not taken as the page the run is on", T, async () => {
+    // guards: src/sw/worker-tools.ts pageUrl (a run with no tab is on no page)
+    const r = await run();
+    await detach(r);
+    await r.bg.context.chrome.storage.local.set({ privacyMode: { all: false, tabs: [7], urls: {}, pending: [] } });
+    assert.ok(await until(() => /^[0-9a-f]{64}$/.test(r.bg.localStore.privacyMode?.urls?.[7] ?? "")), "the page is held");
+    const opened = [];
+    r.bg.context.chrome.tabs.create = async (o) => { opened.push(o.url); throw new Error("no tab was opened here"); };
+    r.script.push(fetchUrl(SITE_URL, { credentials: true, rendered: true }));
+    await turn(r, "go on", 1, { allow: ["fetch_url"] });
+    assert.equal(r.cards("fetch_url").length, 1, "it asked");
+    assert.deepEqual(opened, [SITE_URL], `rendered in a tab of its own, as any other page is: ${r.results().at(-1)}`);
+    assert.ok(!r.bg.tabMessages.some(([, m]) => m.type === "RUN_TOOL_IN_PAGE" && m.payload?.pageRead), "no page was asked for its document");
+});
+
 // --- a python_exec cell outside the read-only dialect: with no tab the former site's self-approval lends it nothing ---
 
 const OUTSIDE_CELL = 'open("/tmp/x", "w").write("y")';

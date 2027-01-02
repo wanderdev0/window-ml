@@ -13,6 +13,7 @@ import { ApprovalSurface, VisibleText } from "../visible-text";
 import { IntentSentence, intentFor, codeOf, ensureCodeSummary, ensureActionSummary, codeSummaries } from "../transcript/summaries";
 import { refusedOnShown, displaySource } from "../code-block";
 import { refusalMarkIn, refusedPlaceOf } from "../../refused-at";
+import { pyLines } from "../../python/py-format";
 import { HostAccessNote, JsBridgeNote, OutputRaiseNote, externalSheetGrant } from "../transcript/agent-detail";
 
 /** THE CONSENT SURFACE for a gated call — what the agent wants to do, said as an intent sentence with
@@ -35,11 +36,13 @@ export function ApprovalBody({ st, hash, goal }: { st: AgentStep; hash: string; 
     const summary = key ? codeSummaries.get(key) : undefined;
     const pos = highlightPos.value;
     const sheets = externalSheetGrant(st.arguments);
-    // Where the dialect refused it: Python is drawn here as written, JavaScript beautified and perhaps with pointers expanded.
+    // What the call's own render marks in its code, as the step draws it: an expanded pointer, a template turned into text.
+    const drawn = st.renderIn?.type === "code" ? st.renderIn : undefined;
+    // Where the dialect refused it: Python is drawn here as written, JavaScript as `Code` draws it below.
     const refusedAt = refusedPlaceOf(st.askWhy);
     const refused = !code || !refusedAt ? undefined
-        : code.lang === "python" ? refusalMarkIn(code.text, refusedAt)
-        : refusedOnShown(refusedAt, st.arguments?.js ?? st.arguments?.code, code.text, displaySource(code.text, code.lang, true));
+        : code.lang === "python" ? refusalMarkIn(pyLines(code.text), refusedAt)
+        : refusedOnShown(refusedAt, st.arguments?.js ?? st.arguments?.code, code.text, displaySource(code.text, code.lang, true, drawn?.marks));
     const isType = !!intent && intent.verb.toLowerCase() === "type";
     return (
         <ApprovalSurface.Provider value={true}>
@@ -49,7 +52,7 @@ export function ApprovalBody({ st, hash, goal }: { st: AgentStep; hash: string; 
                 ? <div class="action-card action-code">
                     <div class="action-verb">{st.tool === "python_exec" ? "Run Python" : "Run JavaScript"}</div>
                     {summary ? <div class="action-summary ml-reveal"><VisibleText text={summary} /></div> : null}
-                    <div class="action-codeblk"><Code text={code.text} lang={code.lang} format={code.lang === "javascript"} templates={st.renderIn?.type === "code" ? st.renderIn.templates : undefined} refused={refused} /></div>
+                    <div class="action-codeblk"><Code text={code.text} lang={code.lang} format={code.lang === "javascript"} marks={drawn?.marks} templates={drawn?.templates} refused={refused} /></div>
                     <JsBridgeNote tool={st.tool} args={st.arguments} why={st.askWhy} />
                     <OutputRaiseNote tool={st.tool} args={st.arguments} />
                   </div>

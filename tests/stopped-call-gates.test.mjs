@@ -11,7 +11,8 @@ import { transformSync } from "esbuild";
 import { wireRun } from "./ml-wire-harness.mjs";
 import { stopAtWait, quietStores, lateYes, sleep } from "./stop-at-waits.mjs";
 
-const { jsonResponse, loadBackground } = createRequire(import.meta.url)("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = createRequire(import.meta.url)("./helpers");
+const PAGE_RUN = runIdOf("pagerun-sets");
 
 globalThis.chrome = {
     runtime: { id: "test", sendMessage: async () => ({}), onMessage: { addListener() {} }, getURL: (p) => `chrome-extension://test/${p}` },
@@ -164,7 +165,7 @@ test("each grant a yes gives a run, a fetch with cookies among them, is in the s
 
 /** The grants the tab of a run its PAGE built holds, by id, after its fetch got a yes, and a Stop in the same turn of the event loop when `stop`. */
 async function tabGrantsOfPageRun({ credentials = false, ask = false, stop }) {
-    const runId = "pagerun-sets", w = stopAtWait(0), tab = { id: 7, url: "https://site.example/", title: "Site" };
+    const runId = PAGE_RUN, w = stopAtWait(0), tab = { id: 7, url: "https://site.example/", title: "Site" };
     let ended = false, began = 0;
     const bg = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "m", apiFormat: "openai", ocrModel: "", debugMode: "off" },

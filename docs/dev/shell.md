@@ -223,6 +223,9 @@ its owner tables, which hold what it spawned and the process groups a connection
 (`tests/sh-call.test.mjs` holds that no file in `src/` does), and no page-started type reaches either call. Nothing in
 the extension shows the answer yet: the agent-status line it is meant for is `AGENT_MAIL.md`'s first build step.
 
+**A finished `ml.sh` row draws its command with the marks its ask drew** (`ShEntryCard`, sh-calls.tsx), its one-line preview
+too; "raw argv" is JSON, so there a mark is the JSON escape. The marks: output-and-code.md, "Code a person approves".
+
 ## Writing an attachment to disk (`ml.sh.put`)
 
 `ml.sh.put(file, path)` writes an `@file:` attachment's ORIGINAL bytes (the value store's `data` row, never a PDF's

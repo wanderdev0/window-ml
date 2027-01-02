@@ -16,7 +16,7 @@ const built = (...names: string[]): Record<string, Built> => Object.fromEntries(
 /** The admitted calls, by receiver kind, whose result is a NEW container and so the script's own to write (its outer
  *  container only: what is in it keeps the mark it had). */
 export const BUILDS: Readonly<Record<string, Readonly<Record<string, Built>>>> = {
-    array: built("map", "filter", "slice", "concat", "flat", "flatMap", "splice", "keys", "values", "entries"),
+    array: built("map", "filter", "slice", "concat", "flat", "flatMap", "splice", "toSorted", "keys", "values", "entries"),
     string: built("split", "match", "matchAll"),
     regexp: built("exec"),
     set: built("keys", "values", "entries"),
@@ -29,7 +29,7 @@ export const BUILDS: Readonly<Record<string, Readonly<Record<string, Built>>>> =
     embedding: built("rank"),
     // With a reviver the root is whatever the reviver returned for it, which may be any value the script could read.
     JSON: { parse: (args) => typeof args[1] !== "function" },
-    ObjectCtor: built("keys", "values", "entries", "fromEntries"),
+    ObjectCtor: built("keys", "values", "entries", "fromEntries", "groupBy"),
     ArrayCtor: built("from", "of"),
     ml: built("queryAll", "range", "a11y", "jsonPath", "models", "serverTools", "capabilities", "config", "ps", "info", "settings", "embed", "table"),
     answer: built("dump"),

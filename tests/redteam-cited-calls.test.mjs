@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 
 const { TokenStore } = await import("../src/pointers/token-pipe.ts");
 const { earlierRenders } = await import("../src/pointers/answer-set.ts");
@@ -62,9 +62,9 @@ function session({ tools = ["python_exec", "exec"] } = {}) {
             script = [...calls]; final = answer; atAnswer = null;
             let reply;
             const payload = type === "START_RUN"
-                ? { runId: "page-run", task, systemPrompt: "sys", tools: tools.map(tool), model: "text-driver", think: null, maxSteps: 20, surface: "off", crossOrigin: true, toolTokens: true, seqBase, stepBase, approvalRouting: "both",
+                ? { runId: runIdOf("page-run"), task, systemPrompt: "sys", tools: tools.map(tool), model: "text-driver", think: null, maxSteps: 20, surface: "off", crossOrigin: true, toolTokens: true, seqBase, stepBase, approvalRouting: "both",
                     rebuild: { toolNames: tools, model: "text-driver", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: true } }
-                : { runId: "page-run", task };
+                : { runId: runIdOf("page-run"), task };
             void bg.send({ type, payload }, sender()).then((r) => { reply = plain(r) ?? {}; });
             for (let i = 0; i < 5000 && !reply; i++) {
                 for (const g of bg.context.__mlApprovals.list()) bg.context.__mlApprovals.resolve(g.key, true);

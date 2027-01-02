@@ -1,14 +1,14 @@
 // test-shards.mjs — the CI unit-suite shard partition: a deterministic, time-balanced split of the test files.
 //
-// CI runs the unit suite as one job per shard (`.github/workflows/tests.yml`, `unit (k/3)`) and each runs
-// `node scripts/test.mjs --shard=k/3`. The split lives here, not in the workflow or in a hand-kept file table, so
+// CI runs the unit suite as one job per shard (`.github/workflows/tests.yml`, `unit (k/4)`) and each runs
+// `node scripts/test.mjs --shard=k/4`. The split lives here, not in the workflow or in a hand-kept file table, so
 // it is importable by tests and by the refresh tool: per-file weights come from `tests/test-shard-weights.json`
 // (CI milliseconds summed over a file's tests), and every file not listed takes `default`, so a file added on a
 // branch lands in exactly one shard without an edit. Longest-processing-time first: heaviest file first, each to
 // the shard with the smallest total, ties to the lowest shard index — the same partition from every caller. A shard
 // whose CI job has more to do than its test files starts with that time on its total (SHARD_EXTRA_MS).
 //
-//   node scripts/test-shards.mjs list 1/3              # the bare file names in shard 1 of 3
+//   node scripts/test-shards.mjs list 1/4              # the bare file names in shard 1 of 4
 //   node scripts/test-shards.mjs build unit-times.jsonl ...  # rewrite tests/test-shard-weights.json from timing files
 //
 // A timing file is the JSONL `scripts/test.mjs --times-out` writes for one run: `{"file","name","ms"}` per test,
@@ -23,7 +23,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const WEIGHTS_PATH = path.join(ROOT, "tests", "test-shard-weights.json");
 
 /** The shard count the workflow's `unit-shard` matrix runs; tests/test-shards.test.mjs holds tests.yml to it. */
-export const SHARD_COUNT = 3;
+export const SHARD_COUNT = 4;
 
 /** A file whose measured p90 is below this is left out of the weights and takes `default`. */
 export const WEIGHT_MIN_MS = 2000;
@@ -38,7 +38,7 @@ export const UNLISTED_WARN_MS = 60_000;
  * What shard 1's CI job runs beside its test files, in test ms: the typecheck, a build and the tools' suites against the
  * isolated bundle. Those steps took 87 to 99 s, and a shard gets through about 3.4 ms of tests in each ms.
  */
-export const SHARD_EXTRA_MS = Object.freeze([316_000, 0, 0]);
+export const SHARD_EXTRA_MS = Object.freeze([316_000, 0, 0, 0]);
 
 /**
  * The time each shard starts with. Only a split into SHARD_COUNT is CI's, and a list so small that shard 1's extra is
@@ -81,7 +81,7 @@ export function loadWeights(file = WEIGHTS_PATH) {
  */
 export function parseShard(spec) {
     const m = /^(\d+)\/(\d+)$/.exec(String(spec ?? "").trim());
-    if (!m) throw new Error(`--shard must look like i/n (for example 1/3), got ${JSON.stringify(spec)}`);
+    if (!m) throw new Error(`--shard must look like i/n (for example 1/4), got ${JSON.stringify(spec)}`);
     const index = Number(m[1]);
     const total = Number(m[2]);
     if (total < 1 || index < 1 || index > total) throw new Error(`--shard ${spec}: need n >= 1 and 1 <= i <= n`);

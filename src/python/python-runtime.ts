@@ -8,6 +8,7 @@ import { ML_FACADE, ML_FACADE_NAMES } from "./ml-facade";
 import { ML_POINT_TYPES } from "./ml-points";
 import { OUTPUT_CEILING } from "../agent/output-clip";
 import { insideDefs, INSIDE_CELL, CTX_HEAL } from "./python-dialect-run";
+import { LET_GO } from "./launch-hold";
 import { cellBoundary } from "./cell-gate";
 import { spendSweep } from "./spend-queue";
 import { PY_TABLE_ROWS } from "../table/table-fit";
@@ -618,7 +619,7 @@ const indented = (src: string): string => src.replace(/^(?=.)/gm, "    ");
  *   `"wrapper"` (the full worker, and a test with no lockdown) keeps the cancel in this script
  */
 export const wrapUserScript = (code: string, persist: boolean | "run" = false, inside: { nodes: string[] } | null = null, cancel: "wrapper" | "host" = "wrapper"): string => /* python */ `
-${CTX_HEAL}# Open the cell gate's window before anything of the cell's runs: what crosses to JavaScript from here on is the cell's.
+${CTX_HEAL}${LET_GO}# Open the cell gate's window before anything of the cell's runs: what crosses to JavaScript from here on is the cell's.
 _ml_cell_begin()
 result = None
 _ml_src = ${JSON.stringify(code)}${inside ? insideDefs(inside.nodes) : ""}
@@ -669,6 +670,9 @@ _err = None
 _ml_ret_latex = False
 with _ml_held, ${cancel === "wrapper" ? "_ml_keep_loop(), " : ""}_ml_redir_out(_out), _ml_redir_err(_out):
     try:
+        # A Stop held since the launch began is delivered here (launch-hold.ts), before any of the cell's code.
+        # Taken out of the names as it is read; a test with no worker holds none.
+        _ml_let_go(globals().pop("_ml_launched", None))
         _ml_ctx_heal()
 ${inside ? INSIDE_CELL : FULL_CELL}        if _ret is not None:
             result = _ret
@@ -938,17 +942,18 @@ export function cellParts(code: string, { hardened, keep, nodes, harness }: Cell
  * @param harness the PyProxy `lockdownReadonly` returned
  * @param source the wrapper script (`wrapUserScript(..., "host")`)
  * @param ns the namespace it runs in
+ * @param held what holds a Stop for the launch (launch-hold.ts), let go before the cancel when the script never did
  * @returns what the cell's tasks printed while being spent, the refusal to append to the cell's error ("" if none), and
  *   the script's own failure ("" if it ran), which the caller raises once it has the rest
  */
-export async function hostRunScript(harness: any, source: string, ns: any): Promise<{ out: string; refusal: string; error: string; pieces?: string }> {
+export async function hostRunScript(harness: any, source: string, ns: any, held?: unknown): Promise<{ out: string; refusal: string; error: string; pieces?: string }> {
     // What the last spend cut keeps that cell's contexts where `gc.get_objects()` finds them: released before this cell.
     // The gate holds a reference to each cut callable it revoked until a boundary finds it spent, so one follows the sweep.
     if (await spendSweep()) cellBoundary();
     let fn: any;
     try {
         fn = harness.run_script;
-        const r = await fn(source, ns);
+        const r = await (held ? fn(source, ns, held) : fn(source, ns));
         try {
             const [out, refusal, error, pieces] = r.toJs();
             return { out: String(out ?? ""), refusal: String(refusal ?? ""), error: String(error ?? ""), ...(typeof pieces === "string" ? { pieces } : {}) };

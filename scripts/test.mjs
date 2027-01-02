@@ -11,7 +11,7 @@
 //   node scripts/test.mjs --timings      # per-file durations, slowest first
 //   node scripts/test.mjs --timings-baseline  # rewrite tests/test-times-baseline.json from this machine's history
 //   node scripts/test.mjs --jobs 1       # one file at a time, for when a failure might be interference
-//   node scripts/test.mjs --shard=1/3    # one CI unit shard: the time-balanced slice of the whole suite (or a genre)
+//   node scripts/test.mjs --shard=1/4    # one CI unit shard: the time-balanced slice of the whole suite (or a genre)
 //   node scripts/test.mjs --times-out=<path>  # also write this run's per-test timings ({file,name,ms}) to <path>
 //
 // GENRES ARE EXPLICIT, and `core` is DERIVED — everything no other genre claims. That direction matters:
@@ -63,7 +63,7 @@ const args = process.argv.slice(2);
 let SHARD = null;
 if (args.includes("--shard") || args.some((a) => a.startsWith("--shard="))) {
     const raw = args.find((a) => a.startsWith("--shard="));
-    if (!raw) { console.error("scripts/test.mjs: --shard needs a value, as --shard=i/n (for example --shard=1/3)."); process.exit(1); }
+    if (!raw) { console.error("scripts/test.mjs: --shard needs a value, as --shard=i/n (for example --shard=1/4)."); process.exit(1); }
     try { SHARD = parseShard(raw.slice("--shard=".length)); } catch (e) { console.error(`scripts/test.mjs: ${e.message}`); process.exit(1); }
     if (args.includes("--files")) { console.error("scripts/test.mjs: --shard cannot be combined with --files (the shards split the whole suite or a genre)."); process.exit(1); }
 }

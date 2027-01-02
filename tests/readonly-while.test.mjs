@@ -93,11 +93,10 @@ test("a loop with an exit anywhere in its body is admitted, even one that is nev
     assert.equal((await run("while (true) { for (const x of [1]) { return 5 } }")).value, 5, "a `return` inside a nested loop leaves both");
 });
 
-test("a label, `throw` and `switch` are still not in the dialect: a loop using one is refused as before", async () => {
+test("a label and `throw` are still not in the dialect: a loop using one is refused as before", async () => {
     await assert.rejects(run("let i = 0; while (i < 3) { i++; throw 1 }"), Denied);
     for (const js of ["outer: while (i < 3) { }", "outer: for (;;) { break outer }", "outer: for (const x of [1]) { for (const y of [1]) { continue outer } }"])
         await assert.rejects(run(js), (e) => e instanceof NotInDialect && /a label is not supported/.test(e.message), "a label is a parse refusal, which still asks");
-    await assert.rejects(run("let i = 0; while (i < 3) { switch (i) { } }"), NotInDialect, "refused where it is read, which still asks");
 });
 
 // --- the budget trip is its own error, and it is the model's -------------------------------------------------------------

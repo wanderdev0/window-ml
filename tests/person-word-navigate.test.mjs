@@ -9,7 +9,8 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
+const PAGE_RUN = runIdOf("pagerun-word");
 
 const T = { timeout: 30000 };
 const plain = (x) => JSON.parse(JSON.stringify(x ?? null));
@@ -78,7 +79,7 @@ async function run(calls, { policies = [], crossOrigin = false, site = SITE } = 
         },
     });
     const done = bg.send({ type: "START_RUN", payload: {
-        runId: "pagerun-word", task: "do it", systemPrompt: "S",
+        runId: PAGE_RUN, task: "do it", systemPrompt: "S",
         tools: [{ name: "navigate", description: "go", parameters: { type: "object", properties: { url: { type: "string" } } }, requiresApproval: true, capabilities: [] }],
         model: "m", think: null, maxSteps: 8, autoApprovePython: false, autoApproveReadonly: false, surface: "off",
         crossOrigin, approvalRouting: "ui", pageOrigin,

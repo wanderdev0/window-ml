@@ -183,7 +183,8 @@ AS BUILT (slice 2), with its departures, each ruled by the coordinator on 2026-1
   and listed beside its field as `\u{XXXX}`.
 - The answer carries the rows: `SET_APPROVAL` gains `files`, rebuilt field by field (`approvalPayload`,
   `rowsFromAnswer`), and the worker approves only when they equal the rows it froze at card time (`judgeAnswer`). Any
-  other approval is a denial, with a run-log warn `python/pkg-card-mismatch`. The chat page, the phone and the hub
+  other approval is refused by the worker (the step's `approval` is `refused`, and the model reads which of three reasons
+  it was), with a run-log warn `python/pkg-card-mismatch`. The chat page, the phone and the hub
   answer through `approval.answer`, which carries no rows, so from there a package card can only be denied; carrying
   them is a `@hub-compat` change, open.
 - A refused card's footer is Dismiss alone (`.appr-btn.no.pkg-dismiss`), and the worker refuses an approval of a

@@ -17,7 +17,9 @@
 #     44513881627, 44513870993), so a tight bound would kill installs that pass. 900 s is past that tail; an
 #     install that reaches it is not slow, it is the other shape of the same outage — e2e (1/3) job
 #     135545553298 sat 3 h 38 min in this step (last line `Get:5 … noble-security InRelease`) until the run
-#     was cancelled by hand, because apt was waiting on a socket that never answered.
+#     was cancelled by hand, because apt was waiting on a socket that never answered. The bound did not end the
+#     same stall on 2027-01-02 (job 164867187501, 70 min): Playwright runs apt as `sudo -- sh -c "apt-get …"`, the
+#     kill ended the `sh` and left apt, and the `tee` the output went through waited for apt to close the pipe.
 #
 # TWO attempts, so the worst case is 2 x 900 s + a 15 s pause = 30 min 15 s, and each job's `timeout-minutes`
 # in tests.yml is written to hold that plus the job's own work (the arithmetic is beside each cap).
@@ -37,14 +39,29 @@ runs:
         echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/99-retries >/dev/null
         for attempt in 1 2; do
           log="$(mktemp)"
-          # `tee` so a ten-minute install still streams into the job log; PIPESTATUS, not `$?`, is the
-          # command's own exit code (124 is the timeout's, when the bound fires).
+          # The output goes to a file that `tail` streams into the job log, never through a pipe: apt runs as root
+          # under sudo and outlives `timeout`'s kill, and a pipe stays open for as long as apt holds it.
           set +e
-          timeout -k 30 900 bash -eo pipefail -c "$COMMAND" 2>&1 | tee "$log"
-          rc=${PIPESTATUS[0]}
+          timeout -k 30 900 bash -eo pipefail -c "$COMMAND" >"$log" 2>&1 &
+          install=$!
+          tail -n +1 -f --pid="$install" "$log" &
+          stream=$!
+          wait "$install"
+          rc=$?
+          wait "$stream"
+          # 124 is `timeout`'s own code, 137 the one after its KILL. What is left of apt is ended as root, or it
+          # keeps the lock the second attempt needs.
+          stalled=false
+          if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+            stalled=true
+            # Killing by name is accepted only because every job runs on a GitHub-hosted runner: do not reuse this
+            # action on a machine of ours, where it would end somebody else's install.
+            for name in apt apt-get dpkg; do sudo pkill -KILL -x "$name"; done
+            sudo pkill -KILL -f '^/usr/lib/apt/methods/'
+          fi
           set -e
           if [ "$rc" -eq 0 ]; then rm -f "$log"; exit 0; fi
-          if [ "$attempt" -eq 2 ] || { [ "$rc" -ne 124 ] && ! grep -Eq 'Connection failed|Failed to fetch|503 Service Unavailable|Could not connect|Could not resolve|Temporary failure resolving|Hash Sum mismatch' "$log"; }; then
+          if [ "$attempt" -eq 2 ] || { [ "$stalled" = false ] && ! grep -Eq 'Connection failed|Failed to fetch|503 Service Unavailable|Could not connect|Could not resolve|Temporary failure resolving|Hash Sum mismatch' "$log"; }; then
             rm -f "$log"
             break
           fi
