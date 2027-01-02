@@ -317,7 +317,7 @@ export interface ShPolicyRefusal {
     scope?: "global" | "run";
     /** When it was refused, in epoch milliseconds (the worker's clock). */
     at: number;
-    /** The instant the policy was judged at, UTC to the second, when it or another policy read `c.now`. */
+    /** The instant the policy was judged at, UTC to the second, when it or another policy read the time (`c.now`, `Date`). */
     now?: string;
     /** The ask (`StepAsk.id`) that had allowed the call before the policy refused it. Absent when no one was asked. */
     ask?: string;
@@ -330,7 +330,7 @@ export interface ShUnasked {
     by: "default" | "policy";
     /** The policy's label, when `by` is `policy`. */
     policy?: string;
-    /** The instant the call was judged at, UTC to the second, when a policy read `c.now`. */
+    /** The instant the call was judged at, UTC to the second, when a policy read the time (`c.now`, `Date`). */
     now?: string;
     /** The argv the host got (after hardening), as its facts carried it: what was judged and what ran. */
     argv: string[];
@@ -370,11 +370,13 @@ export interface ApprovalRequest {
  *  (the __mlApprovals IPC channel: an orchestrator / policy driver) or "policy" (a
  *  policy that changed while the card was showing, sw-policies.ts; only the worker
  *  sets it) or "worker" (the worker closed the card because what it asked about changed elsewhere: a setting
- *  `change_setting` asked to change; always a denial) — so a denial reads back accurately to the model. Absent →
+ *  `change_setting` asked to change; always a denial) or "mismatch" (the worker refused an approval because it does not
+ *  match what the card asked about, a `python_install`'s files; always a denial, and `feedback` is the whole text the
+ *  model reads) — so a denial reads back accurately to the model. Absent →
  *  treated as "user". */
 export type ApprovalDecision =
     | boolean
-    | { approved: boolean; feedback?: string; arguments?: Record<string, unknown>; source?: "user" | "external" | "policy" | "worker";
+    | { approved: boolean; feedback?: string; arguments?: Record<string, unknown>; source?: "user" | "external" | "policy" | "worker" | "mismatch";
         /** button #3: ALSO persist this call's statically-known egress grants (its `ml.fetch` literal URLs)
          *  for the rest of the session, so a later call to the same URL auto-approves. Only ever set on a
          *  positive decision; the grants themselves are re-derived background-side (never trusted from here). */
@@ -403,7 +405,7 @@ export interface ReusedGrant {
      *  navigate to this origin earlier in the run, which consents a fetch of any URL under it, and `detail` is the origin. */
     kind: "fetch-url" | "sheet" | "policy" | "origin";
     detail: string;
-    /** `policy` only: the UTC instant the policies were judged at, present when a policy read `c.now`. */
+    /** `policy` only: the UTC instant the policies were judged at, present when a policy read the time (`c.now`, `Date`). */
     now?: string;
 }
 

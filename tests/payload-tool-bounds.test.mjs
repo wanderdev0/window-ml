@@ -11,13 +11,14 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
+const BOUND_RUN = runIdOf("boundrun1");
 const { runControlPayloadError, RUN_PAYLOAD_LIMITS: L } = await import("../src/sw/run-payload-check.ts");
 const { RUN_CONTROL_TYPES } = await import("../src/page-relay.ts");
 
 const bytes = (v) => Buffer.byteLength(typeof v === "string" ? v : JSON.stringify(v));
 const tool = (o = {}) => ({ name: "site_tool", description: "d", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [], ...o });
-const start = (tools) => ({ runId: "boundrun1", task: "t", systemPrompt: "S", tools, model: "m", think: null, maxSteps: 3, autoApprovePython: false, autoApproveReadonly: false, surface: "off" });
+const start = (tools) => ({ runId: BOUND_RUN, task: "t", systemPrompt: "S", tools, model: "m", think: null, maxSteps: 3, autoApprovePython: false, autoApproveReadonly: false, surface: "off" });
 const check = (tools) => runControlPayloadError("START_RUN", start(tools));
 /** A string of exactly `n` UTF-8 bytes, ASCII. */
 const ascii = (n) => "a".repeat(n);
@@ -146,7 +147,7 @@ test("only START_RUN carries a tools list: RESUME_RUN and INJECT_MESSAGE leave a
     const { bg } = worker();
     assert.equal((await bg.send({ type: "START_RUN", payload: start([tool()]) }, page))?.data?.summary, "done", "positive control: a run to resume");
     const huge = [tool({ name: "planted", description: ascii(L.toolsTotalBytes + 1) })];
-    const res = await bg.send({ type: "RESUME_RUN", payload: { runId: "boundrun1", task: "go on", tools: huge } }, page);
+    const res = await bg.send({ type: "RESUME_RUN", payload: { runId: BOUND_RUN, task: "go on", tools: huge } }, page);
     assert.equal(res?.data?.summary, "done", `the resume ran: ${JSON.stringify(res)?.slice(0, 200)}`);
     const offered = (bg.calls.at(-1)?.body?.tools ?? []).map((t) => t.function?.name ?? t.name);
     assert.ok(offered.includes("site_tool") && !offered.includes("planted"), `the stored tools were offered: ${offered}`);

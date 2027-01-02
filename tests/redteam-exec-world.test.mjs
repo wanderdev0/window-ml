@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 import { JSDOM } from "jsdom";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground, loadPageWorld, loadDomWorld } = require("./helpers");
+const { jsonResponse, loadBackground, loadPageWorld, loadDomWorld, runIdOf } = require("./helpers");
 const { PAGE_STARTED_TYPES } = require("../src/page-relay.ts");
 const { registerRun, runDelegatedTool, endRun } = await import("../src/agent/run-delegation.ts");
 
@@ -136,7 +136,7 @@ test("no page-started message type sets the default world: each one, with every 
         config: { execDefaultWorld: "isolated" },
         attack: async (bg) => {
             for (const type of PAGE_STARTED_TYPES) {
-                const msg = { type, payload: { ...fields, messages: [{ role: "user", content: "hi" }], runId: "evil-run", task: "t", systemPrompt: "s", tools: [], maxSteps: 1, surface: "off" }, requestId: "r1", event: { kind: "chat", id: "x", ts: 1, session: { hash: "x", turn: 0 } } };
+                const msg = { type, payload: { ...fields, messages: [{ role: "user", content: "hi" }], runId: runIdOf("evil-run"), task: "t", systemPrompt: "s", tools: [], maxSteps: 1, surface: "off" }, requestId: "r1", event: { kind: "chat", id: "x", ts: 1, session: { hash: "x", turn: 0 } } };
                 await Promise.race([bg.send(msg, evil), new Promise((res) => setTimeout(res, 20))]);
                 tried.push(type);
             }
@@ -198,7 +198,7 @@ test("a page-built run's ml.current.env reads the sentence and no env fields; a 
     const worker = await envSurvey((bg) => bg.context.__mlStartUserRunForTest(7, { task: "env", surface: "hud" }));
     assert.match(worker, /\\?"readsNeither\\?":\\?"isolated/, `positive control: ${worker}`);
     const execDesc = { name: "exec", description: "run js", parameters: { type: "object", properties: { js: { type: "string" } }, required: ["js"] }, requiresApproval: true, capabilities: [], precheck: true };
-    const page = await envSurvey((bg) => bg.send({ type: "START_RUN", payload: { runId: "page-env", task: "t", systemPrompt: "s", tools: [execDesc], model: "default-model", think: null, maxSteps: 3, autoApproveReadonly: true, autoApprovePython: false, surface: "off" } },
+    const page = await envSurvey((bg) => bg.send({ type: "START_RUN", payload: { runId: runIdOf("page-env"), task: "t", systemPrompt: "s", tools: [execDesc], model: "default-model", think: null, maxSteps: 3, autoApproveReadonly: true, autoApprovePython: false, surface: "off" } },
         { tab: { id: 7, url: SITE.url }, url: SITE.url, origin: "https://site.example", documentId: "doc-7", frameId: 0 }));
     // guards: src/sw/sw-runs.ts readsCurrent; src/sw/sw-run-host.ts noCurrentRefusal
     assert.equal(page.split("\n")[0], "Error: ml.current is not available in this run.", `the survey read env: ${page}`);
@@ -307,7 +307,7 @@ test("a background-hosted page-built run: the page-side read-only try refuses wo
         },
     });
     const execDesc = { name: "exec", description: "run js", parameters: { type: "object", properties: { js: { type: "string" }, world: { type: "string" } }, required: ["js"] }, requiresApproval: true, capabilities: [], precheck: true };
-    const res = await bg.send({ type: "START_RUN", payload: { runId: "page-built", task: "t", systemPrompt: "s", tools: [execDesc], model: "default-model", think: null, maxSteps: 3, autoApproveReadonly: true, autoApprovePython: false, surface: "off" } },
+    const res = await bg.send({ type: "START_RUN", payload: { runId: runIdOf("page-built"), task: "t", systemPrompt: "s", tools: [execDesc], model: "default-model", think: null, maxSteps: 3, autoApproveReadonly: true, autoApprovePython: false, surface: "off" } },
         { tab: { id: 7, url: SITE.url }, url: SITE.url, origin: "https://site.example", documentId: "doc-7", frameId: 0 });
     const tries = sent.filter((p) => p.name === "exec" && p.readonlyTry);
     assert.equal(tries.length, 0, `the worker sent the page-built run's world:"isolated" survey to the page: ${JSON.stringify(sent)} ${JSON.stringify(res)}`);

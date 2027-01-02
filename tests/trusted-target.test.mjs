@@ -10,7 +10,8 @@ import { wireRun, SITE } from "./ml-wire-harness.mjs";
 import { notePoint, runPoint, dropRunPoints, RUN_POINTS_MAX } from "../src/sw/run-points.ts";
 import { dropLocalTools } from "../src/sw/sw-local-tools.ts";
 
-const { jsonResponse, loadBackground } = createRequire(import.meta.url)("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = createRequire(import.meta.url)("./helpers");
+const PAGE_RUN = runIdOf("pg");
 const T = { timeout: 30000 };
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const PT = "@pt:0000abcd";
@@ -100,7 +101,7 @@ async function page(call, reply, { probe } = {}) {
             return p.finish || p.renderOnly || p.precheck || p.readonlyTry || p.name !== call.name ? { result: "" } : reply;
         },
     });
-    await bg.send({ type: "START_RUN", payload: { runId: "pg", task: "t", systemPrompt: "S", model: "m", think: null, maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "devtools",
+    await bg.send({ type: "START_RUN", payload: { runId: PAGE_RUN, task: "t", systemPrompt: "S", model: "m", think: null, maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "devtools",
         tools: [{ name: call.name, requiresApproval: true, description: "", parameters: { type: "object", properties: {} }, capabilities: [] }] } }, { tab: { id: SITE.id, url: SITE.url } });
     for (let i = 0; i < 3000 && turns < 2; i++) await tick();
     assert.equal(turns, 2, "control: the run took both its turns");

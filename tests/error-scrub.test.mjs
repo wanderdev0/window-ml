@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 const { PAGE_STARTED_TYPES } = await import("../src/page-relay.ts");
 const { scrubSecrets, secretsOf, scrubErrors } = await import("../src/secret-scrub.ts");
 const { runAgentLoop } = await import("../src/agent/agent-loop.ts");
@@ -51,8 +51,8 @@ const payloadFor = (type, model) => ({
     MODEL_CAPS: { model },
     EMBED: { inputs: ["x"], model },
     OLLAMA_UNLOAD: { models: [model] },
-    START_RUN: { runId: `scrub-run-${model}`, task: "t", systemPrompt: "s", tools: [], model, surface: "off" },
-    RESUME_RUN: { runId: `scrub-run-${model}`, task: "t" },
+    START_RUN: { runId: runIdOf(`scrub-run-${model}`), task: "t", systemPrompt: "s", tools: [], model, surface: "off" },
+    RESUME_RUN: { runId: runIdOf(`scrub-run-${model}`), task: "t" },
     SERVER_TOOL_EXEC: { toolId: "t", name: "f", args: {} },
 })[type] ?? {};
 /** Types whose handler reaches the backend under every failure, so each MUST answer with an error: the guard that

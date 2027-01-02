@@ -46,6 +46,23 @@ test("Stop lands DURING a slow host call, not after it: the survey ends before t
     assert.ok(Date.now() - t0 < 1000, `took ${Date.now() - t0} ms`);
 });
 
+test("a survey that awaits a page thenable that never answers waits until Stop, and nothing the script wrote runs after it", { timeout: 5000 }, async () => {
+    for (const wait of ["await t", "await Promise.all([t])"]) {
+        const ctl = new AbortController(), seen = [], page = doc();
+        let asked = 0, ended = false;
+        page.t = { then() { asked++; } };
+        const p = evalReadonly(`const t = document.t; try { console.log("waits"); ${wait}; console.log("after"); } catch (e) { console.log("caught"); } finally { console.log("finally"); }`,
+            page, {}, undefined, { signal: ctl.signal, stepBudget: 1000, onLog: (l) => seen.push(l) });
+        p.then(() => { ended = true; }, () => { ended = true; });
+        await tick(50);
+        assert.deepEqual([asked, ended, seen], [1, false, ["waits"]], `${wait}: no step is spent, so the budget does not end it`);
+        ctl.abort();
+        await assert.rejects(p, Stopped);
+        await tick(20);
+        assert.deepEqual(seen, ["waits"], wait);
+    }
+});
+
 test("a signal already aborted runs nothing at all", async () => {
     const ctl = new AbortController(); ctl.abort();
     const seen = [];

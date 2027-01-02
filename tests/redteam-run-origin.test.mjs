@@ -25,7 +25,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 const { IDBFactory } = await import("fake-indexeddb");
 
 const T = { timeout: 30000 };
@@ -156,7 +156,7 @@ function world({ local = {}, script = [], holdFrom = null } = {}) {
     };
     /** A run the PAGE started (surface "off"). `sent` is the START_RUN's answer promise, which resolves when the whole
      *  run finishes; `settled` awaits it. `extra` merges into the START_RUN payload. */
-    const pageRun = async (extra = {}, id = "pagerun1") => {
+    const pageRun = async (extra = {}, id = runIdOf("pagerun1")) => {
         const sent = bg.send({ type: "START_RUN", payload: {
             runId: id, task: "do it", systemPrompt: "sys", tools: [], model: "default-model", think: null, maxSteps: 4,
             autoApprovePython: false, autoApproveReadonly: false, surface: "off",
@@ -251,7 +251,7 @@ test("a snapshot from a build with no fact reads page, and hydration writes no f
 test("a page's START_RUN with an own __proto__ naming the fact is refused, and registers nothing", T, async () => {
     const w = world();
     const before = w.state();
-    const payload = JSON.parse(`{"__proto__":{"startedBy":"person"},"runId":"proto1","task":"t","systemPrompt":"s","tools":[],"model":"m","think":null,"maxSteps":2,"autoApprovePython":false,"autoApproveReadonly":false}`);
+    const payload = JSON.parse(`{"__proto__":{"startedBy":"person"},"runId":"${runIdOf("proto1")}","task":"t","systemPrompt":"s","tools":[],"model":"m","think":null,"maxSteps":2,"autoApprovePython":false,"autoApproveReadonly":false}`);
     const r = await w.bg.send({ type: "START_RUN", payload }, { tab: { id: 7, url: SITE }, url: SITE, origin: "https://site.example", frameId: 0 });
     assert.match(r?.error ?? "", /__proto__/, `the payload is refused: ${JSON.stringify(r)}`);
     const after = w.state();
@@ -262,19 +262,19 @@ test("a page's START_RUN with an own __proto__ naming the fact is refused, and r
 test("a page's START_RUN naming the fact changes nothing: not in flight, and not through a restore of its snapshot", T, async () => {
     const w = world({ holdFrom: 0 });
     const claims = Object.fromEntries(CLAIMS.map((k) => [k, "person"]));
-    const payload = { runId: "claim1", task: "t", systemPrompt: "s", tools: [], model: "default-model", think: null, maxSteps: 2, autoApprovePython: false, autoApproveReadonly: false, surface: "off", ...claims,
+    const payload = { runId: runIdOf("claim1"), task: "t", systemPrompt: "s", tools: [], model: "default-model", think: null, maxSteps: 2, autoApprovePython: false, autoApproveReadonly: false, surface: "off", ...claims,
         rebuild: { toolNames: [], model: "default-model", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: true, ...claims } };
     void w.bg.send({ type: "START_RUN", payload }, { tab: { id: 7, url: SITE }, url: SITE, origin: "https://site.example", frameId: 0 });
-    assert.ok(await until(() => w.bg.localStore.ml_bgrun_claim1), "the page's run is snapshotted before its first step");
-    assert.equal(await w.startedBy("claim1"), "page", "a page's claim made its own run the person's");
+    assert.ok(await until(() => w.bg.localStore[`ml_bgrun_${runIdOf("claim1")}`]), "the page's run is snapshotted before its first step");
+    assert.equal(await w.startedBy(runIdOf("claim1")), "page", "a page's claim made its own run the person's");
     // The stored payload, as a restarted worker would read it: the fact's name is the worker's to write, at the top level
     // and inside `rebuild` alike (`PAGE_STRIPPED_KEYS`). The other claimed names are unknown fields nothing reads.
-    const stored = plain(w.bg.localStore.ml_bgrun_claim1.p);
+    const stored = plain(w.bg.localStore[`ml_bgrun_${runIdOf("claim1")}`].p);
     assert.notEqual(stored.startedBy, "person", "the page's claim is stored as its run's fact");
     assert.notEqual(stored.rebuild?.startedBy, "person", "the page's claim is stored as its run's rebuild's fact");
     // And the restore itself: the same snapshot, the worker restarted.
     await restoredFrom({ ...w.bg.localStore });
-    assert.equal(await runs.runStartedBy("claim1"), "page", "a page's claim survived the restore as the fact");
+    assert.equal(await runs.runStartedBy(runIdOf("claim1")), "page", "a page's claim survived the restore as the fact");
     w.gates.splice(0).forEach((g) => g());
 });
 
@@ -342,8 +342,8 @@ test("a restored history carries the stored payload as it is, and the row gains 
     const store = new SessionStore(be, { flushMs: 0 });
     await store.open();
     // What an archive wrote before the upgrade: a payload with no fact of this build's shape.
-    const payload = { runId: "7c41e2aa", task: "t", systemPrompt: "s", tools: [], builtBy: "worker" };
-    const summary = { id: { runtime: "local", hash: "7c41e2aa" }, kind: "agent", status: "done", createdTs: 1, lastTs: 2, pendingApprovals: 0, saved: true };
+    const payload = { runId: runIdOf("7c41e2aa"), task: "t", systemPrompt: "s", tools: [], builtBy: "worker" };
+    const summary = { id: { runtime: "local", hash: runIdOf("7c41e2aa") }, kind: "agent", status: "done", createdTs: 1, lastTs: 2, pendingApprovals: 0, saved: true };
     await store.restoreSession(summary, [], { kind: "agent", payload, messages: [] }, 3);
     assert.equal(written.length, 1, "positive control: the restored session is written");
     assert.deepEqual(written[0].hist.meta.payload, payload, "the restore rewrote the stored payload");

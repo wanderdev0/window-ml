@@ -9,7 +9,8 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
+const PAGE_RUN = runIdOf("page-run");
 
 const T = { timeout: 30000 };
 const plain = (x) => JSON.parse(JSON.stringify(x ?? null));
@@ -74,9 +75,9 @@ function session({ surface = "off", tabs = [], session: stored, sessionFails } =
         let reply;
         const tools = [{ name: "site_tool", description: "site_tool", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] }];
         const payload = type === "START_RUN"
-            ? { runId: "page-run", task, systemPrompt: "sys", tools, model: "text-driver", think: null, maxSteps: 20, surface, crossOrigin: true, toolTokens: true, seqBase, stepBase, approvalRouting: "both",
+            ? { runId: PAGE_RUN, task, systemPrompt: "sys", tools, model: "text-driver", think: null, maxSteps: 20, surface, crossOrigin: true, toolTokens: true, seqBase, stepBase, approvalRouting: "both",
                 rebuild: { toolNames: ["site_tool"], model: "text-driver", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: true } }
-            : { runId: "page-run", task };
+            : { runId: PAGE_RUN, task };
         void s.bg.send({ type, payload }, s.sender()).then((r) => { reply = plain(r) ?? {}; });
         for (let i = 0; i < 5000 && !reply; i++) {
             if (wait && s.results().length) { await sleep(40); wait(); wait = null; }   // the turn's end is told; what the answer still waits for is let go
@@ -112,7 +113,7 @@ for (const type of ["START_RUN", "RESUME_RUN"]) for (const [what, change, refusa
     const s = session(); await s.turn([call("EARLIER")], "first");
     const reply = await s.turn([call("INTURN")], "THE-ANSWER", { during: change, type });
     // The sentence the same gate gives a message that arrives now.
-    const arriving = plain(await s.bg.send({ type, payload: { runId: "page-run", task: "x", tools: [] } }, s.sender()));
+    const arriving = plain(await s.bg.send({ type, payload: { runId: PAGE_RUN, task: "x", tools: [] } }, s.sender()));
     assert.deepEqual(reply, { error: refusal ? refusal() : arriving.error });
     assert.match(reply.error, /^Refused: |may not start agents|not allowed/i);
     for (const w of NOTHING) assert.ok(!has(reply, w), w);
@@ -153,7 +154,7 @@ for (const [what, change] of [["the site's approval is gone", removedQuiet], ["i
 
 /** Steer `page-run` while its tool runs; `change` runs on the third read of the site's lists, after both gates let the
  *  steer in and before it is answered. Resolves to the steer's reply. */
-async function steered(s, change, sender = s.sender(), runId = "page-run") {
+async function steered(s, change, sender = s.sender(), runId = PAGE_RUN) {
     let out;
     await s.turn([call("ONE", { during: async () => {
         const local = s.bg.context.chrome.storage.local, get = local.get;
@@ -174,7 +175,7 @@ test("a steer, nothing changing, is answered that the run took it (the control)"
 test("a steer whose site loses the agent level before it is answered gets the refusal a steer arriving now would", T, async () => {
     const s = session(); await s.turn([call("EARLIER")], "first");
     const got = await steered(s, levelOffQuiet);
-    const arriving = plain(await s.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "page-run", text: "x" } }, s.sender()));
+    const arriving = plain(await s.bg.send({ type: "INJECT_MESSAGE", payload: { runId: PAGE_RUN, text: "x" } }, s.sender()));
     assert.match(String(arriving.error), /may not start agents|not start agents/);
     assert.deepEqual(got, { error: arriving.error });
 });
@@ -210,7 +211,7 @@ function panel(bg) {
 function row(bg) {
     const port = bg.connect("ml-sessions", { url: "chrome-extension://test/chat.html" });
     port.send({ type: "sessions" });
-    return () => port.messages.map((m) => (m?.type !== "index" ? null : m.update.type === "upsert" ? m.update.session : (m.update.sessions ?? []).find((x) => x.id.hash === "page-run"))).filter((x) => x?.id.hash === "page-run").at(-1);
+    return () => port.messages.map((m) => (m?.type !== "index" ? null : m.update.type === "upsert" ? m.update.session : (m.update.sessions ?? []).find((x) => x.id.hash === PAGE_RUN))).filter((x) => x?.id.hash === PAGE_RUN).at(-1);
 }
 for (const [what, change] of [["privacy mode covers the tab", cover], ["the agent level goes off unheard", levelOffQuiet]])
     test(`${what}: the worker tells our surfaces the turn's real end, once, and the page's own later copy of it does not replace it`, T, async () => {
@@ -230,7 +231,7 @@ for (const [what, change] of [["privacy mode covers the tab", cover], ["the agen
         const before = listed();
         assert.ok(before, "the run is listed");
         // What the page's script says of the turn it was refused (run-delegation.ts `failDelegatedRun`).
-        const copy = { kind: "agent-result", id: "page-run", ts: Date.now(), save: false, session: { hash: "page-run", turn: 0 }, summary: "", steps: 0, hitCap: false, error: reply.error };
+        const copy = { kind: "agent-result", id: PAGE_RUN, ts: Date.now(), save: false, session: { hash: PAGE_RUN, turn: 0 }, summary: "", steps: 0, hitCap: false, error: reply.error };
         await s.bg.send({ type: "ML_DEBUG_EVENT", event: copy }, s.sender());
         await sleep(20);
         assert.equal(listed().status, before.status, "the row keeps the turn's real end");
@@ -242,7 +243,7 @@ for (const [what, change] of [["privacy mode covers the tab", cover], ["the agen
         assert.equal(listed().status, before.status);
     });
 /** An end of the run as a page would write it. */
-const pageEnd = (over) => ({ kind: "agent-result", id: "page-run", ts: Date.now(), save: false, session: { hash: "page-run", turn: 1 }, summary: "the page's end", steps: 1, hitCap: false, ...over });
+const pageEnd = (over) => ({ kind: "agent-result", id: PAGE_RUN, ts: Date.now(), save: false, session: { hash: PAGE_RUN, turn: 1 }, summary: "the page's end", steps: 1, hitCap: false, ...over });
 const post = async (s, event) => { for (const type of ["ML_DEBUG_EVENT", "ML_SESSION_EVENT"]) await s.bg.send({ type, event }, s.sender()); await sleep(20); };
 
 test("a run whose page was refused one answer: the worker tells its next turn's end, once, and the page's is refused before it and after it", T, async () => {
@@ -250,7 +251,7 @@ test("a run whose page was refused one answer: the worker tells its next turn's 
     await s.turn([call("ONE")], "first", { during: cover });
     s.restore();
     // While the next turn runs, an end that says it is the earlier turn's, and one that says it is this one's.
-    const answered = await s.turn([call("TWO", { during: async () => { await post(s, pageEnd()); await post(s, pageEnd({ session: { hash: "page-run", turn: 2 }, steps: 2 })); } })], "second");
+    const answered = await s.turn([call("TWO", { during: async () => { await post(s, pageEnd()); await post(s, pageEnd({ session: { hash: PAGE_RUN, turn: 2 }, steps: 2 })); } })], "second");
     assert.equal(answered.error, undefined, "the page is given this one");
     await post(s, pageEnd({ summary: "second", steps: 1 }));
     await post(s, pageEnd());
@@ -260,7 +261,7 @@ test("control: a run whose page was never refused an answer takes the page's end
     const s = session({ surface: "overlay" }), told = panel(s.bg);
     const port = s.bg.connect("ml-devtools"); port.send({ type: "ml-devtools-init", tabId: 7 });
     const starts = () => port.messages.filter((m) => m?.__mlDebug?.kind === "agent").length;
-    const start = { kind: "agent", id: "page-run", ts: Date.now(), save: false, session: { hash: "page-run", turn: 0 }, task: "do it", model: "m", maxSteps: 3 };
+    const start = { kind: "agent", id: PAGE_RUN, ts: Date.now(), save: false, session: { hash: PAGE_RUN, turn: 0 }, task: "do it", model: "m", maxSteps: 3 };
     await s.turn([call("ONE")], "first");
     await post(s, pageEnd());
     assert.deepEqual(told().map((e) => e.summary), ["the page's end"]);
@@ -290,7 +291,7 @@ test("a worker started again over the same storage still refuses the page an end
     assert.deepEqual(next.told().map((e) => e.summary), ["another run's"], "the control: a run never refused takes its page's end");
     // The control for the record itself: without it nothing tells this worker.
     const { ml_ends_withheld: record, ...without } = kept;
-    assert.deepEqual(record, ["page-run"]);
+    assert.deepEqual(record, [PAGE_RUN]);
     const blank = cold(without);
     await sleep(50);
     await blank.bg.send({ type: "ML_DEBUG_EVENT", event: pageEnd() }, s.sender()); await sleep(50);
@@ -302,7 +303,7 @@ test("a turn that failed, its page refused the error too: the page writes no end
     const reply = await s.turn([call("TWO", { before: cover }), { fail: true }], "");
     assert.ok(reply.error);
     assert.deepEqual(told().map((e) => [!!e.error, e.withheld]), [[true, reply.error]]);
-    await s.bg.send({ type: "ML_DEBUG_EVENT", event: { kind: "agent-result", id: "page-run", ts: Date.now(), save: false, session: { hash: "page-run", turn: 0 }, summary: "it went fine", steps: 2 } }, s.sender());
+    await s.bg.send({ type: "ML_DEBUG_EVENT", event: { kind: "agent-result", id: PAGE_RUN, ts: Date.now(), save: false, session: { hash: PAGE_RUN, turn: 0 }, summary: "it went fine", steps: 2 } }, s.sender());
     await sleep(20);
     assert.equal(told().length, 1);
 });
@@ -358,7 +359,7 @@ test("a run refused while the record is still being read is added to the runs on
     const record = slowRecord(), { s } = onRecord(record);
     assert.ok((await s.turn([call("ONE")], "first", { during: cover, wait: () => record.release() })).error, "the control: the page is refused");
     await sleep(60);
-    assert.deepEqual([...plain(s.bg.sessionStore.ml_ends_withheld)].sort(), ["other-run", "page-run"]);
+    assert.deepEqual([...plain(s.bg.sessionStore.ml_ends_withheld)].sort(), ["other-run", PAGE_RUN].sort());
 });
 test("a record that cannot be read: every page's end is refused, and the worker tells the run's end", T, async () => {
     const { s, told } = onRecord({ get: ofRecord });

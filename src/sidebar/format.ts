@@ -18,6 +18,7 @@ import { mermaidBlock, mermaidStatic } from "../mermaid/mermaid-block";
 import type { NeutralMessage } from "../contract/contract-chat";
 import type { Session, Status } from "./store";
 import { PAGE_WORLD_HEAD } from "../agent/output-clip";
+import { isNo } from "../agent/approval-outcome";
 import { MATH_SPANS } from "../pointers/citation-mention";
 import { typesetter } from "./typeset";
 
@@ -106,19 +107,19 @@ export function beautifyJs(code: string): string {
 }
 
 // Split highlight.js token HTML into one fragment per source line, reopening any
-// spans that straddle a newline so every line stays valid HTML (for the gutter).
-// hljs output only ever contains <span class="…">, </span>, and escaped text.
+// tags that straddle a newline so every line stays valid HTML (for the gutter).
+// The HTML holds elements with an end tag (hljs's spans, the <code> of a tip) and escaped text.
 export function htmlLines(html: string): string[] {
     const lines: string[] = [];
-    const open: string[] = [];   // stack of currently-open <span …> opening tags
+    const open: string[] = [];   // stack of currently-open opening tags
     let cur = "";
     const startLine = () => { cur = open.join(""); };
-    const pushLine = () => { lines.push(cur + "</span>".repeat(open.length)); };
+    const pushLine = () => { lines.push(cur + open.map((tag) => `</${/^<(\w+)/.exec(tag)![1]}>`).reverse().join("")); };
     startLine();
-    for (const tok of html.match(/<span [^>]*>|<\/span>|[^<]+/g) || []) {
+    for (const tok of html.match(/<\w+[^>]*>|<\/\w+>|[^<]+/g) || []) {
         if (tok[0] === "<") {                                        // a tag, not text…
-            if (tok[1] === "/") open.pop();                          // </span>
-            else open.push(tok);                                     // <span …>
+            if (tok[1] === "/") open.pop();                          // </…>
+            else open.push(tok);                                     // <…>
             cur += tok;
         } else {                                                     // text run (may span newlines)
             const parts = tok.split("\n");
@@ -428,3 +429,7 @@ export const STOPPED_CALL_PRINTED = "Printed before Stop (not given to the model
 /** Did this tool call FAIL, read off the model-facing result text. Biased toward "failed": a false
  *  positive withholds a citation token, a false negative would cite an ERROR as an answer. */
 export const toolFailed = (result?: string): boolean => !!result && /^(Error:|Denied)/.test(result.startsWith(PAGE_WORLD_HEAD + "\n") ? result.slice(PAGE_WORLD_HEAD.length + 1) : result);
+
+/** Whether a STEP is drawn and counted as a failed call (its dot, the folded row's count): its result says so, or its
+ *  approval is a no. */
+export const callFailed = (st: { result?: string; approval?: string }): boolean => toolFailed(st.result) || isNo(st.approval);

@@ -18,6 +18,24 @@ const STORED = {
     ],
     ml_policies_run: {
         "h-old": [{ id: "r-ok", scope: "run", consumer: "fetch", effect: "allow", source: '(c) => c.url === "https://a.example/x"', label: "fetch https://a.example/x", origin: "card", created: 1 }],
+        // Written when a `break` or a `continue` broke a policy only once it was reached; these three never reach theirs.
+        "h-jump": [
+            { id: "r-jump-deny", scope: "run", consumer: "fetch", effect: "deny", source: '(c) => { for (const h of ["bad.example"]) { if (c.host === "never.example") break; if (c.host === h) return true } return false }', label: "not bad.example", origin: "person", created: 1 },
+        ],
+        "h-jump-ask": [
+            { id: "r-jump-ask", scope: "run", consumer: "fetch", effect: "ask", source: '(c) => { for (const h of ["look.example"]) { if (c.host === "never.example") continue; if (c.host === h) return true } return false }', label: "look first", origin: "person", created: 1 },
+        ],
+        "h-jump-allow": [
+            { id: "r-jump-allow", scope: "run", consumer: "fetch", effect: "allow", source: '(c) => { for (const h of ["ok.example"]) { if (c.host === "never.example") break; if (c.host === h) return true } return false }', label: "ok.example", origin: "person", created: 1 },
+        ],
+        // Written when each of these forms broke a policy, so the call was put to the person.
+        "h-forms": [
+            ["bits", '(c) => (c.host.length & 1) === 0 && c.host === "bits.example"'], ["rest", '(c) => { const { url, ...rest } = c; return rest.host === "rest.example" }'],
+            ["group", '(c) => Object.groupBy([c.host], (h) => h)["group.example"] !== undefined'], ["sorted", '(c) => [c.host, "a"].toSorted()[1] === "sorted.example"'],
+        ].map(([id, source]) => ({ id: `r-${id}`, scope: "run", consumer: "fetch", effect: "deny", source, label: `not ${id}`, origin: "person", created: 1 })),
+        "h-switch": [
+            { id: "r-switch", scope: "run", consumer: "fetch", effect: "deny", source: '(c) => { switch (c.host) { case "bad.example": return true; default: return false } }', label: "not by switch", origin: "person", created: 1 },
+        ],
         "h-junk": "not a list",
     },
 };
@@ -75,6 +93,45 @@ test("a broken DENY does not refuse and does not allow: the call asks, naming th
     assert.equal(j.broken.length, 1);
     assert.equal(j.brokenAsk.policy.label, "typo deny");
     assert.match(j.brokenAsk.reason, /no field 'hots'/);
+});
+
+test("UPGRADE: a stored policy with a `break` or `continue` it never reached now asks, and what the person sees names it", () => {
+    const why = "not allowed in a policy: `break` and `continue` are for scripts, not policies; leave a loop with `return`";
+    for (const [hash, id, label] of [["h-jump", "r-jump-deny", "not bad.example"], ["h-jump-ask", "r-jump-ask", "look first"]]) {
+        assert.deepEqual(P.runPolicies(hash).map((p) => p.id), [id], "kept in the store, not dropped");
+        for (const url of ["https://bad.example/", "https://look.example/", "https://other.example/"]) {
+            const j = P.judgeCall(hash, "fetch", facts(url));
+            assert.equal(j.decision, "ask", `${id} ${url}`);
+            assert.equal(j.brokenAsk.policy.id, id);
+            assert.equal(j.brokenAsk.reason, why);
+            const said = P.brokenPolicyWhy(j.brokenAsk.policy, j.brokenAsk.reason);
+            assert.ok(said.line.startsWith(`Asking because the policy "${label}" is broken: not allowed in a policy: \`break\` and \`continue\` are for scripts`), said.line);
+            assert.equal(said.policyId, id);
+        }
+    }
+    // A broken allow has no opinion (ruling 108): the default decides, and a fetch asks by default.
+    const j = P.judgeCall("h-jump-allow", "fetch", facts("https://ok.example/"));
+    assert.equal(j.decision, undefined);
+    assert.deepEqual(j.broken.map((b) => [b.policy?.id ?? b.id, b.reason]), [["r-jump-allow", why]]);
+});
+
+test("UPGRADE: a stored policy with a bit operator, a rest, `Object.groupBy` or `toSorted`, broken before, now decides as written", () => {
+    assert.equal(P.runPolicies("h-forms").length, 4);
+    for (const id of ["bits", "rest", "group", "sorted"]) {
+        const j = P.judgeCall("h-forms", "fetch", facts(`https://${id}.example/`));
+        assert.deepEqual([j.decision, j.by?.label, j.brokenAsk], ["deny", `not ${id}`, undefined], id);
+    }
+    const j = P.judgeCall("h-forms", "fetch", facts("https://other.example/"));
+    assert.deepEqual([j.decision, j.brokenAsk, j.broken ?? []], [undefined, undefined, []], "none of them holds, and nothing is said to be broken");
+});
+
+test("a stored policy with a `switch` still asks, and what the person sees names it", () => {
+    for (const url of ["https://bad.example/", "https://other.example/"]) {
+        const j = P.judgeCall("h-switch", "fetch", facts(url));
+        assert.equal(j.decision, "ask");
+        const said = P.brokenPolicyWhy(j.brokenAsk.policy, j.brokenAsk.reason);
+        assert.ok(said.line.startsWith('Asking because the policy "not by switch" is broken: not allowed in a policy: `switch` is for scripts, not policies; write `if` and `else`'), said.line);
+    }
 });
 
 test("with no person's answer the built-in default decides: a fetch reaches the network, so it is never free", () => {
@@ -612,7 +669,7 @@ test("brokenPhrase says each reason evalPolicy gives in a few plain words", () =
     assert.equal(say("(c)=>c.argv.length"), "it returned something that is not true or false");
     assert.equal(say("(c)=>null"), "it returned something that is not true or false");
     assert.equal(say("(c)=>1+"), "its source does not parse");
-    assert.equal(say("(c)=>Date.now()>1"), "not allowed in a policy: 'Date' is not available");
+    assert.equal(say("(c)=>Promise.all([])"), "not allowed in a policy: 'Promise' is not available");
     assert.equal(say("(c)=>c.argv.foo()"), "it fails when it runs");
 });
 
@@ -661,7 +718,7 @@ test("every resource stop, stored as evalPolicy stores it, reads as its own phra
     // Enumerated from STOP_BOUND, which is keyed by every StopKind: a new kind, or a reworded stop, reddens a row here.
     const want = {
         steps: "it ran out of steps", "steps-left": "it ran out of steps", depth: "it is nested too deep",
-        loop: P.brokenPhrase("not allowed in a policy: `while` and `do…while` are for scripts, not policies; loop with `for (const x of …)`"),
+        loop: P.brokenPhrase("not allowed in a policy: `while`, `do…while` and `for (;;)` are for scripts, not policies; loop with `for (const x of …)`"),
         string: "it fails when it runs", collection: "it fails when it runs", expanded: "it fails when it runs",
         "expanded-chars": "it fails when it runs", cells: "it fails when it runs",
     };

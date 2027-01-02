@@ -170,6 +170,12 @@
     "Object.entries(ints)": 10190,
     "table.col": 1142,
     "table.copy": 51530,
+    "array.toSorted": 45420,
+    "array.toSorted(cmp)": 224400,
+    "strings.toSorted": 46050,
+    "Object.groupBy": 139500,
+    "Object.groupBy(each its own)": 74970,
+    "Object.groupBy(set)": 77380,
     "BASE array.at": 22.74
   }
 }

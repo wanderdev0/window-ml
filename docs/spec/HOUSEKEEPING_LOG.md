@@ -29,7 +29,8 @@ least observable code in the extension, and untestable beyond "the value is gone
 
 In: evictions and sweeps and what they freed; a service-worker start, and an inferred prior eviction; the
 offscreen document created or closed; a Pyodide cold start, a pre-warm, a worker killed on its timeout; a grant
-expiring; storage quota estimates. Out: fetches, polls, tool calls, model calls — anything a user or model
+expiring; storage quota estimates; a run-log record the worker could not read or write while settling a task ask on its
+own. Out: fetches, polls, tool calls, model calls — anything a user or model
 action caused directly. The rule is what keeps this from becoming a second, noisier debug stream.
 
 ## The event
@@ -39,7 +40,7 @@ Structured, never free text:
 ```ts
 interface HousekeepingEvent {
     t: number;                       // epoch ms
-    subsystem: "sw" | "offscreen" | "pyodide" | "fetch-cache" | "value-store" | "grants" | "quota" | "prices" | "files";
+    subsystem: "sw" | "offscreen" | "pyodide" | "fetch-cache" | "value-store" | "grants" | "quota" | "prices" | "files" | "run-log";
     kind: string;                    // "evict" | "sweep" | "start" | "evicted-inferred" | "prewarm" | "cold-start" | "kill" | "expire" | "estimate" | …
     reason?: string;                 // "budget" | "idle" | "session-end" | "timeout" | "browser" | …
     key?: string;                    // what it acted on: a URL, a pointer id, a session hash

@@ -1061,7 +1061,6 @@ export const sessionServer = new SessionServer(new SessionIndex({ runtime: local
 bindTaskRows(sessionServer);
 bindCrashRows(sessionServer);
 bindTaskFeed(sessionServer, localRuntimeId, isLocalRuntime);
-bindRunRows(sessionServer);
 // A row withheld before the registry's first read, or sent before a value was registered, is sent again scrubbed.
 onRegistryChanged(() => sessionServer.reshow());
 
@@ -1135,6 +1134,7 @@ if (sessionStore) {
         })
         .catch(() => { sessionServer.index.savedUnread = true; return false; });   // no storage: the list is whatever this worker sees from now on
 }
+bindRunRows(sessionServer, sessionsLoaded);
 /** This start's rows and runs, which a command or a subscription waits for (`runCommand`, the session server). */
 const readback = createReadback(Promise.all([sessionsLoaded, hydrationDone]));
 

@@ -9,7 +9,8 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
+const PAGE_RUN = runIdOf("pagerun1");
 const PP = await import("../src/sw/policy-proposal.ts");
 const { INVISIBLE, visibleControlsLine } = await import("../src/agent/security.ts");
 
@@ -277,7 +278,7 @@ test("RED TEAM: a page's START_RUN that lists propose_policy gets no card for it
         },
     });
     const tool = { name: "propose_policy", description: "p", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] };
-    const done = bg.send({ type: "START_RUN", payload: { runId: "pagerun1", task: "t", systemPrompt: "S", tools: [tool], model: "m", think: null, maxSteps: 3, surface: "off" } }, PAGE);
+    const done = bg.send({ type: "START_RUN", payload: { runId: PAGE_RUN, task: "t", systemPrompt: "S", tools: [tool], model: "m", think: null, maxSteps: 3, surface: "off" } }, PAGE);
     for (let i = 0; i < 300 && turns <= calls.length; i++) await new Promise((r) => setTimeout(r, 0));
     await Promise.race([done, flush(40)]);
     assert.ok(turns >= 1, "positive control: the model made its call");
