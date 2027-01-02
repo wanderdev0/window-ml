@@ -1276,7 +1276,7 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .chat-preview-steps .hbtn { color: var(--fg); min-width: 34px; min-height: 34px; }
 .chat-preview-steps .hbtn:disabled { color: var(--fg-dim); background: transparent; opacity: .4; cursor: default; }
 .chat-preview-pos { text-align: center; white-space: nowrap; font-size: .88em; font-variant-numeric: tabular-nums; color: var(--fg-dim); }
-/* A phone has no room for the name beside the steps: it takes its own row, under them, so a longer name moves no button. */
+/* A phone has no room for the name beside the steps: it takes its own row, under the controls, so a longer name moves no button. */
 @media (max-width: 520px) {
     .chat-overlay-name { padding: 10px 0; }
     .chat-overlay-bar:has(.chat-preview-steps) { flex-wrap: wrap; align-items: center; row-gap: 4px; }
@@ -1284,6 +1284,15 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
     .chat-overlay-bar:has(.chat-preview-steps) .chat-overlay-ctl { margin-left: auto; }
 }
 .chat-preview-seg .chat-seg-opt.on { background: var(--panel-2); }
+/* The file's ⋮, the files panel's row button drawn at the bar's size; its box is there with or without it. */
+.chat-overlay-more { display: inline-flex; flex: none; width: 34px; height: 34px; }
+@media (pointer: coarse) { .chat-overlay-more { width: 40px; height: 40px; } }
+.chat-overlay-more .fp-more-btn { opacity: 1; width: 34px; height: 34px; border-radius: 6px; }
+.chat-overlay-more .fp-more-btn svg { width: 16px; height: 16px; }
+.chat-overlay-name .fdlg-rename { font-weight: 400; }
+.chat-overlay-notes { flex: none; }
+.chat-overlay-notes .fp-act-note:not(.fp-act-info) { padding: 6px 14px; color: var(--fg); background: var(--panel); }
+.chat-overlay-notes .fp-act-info { width: fit-content; max-width: calc(100% - 16px); box-sizing: border-box; margin: 6px auto 0; }
 /* A WORKBOOK (sheet-table.tsx): the sheet names stay put and the grid alone scrolls, under its own header row. */
 .chat-overlay-body:has(.chat-sheet) { display: flex; flex-direction: column; }
 .chat-sheet { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; }
