@@ -99,7 +99,7 @@ function surveyMl() {
     const ctx = { runId: "s1", seq: 1, local: { seq: 1, step: 1 }, signal: new AbortController().signal, tokens: {} };
     return {
         ...workerReadonlyMl("https://site.example/", () => ({ value: "a,b\n1,2", meta: META }), "s1", [], true),
-        fs: surveyFs("s1", async () => null, { send }).host, sh: surveySh(ctx, { run: output, read: output }).host,
+        fs: surveyFs("s1", async () => null, { send }).host, sh: surveySh(ctx, undefined, { run: output, read: output }).host,
         tasks: { tail: async () => ({ id: "t", status: "running", text: "x" }) }, vars: surveyVars("s1").host,
         view: execViews({ runHash: "s1", seq: 1 }, HELD, async () => ({ changed: false }), async (e) => String(e?.message ?? e)).survey(async () => null),
         _fetchCached: () => ({ status: 200, contentType: "text/csv", text: "a,b\n1,2", url: DATA }),

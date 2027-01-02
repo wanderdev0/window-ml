@@ -1917,7 +1917,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             // isolated route's binding, above). A script that has STARTED a program is never run again on any leg: see `stoppedAfterCalls`.
             // Only for a run the worker built (as the isolated route is): a page-built run keeps its page leg, where there is no ml.sh.
             const sh = typeof args.js === "string" && call && byWorker() && execNames(args.js).sh
-                ? surveySh({ runId, seq: seqBase + call.seq, local: call, signal: abortCtl.signal, tokens: sessionTokens(runId), origin: () => turnByRun.get(runId)?.()?.origin })
+                ? surveySh({ runId, seq: seqBase + call.seq, local: call, signal: abortCtl.signal, tokens: sessionTokens(runId), origin: () => turnByRun.get(runId)?.()?.origin }, call.firstEffect)
                 : undefined;
             // ml.tasks.tail, for a script that names ml.tasks: this run's tasks only, and it writes nothing, so the script may run again.
             const tail = typeof args.js === "string" && call && byWorker() && execNames(args.js).tasks
@@ -3334,8 +3334,9 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // history's call carries, unscrubbed as the snapshot's messages are, since the resume matches the two.
                     // A drained discard line is in `messages` now: its parked entries leave storage once this snapshot is stored.
                     if (inFlight) {
-                        void filesLostHeld(runId, checkpointRun({ p: reachedP(), tabId, messages, sub: snapSub(), usages: [...turnUsages], ...keptOnRebuild(runId), inFlight: { tool: inFlight.tool, step: stepBase + inFlight.step, seq: seqBase + inFlight.seq } }));
-                        return;
+                        const stored = checkpointRun({ p: reachedP(), tabId, messages, sub: snapSub(), usages: [...turnUsages], ...keptOnRebuild(runId), inFlight: { tool: inFlight.tool, step: stepBase + inFlight.step, seq: seqBase + inFlight.seq } });
+                        void filesLostHeld(runId, stored);
+                        return stored;
                     }
                     void filesLostHeld(runId, checkpointRun({ p: reachedP(), tabId, messages, sub: snapSub(), usages: [...turnUsages], ...keptOnRebuild(runId) }));   // durable resume snapshot per step
                     // And the same history where a SAVED session keeps it. The snapshot above dies with the run

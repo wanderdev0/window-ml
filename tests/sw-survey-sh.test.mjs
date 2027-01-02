@@ -20,10 +20,21 @@ function stand(answers = {}) {
 }
 const survey = (js, sh, signal) => guardSurvey(sh, () => evalReadonlyInWorker({ js }, { ml: { sh: sh.host, range: (n) => Array.from({ length: n }, (_, i) => i) }, signal }));
 
+// --- the call is marked in flight before a program starts ---
+
+test("the mark is stored before a run reaches the gate, and a read asks for none", async () => {
+    const order = [], via = (what) => async () => { order.push(what); return { ok: {} }; };
+    const sh = surveySh(ctx(), async () => { order.push("mark"); await new Promise((r) => setTimeout(r, 5)); order.push("stored"); }, { run: via("run"), read: via("read") });
+    await sh.host.read("x");
+    assert.deepEqual(order, ["read"]);
+    await sh.host.run(["ls"]);
+    assert.deepEqual(order, ["read", "mark", "stored", "run"]);
+});
+
 // --- a survey that started a program is never run again, on any exit ---
 
 test("a call that ran, then a page read: the survey is stopped with a final result, not handed on", async () => {
-    const s = stand(), sh = surveySh(ctx(), s.via);
+    const s = stand(), sh = surveySh(ctx(), undefined, s.via);
     const w = await survey(`await ml.sh.run(["git", "status"]); return ml.queryAll("p")`, sh);
     assert.equal(w.kind, "stopped");
     assert.equal(w.why, "needs-page");
@@ -35,7 +46,7 @@ test("a call that ran, then a page read: the survey is stopped with a final resu
 
 test("a call that ran, then a member outside the dialect: stopped, whatever the refusal was", async () => {
     for (const tail of [`ml.sh.put("x", "y")`, `ml.setModel("m")`, `document.title`, `new Function("1")`]) {
-        const s = stand(), sh = surveySh(ctx(), s.via);
+        const s = stand(), sh = surveySh(ctx(), undefined, s.via);
         const w = await survey(`await ml.sh.run(["ls"]); return ${tail}`, sh);
         assert.equal(w.kind, "stopped", tail);
         assert.deepEqual(s.calls, ["ls"], `${tail}: the program ran once`);
@@ -43,21 +54,21 @@ test("a call that ran, then a member outside the dialect: stopped, whatever the 
 });
 
 test("a call the person declined, then a page read: still stopped (a denied call is a started call)", async () => {
-    const s = stand({ rm: { error: "ml.sh: the person declined", code: "Denied" } }), sh = surveySh(ctx(), s.via);
+    const s = stand({ rm: { error: "ml.sh: the person declined", code: "Denied" } }), sh = surveySh(ctx(), undefined, s.via);
     const w = await survey(`try { await ml.sh.run(["rm", "x"]); } catch (e) {} return ml.queryAll("p")`, sh);
     assert.equal(w.kind, "stopped");
     assert.match(w.result.result, /rm: denied/);
 });
 
 test("a call that errors with its code stays catchable, and an unhandled script error is the script's own answer", async () => {
-    const s = stand({ ls: { error: "ml.sh: nope", code: "Failed" } }), sh = surveySh(ctx(), s.via);
+    const s = stand({ ls: { error: "ml.sh: nope", code: "Failed" } }), sh = surveySh(ctx(), undefined, s.via);
     const w = await survey(`await ml.sh.run(["ls"])`, sh);
     assert.equal(w.kind, "answered", "the script threw its own error after a call: that is a result, and nothing falls through");
     assert.match(w.result, /^Error:/, "its error text is scrubbed by the same check every error the model reads goes through");
 });
 
 test("any other throw out of the survey after a call is a stop too", async () => {
-    const s = stand(), sh = surveySh(ctx(), s.via);
+    const s = stand(), sh = surveySh(ctx(), undefined, s.via);
     const w = await guardSurvey(sh, async () => { await sh.host.run(["ls"]); throw new Error("host fell over"); });
     assert.equal(w.kind, "stopped");
     assert.equal(w.why, "threw");
@@ -65,7 +76,7 @@ test("any other throw out of the survey after a call is a stop too", async () =>
 });
 
 test("several calls are all named, by program and outcome", async () => {
-    const s = stand({ rm: { error: "no", code: "Denied" } }), sh = surveySh(ctx(), s.via);
+    const s = stand({ rm: { error: "no", code: "Denied" } }), sh = surveySh(ctx(), undefined, s.via);
     const w = await survey(`await ml.sh.run(["/usr/bin/ls"]); try { await ml.sh.run(["rm"]); } catch (e) {} await ml.sh.read("p"); return ml.queryAll("p")`, sh);
     assert.match(w.result.result, /started 3 ml\.sh calls \(ls: ok; rm: denied; read: ok\)/);
 });
@@ -74,7 +85,7 @@ test("several calls are all named, by program and outcome", async () => {
 
 test("a call is counted before its answer: one still waiting on the person's ask already blocks the re-run", async () => {
     let release;
-    const s = stand({ sleep: () => new Promise((r) => { release = r; }) }), sh = surveySh(ctx(), s.via);
+    const s = stand({ sleep: () => new Promise((r) => { release = r; }) }), sh = surveySh(ctx(), undefined, s.via);
     const p = survey(`ml.sh.run(["sleep"]); return ml.queryAll("p")`, sh);   // not awaited: the script moves on to the page read
     const w = await p;
     assert.equal(sh.started.length, 1, "counted at the call, not at the answer");
@@ -85,7 +96,7 @@ test("a call is counted before its answer: one still waiting on the person's ask
 
 test("Stop mid-call: the abort is the call's outcome, and the survey is not run again", async () => {
     const ac = new AbortController();
-    const s = stand({ sleep: () => new Promise((_r, rej) => ac.signal.addEventListener("abort", () => rej(new Error("aborted")))) }), sh = surveySh(ctx(ac.signal), s.via);
+    const s = stand({ sleep: () => new Promise((_r, rej) => ac.signal.addEventListener("abort", () => rej(new Error("aborted")))) }), sh = surveySh(ctx(ac.signal), undefined, s.via);
     const p = survey(`await ml.sh.run(["sleep"]); return 1`, sh, ac.signal);
     await new Promise((r) => setTimeout(r, 10));
     ac.abort();
@@ -98,7 +109,7 @@ test("Stop mid-call: the abort is the call's outcome, and the survey is not run 
 // --- what is unchanged: no call started, no new rule ---
 
 test("a page read BEFORE any call keeps the fall-through, and a script naming no ml.sh is untouched", async () => {
-    const s = stand(), sh = surveySh(ctx(), s.via);
+    const s = stand(), sh = surveySh(ctx(), undefined, s.via);
     const w = await survey(`const t = ml.queryAll("p"); return (await ml.sh.run(["ls"])).ok`, sh);
     assert.equal(w.kind, "needs-page");
     assert.deepEqual(s.calls, [], "nothing ran before the survey reached the page");
@@ -107,7 +118,7 @@ test("a page read BEFORE any call keeps the fall-through, and a script naming no
 });
 
 test("a finished survey with calls is its own answer", async () => {
-    const s = stand(), sh = surveySh(ctx(), s.via);
+    const s = stand(), sh = surveySh(ctx(), undefined, s.via);
     const w = await survey(`return (await ml.sh.run(["ls"])).stdout.text`, sh);
     assert.equal(w.kind, "answered");
     assert.match(w.result, /SECRET OUTPUT OF ls/);

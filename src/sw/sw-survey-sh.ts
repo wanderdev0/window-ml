@@ -28,10 +28,12 @@ export interface SurveySh {
  * Bind `ml.sh` to one step for a survey. Each call is judged when it is made (a policy or the built-in default lets it run, no
  * opinion raises a nested ask on the running step, a deny throws), and a failure throws an error carrying the wire's `code`.
  * @param ctx the step, as the worker knows it
+ * @param firstEffect awaited before a `run`, which starts a program: it marks the call in flight in the run's snapshot
+ *   (cut-call.ts `TryCall`). A `read` starts none
  * @param via the two calls, the worker's own unless a test stands in
  * @returns the host object for the dialect and the record of what it started
  */
-export function surveySh(ctx: ShCallContext, via: { run: typeof shRun; read: typeof shRead } = { run: shRun, read: shRead }): SurveySh {
+export function surveySh(ctx: ShCallContext, firstEffect?: () => Promise<unknown>, via: { run: typeof shRun; read: typeof shRead } = { run: shRun, read: shRead }): SurveySh {
     const started: SurveyShCall[] = [];
     const call = (member: "run" | "read", via: (c: ShCallContext, a: readonly unknown[]) => Promise<ShAnswer>) => async (...a: unknown[]): Promise<unknown> => {
         // Counted BEFORE the judge: a call waiting on the person's answer already blocks the re-run.
@@ -39,7 +41,10 @@ export function surveySh(ctx: ShCallContext, via: { run: typeof shRun; read: typ
         const rec: SurveyShCall = { program: member === "run" && typeof first === "string" ? first : member, outcome: "running" };
         started.push(rec);
         let r: ShAnswer;
-        try { r = await via(ctx, a); } catch (e) { rec.outcome = ctx.signal.aborted ? "aborted" : "error"; throw e; }
+        try {
+            if (member === "run") await firstEffect?.();
+            r = await via(ctx, a);
+        } catch (e) { rec.outcome = ctx.signal.aborted ? "aborted" : "error"; throw e; }
         if ("ok" in r) { rec.outcome = "ok"; return r.ok; }
         rec.outcome = ctx.signal.aborted ? "aborted" : r.code === "Denied" ? "denied" : r.code === "Refused" ? "refused" : "error";
         // The text goes back to the model through the script's result: scrubbed as every error the model reads is.

@@ -209,8 +209,11 @@ without a result after it**, and the model is never told a call ran when it may 
   and without a first turn's system prompt, which a resume builds anew; at a step's thought; as each
   call starts to run with `inFlight` (the call's tool name, never its arguments, and the step and seq its START was
   emitted under), and after each result is in the history (`pushToolResult`). The mark is written in `runTool`, past the
-  gate: a call waiting at its approval card, refused there, or answered by the read-only try (which changes nothing)
-  cannot have taken effect, so a cut there leaves it out as never started. Not on a START, a DONE or a stream delta: the
+  gate: a call waiting at its approval card or refused there cannot have taken effect, so a cut there leaves it out as never
+  started. A read-only try is marked in flight from its first effect outside itself (`TryCall.firstEffect`, cut-call.ts), and
+  that effect waits for the write: a survey's first `ml.sh.run`, before its judge, so the mark stands also when the
+  judge then refuses or a card waits, and the resume's text says "may or may not". A try with no such effect is never
+  marked. Not on a START, a DONE or a stream delta: the
   result is not in the history yet at any of them. The in-flight write is the snapshot alone (the saved session's history does not change); the
   others also write the saved session's history (`saveRunHistory`). Before, every emit that was not pending checkpointed
   both, the DONE (which lacked the result) and each streamed-output chunk included. A step with text and one call now
