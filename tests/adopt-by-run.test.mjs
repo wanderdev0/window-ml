@@ -1659,3 +1659,189 @@ test("a file deleted while a resume was asking the tab stays deleted when the ta
     assert.deepEqual(now.deleted?.map((d) => d.id), [gone.handle]);
 });
 
+
+// --- Q: "bring a session here" from the toolbar popup (src/sw/popup-bring.ts) ---
+// The popup is in no tab, so the worker picks the destination: the active tab of the last focused normal window, held with
+// its site from the list until the move. The message names neither.
+
+const POPUP = { id: "test", url: "chrome-extension://test/popup.html" };
+const CHOOSE_AGAIN = "The tab changed, so no session was brought here. Choose again.", NOT_WEB = "A session can only move to an ordinary web page (http or https).";
+/** The browser's windows as the popup's route asks for them: window 3 shows `show.tab`; `show.type` is what was focused last of all. */
+function shows(w, tabs, tab) {
+    const show = { tab, asked: [] };
+    w.bg.context.chrome.runtime.id = "test";   // the fake browser gives the worker no id of its own
+    w.bg.context.chrome.windows.getLastFocused = async (q) => { show.asked.push(q); if (show.none) throw new Error("No last-focused window"); return { id: 3, type: q?.windowTypes?.includes("normal") ? "normal" : "popup", incognito: false }; };
+    w.bg.context.chrome.tabs.query = async (q) => tabs.filter((t) => (q.windowId === undefined || t.windowId === q.windowId) && (!q.active || t.id === show.tab)).map((t) => ({ ...t }));
+    return show;
+}
+const plain = (v) => JSON.parse(JSON.stringify(v));
+const listPopup = async (w, from = POPUP, extra = {}) => plain(await w.bg.send({ type: "LIST_BRINGABLE", ...extra }, from));
+const movePopup = async (w, runId, token, from = POPUP, extra = {}) => plain(await w.bg.send({ type: "MOVE_RUN", payload: { runId, token, ...extra } }, from));
+/** Whether the run is on this tab: the HUD there offers every session but its own tab's. */
+const isOn = async (w, run, tab) => !(await listPopup(w, hudOn(tab, SITE))).data.some((s) => s.hash === run);
+const adoptsOn = (w, tab) => w.sentTo(tab, "ADOPT_RUN_NOW").length;
+
+test("Q: the popup's list names the shown tab's site and carries a token; the move it allows goes to that tab, whatever tab the message names", T, async () => {
+    const tabs = SITE_TABS(), w = world({ tabs }), run = await w.settled(), show = shows(w, tabs, 8);
+    w.reset();
+    const { data } = await listPopup(w, POPUP, { payload: { tabId: 9 }, tabId: 9 });
+    assert.deepEqual([data.site, data.sessions.map((s) => s.hash), typeof data.token], ["https://other.example", [run], "string"]);
+    assert.ok(data.token.length >= 32);
+    assert.deepEqual(await movePopup(w, run, data.token, POPUP, { tabId: 9, toTabId: 9, site: "https://site.example" }), { data: true });
+    assert.deepEqual([await isOn(w, run, 8), adoptsOn(w, 9), await isOn(w, run, 9)], [true, 0, false]);
+    assert.ok(show.asked.length === 2 && show.asked.every((q) => q.windowTypes.join() === "normal"), "a normal window is asked for, for the list and for the move");
+    assert.equal(await cardsFor(w, run, "https://other.example/y", hudOn(8, OTHER_DOC)), 0, "the site it was brought to is its own");
+});
+
+const SENDERS = [
+    ["a page", { id: "test", url: OTHER_DOC, origin: "https://other.example", tab: { id: 8, url: OTHER_DOC }, frameId: 0 }],
+    ["a content script with no tab", { id: "test", url: OTHER_DOC }],
+    ["another extension", { id: "other", url: "chrome-extension://other/popup.html" }],
+    ["another extension naming our page", { id: "other", url: POPUP.url }],
+    ["popup.html in a tab", { ...POPUP, tab: { id: 8, url: POPUP.url }, frameId: 0 }],
+    ["popup.html in a frame", { ...POPUP, frameId: 2 }],
+    ["the chat page", { id: "test", url: PAGE.url }],
+    ["the side panel or DevTools panel", { id: "test", url: HUD_URL }],
+    ["the offscreen document", { id: "test", url: "chrome-extension://test/offscreen.html" }],
+    ["another site's page at the popup's path", { id: "test", url: "https://other.example/popup.html" }],
+    ["a page of ours whose path ends in the popup's", { id: "test", url: "chrome-extension://test/x/popup.html" }],
+    ["a path below the popup's", { id: "test", url: `${POPUP.url}/x` }],
+    ["the popup's path in other letters", { id: "test", url: "chrome-extension://test/Popup.html" }],
+    ["the popup's name in a query", { id: "test", url: "chrome-extension://test/chat.html?/popup.html" }],
+    ["a sender with no address", { id: "test" }],
+];
+test("Q: only the extension's own popup is given a token or may use one", T, async () => {
+    const tabs = SITE_TABS(), w = world({ tabs }), run = await w.settled(); shows(w, tabs, 8);
+    for (const [name, from] of SENDERS) {
+        const { data } = await listPopup(w);   // a live token, so that only the sender is wrong
+        const list = await listPopup(w, from);
+        assert.ok(!list?.data?.token, `${name}: no token`);
+        const moved = await movePopup(w, run, data.token, from);
+        assert.ok(moved?.error, `${name}: refused`);
+        assert.deepEqual([await isOn(w, run, 7), await isOn(w, run, 8)], [true, false], `${name}: the run stays`);
+    }
+    // The address's query is not its path.
+    const from = { ...POPUP, url: `${POPUP.url}?x` }, { data } = await listPopup(w, from);
+    assert.deepEqual(await movePopup(w, run, data.token, from), { data: true });
+});
+
+test("Q: a move with no token, a wrong one, one of an earlier list, or one already used is refused", T, async () => {
+    const tabs = SITE_TABS(), w = world({ tabs }), run = await w.settled(); shows(w, tabs, 8);
+    assert.deepEqual(await movePopup(w, run, undefined), { error: CHOOSE_AGAIN }, "no list was made");
+    const first = (await listPopup(w)).data.token;
+    for (const t of [undefined, null, "", "x", {}, [first]]) assert.deepEqual(await movePopup(w, run, t), { error: CHOOSE_AGAIN }, JSON.stringify(t));
+    const second = (await listPopup(w)).data.token;
+    assert.notEqual(first, second);
+    assert.deepEqual(await movePopup(w, run, first), { error: CHOOSE_AGAIN }, "an earlier list's");
+    assert.ok(await isOn(w, run, 7));
+    const both = await Promise.all([movePopup(w, run, second), movePopup(w, run, second)]);
+    assert.deepEqual(both, [{ data: true }, { error: CHOOSE_AGAIN }], "one of two at once");
+    assert.deepEqual(await movePopup(w, run, second), { error: CHOOSE_AGAIN }, "a used one");
+});
+
+test("Q: a list asked for while the move is being made ends the one the move came from", T, async () => {
+    const tabs = SITE_TABS(), w = world({ tabs }), run = await w.settled(); shows(w, tabs, 8);
+    const { token } = (await listPopup(w)).data;
+    const [moved, list] = await Promise.all([movePopup(w, run, token), listPopup(w)]);
+    assert.deepEqual(moved, { error: CHOOSE_AGAIN });
+    assert.ok(await isOn(w, run, 7));
+    assert.deepEqual(await movePopup(w, run, list.data.token), { data: true }, "the new one is good");
+});
+
+test("Q: a move that is refused leaves the list's token good for another session", T, async () => {
+    const tabs = SITE_TABS(), w = world({ tabs }), run = await w.settled(); shows(w, tabs, 8);
+    const { token } = (await listPopup(w)).data;
+    assert.ok((await movePopup(w, "no-such-run", token)).error);
+    assert.ok((await movePopup(w, 5, token)).error);
+    assert.deepEqual(await movePopup(w, run, token), { data: true });
+});
+
+for (const [name, change] of [
+    ["another tab is shown", (w, tabs, show) => { show.tab = 9; }],
+    ["another tab of the same site is shown", (w, tabs, show) => { tabs.find((t) => t.id === 9).url = `${OTHER_DOC}/2`; show.tab = 9; }],
+    ["the same tab shows another site", (w, tabs) => goThird(w, tabs)],
+    ["the tab is closed", (w, tabs) => { tabs.splice(tabs.findIndex((t) => t.id === 8), 1); }],
+    ["no normal window is left", (w, tabs, show) => { show.none = true; }],
+]) for (const how of ["held", "saved"]) test(`Q: ${name} between the list and the move: a ${how} session stays where it was`, T, async () => {
+    const first = how === "saved" ? await keptRun() : null, tabs = how === "saved" ? SITE_TABS().slice(1) : SITE_TABS();
+    const w = first ? await evicted(first, { tabs }) : world({ tabs }), run = first ? first.hash : await w.settled();
+    const show = shows(w, tabs, 8), { data } = await listPopup(w);
+    assert.deepEqual(data.sessions.map((s) => s.hash), [run]);
+    change(w, tabs, show); await flush(); w.reset();
+    assert.deepEqual(await movePopup(w, run, data.token), { error: CHOOSE_AGAIN });
+    assert.deepEqual([adoptsOn(w, 8), adoptsOn(w, 9), w.state().bgRuns.includes(run)], [0, 0, how === "held"]);
+    if (how === "held") assert.ok(await isOn(w, run, 7));
+});
+
+test("Q: a saved session is resumed on the shown tab (control)", T, async () => {
+    const first = await keptRun(), tabs = SITE_TABS().slice(1), w = await evicted(first, { tabs }); shows(w, tabs, 8);
+    const { token } = (await listPopup(w)).data;
+    assert.deepEqual(await movePopup(w, first.hash, token), { data: true });
+    assert.ok(w.state().bgRuns.includes(first.hash) && await isOn(w, first.hash, 8));
+});
+
+for (const away of [false, true]) test(`Q: a move queued from the popup, its tab ${away ? "gone to another site before the step ends, is dropped and the person told" : "unchanged, is made at the step's end (control)"}`, T, async () => {
+    const tabs = SITE_TABS(), { w, run, release, arm, steps } = await runningOn7({ tabs }); shows(w, tabs, 8);
+    arm(); w.script.push(...steps); w.reset();
+    const turn = w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: run, action: "send", text: "go on", surface: "hud" } }, hudOn(7, VAULT));
+    assert.ok(await until(() => w.pageCallsTo(7).length === 1), "the turn's first page call is out on tab 7");
+    const { token } = (await listPopup(w)).data;
+    assert.ok((await movePopup(w, run, token)).data?.queued, "queued");
+    assert.deepEqual(await movePopup(w, run, token), { error: CHOOSE_AGAIN }, "a queued move uses the token");
+    if (away) { goThird(w, tabs); await flush(); }
+    release(); await turn;
+    assert.ok(await until(() => w.ended(run))); await flush(10);
+    const told = w.since().filter(([, m]) => m?.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-note" && /was not moved/.test(m.event.text)).length;
+    assert.deepEqual([adoptsOn(w, 8), w.pageCallsTo(8).length, told, await dropsOf(w, run)], away ? [0, 0, 1, [["other-site", 8]]] : [1, 1, 0, []]);
+});
+
+test("Q: a worker that stopped after the list holds no token for the move", T, async () => {
+    const first = await keptRun(); shows(first.w, SITE_TABS(), 8);
+    const { token } = (await listPopup(first.w)).data;
+    const tabs = SITE_TABS().slice(1), next = await evicted(first, { tabs }); shows(next, tabs, 8);
+    assert.deepEqual(await movePopup(next, first.hash, token), { error: CHOOSE_AGAIN });
+    assert.equal(next.state().bgRuns.includes(first.hash), false);
+});
+
+test("Q: a tab privacy mode covers gets no list and no token, and a move to one covered after the list is refused", T, async () => {
+    const tabs = SITE_TABS(), w = world({ tabs }), run = await w.settled(); shows(w, tabs, 8);
+    const { token } = (await listPopup(w)).data;
+    w.bg.setLocal({ privacyMode: tabsOnly(8) }); await flush();
+    assert.deepEqual(await movePopup(w, run, token), { error: PLACEMENT_TAB });
+    assert.deepEqual(await listPopup(w), { error: PLACEMENT_TAB });
+    w.bg.setLocal({ privacyMode: tabsOnly() }); await flush();
+    assert.deepEqual(await movePopup(w, run, token), { error: CHOOSE_AGAIN }, "a refused list ends the one before it");
+    assert.ok(await isOn(w, run, 7));
+});
+
+for (const url of ["chrome-extension://test/chat.html", "chrome://extensions/", "file:///x/secret.html", "about:blank", undefined]) test(`Q: a tab on ${url?.split("//")[0] ?? "no address the extension may read"} gets no list`, T, async () => {
+    const tabs = SITE_TABS(), w = world({ tabs }); await w.settled(); shows(w, tabs, 8);
+    tabs.find((t) => t.id === 8).url = url;
+    assert.deepEqual(await listPopup(w), { error: NOT_WEB });
+});
+
+for (const [level, lists] of [["off", {}], ["one that can ask", { ml_site_visible: ["https://other.example"] }], ["denied", { ml_site_denied: ["https://other.example"] }], ["allowed (control)", null]]) test(`Q: a session brought to a site that is ${level} works on its page; the page's own calls are ${lists ? "refused" : "answered"}`, T, async () => {
+    const local = lists ? { ml_site_always: ["https://vault.test", "https://site.example"], ...lists } : {};
+    const tabs = SITE_TABS(), w = world({ tabs, local }), run = await w.settled(); shows(w, tabs, 8);
+    const pageAsks = async (tab, url) => plain(await Promise.all(["LIST_MODELS", "MODEL_CAPS", "FETCH_LLM"].map(async (type) => !/may not use window\.ml|not approved|not allowed/i.test((await w.bg.send({ type, payload: {} }, shellOn(tab, url)))?.error ?? ""))));
+    const answered = [!lists, !lists, !lists];
+    // The same calls from an allowed site's page are not refused: the refusal is that site's own.
+    const judged = async (when) => assert.deepEqual([await pageAsks(8, OTHER_DOC), await pageAsks(9, SITE)], [answered, [true, true, true]], when);
+    await judged("before");
+    assert.deepEqual(await movePopup(w, run, (await listPopup(w)).data.token), { data: true });
+    w.reset();
+    const { body } = await w.followUp(run, [pageInfo], hudOn(8, OTHER_DOC));
+    assert.equal(w.pageCallsTo(8).length, 1, "the run's page call reaches the tab");
+    assert.ok(toolResults(body).some((r) => r.includes("PAGE-SECRET")), "and the model reads its answer");
+    await judged("after");
+});
+
+test("Q: with no normal window there is no list, and the popup's list leaves the HUD's own as it was", T, async () => {
+    const tabs = SITE_TABS(), w = world({ tabs }), run = await w.settled(), show = shows(w, tabs, 9);
+    show.none = true;
+    assert.deepEqual(await listPopup(w), { error: NOT_WEB });
+    show.none = false; await listPopup(w);
+    assert.deepEqual((await listPopup(w, hudOn(8, OTHER_DOC))).data.map((s) => s.hash), [run], "a bare list, as before");
+    assert.deepEqual(await bring8(w, run), { data: true });
+    assert.ok(await isOn(w, run, 8), "on the HUD's own tab, not the one the popup's list was for");
+});

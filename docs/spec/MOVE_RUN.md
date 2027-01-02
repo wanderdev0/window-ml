@@ -291,6 +291,20 @@ loop the page hosts ends with its page, and is unchanged.
   tab is on another origin when it is made, or once its page has taken the run's tools, writes nothing of the run: no grant, no stored
   page, no tab. It is logged (`move-dropped`, reason `other-site`), a page that took the tools is told to let them go,
   and the person is told. One compare (`onAskedSite`, `adopt-run.ts`) serves a settled run, a queued move and a saved session.
+- **The toolbar popup is the second source of a destination** (`popup-bring.ts`). It sits in no tab, so the worker picks
+  one: the active tab of the last focused window of type `normal`, read when the list is asked for and again when the
+  move is. The sender is the popup only when `sender.id` is this extension's, it has no tab, and the exact pathname of
+  its address is `/popup.html`. Every other sender is refused this route: a popup.html opened in a tab, and the chat
+  page, the side panel and the DevTools panel, included. The list carries a token and is held in worker memory with its
+  tab and that tab's site. The next `MOVE_RUN` brings the token back, and it is refused ("The tab changed, so no
+  session was brought here. Choose again.") when the token is not the last list's, was used by a move that was made or queued, or
+  the tab picked now is another or shows another site. That site goes with the move, as the HUD's does. A tab named in
+  the message is not read. A covered tab and a page that is not http or https get no list and no token.
+  A list refused for either reason ends the one before it, token included. A worker that restarted holds no list, so the
+  move is refused and the person chooses again.
+  A popup.html inside another of the extension's pages could not be told apart, since the browser gives a frame's id only
+  for a sender in a tab; no page of the extension frames it, and no site can, since it is not web-accessible. A private
+  window counts as any other: the browser hands the worker one only where the person allowed the extension there.
 - **Three moves the person may make.** Onto a tab the browser discarded: the worker rebuilds the tab, and the session is
   placed only if it then shows the site the person asked for. A session the person started, onto a site they denied: a
   denial says what that site's page may do, and a run the person starts works on any page. A session a page built, moved by

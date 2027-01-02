@@ -9,7 +9,8 @@ import { Popup, view } from "./popup/app";
 import { loadConfig, loadModels, type PopupConfig } from "./popup/config";
 import { refreshVram } from "./popup/manage";
 import { loadPermissions, openSection } from "./popup/settings";
-import { afterSiteEdit, loadSite } from "./popup/site-card";
+import { loadBring } from "./popup/site-bring";
+import { afterSiteEdit, loadSite, siteOrigin } from "./popup/site-card";
 import { loadWaiting, reloadRequests } from "./popup/waiting";
 
 /** What Save and Save & Test write. */
@@ -31,4 +32,5 @@ afterSiteEdit(() => { void reloadRequests(); });
 void open();
 void refreshVram();
 loadPermissions();
-void loadSite().then(loadWaiting);
+// The sessions are asked for once, so the row has its count; a tab with no site has no card to draw it in.
+void loadSite().then(() => { if (siteOrigin.value) void loadBring(); return loadWaiting(); });

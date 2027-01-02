@@ -32,6 +32,9 @@ export const MOVED_AWAY = "This session was moved to another tab. Continue it th
 /** The tab a run's own `navigate` from no tab opened: the page it named, judged already (no-tab-nav.ts). */
 export interface NavMove { named: string }
 
+/** What the person reads when the tab shows no page a session can be on. */
+export const NOT_A_WEB_PAGE = "A session can only move to an ordinary web page (http or https).";
+
 /** What a move answers: done, queued until the running turn's current step ends, or refused, each with the sentence the
  *  person reads. */
 export type MoveOutcome = { moved: true } | { queued: string } | { refused: string };
@@ -231,7 +234,7 @@ export async function moveRun(runId: string, toTabId: number, opts: { nav?: NavM
     const [tab, frame, , placed] = await Promise.all([tabNow(toTabId), topFrame(toTabId), warmRunCover(runId, from, [snap.p.pageUrl]), opts.documentId === undefined ? "here" : placedDocument(toTabId, opts.documentId, opts.site)]);
     // The URL is the browser's; the title is the page's own words, kept for the person's surfaces and never put in the model's note.
     const url = tab?.url || "";
-    if (!tab || !/^https?:/i.test(url)) return { refused: "A session can only move to an ordinary web page (http or https)." };
+    if (!tab || !/^https?:/i.test(url)) return { refused: NOT_A_WEB_PAGE };
     // The document the card's events go to is judged too: the tab may have gone on between the read of it and of the document.
     // With no site named, the two must agree. A tab a navigate opened is judged as an arrival below.
     const crossed = !opts.nav && frame?.url !== undefined && !onAskedSite(opts.site ?? new URL(url).origin, frame.url);
@@ -331,7 +334,7 @@ async function queueLiveMove(runId: string, toTabId: number, site?: string): Pro
     // Started not to leave its page (`navigate: false`): nothing rebuilds its tools on another one mid-turn.
     if (!runRebuilds.has(runId)) return { refused: "This run was started to stay on its page: wait for its turn to end, then move it." };
     const tab = await tabNow(toTabId);
-    if (!tab || !/^https?:/i.test(tab.url || "")) return { refused: "A session can only move to an ordinary web page (http or https)." };
+    if (!tab || !/^https?:/i.test(tab.url || "")) return { refused: NOT_A_WEB_PAGE };
     if (!onAskedSite(site, tab.url)) { noteOtherSite(runId, runInboxes.get(runId)?.tabId, toTabId); return { refused: MOVE_OTHER_SITE }; }
     // The turn ended during the await: a move between turns, as the person asked.
     if (!runControllers.has(runId) && !runInboxes.has(runId)) return moveRun(runId, toTabId, { site });

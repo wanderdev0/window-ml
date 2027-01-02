@@ -7,6 +7,7 @@ import { IconGlobe } from "../sidebar/icons";
 import { Seg, type SegOption } from "../sidebar/seg";
 import { cursorTipOn } from "../sidebar/ui-kit";
 import { Collapse, LinkButton, send } from "./common";
+import { SiteBring } from "./site-bring";
 
 /** What the worker said last about the tab's site. */
 interface Site { decision: SiteDecision; presence: string | null; marked: boolean; levels: SiteLevels | null }
@@ -138,6 +139,7 @@ export function SiteCard() {
             </div>
             <AccessLine s={s} />
             <Collapse id="siteAgents" open={allowed && !!s.levels}>{allowed && s.levels ? <AgentsLine levels={s.levels} /> : null}</Collapse>
+            <SiteBring site={origin} allowed={allowed} reload={loadSite} />
         </div>
     );
 }

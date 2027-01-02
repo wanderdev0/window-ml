@@ -1,7 +1,8 @@
 // card-bring.tsx — the HUD composer's "bring a session here": this browser's settled sessions, and moving one to this tab.
+import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { services } from "../services";
-import { fmtAge } from "../timestamps";
+import { fmtAgeShort } from "../timestamps";
 import { cursorTipPlain } from "../ui-kit";
 import { markMatches, searchSessions, sessionHost, SESSION_SEARCH_FROM } from "../session-search";
 
@@ -40,16 +41,21 @@ function Marked({ text, query }: { text: string; query: string }) {
  *   {"hash": "f6", "title": "Read the release notes", "url": "https://docs.example.net/releases", "lastTs": 1799400000000, "held": false}]}
  * @gallery empty {"now": 1800000000000, "rows": []}
  * @group card
- * @param props.rows the list, for the gallery; omitted, it is fetched from the worker
+ * @param props.rows the list, from a host that has already fetched it (the popup, the gallery); omitted, it is fetched from the worker
+ * @param props.error what the last refusal said, for a list drawn anew after it
+ * @param props.drawError draws a refusal its own way, above the list; omitted, it is a red line after the list
+ * @param props.bringHere brings one session; omitted, the installed services do
  * @param props.now the clock the ages are read against, for the gallery
  * @param props.query the search box's starting text, for the gallery
  * @param props.onDone called once a session was brought here, or, for a running one, about 2.5 s after the worker queued its move
  * @param props.onBack back to the task input; omitted where something else switches back (the composer's header tabs), and then no Back link
  */
-export function BringHereList({ onDone, onBack, rows: given, now: clock, query: q0 }: { onDone: () => void; onBack?: () => void; rows?: Bringable[]; now?: number; query?: string }) {
-    const [rows, setRows] = useState<Bringable[] | null>(given ?? null);
+export function BringHereList({ onDone, onBack, rows: given, now: clock, query: q0, error, bringHere, drawError }: { onDone: () => void; onBack?: () => void; rows?: Bringable[]; now?: number; query?: string; error?: string; drawError?: (text: string) => ComponentChildren; bringHere?: (hash: string) => Promise<{ ok: true; queued?: string } | { error: string }> }) {
+    // A host that passes `rows` may replace them (the popup asks again after a refusal), so they are read, never copied.
+    const [fetched, setRows] = useState<Bringable[] | null>(null);
+    const rows = given ?? fetched;
     const [query, setQuery] = useState(q0 ?? "");
-    const [err, setErr] = useState("");
+    const [err, setErr] = useState(error ?? "");
     const [busy, setBusy] = useState("");
     const [info, setInfo] = useState("");
     useEffect(() => { if (given) return; void (services().bringable?.() ?? Promise.resolve([])).then(setRows); }, []);
@@ -60,7 +66,7 @@ export function BringHereList({ onDone, onBack, rows: given, now: clock, query: 
     useEffect(() => clearDone, []);
     const bring = async (hash: string) => {
         setBusy(hash); setErr(""); setInfo("");
-        const r = await services().bringHere!(hash);
+        const r = await (bringHere ?? services().bringHere!)(hash);
         if ("error" in r) { setBusy(""); setErr(r.error); }
         else if (r.queued) { setInfo(r.queued); clearDone(); doneTimer.current = setTimeout(() => { doneTimer.current = null; onDone(); }, 2500); }   // the list stays up so the sentence can be read; busy stays so a second click cannot re-queue
         else { setBusy(""); onDone(); }
@@ -72,6 +78,7 @@ export function BringHereList({ onDone, onBack, rows: given, now: clock, query: 
     const shown = rows ? searchSessions(rows, q).rest : [];
     return (
         <div class="card-bring">
+            {err && drawError ? drawError(err) : null}
             {searchable ? (
                 <input class="cmp-model-filter card-bring-search" type="search" value={query} placeholder="Search sessions…"
                     aria-label="Search sessions to bring here" autoFocus
@@ -90,11 +97,11 @@ export function BringHereList({ onDone, onBack, rows: given, now: clock, query: 
                                 disabled={!!busy} {...cursorTipPlain(s.running ? `Running: it moves here when its current step ends. ${s.url}` : s.url)} onClick={() => void bring(s.hash)}>
                                 <span class="cmp-model-row-name"><Marked text={s.title} query={q} /></span>
                                 {s.running ? <span class="dot pending card-bring-dot" role="img" aria-label="Running" /> : null}
-                                <span class="card-bring-meta"><Marked text={sessionHost(s.url)} query={q} /> · {fmtAge(Math.max(0, now - s.lastTs))} ago</span>
+                                <span class="card-bring-meta"><Marked text={sessionHost(s.url)} query={q} /> · {fmtAgeShort(Math.max(0, now - s.lastTs))} ago</span>
                             </button>
                         ))}
                     </div>}
-            {err ? <div class="card-cmp-err">{err}</div> : null}
+            {err && !drawError ? <div class="card-cmp-err">{err}</div> : null}
             {info ? <div class="card-bring-empty" role="status">{info}</div> : null}
             {onBack ? <button type="button" class="card-bring-back" onClick={() => { clearDone(); onBack(); }}>Back to a new task</button> : null}
         </div>

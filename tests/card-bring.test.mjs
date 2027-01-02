@@ -103,6 +103,13 @@ test("an immediate move calls onDone at once; a refusal shows the error and not 
     assert.equal(root().querySelector(".card-cmp-err").textContent, "nope");
 });
 
+test("with no drawError, a refusal is the red line after the list", async () => {
+    const l = await mountList({ error: "nope" });
+    l.row("Settled one").click(); await tick();
+    const line = root().querySelector(".card-cmp-err");
+    sameNode(root().querySelector(".card-bring-list").nextElementSibling, line);
+});
+
 // --- the extension's own seam: MOVE_RUN's answer, as the list reads it ---
 
 test("the extension's bringHere passes the worker's queued sentence through, and a plain move or a refusal as before", async () => {

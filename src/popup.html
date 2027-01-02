@@ -148,6 +148,47 @@
     .st-link:hover { color: var(--fg); }
     .st-fixed { font-size: 12px; color: var(--fg-dim); line-height: 1.45; }
 
+    /* "Bring a session here": its row, and the HUD's list (sidebar/card/card-bring.tsx) drawn with the popup's tokens. */
+    .st-bring { display: flex; align-items: center; gap: 8px; width: 100%; margin: 12px 0 0; padding: 9px 0 0;
+        border: none; border-top: 1px solid var(--border); background: none; text-align: left; line-height: 16px; }
+    .st-bring-t { flex: 1; }
+    .st-count { font-size: 11px; color: var(--fg-faint); font-variant-numeric: tabular-nums; }
+    .st-bring .ic { display: inline-flex; flex: none; color: var(--fg-faint); }
+    .st-list { padding-top: 6px; }
+    .st-bring-note { font-size: 11px; color: var(--fg-dim); padding: 6px 8px 0 24px; line-height: 1.4; }
+    .card-bring { display: flex; flex-direction: column; gap: 4px; }
+    .card-bring-search { box-sizing: border-box; width: 100%; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px;
+        background: var(--panel); color: var(--fg); font: inherit; font-size: 12px; outline: none; }
+    .card-bring-search:focus { border-color: var(--accent); }
+    .st .card-bring-search:focus-visible { outline: none; }
+    /* Four rows and the top of a fifth, which says there is more: with twelve sessions the popup stays under the browser's 600px. */
+    .card-bring-list { display: flex; flex-direction: column; gap: 2px; max-height: 190px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+    /* Text starts under the words "Bring a session here": the 16px icon and its 8px gap. */
+    /* A row is the title on a line of its own, then the running dot and the site with its age. */
+    /* While more rows are below, the last one in view fades, which says so. The fade follows the scroll and is gone at the end; a list
+       that does not scroll has none. It is no motion, so it stays under `prefers-reduced-motion`, whose rule stops animations. */
+    @property --list-more { syntax: "<length>"; inherits: false; initial-value: 0px; }
+    @keyframes list-more { from { --list-more: 18px; } to { --list-more: 0px; } }
+    .card-bring-list { mask-image: linear-gradient(to bottom, #000 calc(100% - var(--list-more)), transparent);
+        animation: list-more linear both !important; animation-timeline: scroll(self) !important; animation-range: calc(100% - 24px) 100% !important; }
+    .card-bring-row { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 2px 6px; width: 100%; padding: 4px 8px 4px 24px; border: none; border-radius: 7px;
+        background: none; text-align: left; transition: background .12s; }
+    .card-bring-row:hover { background: var(--panel); }
+    .card-bring-row:disabled { opacity: .6; cursor: progress; }
+    .card-bring-row b { font-weight: 700; }
+    .card-bring-row .cmp-model-row-name { flex: 0 0 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 16px; }
+    .card-bring-meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 14px;
+        color: var(--fg-dim); font-variant-numeric: tabular-nums; }
+    /* A running session's dot, as the chat list draws it: three pulses, then still. */
+    .card-bring-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: st-pulse 1s 3; }
+    @keyframes st-pulse { 50% { opacity: .3; } }
+    .card-bring-empty { color: var(--fg-dim); font-size: 12px; line-height: 1.45; padding: 6px 8px 6px 24px; }
+    /* A refused move, or a list that cannot be drawn: the empty list's quiet line, with an amber sign in the gutter so its words
+       start where the other lines' do. The sign is centred on the first line. */
+    .st-bring-warn { display: flex; align-items: flex-start; gap: 8px; color: var(--fg-dim); font-size: 12px; line-height: 1.45; padding: 6px 8px 6px 0; }
+    .st-bring-warn .ic { width: 16px; height: 1.45em; color: var(--warn); }
+    .st-bring-warn-t { min-width: 0; overflow-wrap: anywhere; }
+
     /* A segmented choice (sidebar/seg.tsx) with a thumb that slides to the chosen option. */
     .seg { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 2px; border-radius: 9px;
         background: var(--panel-2); border: 1px solid var(--border); }

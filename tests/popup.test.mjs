@@ -41,7 +41,7 @@ const settle = (p) => p.flush(12);
 test("popup: opening it asks the worker for the model list, the loaded models, this site, its waits, and nothing else", async () => {
     const p = await loadPopup({ preset: presets.connected() });
     const types = [...new Set(p.sent.map((m) => m.type))].sort();
-    assert.deepEqual(types, ["ACCESS_REQUESTS", "LIST_MODELS", "OLLAMA_INFO", "OLLAMA_PS", "PANEL_WAITS", "SITE_ACCESS", "START_ASKS"]);
+    assert.deepEqual(types, ["ACCESS_REQUESTS", "LIST_BRINGABLE", "LIST_MODELS", "OLLAMA_INFO", "OLLAMA_PS", "PANEL_WAITS", "SITE_ACCESS", "START_ASKS"]);
     assert.deepEqual(p.payloads("LIST_MODELS"), [{ chatUrl: CHAT_URL, apiKey: "", kinds: true }]);
 });
 

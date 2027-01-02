@@ -71,7 +71,8 @@ import { librariesReady, removeLibrary, storedLibraries } from "./sw/sw-librarie
 import { checkDraft } from "./sw/sw-manifest-proposal";
 
 import { bringableSessions, bringHere } from "./sw/bring-here";
-import { detachRun } from "./sw/move-run";
+import { isPopup, popupBring, popupBringable } from "./sw/popup-bring";   // the same from the toolbar popup
+import { detachRun, type MoveOutcome } from "./sw/move-run";
 import { __resetBrowserSessionForTest } from "./sw/browser-session";
 import { __resetRowTabsForTest } from "./sw/row-tabs";
 import { forgetReplay, holdForSend, endsKnown, endsReady, isWorkerRun, withoutWorkerSession, makeWorkerRun, runStartedBy, dropHandedMemoryForTest, runControllers, runInboxes, bgRuns, activeRuns, runRebuilds, runReplayBuffer, isArriving, replayedTo, hydratedRuns, resurrectedRuns, readoptPageInfo, hydratePersistedRuns, navBarrier, pageValueSession, hydrationDone, purgeAllBgRuns, bufferReplay, derefByRun, contextByRun, turnByRun, workerRunsStarting, execReads, deleteRun, releaseSessionTokens, tabPageUrl, switchRunModel, forgetRunModel, retabRuns, detachTabRuns, runHasNoTab, senderOwnsRun, senderHostsRunBetweenTurns, reconcileTabPins, startingControllers, abortStart, startingOwnedBy, stopSends } from "./sw/sw-runs";
@@ -698,15 +699,19 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
     }
     // "Bring a session here" from the HUD (MOVE_RUN.md, shape (a)): a settled run moves to the tab the HUD sits in (a saved
     // one this worker no longer holds is resumed there, as `session.resume` does). Only
-    // the person's own surface sends it, proved by the sender (an extension frame), and the destination is the sender's
-    // tab, never one the message names. Never in HANDLE_MAP, so no page's message is relayed here.
+    // the person's own surface sends it, proved by the sender (an extension frame, or the popup), and the destination is the
+    // sender's tab, or the one the worker picks for the popup, never one the message names. Never in HANDLE_MAP, so no page's message is relayed here.
     if (message.type === "MOVE_RUN") {
         const runId = (message.payload as { runId?: unknown } | undefined)?.runId;
+        const answer = (r: MoveOutcome): void => sendResponse("refused" in r ? { error: r.refused } : "queued" in r ? { data: { queued: r.queued } } : { data: true });
+        const failed = (e: unknown): void => sendResponse({ error: (e as Error)?.message || String(e) });
+        // The toolbar popup is in no tab: the worker picks the one it stands over, held to the list it gave (popup-bring.ts).
+        if (isPopup(sender) && typeof runId === "string") { void popupBring(runId, (message.payload as { token?: unknown }).token).then(answer, failed); return true; }
         const toTabId = sender.tab?.id;
         if (!isExtensionSender(sender) || toTabId == null || typeof runId !== "string") { sendResponse({ error: "Refused: a session is moved only from the extension's own surface in the tab it moves to." }); return; }
         // A run with a turn running is not moved yet: the answer says it moves when its current step ends (move-run.ts).
         // The site the person asked for it on is the sender's, fixed now: the tab may go elsewhere before the move is made.
-        void bringHere(runId, toTabId, originOf(sender.tab?.url) ?? "").then((r) => sendResponse("refused" in r ? { error: r.refused } : "queued" in r ? { data: { queued: r.queued } } : { data: true }), (e) => sendResponse({ error: (e as Error)?.message || String(e) }));
+        void bringHere(runId, toTabId, originOf(sender.tab?.url) ?? "").then(answer, failed);
         return true;
     }
     // "Detach from this tab" from the HUD (TABLESS_RUN.md, "As built, part 5"): the run on the card's OWN tab goes on with no
@@ -722,6 +727,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
     }
     // The sessions "bring a session here" offers in the HUD on this tab: the same sender rule as MOVE_RUN.
     if (message.type === "LIST_BRINGABLE") {
+        if (isPopup(sender)) { void popupBringable().then((r) => sendResponse("refused" in r ? { error: r.refused } : { data: r }), (e) => sendResponse({ error: (e as Error)?.message || String(e) })); return true; }
         const tabId = sender.tab?.id;
         if (!isExtensionSender(sender) || tabId == null) { sendResponse({ error: "Refused: only the extension's own surface lists sessions." }); return; }
         void Promise.resolve(chrome.tabs.get(tabId)).then((t) => sendResponse({ data: bringableSessions(tabId, t?.url || "") }), () => sendResponse({ data: [] }));
