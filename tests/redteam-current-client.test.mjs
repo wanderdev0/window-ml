@@ -13,7 +13,7 @@ import vm from "node:vm";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 const { clientOf } = await import("../src/agent/current-client.ts");
 const { snapshotCurrent, UNRECORDED } = await import("../src/agent/current-context.ts");
 const { PROMPT_SURFACE_LABEL } = await import("../src/agent/prompt-surface.ts");
@@ -242,13 +242,13 @@ test("a page START_RUN and RESUME_RUN naming remote, scopes and ui stamp no orig
     });
     const origin = { surface: "chat", remote: true, scopes: ["admin"], ui: [CANARY_UI] };
     await bg.send({ type: "START_RUN", payload: {
-        runId: "pagerun9", task: "do it", systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 2,
+        runId: runIdOf("pagerun9"), task: "do it", systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 2,
         autoApprovePython: false, autoApproveReadonly: false, surface: "off", origin, ...FORGED,
     } }, PAGE);
-    const first = plain(await bg.send({ type: "DUMP_RUN_STATE", payload: { run: "pagerun9" } }, EXT));
-    void bg.send({ type: "RESUME_RUN", payload: { runId: "pagerun9", task: "FORGED TURN", origin, ...FORGED } }, PAGE);
+    const first = plain(await bg.send({ type: "DUMP_RUN_STATE", payload: { run: runIdOf("pagerun9") } }, EXT));
+    void bg.send({ type: "RESUME_RUN", payload: { runId: runIdOf("pagerun9"), task: "FORGED TURN", origin, ...FORGED } }, PAGE);
     await flush(20);
-    const dump = plain(await bg.send({ type: "DUMP_RUN_STATE", payload: { run: "pagerun9" } }, EXT));
+    const dump = plain(await bg.send({ type: "DUMP_RUN_STATE", payload: { run: runIdOf("pagerun9") } }, EXT));
     const input = dump.data.entries.find((e) => e.id === "run.input")?.value;
     release();
     assert.equal(input?.task, "FORGED TURN", "positive control: the page's own run resumed with its follow-up");

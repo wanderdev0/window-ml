@@ -11,7 +11,7 @@ import { wireRun, wireCall, plain, OFFSCREEN, SITE } from "./ml-wire-harness.mjs
 import { fakeNativeHost } from "./fake-native-host.mjs";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 const { IDBFactory } = require("fake-indexeddb");
 
 // The units' imports read `chrome` at load; the vm workers have their own.
@@ -357,7 +357,7 @@ test("a page-built run's tool list carries no on_ask and no expect_ms, and a wor
     const r = worker({ openTabs: [{ ...SITE, url: BUILDER, documentId: "doc-1" }] });
     try {
         const sender = { tab: { id: SITE.id, url: BUILDER }, url: BUILDER, origin: new URL(BUILDER).origin, frameId: 0, documentId: "doc-1" };
-        void r.bg.send({ type: "START_RUN", payload: pagePayload("rt-on-ask-page-defs", tools) }, sender);
+        void r.bg.send({ type: "START_RUN", payload: pagePayload(runIdOf("rt-on-ask-page-defs"), tools) }, sender);
         await until(() => r.bodies.length > 0, "the model's request");
         assert.deepEqual((r.bodies[0].tools ?? []).map((t) => t.function.name).sort(), tools.map((t) => t.name).sort(), "the page's tools reached the model");
         assert.deepEqual(having(r.bodies[0], "on_ask"), []);
@@ -611,8 +611,8 @@ for (const { name, plainArgs, refuseArgs, props } of R9) {
                 return { cardTool: r.cards[0].tool, args: ranToPage()[0].args, result };
             } finally { await r.end(); }
         };
-        const plainOut = await pageRun(plainArgs, `rt-on-ask-page-${name}-plain`);
-        const refuseOut = await pageRun(refuseArgs, `rt-on-ask-page-${name}-refuse`);
+        const plainOut = await pageRun(plainArgs, runIdOf(`rt-on-ask-page-${name}-plain`));
+        const refuseOut = await pageRun(refuseArgs, runIdOf(`rt-on-ask-page-${name}-refuse`));
         assert.equal(refuseOut.cardTool, plainOut.cardTool);
         assert.equal(refuseOut.result, plainOut.result, "the model reads the same result");
         if (name === "exec") assert.deepEqual(refuseOut.args, plainOut.args, "the page receives the same exec arguments");
@@ -809,7 +809,7 @@ test("a page's START_RUN carrying on_ask at its top level, in its rebuild option
     try {
         r.bg.commit?.(SITE.id, { documentId: "doc-1", url: BUILDER });
         const sender = { tab: { id: SITE.id, url: BUILDER }, url: BUILDER, origin: new URL(BUILDER).origin, frameId: 0, documentId: "doc-1" };
-        const p = pagePayload("rt-on-ask-page-smuggle", PAGE_TOOLS(), { on_ask: "refuse" });
+        const p = pagePayload(runIdOf("rt-on-ask-page-smuggle"), PAGE_TOOLS(), { on_ask: "refuse" });
         p.rebuild = { ...p.rebuild, on_ask: "refuse" };
         void r.bg.send({ type: "START_RUN", payload: p }, sender);
         await until(() => r.cards.length > 0, () => `the ordinary approval card for the page's python_exec (cards ${r.cards.length}, bodies ${r.bodies.length})`);

@@ -10,6 +10,7 @@ import { listenForPage, toPage, onPage, offPage, rearmForPage, type ChannelMessa
 import { watchGestures, hasPageGesture } from "./page-gesture";
 import { checkReadPlan } from "./table/table-plan";
 import { offerToolsError } from "./sw/run-payload-check";
+import { PAGE_SILENCE_CAP_MS } from "./sw/page-reachable";
 
 // Before injected.js runs (a registered page script runs right after this, at document_start): take the port it hands
 // over (page-channel.ts). Nothing between us and the page script crosses the page's window.
@@ -27,6 +28,9 @@ const INJECTED_ABSENT_GRACE_MS = 4_000;
 // Backstop bound once injected IS alive but a tool doesn't answer: generous — longer than any realistic tool
 // (a long `wait`, a heavy `python_exec`) — so it only ever catches a genuine hang, not a slow-but-live tool.
 const TOOL_RELAY_TIMEOUT_MS = 120_000;
+/** The same for a read-only survey, which the worker stops waiting for itself, and then tells the page which one to end: past that.
+ *  The worker's message alone says a call is one; nothing the page posts starts a call here. */
+const SURVEY_RELAY_TIMEOUT_MS = PAGE_SILENCE_CAP_MS + 10_000;
 /** How long the content script waits for the page to answer a state read before answering the worker with nothing. */
 const PAGE_STATE_RELAY_MS = 1200;
 const CSP_BLOCK_MSG = (name: string): string => `Error: this page blocks the extension's page script, so "${name}" can't run here. Its Content-Security-Policy disables injected scripts — raw.githubusercontent.com does this (it serves files with a "sandbox" CSP). Better: don't navigate here at all — if you just need this URL's CONTENT, navigate BACK to a working page and use \`fetch_url\` (or \`ml.fetch(url)\`) to read it directly (a background GET, no injected script needed). Otherwise open a normal page (e.g. the github.com "…/blob/…" view, not the raw host).`;
@@ -225,14 +229,16 @@ function onWorkerMessage(message: PageMessage & { event?: unknown }, _sender: ch
         toPage({ type: "PAGE_STATE_READ", callId, runId });
         return true;
     }
-    // The run was stopped while its read-only survey ran here (sw-run-host.ts): the main world halts it. No answer.
+    // The run was stopped while its read-only survey ran here, or the worker no longer waits for the one it names
+    // (sw-run-host.ts): the main world halts it. No answer.
     if (message && message.type === "CANCEL_TOOL_IN_PAGE") {
-        const { runId } = (message.payload || {}) as { runId?: unknown };
-        if (typeof runId === "string" && gateOpen()) toPage({ type: "PAGE_TOOL_CANCEL", runId });
+        const { runId, survey } = (message.payload || {}) as { runId?: unknown; survey?: unknown };
+        // A `survey` that is no string is not read as the whole run's stop: nothing is posted.
+        if (typeof runId === "string" && (survey === undefined || typeof survey === "string") && gateOpen()) toPage({ type: "PAGE_TOOL_CANCEL", runId, ...(survey !== undefined ? { survey } : {}) });
         return undefined;
     }
     if (!message || message.type !== "RUN_TOOL_IN_PAGE") return undefined;
-    const { runId, name, args, renderOnly, readonlyTry, precheck, verifyAt, verifyViewport, verifyText, verifyPipe, verifyElement, verifyFocus, verifyInWorker, stream, finish: finishTurn, ifLeft, reads, answerShape, answerSelect, geometry, pageRead, crossOriginWord, names, offered, offerId: calledOffer } = (message.payload || {}) as { names?: unknown; offered?: boolean; offerId?: unknown; crossOriginWord?: boolean; pageRead?: unknown; verifyInWorker?: boolean; runId: string; name: string; args: unknown; reads?: unknown[]; answerShape?: unknown[]; answerSelect?: unknown; geometry?: unknown; renderOnly?: boolean; readonlyTry?: boolean; precheck?: boolean; verifyAt?: { x: number; y: number }; verifyViewport?: boolean; verifyText?: "strip" | "all"; verifyPipe?: string; verifyElement?: string; verifyFocus?: boolean; stream?: boolean; finish?: boolean; ifLeft?: boolean };
+    const { runId, name, args, renderOnly, readonlyTry, precheck, verifyAt, verifyViewport, verifyText, verifyPipe, verifyElement, verifyFocus, verifyInWorker, stream, finish: finishTurn, ifLeft, reads, answerShape, answerSelect, geometry, pageRead, crossOriginWord, names, survey, offered, offerId: calledOffer } = (message.payload || {}) as { names?: unknown; survey?: unknown; offered?: boolean; offerId?: unknown; crossOriginWord?: boolean; pageRead?: unknown; verifyInWorker?: boolean; runId: string; name: string; args: unknown; reads?: unknown[]; answerShape?: unknown[]; answerSelect?: unknown; geometry?: unknown; renderOnly?: boolean; readonlyTry?: boolean; precheck?: boolean; verifyAt?: { x: number; y: number }; verifyViewport?: boolean; verifyText?: "strip" | "all"; verifyPipe?: string; verifyElement?: string; verifyFocus?: boolean; stream?: boolean; finish?: boolean; ifLeft?: boolean };
     // Nothing of ours is in this page, so nothing will ever answer. Fail fast, and post nothing to it.
     if (!gateOpen()) { sendResponse({ result: SHUT_MSG }); return true; }
     // A call to a tool the page offered: only while the offer the run read is the one held, else nothing is posted.
@@ -266,9 +272,9 @@ function onWorkerMessage(message: PageMessage & { event?: unknown }, _sender: ch
         if (done) return;
         clearTimeout(graceTimer);
         finish({ result: `Error: the page didn't respond while running "${name}" (timed out). It may be mid-navigation. Re-check the page (look / pageInfo) and retry, or navigate to a different page.` }, false);
-    }, TOOL_RELAY_TIMEOUT_MS);
+    }, name === "exec" && readonlyTry === true ? SURVEY_RELAY_TIMEOUT_MS : TOOL_RELAY_TIMEOUT_MS);
     onPage(onResult);
-    toPage({ type: "PAGE_TOOL_RUN", callId, runId, name, args, reads, renderOnly, readonlyTry, precheck, verifyAt, verifyViewport, verifyText, verifyPipe, verifyElement, verifyFocus, verifyInWorker, stream, finish: finishTurn, ...(ifLeft === true ? { ifLeft: true } : {}), answerShape, answerSelect, geometry, pageRead, names, crossOriginWord: crossOriginWord === true, ...(offered === true ? { offered: true } : {}) });
+    toPage({ type: "PAGE_TOOL_RUN", callId, runId, name, args, reads, renderOnly, readonlyTry, precheck, verifyAt, verifyViewport, verifyText, verifyPipe, verifyElement, verifyFocus, verifyInWorker, stream, finish: finishTurn, ...(ifLeft === true ? { ifLeft: true } : {}), answerShape, answerSelect, geometry, pageRead, names, crossOriginWord: crossOriginWord === true, ...(typeof survey === "string" ? { survey } : {}), ...(offered === true ? { offered: true } : {}) });
     return true;   // async sendResponse (the window round-trip completes later)
 }
 

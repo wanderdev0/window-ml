@@ -4,7 +4,8 @@
 import { test } from "node:test";
 import assert from "node:assert";
 import { createRequire } from "node:module";
-const { loadBackground, jsonResponse } = createRequire(import.meta.url)("./helpers.js");
+const { loadBackground, jsonResponse, runIdOf } = createRequire(import.meta.url)("./helpers.js");
+const FIRST = runIdOf("first1");
 
 const T = { timeout: 15000 };
 const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -54,7 +55,7 @@ function world(holdAt, { answers = false, local = {} } = {}) {
 }
 
 /** A run a page built, with an image on its first turn. */
-const START = { type: "START_RUN", payload: { runId: "first1", task: TASK, images: [PNG], tools: [{ name: "peek", description: "look", requiresApproval: false, capabilities: [], parameters: { type: "object", properties: {} } }], model: "m", think: null, maxSteps: 5, systemPrompt: "SYS", surface: "off",
+const START = { type: "START_RUN", payload: { runId: FIRST, task: TASK, images: [PNG], tools: [{ name: "peek", description: "look", requiresApproval: false, capabilities: [], parameters: { type: "object", properties: {} } }], model: "m", think: null, maxSteps: 5, systemPrompt: "SYS", surface: "off",
     crossPage: true, rebuild: { toolNames: [], model: "m", driverSees: true, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: false } } };
 const users = (messages) => JSON.stringify(messages.filter((m) => m.role === "user"));
 
@@ -68,7 +69,7 @@ test("a run evicted during its first model call resumes with its task and the fi
         await w.waitChats(1);
         assert.ok(users(w.chats[0]).includes(TASK) && users(w.chats[0]).includes(PNG), "control: the first request carries both");
         const ready = await w.evictAndReload();
-        assert.deepEqual(ready.adopt.map((a) => a.runId), ["first1"], "control: the page re-adopts the run");
+        assert.deepEqual(ready.adopt.map((a) => a.runId), [FIRST], "control: the page re-adopts the run");
         await w.waitChats(2);
         assert.ok(users(w.chats[1]).includes(TASK), `the task: ${users(w.chats[1])}`);
         assert.ok(users(w.chats[1]).includes(PNG), "the first turn's image");
@@ -123,7 +124,7 @@ test("a page's follow-up turn evicted during its first model call resumes with t
     try {
         const first = await w.bg.send({ ...START, payload: { ...START.payload, images: undefined } }, TAB);
         assert.ok(!first.error, `control: the first turn ended: ${JSON.stringify(first)}`);
-        w.bg.send({ type: "RESUME_RUN", payload: { runId: "first1", task: "and the blue ones" } }, TAB).then((r) => { w.said.push(r); }, () => {});
+        w.bg.send({ type: "RESUME_RUN", payload: { runId: FIRST, task: "and the blue ones" } }, TAB).then((r) => { w.said.push(r); }, () => {});
         await w.waitChats(2);
         const turns = (n) => w.chats[n].filter((m) => m.role === "user").map((m) => m.content);
         assert.equal(turns(1).length, 2, `control: both turns are sent: ${users(w.chats[1])}`);
@@ -183,7 +184,7 @@ test("UPGRADE: a resume a page relays with no message never sends or shows the s
         await w.emptyRecord();
         await w.bg.context.__mlEvictForTest();
         const since = w.bg.tabMessages.length;
-        w.bg.send({ type: "RESUME_RUN", payload: { runId: "first1", task: "" } }, TAB).then((r) => { w.said.push(r); }, () => {});
+        w.bg.send({ type: "RESUME_RUN", payload: { runId: FIRST, task: "" } }, TAB).then((r) => { w.said.push(r); }, () => {});
         await w.waitChats(2);
         assert.ok(!users(w.chats[1]).includes(TASK), `the request: ${users(w.chats[1])}`);
         assert.ok(!w.saidInRun(since).some((t) => String(t).includes(TASK)), `the transcript: ${JSON.stringify(w.saidInRun(since))}`);

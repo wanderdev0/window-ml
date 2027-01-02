@@ -90,7 +90,7 @@ test("each thing a library's body could leave that is not a gated function or a 
 
 test("a library's function runs with the restriction on when an inside cell calls it, directly and through map", async (t) => {
     if (skip) return t.skip(skip);
-    assert.deepStrictEqual(await load({ lib_reads: ["import math\ndef ok(x):\n    return x + 1\ndef out(x):\n    return math.sqrt(x)", ["ok", "out"]] }), { lib_reads: "" });
+    assert.deepStrictEqual(await load({ lib_reads: ["import re\ndef ok(x):\n    return x + 1\ndef out(x):\n    return re.escape(str(x))", ["ok", "out"]] }), { lib_reads: "" });
     assert.deepStrictEqual(cell("import lib_reads\nreturn lib_reads.ok(1)"), { value: 2 });
-    for (const code of ["lib_reads.out(4)", "[lib_reads.out(x) for x in [4]]"]) assert.match(cell(`import lib_reads\nreturn ${code}`).refused, /not in dialect: .*sqrt/, code);
+    for (const code of ["lib_reads.out(4)", "[lib_reads.out(x) for x in [4]]"]) assert.match(cell(`import lib_reads\nreturn ${code}`).refused, /not in dialect: .*escape/, code);
 });

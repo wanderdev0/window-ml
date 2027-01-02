@@ -9,6 +9,7 @@
 // caller raises a task ask until the wiring PR. A waiting ask's call is also marked on the step that started its cell
 // (`taskPauseSites`), numbered as the deck counts it.
 
+import { pyLines } from "../../python/py-format";
 import { pauseValuesOf } from "../pause-values";
 import { askSiteOf } from "../../ask-site";
 import { hotAsk, type PauseSite } from "../code-block";
@@ -346,7 +347,7 @@ function DeckCard({ a, hash, now, held, own, swap, cardRef, i, count, move }: { 
 function CellExcerpt({ a, hash }: { a: HeldTaskAsk; hash: string }) {
     const [whole, setWhole] = useState(false);
     const code = taskAskCellCode(sessionMap.get(hash)?.steps?.find((s) => s.step === a.task.step && s.tool === "python_exec"));
-    const ex = taskAskExcerpt(code, a.site, whole);
+    const ex = taskAskExcerpt(code && pyLines(code), a.site, whole);
     if (!ex) return null;
     // The WHOLE cell is highlighted and each kept row cut to its window (`slice`), so the excerpt is coloured as the cell is.
     // The card's facts stand above this excerpt.

@@ -29,7 +29,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 
 const T = { timeout: 30000 };
 const plain = (x) => JSON.parse(JSON.stringify(x ?? null));
@@ -368,7 +368,7 @@ async function pageBuiltRun(calls, { policies = [], card = () => true, clickTo =
         },
     });
     const done = bg.send({ type: "START_RUN", payload: {
-        runId: "pagerun-nav", task: "do it", systemPrompt: "S",
+        runId: runIdOf("pagerun-nav"), task: "do it", systemPrompt: "S",
         tools: [
             { name: "navigate", description: "go", parameters: { type: "object", properties: { url: { type: "string" } } }, requiresApproval: true, capabilities: [] },
             { name: "fetch_url", description: "fetch", parameters: { type: "object", properties: { url: { type: "string" }, credentials: { type: "boolean" } } }, requiresApproval: true, capabilities: [] },

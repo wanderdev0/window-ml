@@ -20,11 +20,10 @@ const SHAPE = "write `({ data }) => ( ... )`";
 
 /** Each method the readonly dialect runs on a JSON value (policy.ts, METHODS_BY_KIND: a string's, a number's, an array's,
  *  and `toString`), and what a view's refusal asks of its receiver: the one kind that has it, or any when both do
- *  (`slice`, `includes`). Slice 6's evaluator is that dialect in a view realm, so each is refused now by its own name.
- *  `toSorted` is the one more: the spec's sort section admits it where the dialect has only the in-place `sort`. */
+ *  (`slice`, `includes`). Slice 6's evaluator is that dialect in a view realm, so each is refused now by its own name. */
 const METHOD_NEEDS: Readonly<Record<string, ChainNeed>> = (() => {
     const scalar = new Set([...METHODS_BY_KIND.string, ...METHODS_BY_KIND.number, "toString"]);
-    const array = new Set([...METHODS_BY_KIND.array, "toSorted"]);
+    const array = new Set(METHODS_BY_KIND.array);
     const out: Record<string, ChainNeed> = Object.create(null);
     for (const m of scalar) out[m] = array.has(m) ? "any" : "scalar";
     for (const m of array) out[m] ??= "array";

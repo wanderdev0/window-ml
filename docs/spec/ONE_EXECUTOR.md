@@ -306,7 +306,7 @@ Everything goes when the run is released, deleted or archived, or the browser cl
 | --- | --- | --- | --- |
 | What names does the run hold? | name and type, read after every cell; shown to nobody but the counters | yes | name, kind and last writer, after every script; each step lists the ones its script uses |
 | How big is one name? | not measured | no | not measured; an object's heap size cannot be read from a script. The later memory plan settles which sizes are shown |
-| What counts against a limit? | 256 MiB that ONE cell inside the dialect adds; the sandbox's heap, about 4 GiB, for all | yes | the 256 names and the copies' stored bytes. Live values: nothing of ours, only the browser's limit for the tab |
+| What counts against a limit? | 256 MiB that ONE cell inside the dialect adds through Python's own allocators ([MEMORY_LIMITS.md](MEMORY_LIMITS.md#the-byte-cap-and-arrays)); the sandbox's heap, about 4 GiB, for all | yes | the 256 names and the copies' stored bytes. Live values: nothing of ours, only the browser's limit for the tab |
 | What happens there? | the cell leaves the dialect or gets `MemoryError`; if the sandbox dies, all names are lost and the result says so | yes | a copy is not made, or the name is not kept and the result says so; if the tab crashes, all home names are lost and the next script is told |
 | A limit on kept names by size | "Not done" (python-sandbox.md) | no | none |
 | Freeing one name | `del name` | yes | `delete name` |

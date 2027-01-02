@@ -7,7 +7,6 @@ import type { MarkForm } from "../agent/security";
 import { useContext, useMemo, useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import { signal } from "@preact/signals";
 import type { ComponentChildren, RefObject } from "preact";
-import { lineMapBetween } from "../line-map";
 import type { AskSite } from "../contract";
 import type { RefusedAt } from "../contract/contract-debug";
 import { refusalMarkIn } from "../refused-at";
@@ -15,6 +14,7 @@ import type { AskValue } from "../ask-values";
 import { paddingRows, templateSites, templateSources, type Templates } from "./code/code-templates";
 import { TemplatePreview } from "./code/code-template-preview";
 import { highlight, beautifyJs, htmlLines, mdInline } from "./format";
+import { lineEndBreaks, shownLineMap, spanWithBreaks, withBreaks } from "./code/line-ends";
 import { useCopy } from "./copy-hash";
 import { IconCopy, IconCheck } from "./icons";
 import { morphInto } from "./transcript/code-morph";
@@ -61,9 +61,18 @@ const escapeAttr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;
 
 /** The text a `Code` block will actually DRAW. Exported because the annotator has to number the same
  *  lines the reader sees: JS is beautified inside the component, so a caller reasoning about line numbers
- *  cannot get them from the text it passed in. */
-export const displaySource = (text: string, lang?: string, format?: boolean, marks?: CodeMark[]): string =>
-    format && !marks?.length && (lang === "javascript" || lang === "js") ? beautifyJs(text) : text;
+ *  cannot get them from the text it passed in. A line the language ends at a character other than a line feed is
+ *  given one (code/line-ends.ts), so the drawn lines are the engine's. */
+export function displaySource(text: string, lang?: string, format?: boolean, marks?: CodeMark[]): string {
+    const shown = reflowedSource(text, lang, format, marks);
+    return withBreaks(shown, lineEndBreaks(shown, lang));
+}
+
+/** {@link displaySource} before its line breaks, for a view that hands the text on to something that adds them: a second
+ *  pass would break after U+2028 and U+2029 twice, as they stay in the text. */
+export function reflowedSource(text: string, lang?: string, format?: boolean, marks?: CodeMark[]): string {
+    return format && !marks?.length && (lang === "javascript" || lang === "js") ? beautifyJs(text) : text;
+}
 
 /** What a screen reader is told of the arrow in the gutter where a cell paused. */
 export const PAUSED_AT_LABEL = "Paused here, waiting for your approval";
@@ -89,7 +98,7 @@ export function refusedOnShown(at: RefusedAt | undefined, written: unknown, text
     const m = refusalMarkIn(written, at);
     if (!m) return undefined;
     if (m.col !== undefined && shown === written) return m;
-    const map = shown === text ? null : lineMapBetween(text, shown);
+    const map = shownLineMap(text, shown, "javascript");
     if (shown !== text && !map) return undefined;
     if (written !== text && written.split("\n").length !== text.split("\n").length) return undefined;
     return refusedLinesOf(m, map);
@@ -320,10 +329,12 @@ export const lnoWidth = (last: number): preact.JSX.CSSProperties | undefined =>
  *
  *  Everything the panel's setting and tooltip decide comes in as props (`lineNumbers`, `markTip`), so a page with no
  *  panel draws the same block; `Code` is the panel's, with both filled in. */
-export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTitle, notes, pause: pauseIn, refused: refusedIn, templates, onMap, slice, links, lineNumbers = false, markTip, visible: visibleIn }: CodeProps & { lineNumbers?: boolean; markTip?: (text: string) => Record<string, unknown> }) => {
+export const CodeBlock = ({ text, lang, format, marks: marksIn, lineIds, markLine, markTitle, notes, pause: pauseIn, refused: refusedIn, templates, onMap, slice, links, lineNumbers = false, markTip, visible: visibleIn }: CodeProps & { lineNumbers?: boolean; markTip?: (text: string) => Record<string, unknown> }) => {
     const surface = useContext(ApprovalSurface);
     const visible: MarkForm | undefined = visibleIn ?? (surface ? (lang === "json" ? "json" : "prose") : undefined);
-    const src = displaySource(text, lang, format, marks);
+    const src = displaySource(text, lang, format, marksIn);
+    // The marks' offsets are the given text's: a break drawn before one moves it.
+    const marks = useMemo(() => { const at = marksIn?.length ? lineEndBreaks(text, lang) : []; return at.length ? marksIn!.map((m) => spanWithBreaks(m, at)) : marksIn; }, [text, lang, marksIn]);
     const pause = pauseIn ? (Array.isArray(pauseIn) ? pauseIn : [pauseIn]) : [];
     // One line of a block is marked at a time: where the cell is stopped comes before where it was refused.
     const refused = pause.length ? undefined : refusedIn;
@@ -337,7 +348,7 @@ export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTi
     // BEAUTIFYING MOVES LINE NUMBERS, and js-beautify hands back no map — so one is derived from the two
     // texts (see line-map.ts). Without it a JS stack trace read against this block names a line that has
     // since moved, which is the same silent disagreement the Python side had.
-    const lineMap = useMemo(() => (src === text ? null : lineMapBetween(text, src)), [text, src]);
+    const lineMap = useMemo(() => shownLineMap(text, src, lang), [text, src, lang]);
     useEffect(() => { onMap?.(lineMap); }, [lineMap, onMap]);
     // A reformatted script that replaces a live call's packed text flies into its new layout (code-morph.ts), once, on mount.
     const preRef = useRef<HTMLPreElement>(null);

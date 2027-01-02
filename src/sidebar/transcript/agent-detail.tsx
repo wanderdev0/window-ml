@@ -16,12 +16,13 @@ import { resolveOutputCap } from "../../contract/contract-pointers";
 import { jsBridgeLine } from "../../python/bridge-names";
 import { runStats, fmtTokPerSec, runStatsProvenance } from "../../contract/contract-chat";
 import { externalSheetIds } from "../../dom/dom";
+import { didNotRun, isNo } from "../../agent/approval-outcome";
 import { NoticeSayLine } from "./notice-line";
 import { TaskResultLine } from "./task-line";
 import { surface, view, rev, sessionMap, turnsRun, atBottom, showStatsTokens, showStatsTps, laneLitSeqs, focusMode, groupAllTools, notTaken } from "../store";
 import { noTabResumeText } from "../../contract/contract-debug";
 import type { Session, AgentStep, Status } from "../store";
-import { pretty, truncate, markdown, collapsedPreview, STOPPED_CALL_NOTE, STOPPED_CALL_PRINTED, toolFailed } from "../format";
+import { pretty, truncate, markdown, collapsedPreview, STOPPED_CALL_NOTE, STOPPED_CALL_PRINTED, callFailed } from "../format";
 import { sessionProfile } from "../model";
 import { cssDurationMs, useCloseAnimation } from "../use-close";
 import { IconChevron, IconWarn, IconCopy, IconCheck, IconIn, IconOut } from "../icons";
@@ -197,7 +198,7 @@ export function ThoughtBlock({ thought, live, tokens }: { thought: string; live?
     const tokLabel = tokens != null ? `${tokens.toLocaleString("en-US")} tokens` : `~${Math.max(1, Math.round(thought.length / 4)).toLocaleString("en-US")} tokens`;
     return (
         <div class={`athought athinking${live ? " live" : ""}`}>
-            <button class="astep-head" onClick={toggleThought}>
+            <button class="astep-head" aria-expanded={open && !closing} onClick={toggleThought}>
                 <span class={`tri${open ? " open" : ""}`} aria-hidden="true"><IconChevron /></span>
                 <span class="who">thinking</span>
                 {/* The ~token estimate is a debug detail — hidden in the user-facing HUD card, EXCEPT while live,
@@ -243,6 +244,7 @@ export const APPROVAL = {
     "self-source": { label: "auto-approved", tip: "An uncredentialed read of the agent's OWN repo source (code / structural API, not issues or other user-generated prose) — free via the Self-source setting." },
     user: { label: "approved", tip: "Approved by you." },
     denied: { label: "denied", tip: "Denied by you." },
+    refused: { label: "refused", tip: "Refused, not by you: the result says by what." },
     skipped: { label: "skipped", tip: "No prompt needed — the target didn't resolve (no element / stale @pt / bad selector), so the action could only fail. It never ran." },
     cancelled: { label: "cancelled", tip: "You cancelled the run while this call was awaiting approval — it never ran." },
 } as const;
@@ -256,7 +258,7 @@ export const ApprovalBadge = ({ approval }: { approval: keyof typeof APPROVAL })
     const a = APPROVAL[approval] ?? { label: String(approval), tip: "This client does not know this approval kind — it came from a newer runtime." };
     return (
         <span class={`tt appr-badge appr-${approval}`}>
-            <span class={`appr ${approval === "denied" ? "no" : (approval === "skipped" || approval === "cancelled") ? "skip" : "yes"}`}>{a.label}</span>
+            <span class={`appr ${isNo(approval) ? "no" : (approval === "skipped" || approval === "cancelled") ? "skip" : "yes"}`}>{a.label}</span>
             <span class="tt-pop left" role="tooltip">{a.tip}</span>
         </span>
     );
@@ -468,7 +470,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     // the result text — and the In block needs it to decide whether a retry's diff opens: "what did I
     // change" is the question you are asking about a FAILURE, and pinning a diff open above a step that
     // worked pushes the output you actually came for out of the viewport.
-    const stepFailed = toolFailed(st.result)
+    const stepFailed = callFailed(st)
         || (outRender?.type === "python-out" && !!outRender.error)
         || (outRender?.type === "exec-out" && !!outRender.error);
     // Design A: a background-hosted call blocked on the human gate. Render approve/deny here — the
@@ -637,11 +639,11 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     const tasks = useStepTasks(hash ? sessionMap.get(hash) : undefined, st.seq, !!st.pending);
     // How long this call may run before it moves to the background, beside how long it has (step-limit.ts).
     const limit = inFlight && !unstarted && !onComputer && !askWaiting && hash ? stepLimit(sessionMap.get(hash), st, tasks) : null;
-    const taskDot = stepTaskDot(tasks.rows, { canOpen: !!tasks.open, stepFailed: toolFailed(st.result) });
+    const taskDot = stepTaskDot(tasks.rows, { canOpen: !!tasks.open, stepFailed: callFailed(st) });
     const dotOpens = taskDot ? tasks.open : null;
     const dot = taskDot
         ? <Dot {...taskDot} ts={st.ts} onOpen={dotOpens ?? undefined} onLook={readTasks} />
-        : <Dot status={inFlight ? "pending" : toolFailed(st.result) ? "err" : "ok"} ts={st.ts} ms={st.toolMs}
+        : <Dot status={inFlight ? "pending" : callFailed(st) ? "err" : "ok"} ts={st.ts} ms={st.toolMs}
             tip={inFlight && !cut && (awaiting || askWaiting) ? (awaiting ? "Waiting for your approval to run it." : "Running, and waiting for your answer to the command it started.") : undefined}
             warn={cut ? (awaiting ? "The run ended before anyone answered, so this call never ran." : "The run ended before this call finished.") : st.stoppedMidCall && !inFlight ? `You stopped the run while this call was running.${st.result === STOPPED_SURVEY ? "" : " It may still be running."}` : undefined} />;
     // The rail is drawn on a gate held open too, STILL (it cannot be folded yet): the line is there through the whole approval and
@@ -666,9 +668,9 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
         // each row's entrance delay on the custom property below (not `animationDelay`, which would also delay
         // a pending step's own `busy-fade` pulse).
         <div ref={rootRef} data-astep-seq={st.seq} data-rev={stepRev}
-            class={`astep tool${headTools ? " tooled" : ""}${fresh ? " fresh" : ""}${dimmed ? " away" : ""}${open ? " open" : ""}${closing ? " closing" : ""}${handoff != null ? " handoff" : handed && open ? " handed" : ""}${inFlight ? " pending" : ""}${(awaiting || askWaiting) && !cut ? " awaiting" : ""}${st.approval ? (st.approval === "denied" ? " appr-no" : (st.approval === "skipped" || st.approval === "cancelled") ? " appr-skip" : " appr-yes") : ""}`}
+            class={`astep tool${headTools ? " tooled" : ""}${fresh ? " fresh" : ""}${dimmed ? " away" : ""}${open ? " open" : ""}${closing ? " closing" : ""}${handoff != null ? " handoff" : handed && open ? " handed" : ""}${inFlight ? " pending" : ""}${(awaiting || askWaiting) && !cut ? " awaiting" : ""}${st.approval ? (isNo(st.approval) ? " appr-no" : (st.approval === "skipped" || st.approval === "cancelled") ? " appr-skip" : " appr-yes") : ""}`}
             style={handoff ? { "--handoff-h": `${handoff}px` } : fresh && slot ? { "--in-delay": `${Math.min(slot, 5) * 45}ms` } : undefined}>
-            <button class="astep-head" onClick={toggle}>
+            <button class="astep-head" aria-expanded={open && !closing} onClick={toggle}>
                 <span class={`tri${open ? " open" : ""}`} aria-hidden="true"><IconChevron /></span>
                 {/* WHEN and HOW LONG ride the dot's tip: both facts already existed on the step — the stamp in the
                     gutter, the duration in the Out block — which is to say behind a scroll and behind a disclosure,
@@ -830,11 +832,11 @@ export function TurnProse({ text, ts }: { text: string; ts?: number }) {
     if (!p.more) return <div class="aturn-prose no-toggle"><div class="md" dangerouslySetInnerHTML={{ __html: markdown(text, { math: true }) }} />{meta}</div>;
     return (
         <div class={`aturn-prose${collapsed ? " collapsed" : ""}`}>
-            <button class="who-toggle prose-tri" title={collapsed ? "expand" : "collapse"} onClick={() => setCollapsed(v => !v)}>
+            <button class="who-toggle prose-tri" title={collapsed ? "expand" : "collapse"} aria-expanded={!collapsed} onClick={() => setCollapsed(v => !v)}>
                 <span class={`tri${collapsed ? "" : " open"}`} aria-hidden="true"><IconChevron /></span>
             </button>
             {collapsed
-                ? <span class="asst-collapsed" onClick={() => setCollapsed(false)}>{p.text}{p.more ? " …" : ""}</span>
+                ? <span class="asst-collapsed" data-discloses onClick={() => setCollapsed(false)}>{p.text}{p.more ? " …" : ""}</span>
                 : <div class="md" dangerouslySetInnerHTML={{ __html: markdown(text, { math: true }) }} />}
             {meta}
         </div>
@@ -895,7 +897,7 @@ export function ToolDefCard({ t }: { t: DebugAgentConfig["tools"][number] }) {
     const [open, setOpen] = useState(false);   // collapsed → just the tool name + badges
     const hasBody = !!(t.description || t.parameters);
     return <div class="tooldef">
-        <div class={`tooldef-head${hasBody ? " clickable" : ""}`} role={hasBody ? "button" : undefined} onClick={hasBody ? () => setOpen(v => !v) : undefined}>
+        <div class={`tooldef-head${hasBody ? " clickable" : ""}`} role={hasBody ? "button" : undefined} aria-expanded={hasBody ? open : undefined} onClick={hasBody ? () => setOpen(v => !v) : undefined}>
             {hasBody ? <span class={`tri${open ? " open" : ""}`} aria-hidden="true"><IconChevron /></span> : null}
             <b class="tooldef-name"><VisibleText text={t.name} line /></b>
             {t.requiresApproval ? <span class="tt tooldef-warn"><IconWarn /><span class="tt-pop wrap left" role="tooltip">Calling this tool requires your approval.</span></span> : null}
@@ -954,7 +956,7 @@ export function AgentOptionsBlock({ s }: { s: Session }) {
     const noVision = c.vision !== false && !c.tools.some(t => t.vision);
     return (
         <div class="block agent-opts">
-            <div class="block-head" role="button" onClick={() => setOpen(v => !v)}>
+            <div class="block-head" role="button" aria-expanded={open} onClick={() => setOpen(v => !v)}>
                 <span class={`tri${open ? " open" : ""}`} aria-hidden="true"><IconChevron /></span>
                 <span class="block-label">agent options</span>
                 {noVision ? <span class="tt arg-warn"><IconWarn />no vision<span class="tt-pop wrap left" role="tooltip">No vision-capable model resolved (agent model → OCR model). The look and locate tools aren't available this run; set an OCR/vision model in Settings → Models.</span></span> : null}
@@ -1164,7 +1166,8 @@ export function ResumeDivider({ r }: { r: NonNullable<Session["resumes"]>[number
 // The DevTools bottom-bar run-stats readout: cumulative in/out token SPEND and the generation rate, with a
 // hover tooltip recording HOW the rate was measured (Ollama generation time vs wall-clock incl. network). Each
 // figure is independently toggled in Settings → Appearance (chrome.storage.local prefs); with both off, or no
-// usage reported yet, it renders nothing. Panel chrome — the HUD card has no such bar.
+// usage reported yet, it renders nothing. Panel chrome — the HUD card has no such bar. The calm chat page draws no
+// totals here: its session Summary has them (session-summary.tsx).
 export function RunStatsBar({ s }: { s: Session }) {
     // SUBSCRIBED TO `rev`, and the read is kept in the output (a bare read is dropped by the minifier). This component reads
     // the stats signals, which makes @preact/signals memoize it on its props, and `s` is the same mutated object for the
@@ -1175,7 +1178,8 @@ export function RunStatsBar({ s }: { s: Session }) {
     // the prompt count and the generation time only arrive with the call's usage.
     const live = liveOutTokens(s);
     const tps = fmtTokPerSec(rs);
-    const showTok = showStatsTokens.value && (rs.calls > 0 || live > 0);
+    const calmPage = focusMode.value && document.documentElement.hasAttribute("data-calm");
+    const showTok = !calmPage && showStatsTokens.value && (rs.calls > 0 || live > 0);
     const showTps = showStatsTps.value && tps != null;
     const drawn = useDrawnWithHistory(showTok || showTps);
     if (!showTok && !showTps) return <span data-rev={r} hidden />;
@@ -1289,9 +1293,9 @@ export function AgentRunView({ s }: { s: Session }) {
         // vanishing when the turn settles. It weighs nothing in the window: it is gone in half a second.
         ...quiet.hidden.filter(t => thoughtJustLeft(s.hash, t.step) && !(s.liveStream?.step === t.step && s.liveStream.reasoning))
             .map(t => ({ pos: t.step - 0.01, ts: 0, weight: 0, el: <ThoughtAway key={`ta${t.step}`} joined={turns.some(d => d.step === t.step)}><ThoughtBlock thought={t.reasoning!} tokens={t.reasoningTokens} /></ThoughtAway> })),
-        // A page-transition divider right after each SUCCESSFUL navigate turn (skip a denied/errored one — the
+        // A page-transition divider right after each SUCCESSFUL navigate turn (skip one that did not run or errored — the
         // page didn't actually change). Sits at step+0.3: after the navigate group, before its next turn/answer.
-        ...(s.steps || []).filter(st => st.tool === "navigate" && st.approval !== "denied" && !!st.result && !st.result.startsWith("Error") && !!navTargetOf(st))
+        ...(s.steps || []).filter(st => st.tool === "navigate" && !didNotRun(st.approval) && !!st.result && !st.result.startsWith("Error") && !!navTargetOf(st))
             .map((st, i) => ({ pos: (st.step || 0) + 0.3, ts: 0, el: <NavDivider key={`nav${i}-${st.seq ?? st.step}`} url={navTargetOf(st)} /> })),
         // A RESUME lands after the last turn that had already happened when it did — a step has no timestamp of
         // its own here, so the position is the newest step at or before the resume, and +0.6 puts it past that

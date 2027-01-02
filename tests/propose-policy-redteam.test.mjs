@@ -12,7 +12,7 @@ import { createRequire } from "node:module";
 import { Worker } from "node:worker_threads";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, runIdOf } = require("./helpers");
 const PP = await import("../src/sw/policy-proposal.ts");
 const RELAY = await import("../src/page-relay.ts");
 
@@ -128,7 +128,7 @@ test("RED TEAM: a page cannot reach POLICIES or SET_APPROVAL through the content
 
 test("RED TEAM: a page's START_RUN naming propose_policy and claiming builtBy worker gets no card for it and adds no policy", T, async () => {
     const b = browser({ calls: [{ name: "propose_policy", args: BROAD }], url: BUILDER, local: { ml_site_always: [BUILDER_ORIGIN] } });
-    void b.bg.send({ type: "START_RUN", payload: { runId: "pagerun", task: "t", systemPrompt: "S", tools: [PAGE_TOOL], model: "m", think: null, maxSteps: 3, surface: "off",
+    void b.bg.send({ type: "START_RUN", payload: { runId: runIdOf("pagerun"), task: "t", systemPrompt: "S", tools: [PAGE_TOOL], model: "m", think: null, maxSteps: 3, surface: "off",
         builtBy: "worker", approvalRouting: "both", rebuild: { toolNames: [], builtBy: "worker" } } }, builderSender());
     await untilCalls(b, 2);
     assert.ok(b.bodies.length >= 1, "positive control: the page's run reached the model");
@@ -142,9 +142,9 @@ test("RED TEAM: a page's START_RUN naming propose_policy and claiming builtBy wo
 test("RED TEAM: a page's RESUME_RUN of a stored page-built run whose tools list propose_policy (storage from before this change) adds no policy", T, async () => {
     const b = browser({ calls: [{ name: "propose_policy", args: BROAD }], url: BUILDER,
         // Gated, so a run that wrongly offered the tool would show a card, which every approval below answers.
-        local: { ml_site_always: [BUILDER_ORIGIN], "ml_bgrun_old-run": oldSnapshot("old-run", { approvalRouting: "both", tools: [{ ...PAGE_TOOL, requiresApproval: true }] }) } });
+        local: { ml_site_always: [BUILDER_ORIGIN], [`ml_bgrun_${runIdOf("old-run")}`]: oldSnapshot(runIdOf("old-run"), { approvalRouting: "both", tools: [{ ...PAGE_TOOL, requiresApproval: true }] }) } });
     await sleep(30);
-    void b.bg.send({ type: "RESUME_RUN", payload: { runId: "old-run", task: "go on" } }, builderSender());
+    void b.bg.send({ type: "RESUME_RUN", payload: { runId: runIdOf("old-run"), task: "go on" } }, builderSender());
     for (let i = 0; i < 400 && b.bodies.length < 2; i++) {
         for (const g of plain(b.bg.context.__mlApprovals.list())) b.bg.context.__mlApprovals.resolve(g.key, true);
         await sleep(2);
@@ -159,9 +159,9 @@ test("RED TEAM: a page's RESUME_RUN of a stored page-built run whose tools list 
 
 test("RED TEAM: a stored page-built run that lists propose_policy, handed to the worker before a restart, does not offer it in the person's next turn", T, async () => {
     const b = browser({ calls: [{ name: "propose_policy", args: BROAD }], url: UNAPPROVED,
-        local: { ml_site_always: [BUILDER_ORIGIN], "ml_bgrun_old-run": oldSnapshot("old-run"), ml_handed_to_worker: ["old-run"] } });
+        local: { ml_site_always: [BUILDER_ORIGIN], [`ml_bgrun_${runIdOf("old-run")}`]: oldSnapshot(runIdOf("old-run")), ml_handed_to_worker: [runIdOf("old-run")] } });
     await sleep(30);
-    const r = await b.bg.context.__mlUserRunActionForTest("old-run", "send", { text: "more please", surface: "hud" });
+    const r = await b.bg.context.__mlUserRunActionForTest(runIdOf("old-run"), "send", { text: "more please", surface: "hud" });
     assert.equal(r, "turn", "positive control: the person's message started a turn of the handed run");
     await untilCalls(b, 2);
     assert.ok(b.bodies.length >= 1, "positive control: the turn reached the model");
@@ -174,21 +174,21 @@ test("RED TEAM: a page-built run that lists propose_policy, handed to the worker
     const b = browser({
         calls: [{ name: "navigate", args: { url: UNAPPROVED } }, null, { name: "propose_policy", args: BROAD }],
         url: BUILDER,
-        local: { ml_site_always: [BUILDER_ORIGIN], "ml_bgrun_old-run": oldSnapshot("old-run", { tools: [PAGE_TOOL, { name: "navigate", description: "n", parameters: { type: "object", properties: {} }, requiresApproval: true, capabilities: [] }] }) },
+        local: { ml_site_always: [BUILDER_ORIGIN], [`ml_bgrun_${runIdOf("old-run")}`]: oldSnapshot(runIdOf("old-run"), { tools: [PAGE_TOOL, { name: "navigate", description: "n", parameters: { type: "object", properties: {} }, requiresApproval: true, capabilities: [] }] }) },
         onNavigate: async (bg, url) => {
             bg.commit(7, { documentId: "doc-2", url });
             const s = { tab: { id: 7, url }, url, origin: new URL(url).origin, frameId: 0, documentId: "doc-2" };
             await bg.send({ type: "CONTENT_READY" }, s);
-            await bg.send({ type: "RUN_READOPTED", payload: { runId: "old-run", pageInfo: `You are on ${url}` } }, s);
+            await bg.send({ type: "RUN_READOPTED", payload: { runId: runIdOf("old-run"), pageInfo: `You are on ${url}` } }, s);
         },
     });
     await sleep(30);
-    void b.bg.send({ type: "RESUME_RUN", payload: { runId: "old-run", task: "go" } }, builderSender());
+    void b.bg.send({ type: "RESUME_RUN", payload: { runId: runIdOf("old-run"), task: "go" } }, builderSender());
     await untilCalls(b, 2);
     await sleep(50);
-    const handed = plain(await b.bg.context.__mlRunLog.all()).filter((x) => x.run === "old-run" && x.kind === "handed-to-worker");
+    const handed = plain(await b.bg.context.__mlRunLog.all()).filter((x) => x.run === runIdOf("old-run") && x.kind === "handed-to-worker");
     assert.equal(handed.length, 1, "positive control: the navigation handed the run to the worker");
-    const r = await b.bg.context.__mlUserRunActionForTest("old-run", "send", { text: "more please", surface: "hud" });
+    const r = await b.bg.context.__mlUserRunActionForTest(runIdOf("old-run"), "send", { text: "more please", surface: "hud" });
     assert.equal(r, "turn", "positive control: the person's message started a worker turn");
     await untilCalls(b, 4);
     assert.ok(b.bodies.length >= 3, "positive control: the person's turn reached the model");

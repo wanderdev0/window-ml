@@ -28,7 +28,7 @@ import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { SessionStore, indexedDbBackend } from "../src/session/session-store.ts";
 
 const require = createRequire(import.meta.url);
-const { loadBackground, jsonResponse, pageKey } = require("./helpers");
+const { loadBackground, jsonResponse, pageKey, runIdOf } = require("./helpers");
 globalThis.IDBKeyRange = IDBKeyRange;
 
 const T = { timeout: 10000 };
@@ -118,21 +118,21 @@ async function oldStore(hash) {
 // --- another origin's lifecycle event never reaches a live run ------------------------------------------------
 
 test("RED TEAM: the next origin on the tab cannot end, or write into, a run the previous origin started", T, async () => {
-    const r = await heldPageRun({ runId: "nsr1" });
-    assert.equal(r.rows().get("nsr1")?.status, "running", "positive control: the run's own row did not open as running");
+    const r = await heldPageRun({ runId: runIdOf("nsr1") });
+    assert.equal(r.rows().get(runIdOf("nsr1"))?.status, "running", "positive control: the run's own row did not open as running");
     // The tab's top frame moves to another approved site; its page knows the run id from the events it saw.
     r.navigate(7, B);
     await flush();
     for (const type of ["ML_SESSION_EVENT", "ML_DEBUG_EVENT"]) {
-        await r.bg.send({ type, event: pageResultEv("nsr1", { summary: "B-WROTE-THIS" }) }, pageB(7));
+        await r.bg.send({ type, event: pageResultEv(runIdOf("nsr1"), { summary: "B-WROTE-THIS" }) }, pageB(7));
         await flush();
-        assert.equal(r.rows().get("nsr1")?.status, "running", `${type}: the next origin's page ended a run the previous origin started`);
+        assert.equal(r.rows().get(runIdOf("nsr1"))?.status, "running", `${type}: the next origin's page ended a run the previous origin started`);
     }
     await r.finish();
 });
 
 test("the run's own origin is the one admitted, whichever sender field names it", T, async () => {
-    const r = await heldPageRun({ runId: "nsr2" });
+    const r = await heldPageRun({ runId: runIdOf("nsr2") });
     r.navigate(7, B);
     await flush();
     const shapes = [
@@ -142,17 +142,17 @@ test("the run's own origin is the one admitted, whichever sender field names it"
         ["an opaque origin", { tab: { id: 7, url: `${B}/` }, url: `${B}/`, origin: "null", frameId: 0 }],
     ];
     for (const [label, sender] of shapes) {
-        await r.bg.send({ type: "ML_SESSION_EVENT", event: pageResultEv("nsr2") }, sender);
+        await r.bg.send({ type: "ML_SESSION_EVENT", event: pageResultEv(runIdOf("nsr2")) }, sender);
         await flush();
-        assert.equal(r.rows().get("nsr2")?.status, "running", `${label}: the next origin's page ended the run the previous origin started`);
+        assert.equal(r.rows().get(runIdOf("nsr2"))?.status, "running", `${label}: the next origin's page ended the run the previous origin started`);
     }
     // The run's own origin back on the tab, also carrying only tab.url, is admitted: the check reads the origin, not
     // the field set the browser happened to fill.
     r.navigate(7, A);
     await flush();
-    await r.bg.send({ type: "ML_SESSION_EVENT", event: pageResultEv("nsr2") }, { tab: { id: 7, url: `${A}/` } });
+    await r.bg.send({ type: "ML_SESSION_EVENT", event: pageResultEv(runIdOf("nsr2")) }, { tab: { id: 7, url: `${A}/` } });
     await flush();
-    assert.equal(r.rows().get("nsr2")?.status, "done", "the run's own origin was refused on a second visit to the site");
+    assert.equal(r.rows().get(runIdOf("nsr2"))?.status, "done", "the run's own origin was refused on a second visit to the site");
     await r.finish();
 });
 
@@ -160,12 +160,12 @@ test("the run's own origin is the one admitted, whichever sender field names it"
 
 test("another origin's START_RUN under the same raw id removes, refiles and renames nothing of the page session it names", T, async () => {
     const w = world();
-    await w.bg.send({ type: "ML_SESSION_EVENT", event: pageStartEv("nsb1", { task: "B-TASK" }) }, pageB(8));
+    await w.bg.send({ type: "ML_SESSION_EVENT", event: pageStartEv(runIdOf("nsb1"), { task: "B-TASK" }) }, pageB(8));
     await flush();
-    const keyB = pageKey(B, "nsb1");
+    const keyB = pageKey(B, runIdOf("nsb1"));
     const before = w.rows().get(keyB);
     assert.ok(before && before.task === "B-TASK", `setup: origin B's own session did not open: ${JSON.stringify(before)}`);
-    const r = await w.bg.send(startReq("nsb1"), pageA(7));
+    const r = await w.bg.send(startReq(runIdOf("nsb1")), pageA(7));
     await flush();
     assert.ok(!r?.error, `origin A's own start under the raw id was refused: ${JSON.stringify(r?.error)}`);
     const after = w.rows().get(keyB);
@@ -173,16 +173,16 @@ test("another origin's START_RUN under the same raw id removes, refiles and rena
     assert.equal(after?.status, before.status, "origin A's start changed origin B's session's status");
     assert.equal(after?.origin, B, "origin B's session lost its origin");
     assert.ok(!w.removed().includes(keyB), "origin A's start removed origin B's page session row");
-    const raw = w.rows().get("nsb1");
+    const raw = w.rows().get(runIdOf("nsb1"));
     assert.equal(raw?.origin, A, "the run under the raw id is not filed as origin A's");
     assert.equal(raw?.task, "A-TASK", `origin B's event was refiled into origin A's run: ${JSON.stringify(raw?.task)}`);
 });
 
 test("a page cannot name another origin's key as a run id, and the row it names stays as it was", T, async () => {
     const w = world();
-    await w.bg.send({ type: "ML_SESSION_EVENT", event: pageStartEv("nsk1") }, pageA(7));
+    await w.bg.send({ type: "ML_SESSION_EVENT", event: pageStartEv(runIdOf("nsk1")) }, pageA(7));
     await flush();
-    const key = pageKey(A, "nsk1");
+    const key = pageKey(A, runIdOf("nsk1"));
     const before = w.rows().get(key);
     assert.ok(before, "setup: origin A's own page session did not open");
     for (const [type, payload] of [["START_RUN", startReq(key).payload], ["RESUME_RUN", { runId: key, task: "again" }]]) {
@@ -213,28 +213,28 @@ test("a row from before the namespace, which has no origin on record, is no orig
 
 test("a sender that names no site cannot start a run, so no hosted run lacks an origin on record", T, async () => {
     const w = world();
-    for (const [type, payload] of [["START_RUN", startReq("nsv1").payload], ["RESUME_RUN", { runId: "nsv1", task: "again" }]]) {
+    for (const [type, payload] of [["START_RUN", startReq(runIdOf("nsv1")).payload], ["RESUME_RUN", { runId: runIdOf("nsv1"), task: "again" }]]) {
         for (const [label, sender] of [["a tab naming no URL", { tab: { id: 7 } }], ["the extension", EXT]]) {
             const got = await w.bg.send({ type, payload }, sender);
             assert.ok(got?.error, `${type} from ${label} was not refused: ${JSON.stringify(got)}`);
         }
     }
-    assert.equal(w.rows().get("nsv1"), undefined, "a row was opened under the id a refused start named");
-    await w.bg.send({ type: "ML_SESSION_EVENT", event: pageResultEv("nsv1") }, pageA(7));
+    assert.equal(w.rows().get(runIdOf("nsv1")), undefined, "a row was opened under the id a refused start named");
+    await w.bg.send({ type: "ML_SESSION_EVENT", event: pageResultEv(runIdOf("nsv1")) }, pageA(7));
     await flush();
-    assert.equal(w.rows().get("nsv1"), undefined, "an event opened a row under the id no start could register");
-    assert.ok(w.rows().get(pageKey(A, "nsv1")), "the event was not filed under the sender's own key");
+    assert.equal(w.rows().get(runIdOf("nsv1")), undefined, "an event opened a row under the id no start could register");
+    assert.ok(w.rows().get(pageKey(A, runIdOf("nsv1"))), "the event was not filed under the sender's own key");
 });
 
 // --- no answer says whether an id is elsewhere ----------------------------------------------------------------
 
 test("a hash another origin keeps under its key reads to a page exactly as an unknown id", T, async () => {
     const w = world();
-    await w.bg.send({ type: "ML_SESSION_EVENT", event: pageStartEv("nsq1") }, pageA(7));
+    await w.bg.send({ type: "ML_SESSION_EVENT", event: pageStartEv(runIdOf("nsq1")) }, pageA(7));
     await flush();
-    assert.ok(w.rows().get(pageKey(A, "nsq1")), "setup: origin A's own page session did not open");
-    const held = await w.bg.send({ type: "RESUME_RUN", payload: { runId: "nsq1", task: "again" } }, pageB(8));
-    const unknown = await w.bg.send({ type: "RESUME_RUN", payload: { runId: "nsq9", task: "again" } }, pageB(8));
+    assert.ok(w.rows().get(pageKey(A, runIdOf("nsq1"))), "setup: origin A's own page session did not open");
+    const held = await w.bg.send({ type: "RESUME_RUN", payload: { runId: runIdOf("nsq1"), task: "again" } }, pageB(8));
+    const unknown = await w.bg.send({ type: "RESUME_RUN", payload: { runId: runIdOf("nsq9"), task: "again" } }, pageB(8));
     assert.equal(JSON.stringify(held), JSON.stringify(unknown), `the id another origin holds and an unknown one read differently: ${JSON.stringify({ held, unknown })}`);
     assert.ok(held?.error, `a page resumed another origin's page session: ${JSON.stringify(held)}`);
 });
@@ -243,23 +243,23 @@ test("a hash another origin keeps under its key reads to a page exactly as an un
 
 test("a page's event sent ahead of another origin's START_RUN stays in the page's own namespace", T, async () => {
     const w = world();
-    await w.bg.send({ type: "ML_SESSION_EVENT", event: pageStartEv("nsx1", { task: "B-TASK" }) }, pageB(8));
-    await w.bg.send(startReq("nsx1"), pageA(7));
+    await w.bg.send({ type: "ML_SESSION_EVENT", event: pageStartEv(runIdOf("nsx1"), { task: "B-TASK" }) }, pageB(8));
+    await w.bg.send(startReq(runIdOf("nsx1")), pageA(7));
     await flush();
-    const keyB = pageKey(B, "nsx1");
+    const keyB = pageKey(B, runIdOf("nsx1"));
     assert.equal(w.rows().get(keyB)?.task, "B-TASK", "origin B's own event did not open its session under its key");
     assert.ok(!w.removed().includes(keyB), "origin A's start removed origin B's row");
-    const raw = w.rows().get("nsx1");
+    const raw = w.rows().get(runIdOf("nsx1"));
     assert.equal(raw?.origin, A, "the run's row is not filed as origin A's");
     assert.equal(raw?.task, "A-TASK", `origin B's event was refiled into origin A's run: ${JSON.stringify(raw?.task)}`);
 });
 
 test("a page's event naming a live run another origin started, on another tab, leaves the run's row as it was", T, async () => {
-    const r = await heldPageRun({ runId: "nsx2" });
-    const before = JSON.parse(JSON.stringify(r.rows().get("nsx2")));
-    await r.bg.send({ type: "ML_SESSION_EVENT", event: pageStartEv("nsx2", { task: "B-TASK" }) }, pageB(8));
+    const r = await heldPageRun({ runId: runIdOf("nsx2") });
+    const before = JSON.parse(JSON.stringify(r.rows().get(runIdOf("nsx2"))));
+    await r.bg.send({ type: "ML_SESSION_EVENT", event: pageStartEv(runIdOf("nsx2"), { task: "B-TASK" }) }, pageB(8));
     await flush();
-    const after = r.rows().get("nsx2");
+    const after = r.rows().get(runIdOf("nsx2"));
     assert.equal(after?.status, "running", "another tab's event ended the run the page started");
     assert.equal(after?.task, "A-TASK", "another tab's event rewrote the run's task");
     assert.equal(JSON.stringify(after), JSON.stringify(before), `another tab's event changed the run's row: ${JSON.stringify({ before, after })}`);
@@ -271,19 +271,19 @@ test("a page's event naming a live run another origin started, on another tab, l
 test("a payload's origin and rawHash fields change neither the key a page files under nor the run it starts", T, async () => {
     const w = world();
     const sent = { origin: B, originUrl: `${B}/`, rawHash: "PWNED", sender: pageB(8), task: "A-TASK" };
-    await w.bg.send({ type: "ML_SESSION_EVENT", event: pageStartEv("nsy1", sent) }, pageA(7));
+    await w.bg.send({ type: "ML_SESSION_EVENT", event: pageStartEv(runIdOf("nsy1"), sent) }, pageA(7));
     await flush();
-    const keyA = pageKey(A, "nsy1");
+    const keyA = pageKey(A, runIdOf("nsy1"));
     assert.equal(w.rows().get(keyA)?.origin, A, "the event was not filed under the sender's origin's key");
-    assert.equal(w.rows().get(pageKey(B, "nsy1")), undefined, "the event was filed under the origin its payload named");
+    assert.equal(w.rows().get(pageKey(B, runIdOf("nsy1"))), undefined, "the event was filed under the origin its payload named");
     assert.ok(!JSON.stringify(w.messages).includes("PWNED"), "a payload's rawHash reached the index's egress");
     // The payload's real `origin` field is the prompt origin (PromptOrigin: a surface), not a site: a page can send it,
     // and it must not move where the run or its row is filed either.
-    const r = await w.bg.send(startReq("nsy2", { origin: { surface: "chat", remote: true }, rawHash: "PWNED2" }), pageA(7));
+    const r = await w.bg.send(startReq(runIdOf("nsy2"), { origin: { surface: "chat", remote: true }, rawHash: "PWNED2" }), pageA(7));
     await flush();
     assert.ok(!r?.error, `origin A's start was refused: ${JSON.stringify(r?.error)}`);
-    assert.equal(w.rows().get("nsy2")?.origin, A, "the run's row is not filed as the sender origin's");
-    assert.equal(w.rows().get(pageKey(B, "nsy2")), undefined, "the run was filed under the origin its payload named");
+    assert.equal(w.rows().get(runIdOf("nsy2"))?.origin, A, "the run's row is not filed as the sender origin's");
+    assert.equal(w.rows().get(pageKey(B, runIdOf("nsy2"))), undefined, "the run was filed under the origin its payload named");
     assert.ok(!JSON.stringify(w.messages).includes("PWNED2"), "a payload's rawHash reached the index's egress");
 });
 

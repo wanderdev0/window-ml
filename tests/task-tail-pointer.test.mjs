@@ -12,7 +12,9 @@ import { createRequire } from "node:module";
 import { wireRun, wireCall, SITE } from "./ml-wire-harness.mjs";
 
 const require = createRequire(import.meta.url);
+const { runIdOf } = require("./helpers");
 const { PAGE_STARTED_TYPES } = require("../src/page-relay.ts");
+const PAGE_RUN = runIdOf("page-run");
 const { runAgentLoop } = await import("../src/agent/agent-loop.ts");
 const { TokenStore } = await import("../src/pointers/token-pipe.ts");
 
@@ -302,7 +304,7 @@ async function pageBuiltRun(name, args, answer) {
         },
     });
     const tool = { name, description: name, parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] };
-    void bg.send({ type: "START_RUN", payload: { runId: "page-run", task: "do it", systemPrompt: "sys", tools: [tool], model: "m", think: null, maxSteps: 5, surface: "off", toolTokens: true, autoApprovePython: true,
+    void bg.send({ type: "START_RUN", payload: { runId: PAGE_RUN, task: "do it", systemPrompt: "sys", tools: [tool], model: "m", think: null, maxSteps: 5, surface: "off", toolTokens: true, autoApprovePython: true,
         rebuild: { toolNames: [name], model: "m", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: false } } },
         { tab: { id: PAGE.id, url: PAGE.url }, url: PAGE.url, frameId: 0 });
     for (let i = 0; i < 3000 && bodies.length < 2; i++) {

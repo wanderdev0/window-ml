@@ -23,6 +23,7 @@ export type { AskState, StepAsk };
 import { pendingApprovals, rejudgeApproval, type PendingApprovalDescriptor } from "./sw-consent";
 import type { PolicyConsumer } from "./sw-policies";
 import { recordRunLog, runLog } from "./sw-run-log";
+import { recordHousekeeping } from "./sw-housekeeping";
 import { flatDetail } from "../log/run-log";
 import { forStored } from "./sw-scrub";
 import { endedAsksSettled, noteTaskAsk, settleEndedAsksWith, onTaskEnd, storedTaskAsksLeft, takeReadTaskAsks, taskEndDecided, hydrateTasks, storableCell, taskCellOf, taskRowsOf, type StoredTaskAsk, type TaskEndKind } from "./sw-tasks";
@@ -763,7 +764,8 @@ function settleStored(runId: string, taken: StoredTaskAsk[]): number {
  * Settle stored asks on rows that have ended, hosted or not, each once: an ask a record already names (an earlier
  * worker's settle that died before its clear) is skipped. The records are flushed before this answers, so the caller
  * clears the asks only once their records are kept. It never rejects: a run-log read that fails counts as no record yet,
- * and a write that fails loses only the records (the ring's flush never rejects).
+ * and a write that fails loses only the records (the ring's flush never rejects). Each of the two failures leaves one
+ * `warn` housekeeping line with the run's id, and nothing else: an approved page reads the line, without the id.
  * @param runId the run
  * @param taken what was taken
  * @returns how many were settled now
@@ -771,10 +773,16 @@ function settleStored(runId: string, taken: StoredTaskAsk[]): number {
 async function settleEndedStored(runId: string, taken: StoredTaskAsk[]): Promise<number> {
     // A failed read counts as none recorded yet: the asks are off their rows already, so each still ends, its event sent
     // (a second ended copy of one ask is possible after it, and the card keeps one).
-    const done = new Set((await runLog.forRun(runId).catch(() => [])).filter((e) => e.subsystem === "consent" && e.kind === "task-ask" && e.reason === "ended").map((e) => flatDetail(e)?.ask).filter((a): a is string => typeof a === "string"));
+    let unread = false;
+    const done = new Set((await runLog.forRun(runId).catch(() => { unread = true; return []; })).filter((e) => e.subsystem === "consent" && e.kind === "task-ask" && e.reason === "ended").map((e) => flatDetail(e)?.ask).filter((a): a is string => typeof a === "string"));
     const fresh = taken.filter((x) => !done.has(x.ask.id));
     settleStored(runId, fresh);
-    await runLog.flush();
+    // This flush's answer covers the records just made: they are recorded and it is asked in one turn, so no timer or
+    // message can take the batch in between, and the surfaces the ended events go to do not read the run log.
+    const written = await runLog.flush();
+    const note = (kind: string): void => { if (fresh.length) recordHousekeeping({ level: "warn", subsystem: "run-log", kind, key: runId }); };
+    if (unread) note("settle-read-failed");
+    if (!written) note("settle-write-failed");
     return fresh.length;
 }
 

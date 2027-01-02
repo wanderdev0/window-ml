@@ -310,7 +310,7 @@ function TokBlock({ node, label, tip, name, onJump }: { node: ComponentChildren;
     const railed = focusMode.value;
     const unfold = (): void => { cancel(); leave.close(() => { setOpening(true); setFolded(false); }); };
     if (railed && folded) {
-        return <span ref={ref} class={`tok-ref tok-block tok-folded${leave.closing ? " leaving" : ""}`} role="button" tabIndex={0} aria-expanded="false"
+        return <span ref={ref} class={`tok-ref tok-block tok-folded${leave.closing ? " leaving" : ""}`} role="button" tabIndex={0} aria-expanded={leave.closing}
             onClick={(e) => { e.stopPropagation(); unfold(); }} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); unfold(); } }}
             {...cursorTipOn("Show this output again")}>
             {/* The rail is the same line the open embed has, so it answers the pointer the same way. It is not a control

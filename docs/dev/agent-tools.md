@@ -488,7 +488,8 @@ validated as NOTHING AT ALL, which is how `python_exec`'s `tables` — declared
 null in silence. A built-in shipping a complex schema is no longer hypothetical,
 so reach for ajv only if one ships something this can't express.
 An approval-gated call also carries `approval` (`"readonly"` = auto-approved via
-the read-only interpreter · `"user"` = you approved · `"denied"` = you rejected),
+the read-only interpreter · `"user"` = you approved · `"denied"` = you or the approvals channel rejected · `"refused"` = the call did not run and
+no person's Deny decided it),
 shown as a green/red **provenance badge** + a matching left-border outline on the
 step. That badge is the slot a future interactive-approval control resolves into.
 

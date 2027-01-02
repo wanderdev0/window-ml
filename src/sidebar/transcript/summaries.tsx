@@ -55,7 +55,7 @@ export function CodeExplain({ hash, seq, lang, code, result }: { hash: string; s
     const summary = codeSummaries.get(stepKey(hash, seq));
     if (summary) return <div class="step-explain ml-reveal" data-rev={rv}><span class="step-explain-ic" aria-hidden="true">💡</span><span>{summary}</span></div>;
     if (!code.trim()) return null;
-    return <button class="step-explain-btn" data-rev={rv} onClick={() => fetchCodeSummary(hash, seq, lang, code, result)}>💡 Explain this {lang === "python" ? "Python" : "JavaScript"}</button>;
+    return <button class="step-explain-btn" data-discloses data-rev={rv} onClick={() => fetchCodeSummary(hash, seq, lang, code, result)}>💡 Explain this {lang === "python" ? "Python" : "JavaScript"}</button>;
 }
 // ---------------------------------------------------------------- line notes
 // The "Explain" affordance on a rendered code block: a utility model annotates the interesting LINES and

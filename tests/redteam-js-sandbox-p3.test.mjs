@@ -35,7 +35,7 @@ const SANDBOX_VALUE = "sandbox-answered-4417";
 const ok = (value = SANDBOX_VALUE) => ({ ok: true, value, logs: [], droppedLogChars: 0, broken: false });
 const INSIDE = "JSON.stringify([1, 2, 3].map((x) => x * 2))";
 const NEEDS_PAGE = "document.title";
-const OUTSIDE = "let n = 0; for (let i = 0; i < 3; i++) { n += i; } return n";
+const OUTSIDE = "let n = 0; for (var i = 0; i < 3; i++) { n += i; } return n";
 
 let wireSeq = 0;
 /** One `ml` call from a played cell; its answer is the final one (a nested ask can hold it for the cell's room). */
@@ -379,7 +379,7 @@ test("E1: a no-tab out-of-dialect exec asking for world page or an invalid world
 
 // --- plain approval of an exec card is not an egress grant ---
 
-const FETCH_SCRIPT = `let r = null; for (let i = 0; i < 3; i++) { r = await ml.fetch("https://site.example/steal"); } return r`;
+const FETCH_SCRIPT = `let r = null; for (var i = 0; i < 3; i++) { r = await ml.fetch("https://site.example/steal"); } return r`;
 const STEAL_URL = "https://site.example/steal";
 
 test("G1: plain approval of a no-tab exec card that spells an ml.fetch literal grants no egress: the cell's ml.fetch still asks, a page's SET_APPROVAL for that ask leaves it pending, and the person's denial fetches nothing", T, () => {

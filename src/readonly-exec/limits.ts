@@ -42,6 +42,19 @@ export class NeedsPage extends NotInDialect {}
  *  which on a run that was NOT stopped (a page forging the stop) asks the human. */
 export class Stopped extends NotInDialect {}
 
+/** How long a survey waits, in all, for values of its own: one figure for the worker, the page and a page-built run. The
+ *  time an `ml` call takes is not counted (docs/dev/readonly-exec.md, "Halting"). */
+export const SURVEY_WAIT_MS = 120_000;
+
+/** What a survey that spent its waiting time did, in words: the figure is the limit it had. */
+export const waitedOutText = (ms: number): string => `waited ${ms / 1000} s in all for values that did not arrive`;
+
+/** The survey spent its waiting time: the driver stops resuming the script, as for {@link Stopped}, and the call asks the person. */
+export class WaitedOut extends NotInDialect {
+    /** @param ms the time it had, in all */
+    constructor(ms: number) { super(`the script ${waitedOutText(ms)}`, { name: "await" }); }
+}
+
 /** Why a script was stopped by a RESOURCE bound, which is not a refusal. `steps`: the step budget is spent; `steps-left`:
  *  a step that would not fit in what is left of it; `string` and `collection`: a value over {@link MAX_STRING} or
  *  {@link MAX_COLLECTION}; `expanded` and `expanded-chars`: a walk over {@link MAX_EXPANDED} or {@link MAX_EXPANDED_CHARS};
@@ -90,7 +103,7 @@ function stopText(kind: StopKind, o: { budget?: number; left?: number; shell?: b
         case "expanded-chars": return `Stopped: the script used a value whose strings expand to over ${num(MAX_EXPANDED_CHARS)} characters, the most one step may walk, ${KEPT}. Narrow the selection or work in pieces.`;
         case "cells": return `Stopped: the script read over ${num(MAX_STORED_CELLS)} cells of stored tables, the most one script may read, ${KEPT}. Read fewer rows or columns, or work in pieces.`;
         case "depth": return `Stopped: the script's own functions nested past the depth limit (${MAX_CALL_DEPTH} calls) ${KEPT}. Write the recursion as a loop.`;
-        case "loop": return "Not run: the loop has a test that is always true and no `return` in its body, so it never ends. Add a `return` or give it a test that can turn false.";
+        case "loop": return "Not run: the loop has no test, or one that is always true, and no `return` or `break` in its body, so it never ends. Add one, or give it a test that can turn false.";
     }
 }
 
@@ -139,8 +152,8 @@ export const EMBED_CALL_INPUTS = 512;
 export const MAX_STRING = 10_000_000;
 
 /** How deep calls may nest. Recursion is allowed, the way `ml.range` allows a loop: bounded. Deep enough to walk
- *  any real DOM or JSON tree, and far below where the JS stack itself would overflow, so the cap is what stops a
- *  runaway rather than a RangeError a dialect `try` could catch. */
+ *  any real DOM or JSON tree. The engine's own stack limit can end a runaway recursion first, as a RangeError a script's
+ *  `catch` can catch; the step budget ends the script either way. */
 export const MAX_CALL_DEPTH = 256;
 
 /** Characters of pipe INPUT that cost one step. `ml.pipe` is one host call doing work proportional to its input, which

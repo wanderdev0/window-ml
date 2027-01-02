@@ -3,7 +3,7 @@
 // placeholder values; and the page's URL state (src/gallery/gallery-url.ts). docs/spec/COMPONENT_GALLERY.md.
 import { test } from "node:test";
 import assert from "node:assert";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -173,6 +173,40 @@ test("the theme toggle drives the code theme too: dark code blocks under dark, l
         assert.deepStrictEqual([dt, lt], ["dark", "light"]);
         assert.ok(dbg && lbg && dbg !== lbg, `--code-bg is ${JSON.stringify(dbg)} under dark and ${JSON.stringify(lbg)} under light: the code theme did not follow the gallery's theme`);
     } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("--theme system follows --color-scheme, on shot and on flow", { skip: !HAVE_BROWSER && "no Playwright Chromium here (the gallery CI job runs it)" }, () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "gallery-scheme-"));
+    try {
+        const file = path.join(dir, "nothing.mjs");
+        writeFileSync(file, "export default async () => {};\n");
+        const probe = (cmd, ...flags) => {
+            const r = execFileSync("node", ["scripts/gallery.mjs", cmd, "DiffLines", ...flags, ...(cmd === "flow" ? ["--file", file] : []), "--out", path.join(dir, "shot.png"),
+                "--eval", "[document.documentElement.dataset.theme, getComputedStyle(document.documentElement).getPropertyValue('--code-bg').trim()]"],
+            { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 180_000 });
+            return JSON.parse(/^eval: (.*)$/m.exec(r)[1]);
+        };
+        // What each fixed theme draws, so "follows" means the whole pair and not only that the two differ.
+        const dark = probe("shot", "--theme", "dark"), light = probe("shot", "--theme", "light");
+        assert.notDeepStrictEqual(dark, light);
+        for (const cmd of ["shot", "flow"]) {
+            assert.deepStrictEqual(probe(cmd, "--theme", "system", "--color-scheme", "dark"), dark, `${cmd}: system under a dark scheme`);
+            assert.deepStrictEqual(probe(cmd, "--theme", "system", "--color-scheme", "light"), light, `${cmd}: system under a light scheme`);
+        }
+        assert.deepStrictEqual(probe("shot", "--theme", "system"), light, "the scheme is light when the flag is left out");
+        assert.deepStrictEqual(probe("shot", "--theme", "light", "--color-scheme", "dark"), light, "a fixed theme does not follow the scheme");
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("--color-scheme takes light or dark and nothing else", () => {
+    for (const cmd of ["shot", "flow"]) for (const bad of [["--color-scheme", "sepia"], ["--color-scheme"], ["--color-scheme", "--page"]]) {
+        // An id no entry has and a flow file that is not there: the refusal comes before either is looked at.
+        const file = path.join(tmpdir(), "gallery-no-such-flow.mjs");
+        const r = spawnSync("node", ["scripts/gallery.mjs", cmd, "NoSuchEntry", "--file", file, ...bad], { cwd: ROOT, encoding: "utf8", timeout: 60_000 });
+        assert.strictEqual(r.status, 2, `${cmd} ${bad.join(" ")}: ${r.stderr}`);
+        assert.match(r.stderr, /--color-scheme takes light or dark/);
+        assert.strictEqual(existsSync(file), false, "a refused flow writes no template");
+    }
 });
 
 // Text meant to be in the code font and drawn in the BROWSER's `monospace` instead, two ways. A `<code>` with no family

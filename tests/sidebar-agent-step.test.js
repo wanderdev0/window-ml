@@ -225,6 +225,24 @@ test("pointer macro: the underline wraps EXACTLY the expanded call, not the code
     assert.match(pop.textContent, /@tool:a39f599/);
 });
 
+test("an expanded pointer's tip reads the same with line numbers on and off, the pointer in it as code", async () => {
+    const from = "@tool:a39f599", text = `const a = ml.dereference("${from}");\nreturn a`, start = text.indexOf("ml.");
+    const marks = [{ start, end: text.indexOf(";"), from }];
+    for (const numbered of [false, true]) {
+        const w = await loadSidebarWorld({ sync: { ml_debug_codelines: numbered }, local: { ml_debug_codelines: numbered } });
+        await w.dispatch(agentStart("ep2", "expand"));
+        await w.dispatch(agentStep("ep2", 1, { seq: 1, tool: "exec", arguments: { js: text }, result: "1", renderIn: { type: "code", text, lang: "javascript", marks } }));
+        w.shadow.querySelector(".row").click();
+        await w.tick();
+        w.shadow.querySelector('[data-astep-seq="1"] .astep-head').click();
+        await w.tick();
+        const step = w.shadow.querySelector('[data-astep-seq="1"]'), pop = step.querySelector(".expanded .tt-pop");
+        assert.equal(step.querySelectorAll(".lno").length > 0, numbered, "the gutter is drawn when it is on");
+        assert.equal(pop.textContent, `Expanded from ${from}`, `line numbers ${numbered}`);
+        assert.equal(pop.querySelector("code")?.textContent, from, `line numbers ${numbered}`);
+    }
+});
+
 test("fetch_url step: the rendered In shows a clean verb + URL line, NOT a raw JSON dump of the descriptor", async () => {
     const w = await loadSidebarWorld();
     const url = "https://raw.githubusercontent.com/SideStore/anisette-servers/main/servers.json";
@@ -611,6 +629,44 @@ test("agent tool steps carry an approval provenance badge (auto/user green, deni
     assert.match(steps[3].querySelector(".appr.skip").textContent, /skipped/);
     assert.ok(steps[3].classList.contains("appr-skip"), "skipped step marks provenance (badge carries it)");
     sameNodeLoose(steps[3].querySelector(".appr.yes, .appr.no"), null, "skipped is neither approved nor denied");
+});
+
+test("a refused step's badge says refused, not by you; a stored `denied` one still says Denied by you", async () => {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart("apr", "run"));
+    await w.dispatch(agentStep("apr", 1, { tool: "exec", arguments: { js: "1" }, result: "Denied by the user.", approval: "denied" }));
+    await w.dispatch(agentStep("apr", 2, { tool: "exec", arguments: { js: "2" }, result: "Refused by the policy.", approval: "refused" }));
+    await w.dispatch(agentResult("apr", "done", 2));
+    w.shadow.querySelector(".row").click();
+    await w.tick();
+
+    const [denied, refused] = [...w.shadow.querySelectorAll(".astep.tool")];
+    assert.equal(denied.querySelector(".appr.no").textContent, "denied");
+    assert.equal(denied.querySelector(".appr-denied .tt-pop").textContent, "Denied by you.");
+    assert.equal(refused.querySelector(".appr.no").textContent, "refused");
+    assert.equal(refused.querySelector(".appr-refused .tt-pop").textContent, "Refused, not by you: the result says by what.");
+    assert.ok(refused.classList.contains("appr-no"), "the row is marked as a denied one is");
+});
+
+test("a refused step's dot is the error one and does not say it succeeded, as a denied one's is", async () => {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart("apd", "run"));
+    const policy = 'Refused by the policy "no way", without asking.';
+    await w.dispatch(agentStep("apd", 1, { tool: "exec", arguments: { js: "1" }, result: "Denied by the user.", approval: "denied" }));
+    await w.dispatch(agentStep("apd", 2, { tool: "exec", arguments: { js: "2" }, result: policy, approval: "refused" }));
+    await w.dispatch(agentStep("apd", 3, { tool: "exec", arguments: { js: "3" }, result: policy, approval: "denied" }));
+    await w.dispatch(agentResult("apd", "done", 3));
+    w.shadow.querySelector(".row").click();
+    await w.tick();
+
+    const steps = [...w.shadow.querySelectorAll(".astep.tool")];
+    assert.equal(steps.length, 3);
+    for (const [i, who] of ["a card's Deny", "a refusal", "a refusal stored as `denied`"].entries()) {
+        const dot = steps[i].querySelector(".astep-head-row .dot, .dot");
+        assert.ok(dot.classList.contains("err"), `${who}: ${dot.className}`);
+        const tip = dot.closest(".tt, .dot-btn").querySelector(".dot-tip-line").textContent;
+        assert.equal(tip, "Failed — see the error in the turn.", who);
+    }
 });
 
 test("agent content is plain prose (no status dot); a failed tool call shows an err dot", async () => {

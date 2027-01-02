@@ -71,11 +71,11 @@ test("a cell that trips the step budget reports the whole budget spent, and stop
 
 // --- the refusal names what it refused, as a field, never as text to parse ---
 
-test("a refused construct carries its name: an undeclared name, a C-style for, a refused method, a denied property", async () => {
+test("a refused construct carries its name: an undeclared name, a `for…in`, a refused method, a denied property", async () => {
     const name = async (code, d = null) => { try { await evalReadonly(code, d, {}, undefined, d ? {} : { realm: "worker" }); } catch (e) { return [e.constructor.name, e.refusedName]; } return null; };
     // `while` is in the dialect since #2136; a name nothing declares is still refused as Denied, with that name.
     assert.deepEqual(await name("return undeclaredThing"), ["Denied", "undeclaredThing"]);
-    assert.deepEqual(await name("for (let i = 0; i < 3; i++) {}"), ["NotInDialect", "for"]);
+    assert.deepEqual(await name("for (const k in {}) {}"), ["NotInDialect", "in"]);
     assert.deepEqual(await name(`document.querySelector("p").click()`, doc()), ["NotInDialect", "click"]);
     assert.deepEqual(await name(`return [].constructor`), ["Denied", "constructor"]);
 });
@@ -181,7 +181,7 @@ async function jsFacts(args) {
 }
 
 test("JS not-in-dialect: a construct the dialect does not have, with its name", async () => {
-    assert.deepEqual((await jsFacts({ js: "for (let i = 0; i < 3; i++) {}" })).why, { kind: "not-in-dialect", name: "for" });
+    assert.deepEqual((await jsFacts({ js: "for (const k in {}) {}" })).why, { kind: "not-in-dialect", name: "in" });
 });
 
 test("JS denied: an operation the dialect refuses on a value, with its name", async () => {

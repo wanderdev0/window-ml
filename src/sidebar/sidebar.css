@@ -3454,17 +3454,17 @@ html[data-surface="card"] .appr-btn.no:hover {
 .card-work-trace .astep.tool { border-left: none; padding-left: 0; margin: 5px 0; }
 .card-work-trace .astep .tool-name { color: var(--fg); }
 /* Hide the noisy auto-approved/skipped badges; keep the HUMAN decisions as a small round icon
-   (green ✓ approved / red ✕ denied), explained on hover. */
+   (green ✓ approved / red ✕ denied or refused), explained on hover. */
 .card-work-trace .appr-badge { display: none; }
-.card-work-trace .appr-user, .card-work-trace .appr-denied { display: inline-flex; }
-.card-work-trace .appr-user .appr, .card-work-trace .appr-denied .appr {
+.card-work-trace .appr-user, .card-work-trace .appr-denied, .card-work-trace .appr-refused { display: inline-flex; }
+.card-work-trace .appr-user .appr, .card-work-trace .appr-denied .appr, .card-work-trace .appr-refused .appr {
     width: 15px; height: 15px; padding: 0; border-radius: 50%; font-size: 0; line-height: 0;
     background: transparent; border: 1.5px solid;   /* OUTLINED ring — contrasts better than a filled blob */
     display: inline-flex; align-items: center; justify-content: center; }
 .card-work-trace .appr-user .appr { border-color: var(--ok); }
-.card-work-trace .appr-denied .appr { border-color: var(--err); }
+.card-work-trace .appr-denied .appr, .card-work-trace .appr-refused .appr { border-color: var(--err); }
 .card-work-trace .appr-user .appr::before { content: "✓"; font: 800 8px/1 system-ui, sans-serif; color: var(--ok); }
-.card-work-trace .appr-denied .appr::before { content: "✕"; font: 800 7px/1 system-ui, sans-serif; color: var(--err); }
+.card-work-trace .appr-denied .appr::before, .card-work-trace .appr-refused .appr::before { content: "✕"; font: 800 7px/1 system-ui, sans-serif; color: var(--err); }
 /* On-demand "Explain this Python/JS" affordance in the Show-work trace. */
 .step-explain-btn { margin-top: 5px; background: transparent; border: 1px dashed var(--border); border-radius: 6px;
     color: var(--fg-dim); font: inherit; font-size: .88em; padding: 3px 9px; cursor: pointer; }
@@ -3798,6 +3798,9 @@ html[data-focus] .action-verb { font-weight: 500; }
 /* The room under such a form. */
 .pol-add { margin-bottom: 10px; }
 .pol-add select { align-self: flex-start; max-width: 100%; font-size: 0.9em; padding: 2px 4px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--fg); }
+/* The line over the manifest add form's JSON: its name, and the button that swaps tree and source at the right end. */
+.man-json-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.man-json-head .perm-label { margin-top: 0; }
 /* One session's run policies, under its hash. */
 .pol-run { margin-top: 8px; }
 /* The one-time notice that the self-approval list moved from hosts to origins, with its Dismiss. */

@@ -120,20 +120,21 @@ test("a cancel of the cell's task is thrown in where the cell waits, once, and t
     assert.match((await same("import asyncio\nasyncio.get_running_loop().call_later(.002, asyncio.current_task().cancel)\nawait asyncio.sleep(1)")).err, /CancelledError/);
 });
 
-/** One cell with a Stop written the way the offscreen document writes it, when the cell calls `press()`. */
+/** One cell with a Stop written the way the offscreen document writes it, when the cell first calls `press()`. */
 async function stoppedCell(code, driven) {
     const flag = new Int32Array(new SharedArrayBuffer(8));
     py.setInterruptBuffer(flag);
-    try { return await run(code, driven, [], (ns) => ns.set("press", () => { Atomics.store(flag, 0, 2); })); }
+    let pressed = false;
+    try { return await run(code, driven, [], (ns) => ns.set("press", () => { if (!pressed) Atomics.store(flag, 0, 2); pressed = true; })); }
     finally { Atomics.store(flag, 0, 0); py.setInterruptBuffer(undefined); }
 }
 
 test("a Stop is the same KeyboardInterrupt with the driver, its whole text included, and a cell that catches it goes on as before", { skip }, async () => {
-    // The spin is one line: the interpreter looks at the flag once in many turns, so only one line can be named.
-    const spin = "    while True: pass";
+    // The press and the spin are one line: the interpreter looks at the flag once in many turns, so only one line can be named.
+    const spin = "    while True: press()";
     for (const [code, want] of [
-        [`import asyncio\nasync def f():\n    await asyncio.sleep(0)\n    press()\n${spin}\nawait f()`, /KeyboardInterrupt/],
-        [`import asyncio\nawait asyncio.sleep(0)\ntry:\n    press()\n${spin}\nexcept KeyboardInterrupt:\n    print('caught')\nfinally:\n    print('finally')\nawait asyncio.sleep(0)\nreturn 'after'`, null],
+        [`import asyncio\nasync def f():\n    await asyncio.sleep(0)\n${spin}\nawait f()`, /KeyboardInterrupt/],
+        [`import asyncio\nawait asyncio.sleep(0)\ntry:\n${spin}\nexcept KeyboardInterrupt:\n    print('caught')\nfinally:\n    print('finally')\nawait asyncio.sleep(0)\nreturn 'after'`, null],
     ]) {
         const a = await stoppedCell(code, true), b = await stoppedCell(code, false);
         assert.deepEqual([a.value, a.out, a.err], [b.value, b.out, b.err], code);

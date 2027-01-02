@@ -166,7 +166,7 @@ const OUTCOMES = {
     answered: exec("JSON.stringify([1, 2, 3].map((x) => x * 2))"),
     namesDocument: exec("document.title"),
     readsPage: exec("document.querySelectorAll('a').length"),
-    outsideDialect: exec("let n = 0; for (let i = 0; i < 3; i++) { n += i; } n"),
+    outsideDialect: exec("let n = 0; for (var i = 0; i < 3; i++) { n += i; } n"),
     notReadonly: exec("JSON.parse = null"),
     mutates: exec("document.body.remove()"),
     worldPage: exec("1 + 1", "page"),
@@ -479,7 +479,7 @@ test("RED TEAM: a denied out-of-dialect script that holds a registered secret le
     // placed where a reason, a card or an echo would have carried it (a token, an identifier, a string, a for-head), and
     // the model must read no prefix of it, with nothing reaching a tab or the sandbox.
     const VALUE = "Zq9SecretValue7731";
-    const scripts = [`1 ${VALUE}`, `for (${VALUE} in x) {}`, `JSON.parse = null; return "${VALUE}"`, `let ${VALUE} = 0; for (let i = 0; i < 3; i++) { ${VALUE} += i; } return ${VALUE}`, `return eval("${VALUE}")`];
+    const scripts = [`1 ${VALUE}`, `for (${VALUE} in x) {}`, `JSON.parse = null; return "${VALUE}"`, `let ${VALUE} = 0; for (var i = 0; i < 3; i++) { ${VALUE} += i; } return ${VALUE}`, `return eval("${VALUE}")`];
     const r = await run({ local: { ml_secret_registry: [{ name: "ACME_TOKEN", value: VALUE }] }, gates: DENY, calls: scripts.map((js) => exec(js)) });
     const out = r.results();
     assert.equal(out.length, scripts.length, "every exec answered");

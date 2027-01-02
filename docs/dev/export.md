@@ -80,7 +80,9 @@ and the print document.
 | elements inside one another | 400 | |
 
 On screen, a formula wider than the text scrolls sideways: one on its own lines as a whole, and one inside a sentence by
-each piece KaTeX does not break across lines (`.tex-piece`), so its line breaks stay. The print document gives the boxes no style.
+each piece KaTeX does not break across lines (`.tex-piece`), so its line breaks stay. The print document gives the
+pieces no style. A formula that stands on its own in the print document is drawn inside its own block. A part too wide
+for the line is cut at the text's edge.
 
 A formula may define commands with `\newcommand`, `\renewcommand`, `\providecommand`, `\DeclareMathOperator` (also starred)
 or a plain `\def`; one defined outside every group holds for the later formulas of the same reply. MathJax, in Jupyter and
@@ -101,10 +103,14 @@ Nothing typeset is kept: every update of a streaming reply typesets all of its f
 only for the blocks it replaces, those whose HTML changed or whose words are still fading in (`drawBlocks`,
 streaming-md.tsx).
 
-A cited formula is typeset: in the sentence when it is plain, and otherwise in a paragraph of its own. It is typeset only
-when every character is printable ASCII, so `x − y` with a typographic minus is shown as code. And one that Markdown
-could read as something else is a code block too (`citedMath`): it holds a character Markdown acts on, an address, a
-link's shape, a space at either end, or two underscores that stand as emphasis would, as in `\hat{x}_{1} + \hat{y}_{2}`.
+A cited formula stands in the sentence, as `$…$`, when it is plain (`standsInSentence`) and ASCII, also where it is
+the whole paragraph: the sidebar draws that one at display size, and the export does not, since no rule of Markdown's
+reads the `$…$` of a plain value and a `math` block for `x` is noise. Every other one stands on its own: in the
+Markdown file as a `math` code block holding its source byte for byte, which GitHub typesets and any other reader
+shows as the source, and in the print document as the typesetter's HTML, where a wide one breaks between its parts. No
+rule of Markdown's reads either, so what a formula holds does not matter. One the typesetter refuses is the value as
+code: in the sentence when it is plain, such as `a_b_c`, and in a code block of its own otherwise. The formulas one
+answer cites share the limits of a reply, and a command one defines does not hold in another (`typesetter(true)`).
 
 `tests/export-outside.test.mjs` has a row for each place and shape.
 The rows read the Markdown file with `marked` and with GitHub's own reader, cmark-gfm (`npm run fetch-gfm-reader`; the rows
@@ -293,11 +299,22 @@ model)", then a sentence that the result was not waited for, then the model's te
 accepts more, so `x-schemaVersion` stays 1. Where output was skipped because it came too fast, the 6,144 characters after
 the gap are not kept, as in a task's output, and the gap line counts them. `tests/stopped-call-step.test.mjs`.
 
+**Schema widening, 2027-01-01 (no version bump).** `ExportStep.approval` takes a new value, `refused`: the call did not
+run and no person's Deny decided it (a policy, an unattended run, or the extension itself); `denied` is a person's or the
+approvals channel's answer. The Markdown/PDF export writes `refused (not by the user)`. In a run stored before, a refusal
+reads `denied` and cannot be told apart from a person's Deny. It only accepts more, so `x-schemaVersion` stays 1.
+`tests/refused-approval.test.mjs`.
+
 **Schema widening, 2027-01-01 (no version bump).** `ExportStep.askWhy.at` (`{line, col?, endLine?, endCol?}`) is new and
 optional: where the code stands that the read-only dialect refused, in the cell's own text, for the cause `outside-dialect`
 alone. Absent when it is not known, when its shape is not right, and on every step stored before it. The Markdown/PDF
 export prints no reason for an ask, so it gives no line. It only accepts more, so `x-schemaVersion` stays 1. What the
 numbers count: `docs/spec/CELL_FACTS.md`, "Where the refusal is". `tests/export.test.mjs`.
+
+**Schema widening, 2027-01-02 (no version bump).** `ExportStep.cell.why.kind` takes two new values: `waited`, the cell
+spent its waiting time on values that did not arrive, and `no-answer`, the page the cell was sent to did not answer in
+time. Either way the call asked. The run log's `cell` takes them too. It only accepts more, so
+`x-schemaVersion` stays 1. `tests/readonly-wait-legs.test.mjs`.
 
 **A code card's note.** The Markdown/PDF export writes it after the code as a `Note:` block of plain text, never markdown, since it can hold text from outside; a proposal of several rules writes each rule's code with its own note under it. The reason on a `change_setting` card and on a `propose_files_rule` card is written the same way, with the card's other sentences and paths.
 
@@ -324,6 +341,10 @@ rate includes the network; that whole matrix (openai/ollama x streamed/not) is p
 `/ollama/api/chat` NDJSON route because only the OpenAI one had ever been exercised end to end.
 
 ## What the model saw, and which artifact to reach for
+
+**A limit: the exports carry code as the model sent it, unmarked.** The Markdown export writes the characters themselves, so a
+viewer may draw direction and control characters its own way; the JSON export is the exact record. The Markdown export's In
+block is reflowed only under the rule in output-and-code.md ("The JavaScript drawn for a script"), and its raw args never are.
 
 **RULE — the log/export ALWAYS carries what the MODEL actually saw.** The exports (Markdown +
 PDF) and the DevTools/debug log exist for DEBUGGABILITY: there must ALWAYS be a view of the raw

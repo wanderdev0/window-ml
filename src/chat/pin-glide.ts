@@ -19,7 +19,7 @@ export const easeOut = (x: number): number => 1 - (1 - Math.min(1, Math.max(0, x
 export const glides = (delta: number, clientHeight: number): boolean => delta > 0 && delta <= clientHeight / 2;
 
 /** A follower for one scroller: `follow()` brings it to its bottom, gliding when the distance is small; `stop()`
- *  abandons a glide in flight (the reader took over). */
+ *  abandons a glide in flight (the reader took over, or a pointer went down) and says whether there was one. */
 export function pinGlide(el: HTMLElement, opts: { reduced?: () => boolean; still?: () => boolean; raf?: (f: FrameRequestCallback) => number; caf?: (id: number) => void; now?: () => number } = {}) {
     const raf = opts.raf ?? ((f: FrameRequestCallback) => requestAnimationFrame(f));
     const caf = opts.caf ?? ((id: number) => cancelAnimationFrame(id));
@@ -48,7 +48,7 @@ export function pinGlide(el: HTMLElement, opts: { reduced?: () => boolean; still
             start = now();
             if (!frame) frame = raf(step);
         },
-        stop(): void { if (frame) caf(frame); frame = 0; },
+        stop(): boolean { const was = frame !== 0; if (was) caf(frame); frame = 0; return was; },
     };
 }
 
@@ -59,3 +59,25 @@ export function pinGlide(el: HTMLElement, opts: { reduced?: () => boolean; still
  * when the result arrived read the click as someone leaving the bottom and the follow stopped there.
  */
 export const keepsFollow = (target: Element | null | undefined): boolean => !!target?.closest(".astep.pending, .astep-approve");
+
+/**
+ * Whether a press OPENED something, asked of the pressed control itself: call it AT the press (before the activation),
+ * and call what it returns once the click has been drawn. A control says its state with `aria-expanded`, as a
+ * `<summary>` of a `<details>`, or, for one whose press only ever adds content, with `data-discloses`. Null for a press on
+ * anything else: a link, plain text, a control of a popup (`aria-haspopup`), which covers the transcript and grows
+ * nothing. Never judged by height: a link can sit in the reply that is streaming.
+ */
+export function watchOpen(target: Element | null | undefined): (() => boolean) | null {
+    const control = target?.closest("[aria-expanded], [data-discloses], summary");
+    if (!control || control.hasAttribute("aria-haspopup")) return null;
+    if (control.hasAttribute("data-discloses")) {
+        // It has no state to read, so its click is what opened something: a press released off it opens nothing.
+        let clicked = false;
+        control.addEventListener("click", () => { clicked = true; }, { once: true });
+        return () => clicked;
+    }
+    const details = control.tagName === "SUMMARY" ? control.parentElement as HTMLDetailsElement : null;
+    const isOpen = (): boolean => details ? details.open : control.getAttribute("aria-expanded") === "true";
+    // A closed control that has left the page was replaced by what it opened (a folded output).
+    return isOpen() ? () => false : () => !control.isConnected || isOpen();
+}

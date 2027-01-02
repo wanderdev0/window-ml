@@ -12,7 +12,7 @@ import assert from "node:assert";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground, pageKey } = require("./helpers");
+const { jsonResponse, loadBackground, pageKey, runIdOf } = require("./helpers");
 
 const SITE = "https://site.example/page";
 const EXT_PAGE = { url: "chrome-extension://test/chat.html" };
@@ -84,66 +84,66 @@ function world({ hold = false } = {}) {
     const startRun = (tab, runId, over) => Promise.race([bg.send({ type: "START_RUN", payload: startPayload(runId, over) }, approvedOn(tab)), new Promise((r) => setTimeout(() => r({ timeout: true }), 3000))]);
     return { bg, port, send, waitFor, rows, everRow, startRun, workerRun, release: () => release() };
 }
-const parentOnTab7 = async (w, hash = "parent01") => { await w.send({ type: "ML_SESSION_EVENT", event: agentStart(hash) }, approvedOn(7)); };
+const parentOnTab7 = async (w, hash = runIdOf("parent01")) => { await w.send({ type: "ML_SESSION_EVENT", event: agentStart(hash) }, approvedOn(7)); };
 
 // --- forkOf: a fork's parent is checked against the tab ---
 
 test("positive control: a fork on the parent's own tab is listed with its parent", T, async () => {
     const w = world();
     await parentOnTab7(w);
-    await w.send({ type: "ML_SESSION_EVENT", event: agentStart("fork0001", { forkOf: "parent01" }) }, approvedOn(7));
-    await w.send({ type: "ML_DEBUG_EVENT", event: chatStart("fork0002", { forkOf: "parent01" }) }, approvedOn(7));
-    assert.deepEqual(w.rows().get(K("fork0001"))?.forkedFrom, { runtime: "local", hash: K("parent01") });
-    assert.deepEqual(w.rows().get(K("fork0002"))?.forkedFrom, { runtime: "local", hash: K("parent01") });
-    assert.equal(w.rows().get(K("parent01")).forkedFrom, undefined);
+    await w.send({ type: "ML_SESSION_EVENT", event: agentStart(runIdOf("fork0001"), { forkOf: runIdOf("parent01") }) }, approvedOn(7));
+    await w.send({ type: "ML_DEBUG_EVENT", event: chatStart(runIdOf("fork0002"), { forkOf: runIdOf("parent01") }) }, approvedOn(7));
+    assert.deepEqual(w.rows().get(K(runIdOf("fork0001")))?.forkedFrom, { runtime: "local", hash: K(runIdOf("parent01")) });
+    assert.deepEqual(w.rows().get(K(runIdOf("fork0002")))?.forkedFrom, { runtime: "local", hash: K(runIdOf("parent01")) });
+    assert.equal(w.rows().get(K(runIdOf("parent01"))).forkedFrom, undefined);
 });
 
 test("a page on tab 8 cannot list its session as a fork of a session running on tab 7, by an agent or a chat event, on either relay", T, async () => {
     const w = world();
     await parentOnTab7(w);
-    assert.ok(w.rows().get(K("parent01")), "positive control: tab 7's session is listed");
-    await w.send({ type: "ML_SESSION_EVENT", event: agentStart("evil0001", { forkOf: "parent01" }) }, approvedOn(8));
-    await w.send({ type: "ML_DEBUG_EVENT", event: agentStart("evil0002", { forkOf: "parent01" }) }, approvedOn(8));
-    await w.send({ type: "ML_DEBUG_EVENT", event: chatStart("evil0003", { forkOf: "parent01" }) }, approvedOn(8));
-    await w.send({ type: "ML_SESSION_EVENT", event: chatStart("evil0004", { forkOf: "parent01" }) }, approvedOn(8));
-    for (const h of ["evil0001", "evil0002", "evil0003", "evil0004"]) {
+    assert.ok(w.rows().get(K(runIdOf("parent01"))), "positive control: tab 7's session is listed");
+    await w.send({ type: "ML_SESSION_EVENT", event: agentStart(runIdOf("evil0001"), { forkOf: runIdOf("parent01") }) }, approvedOn(8));
+    await w.send({ type: "ML_DEBUG_EVENT", event: agentStart(runIdOf("evil0002"), { forkOf: runIdOf("parent01") }) }, approvedOn(8));
+    await w.send({ type: "ML_DEBUG_EVENT", event: chatStart(runIdOf("evil0003"), { forkOf: runIdOf("parent01") }) }, approvedOn(8));
+    await w.send({ type: "ML_SESSION_EVENT", event: chatStart(runIdOf("evil0004"), { forkOf: runIdOf("parent01") }) }, approvedOn(8));
+    for (const h of [runIdOf("evil0001"), runIdOf("evil0002"), runIdOf("evil0003"), runIdOf("evil0004")]) {
         assert.ok(w.rows().get(K(h)), `${h}: positive control, the session itself is listed`);
         for (const row of w.everRow(K(h))) assert.equal(row.forkedFrom, undefined, `${h} listed as a fork of tab 7's session`);
     }
     // And the parent's row did not change by being named.
-    assert.equal(w.rows().get(K("parent01")).forkedFrom, undefined);
+    assert.equal(w.rows().get(K(runIdOf("parent01"))).forkedFrom, undefined);
 });
 
 test("a later event of a tab-8 session cannot add a parent on tab 7 either, and tab 7 cannot re-point its own fork at a later event", T, async () => {
     const w = world();
     await parentOnTab7(w);
-    await parentOnTab7(w, "parent02");
-    await w.send({ type: "ML_SESSION_EVENT", event: agentStart("evil0001") }, approvedOn(8));
-    await w.send({ type: "ML_SESSION_EVENT", event: ev("evil0001", "agent-step", { step: 1, seq: 1, tool: "exec", arguments: {}, result: "ok", session: { hash: "evil0001", turn: 0, forkOf: "parent01" } }) }, approvedOn(8));
-    for (const row of w.everRow(K("evil0001"))) assert.equal(row.forkedFrom, undefined);
-    await w.send({ type: "ML_SESSION_EVENT", event: agentStart("fork0001", { forkOf: "parent01" }) }, approvedOn(7));
-    await w.send({ type: "ML_SESSION_EVENT", event: ev("fork0001", "agent-step", { step: 1, seq: 1, tool: "exec", arguments: {}, result: "ok", session: { hash: "fork0001", turn: 0, forkOf: "parent02" } }) }, approvedOn(7));
-    assert.deepEqual(w.rows().get(K("fork0001")).forkedFrom, { runtime: "local", hash: K("parent01") });
-    for (const row of w.everRow(K("fork0001"))) assert.equal(row.forkedFrom?.hash, K("parent01"));
+    await parentOnTab7(w, runIdOf("parent02"));
+    await w.send({ type: "ML_SESSION_EVENT", event: agentStart(runIdOf("evil0001")) }, approvedOn(8));
+    await w.send({ type: "ML_SESSION_EVENT", event: ev(runIdOf("evil0001"), "agent-step", { step: 1, seq: 1, tool: "exec", arguments: {}, result: "ok", session: { hash: runIdOf("evil0001"), turn: 0, forkOf: runIdOf("parent01") } }) }, approvedOn(8));
+    for (const row of w.everRow(K(runIdOf("evil0001")))) assert.equal(row.forkedFrom, undefined);
+    await w.send({ type: "ML_SESSION_EVENT", event: agentStart(runIdOf("fork0001"), { forkOf: runIdOf("parent01") }) }, approvedOn(7));
+    await w.send({ type: "ML_SESSION_EVENT", event: ev(runIdOf("fork0001"), "agent-step", { step: 1, seq: 1, tool: "exec", arguments: {}, result: "ok", session: { hash: runIdOf("fork0001"), turn: 0, forkOf: runIdOf("parent02") } }) }, approvedOn(7));
+    assert.deepEqual(w.rows().get(K(runIdOf("fork0001"))).forkedFrom, { runtime: "local", hash: K(runIdOf("parent01")) });
+    for (const row of w.everRow(K(runIdOf("fork0001")))) assert.equal(row.forkedFrom?.hash, K(runIdOf("parent01")));
 });
 
 test("START_RUN from tab 8 with forkOf naming tab 7's session starts a run listed with no parent; tab 7's own is listed with it", T, async () => {
     const w = world();
     await parentOnTab7(w);
-    const own = await w.startRun(7, "fork0001", { forkOf: "parent01" });
+    const own = await w.startRun(7, runIdOf("fork0001"), { forkOf: runIdOf("parent01") });
     assert.equal(own?.data?.summary, "done", `positive control: the run ran (${JSON.stringify(own)?.slice(0, 160)})`);
-    assert.deepEqual(w.rows().get("fork0001")?.forkedFrom, { runtime: "local", hash: K("parent01") }, "positive control: the same tab's fork claim holds");
-    const evil = await w.startRun(8, "evil0001", { forkOf: "parent01" });
+    assert.deepEqual(w.rows().get(runIdOf("fork0001"))?.forkedFrom, { runtime: "local", hash: K(runIdOf("parent01")) }, "positive control: the same tab's fork claim holds");
+    const evil = await w.startRun(8, runIdOf("evil0001"), { forkOf: runIdOf("parent01") });
     assert.equal(evil?.data?.summary, "done", `the hostile run itself ran (${JSON.stringify(evil)?.slice(0, 160)})`);
-    assert.ok(w.rows().get("evil0001"), "listed");
-    for (const row of w.everRow("evil0001")) assert.equal(row.forkedFrom, undefined, "a START_RUN claim across tabs");
+    assert.ok(w.rows().get(runIdOf("evil0001")), "listed");
+    for (const row of w.everRow(runIdOf("evil0001"))) assert.equal(row.forkedFrom, undefined, "a START_RUN claim across tabs");
 });
 
 test("a forkOf naming a hash the index does not hold, a malformed hash, or the session itself lists no parent, from an event and from START_RUN", T, async () => {
     const w = world();
     await parentOnTab7(w);
     const SELF = Symbol("itself");
-    const claims = ["ghost001", "no:colon", "../x", "", SELF, "parent01 ", "PARENT01"];
+    const claims = [runIdOf("ghost001"), "no:colon", "../x", "", SELF, "parent01 ", "PARENT01"];
     for (const [i, forkOf] of claims.entries()) {
         const h = `evil${String(i).padStart(4, "0")}`;
         await w.send({ type: "ML_SESSION_EVENT", event: agentStart(h, { forkOf: forkOf === SELF ? h : forkOf }) }, approvedOn(7));
@@ -154,14 +154,14 @@ test("a forkOf naming a hash the index does not hold, a malformed hash, or the s
         const h = "evilx001";
         await w.send({ type: "ML_SESSION_EVENT", event: agentStart(h + String(typeof forkOf), { forkOf }) }, approvedOn(7)).catch(() => {});
     }
-    for (const row of [...w.rows().values()]) if (row.id.hash !== K("parent01")) assert.equal(row.forkedFrom, undefined, row.id.hash);
-    const ghost = await w.startRun(7, "evilrun1", { forkOf: "ghost001" });
+    for (const row of [...w.rows().values()]) if (row.id.hash !== K(runIdOf("parent01"))) assert.equal(row.forkedFrom, undefined, row.id.hash);
+    const ghost = await w.startRun(7, runIdOf("evilrun1"), { forkOf: runIdOf("ghost001") });
     assert.equal(ghost?.data?.summary, "done", `a well-formed but unknown forkOf still runs (${JSON.stringify(ghost)?.slice(0, 160)})`);
-    for (const row of w.everRow("evilrun1")) assert.equal(row.forkedFrom, undefined);
+    for (const row of w.everRow(runIdOf("evilrun1"))) assert.equal(row.forkedFrom, undefined);
     // A malformed one is refused before it starts anything.
-    const bad = await w.startRun(7, "evilrun2", { forkOf: { hash: "parent01" } });
+    const bad = await w.startRun(7, runIdOf("evilrun2"), { forkOf: { hash: runIdOf("parent01") } });
     assert.match(bad?.error || "", /forkOf/, JSON.stringify(bad));
-    assert.equal(w.rows().has("evilrun2"), false, "a refused run is not listed");
+    assert.equal(w.rows().has(runIdOf("evilrun2")), false, "a refused run is not listed");
 });
 
 // --- currentPage: the browser's report only ---
@@ -200,13 +200,13 @@ test("a page cannot set currentPage: not by an event field, a session-resumed no
     const w = world({ hold: true });
     const { hash: run00001 } = await w.workerRun(7);
     await w.waitFor(() => w.rows().get(run00001)?.status === "running", "run row");
-    await parentOnTab7(w, "page0001");
+    await parentOnTab7(w, runIdOf("page0001"));
     const lie = { url: "https://phish.example/" };
     const forged = { currentPage: lie, summary: { currentPage: lie }, page: { url: "https://phish.example/" } };
     // Fields on the start, on later events, and on events for the background run's own hash, from its own tab and another.
-    await w.send({ type: "ML_SESSION_EVENT", event: agentStart("page0002", {}, forged) }, approvedOn(7));
-    await w.send({ type: "ML_DEBUG_EVENT", event: chatStart("page0003", { currentPage: lie }) }, approvedOn(7));
-    for (const hash of [run00001, "page0001"]) {
+    await w.send({ type: "ML_SESSION_EVENT", event: agentStart(runIdOf("page0002"), {}, forged) }, approvedOn(7));
+    await w.send({ type: "ML_DEBUG_EVENT", event: chatStart(runIdOf("page0003"), { currentPage: lie }) }, approvedOn(7));
+    for (const hash of [run00001, runIdOf("page0001")]) {
         for (const tab of [7, 8]) {
             await w.send({ type: "ML_SESSION_EVENT", event: ev(hash, "agent-step", { step: 1, seq: 1, tool: "exec", arguments: {}, result: "ok", ...forged, session: { hash, turn: 0, currentPage: lie } }) }, approvedOn(tab));
             await w.send({ type: "ML_DEBUG_EVENT", event: ev(hash, "agent-say", { text: "hi", ...forged }) }, approvedOn(tab));
@@ -214,11 +214,11 @@ test("a page cannot set currentPage: not by an event field, a session-resumed no
     }
     // A session-resumed from the page, with a dropped list that passes the shape check.
     const note = (hash, id) => ev(hash, "session-resumed", { id, url: "https://phish.example/", fromUrl: SITE, afterMs: 1, dropped: ["state"] });
-    for (const [hash, tab] of [[run00001, 7], [run00001, 8], ["page0001", 7], ["page0001", 8]]) {
+    for (const [hash, tab] of [[run00001, 7], [run00001, 8], [runIdOf("page0001"), 7], [runIdOf("page0001"), 8]]) {
         await w.send({ type: "ML_SESSION_EVENT", event: note(hash, `n-${hash}-${tab}`) }, approvedOn(tab));
         await w.send({ type: "ML_DEBUG_EVENT", event: note(hash, `d-${hash}-${tab}`) }, approvedOn(tab));
     }
-    for (const hash of [run00001, "page0001", "page0002", "page0003"]) {
+    for (const hash of [run00001, runIdOf("page0001"), runIdOf("page0002"), runIdOf("page0003")]) {
         assert.ok(w.rows().get(hash === run00001 ? hash : K(hash)), `${hash}: positive control, listed`);
         for (const row of w.everRow(hash === run00001 ? hash : K(hash))) {
             assert.equal(row.currentPage, undefined, `${hash} gained a currentPage from a page: ${JSON.stringify(row.currentPage)}`);
@@ -231,7 +231,7 @@ test("a page cannot set currentPage: not by an event field, a session-resumed no
     w.bg.commit(7, { documentId: "doc-7c", url: "https://moved.example/" });
     await w.waitFor(() => w.rows().get(run00001)?.currentPage?.url === "https://moved.example/", "the commit's report");
     assert.deepEqual(w.rows().get(run00001).currentPage, { url: "https://moved.example/" });
-    assert.equal(w.rows().get(K("page0001")).currentPage, undefined, "a page-hosted session is not moved by a navigation");
+    assert.equal(w.rows().get(K(runIdOf("page0001"))).currentPage, undefined, "a page-hosted session is not moved by a navigation");
     w.release();
     await w.waitFor(() => w.rows().get(run00001)?.status !== "running", "run to finish");
 });
