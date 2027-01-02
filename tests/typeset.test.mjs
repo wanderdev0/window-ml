@@ -350,7 +350,8 @@ test("ENUMERATED: no name the count registers is defined again or given another 
 
 test("each unbreakable piece of a formula in a sentence is in a box of its own, and nothing else of it changes; one on its own lines has none", () => {
     const wide = `\\left(${Array.from({ length: 40 }, (_, i) => `x_{${i}}`).join("+")}\\right)`;
-    for (const tex of ["x", "a+b=c", wide, `f(x)=${wide}+1`, "a\\\\b+c", "\\sqrt{\\frac{a}{b}}+\\widehat{xyz}", "\\begin{pmatrix}a&b\\\\c&d\\end{pmatrix}=\\underbrace{a+b}_{n}", "\\text{if $x>0$}", ""]) {
+    for (const tex of ["x", "a+b=c", wide, `f(x)=${wide}+1`, "a\\\\b+c", "\\sqrt{\\frac{a}{b}}+\\widehat{xyz}", "\\begin{pmatrix}a&b\\\\c&d\\end{pmatrix}=\\underbrace{a+b}_{n}", "\\text{if $x>0$}", "",
+        "x\\!y", "\\int\\!\\!\\int f\\,dx", "x\\!\\cdot\\!y", "a\\negthinspace b", "a\\negmedspace b", "a\\negthickspace b", "a\\kern-.2em b", "a=\\!b", "a\\!=\\!b", "\\!x+y", "a\\!\\allowbreak\\!b", "a\\mkern-3mu+\\mskip-3mu b"]) {
         const plain = typeset(tex, false), html = typesetter()(tex, false), n = plain.split('<span class="katex-base">').length - 1;
         const box = html.split('<span class="tex-piece"><span class="katex-base">').length - 1;
         assert.equal(box, n, tex);
@@ -359,6 +360,31 @@ test("each unbreakable piece of a formula in a sentence is in a box of its own, 
         assert.equal(doc.body.innerHTML, new JSDOM(plain).window.document.body.innerHTML, tex);
         assert.equal(typesetter()(tex, true), typeset(tex, true), tex);
     }
+});
+
+// guards: src/sidebar/typeset.ts pieces
+test("ENUMERATED: a line break in a sentence's formula moves the next line down or not at all, whichever command stands before it or around it", () => {
+    const doc = new JSDOM("").window.document;
+    /** Each line break that stands between pieces: its class list, and how far it moves the next line, in em. */
+    const breaks = (html) => {
+        const el = doc.createElement("div");
+        el.innerHTML = html;
+        return [...el.querySelectorAll(".katex-newline")].filter((b) => !b.parentElement.closest(".katex-base")).map((b) => ({ classes: b.className, down: parseFloat(b.style.marginTop) || 0 }));
+    };
+    const forms = [(c, s) => `${c} x\\\\[${s}]y`, (c, s) => `${c}{x\\\\[${s}]y}`, (c, s) => `${c}{x}\\\\[${s}]y`, (c, s) => `${c}{red}x\\\\[${s}]y`, (c, s) => `${c}{red}{x\\\\[${s}]y}`, (c, s) => `\\color{red}${c} x\\\\[${s}]y`];
+    const shapes = new Set();
+    let up = 0;
+    for (const size of ["-9em", "-.5em"]) for (const c of ["", ...COMMANDS]) for (const form of forms) {
+        const tex = form(c, size), own = typeset(tex, false);
+        if (own === null || !own.includes("katex-newline")) continue;
+        const was = breaks(own), is = breaks(typesetter()(tex, false));
+        assert.deepEqual(is, was.map((b) => ({ ...b, down: Math.max(0, b.down) })), tex);
+        for (const b of was) if (b.down < 0) { up++; shapes.add(b.classes); }
+        const down = form(c, "2em"), kept = typeset(down, false);
+        if (kept !== null) assert.deepEqual(breaks(typesetter()(down, false)), breaks(kept), down);
+        assert.equal(typesetter()(tex, true), typeset(tex, true), `${tex} on its own lines`);
+    }
+    assert.ok(up > 0 && shapes.size > 1, `KaTeX's own breaks that move up: ${up}, in ${shapes.size} shapes`);
 });
 
 // --- the source stands as it was written ---

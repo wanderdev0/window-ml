@@ -909,6 +909,7 @@ const PRINT_CSS = `
 .katex-display { display: flow-root; overflow: clip; padding: 4px 0; }   /* a formula on its own is drawn inside its own block */
 .katex-display > .katex { white-space: normal; }   /* paper has no scrolling: a wide formula breaks between its parts */
 .katex-display .katex-base { margin: 3px 0; }
+.tex-piece > .katex-base { clip-path: inset(-.15em -3px); }   /* a formula in a sentence is drawn inside its own line */
 @page { margin: 14mm; }
 * { box-sizing: border-box; }
 body { margin: 0; color: #18181b; background: #fff;

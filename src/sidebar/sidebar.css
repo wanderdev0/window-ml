@@ -2835,12 +2835,13 @@ a.out-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px
 .katex-display { overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
 /* One unbreakable piece of a formula inside a sentence: wider than the text, it scrolls inside its own box. An
    inline-block that scrolls loses its baseline unless `baseline-source` names it; a browser without that gets a flex
-   box, which keeps the baseline and puts line breaks around the piece in copied text. KaTeX draws up to 2px past a
-   piece's side and 5px below it: the padding holds that, so a piece that fits has nothing to scroll, and the margin
-   takes the padding back. */
-.tex-piece { display: inline-flex; max-width: 100%; overflow-x: auto; overflow-y: hidden; padding: 6px 3px; margin: -6px -3px; }
+   box, which keeps the baseline and puts line breaks around the piece in copied text. A piece is drawn inside its own
+   line: the padding holds what KaTeX draws just past a piece's edge, no more than the space between two lines, and the
+   margin takes the padding back. */
+.tex-piece { display: inline-flex; max-width: 100%; overflow-x: auto; overflow-y: hidden; padding: .15em 3px; margin: -.15em -3px; }
 .tex-piece > .katex-base { flex: none; }
 @supports (baseline-source: first) { .tex-piece { display: inline-block; baseline-source: first; } }
+.md :is(h1, h2, h3, h4, h5, h6) .tex-piece { margin-block: 0; }   /* a heading's lines stand closer: the piece keeps its padding */
 /* The reply's own markdown body gets breathing room (the header sits tight to the
    edge; the prose shouldn't). Scoped to the direct child so thinking / agent-thought
    / tool-output markdown elsewhere is unaffected. */
