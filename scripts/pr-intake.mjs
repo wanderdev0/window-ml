@@ -96,11 +96,11 @@ export function classifyFiles(names) {
 }
 
 /**
- * Whether a changed path is a red-team file: `tests/redteam*`, `tests/e2e/redteam*`, or the site-access spec.
+ * Whether a changed path is a red-team file: any file under `tests/` with `redteam` in its file name, or the site-access spec.
  * @param {string} f changed file path
  */
 export function isRedTeamFile(f) {
-    return /^tests\/(e2e\/)?redteam/.test(f) || f === "tests/e2e/site-access.spec.mjs";
+    return /^tests\/(.*\/)?[^/]*redteam[^/]*$/.test(f) || f === "tests/e2e/site-access.spec.mjs";
 }
 
 /**
