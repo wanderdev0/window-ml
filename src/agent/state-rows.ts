@@ -42,3 +42,13 @@ export const pointerRow = (v: TokenValue, text: string | null) => ({
 /** A context's messages as one text, for finding which pointers it still mentions. */
 export const contextTextOf = (msgs: readonly NeutralMessage[]): string =>
     msgs.map((m) => `${typeof m.content === "string" ? m.content : ""}${m.tool_calls ? JSON.stringify(m.tool_calls) : ""}`).join("\n");
+
+/**
+ * {@link contextTextOf} without the calls still running: what the context says of a file apart from the call that is
+ * asking about it. A call is running while no message carries its result.
+ * @param msgs the context's messages
+ */
+export function settledTextOf(msgs: readonly NeutralMessage[]): string {
+    const answered = new Set(msgs.map((m) => m.tool_call_id).filter(Boolean));
+    return contextTextOf(msgs.map((m) => (m.tool_calls ? { ...m, tool_calls: m.tool_calls.filter((c) => answered.has(c.id)) } : m)));
+}

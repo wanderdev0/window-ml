@@ -411,9 +411,9 @@ function pageOf(s: Session): ExportPage | undefined {
 function exportedDeletedFiles(deleted: readonly unknown[] | undefined): ExportDeletedFile[] | undefined {
     const out = (deleted ?? []).flatMap((x): ExportDeletedFile[] => {
         const d = x as Partial<ExportDeletedFile> | null | undefined;
-        if (!d || typeof d.id !== "string" || !d.id || typeof d.name !== "string" || d.by !== "person") return [];
+        if (!d || typeof d.id !== "string" || !d.id || typeof d.name !== "string" || (d.by !== "person" && d.by !== "run")) return [];
         if (!Number.isSafeInteger(d.size) || d.size! < 0 || !isTurn(d.turn) || !Number.isFinite(d.at) || Math.abs(d.at!) > 8.64e15) return [];
-        return [{ id: d.id, name: d.name, size: d.size!, turn: d.turn, at: d.at!, by: "person" }];
+        return [{ id: d.id, name: d.name, size: d.size!, turn: d.turn, at: d.at!, by: d.by }];
     });
     return out.length ? out : undefined;
 }

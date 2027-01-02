@@ -15,7 +15,7 @@ export interface PolicyValues { effect: "allow" | "deny" | "ask"; consumer: stri
 export interface HideRuleValues { effect: "hide" | "show"; pattern: string }
 
 /** The consumers the add form offers, and what each is called. */
-const CONSUMERS: [string, string][] = [["fetch", "fetches"], ["sh", "shell calls"], ["setting", "setting changes"], ["page", "page tools"]];
+const CONSUMERS: [string, string][] = [["fetch", "fetches"], ["sh", "shell calls"], ["setting", "setting changes"], ["page", "page tools"], ["files-edit", "deletes of attached files"]];
 
 /**
  * A dialog's confirming button. It answers a pointer only when the press began on it, so a press begun before the dialog

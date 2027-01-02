@@ -616,6 +616,16 @@ test("session.resume of a session an archive took run policies from says so, wit
     assert.ok(!untouched.dropped.some((d) => /archived/.test(d)));
 });
 
+test("a resume, on a page or with none, says nothing of the session's rules for deleting attached files: they go on as its other rules do", async () => {
+    const w = world({ adoptSession: async () => "adopted", resumeDetached: async () => "held" });
+    for (const h of ["aaaa0031", "aaaa0032"]) endedRun(w, h);
+    await w.run({ type: "session.resume", session: sid("aaaa0031"), target: { kind: "tab", tabId: TAB } });
+    await w.run({ type: "session.resume", session: sid("aaaa0032"), target: { kind: "detached" } });
+    const notes = w.named("noteResumed").map((c) => c[3].dropped);
+    assert.equal(notes.length, 2);
+    for (const d of notes) assert.ok(!d.some((x) => /attached files/.test(x)), JSON.stringify(d));
+});
+
 test("resuming the same session twice is two notes, because it is two resumes", async () => {
     // The index de-duplicates a resume note by its id. A note identified by the SESSION would mean a session that
     // moved page twice showed one divider for both moves, with the second silently dropped.

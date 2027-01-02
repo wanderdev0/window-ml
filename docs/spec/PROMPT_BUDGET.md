@@ -1063,6 +1063,22 @@ with one of two reasons in it, paid once by the call it answers. Characters, cou
 
 Not measured against a bench.
 
+## 2026-12-27: `propose_policy` names consumer `files-edit` in a session with an attached file (`src/tools/propose-policy-tool.ts`, FILE_MANAGE.md)
+
+One clause in the description, the fields a rule may read, and `"files-edit"` in the `consumer` enum, only in a turn whose
+session holds an attached file the model may see. Every other turn sends the text it sent before, byte for byte. Characters
+of description and parameters, the test's measure.
+
+| The run has | Characters | Cap |
+| --- | --- | --- |
+| neither | 1,193 | 1,200 |
+| the shell | 1,359 | 1,360 |
+| an attached file | 1,370 | 1,380 |
+| both | 1,536 | 1,540 |
+
+So 177 characters more in a request of such a turn. `ml.current.policies` lists such a rule as it lists any policy. The refusals and the two answers after an approval (FILE_MANAGE.md, "The literals") are paid
+once by the call that gets them. Not measured against a bench.
+
 ## The file-links sentence in an unattended run with `exec` (`FILE_LINKS_CLAUSE`, `src/agent/run-assembly.ts`)
 
 The read-only dialect has `ml.fs`'s reads, so an unattended run whose only code tool is `exec` can name a `/files/` path and

@@ -185,6 +185,9 @@ card shows the call's resolved facts, not the script.
   hosts (`window.ml.agent`) answers its cards with the page's own `approve`: a card in either place would bind nothing,
   since the page can skip it with a plain `fetch()`. What the page could NOT do itself, it loses: a consent the tab
   remembers from an earlier approval is withdrawn while an `ask` or a `deny` matches the URL (red-team recheck of #999).
+
+  A `files-edit` call ([`FILE_MANAGE.md`](FILE_MANAGE.md), "The `files-edit` consumer") runs inside a script; its `ask` is a
+  card on that script's step, one for each file.
 - It changes only **whether the person is asked**, never what is enforced: whatever bounds the call (for a shell call
   the container, the OS sandbox and the workspace roots) bounds it whatever a policy says.
 - It never reaches the refused tier: a call from a page, or one made from the page's world, is refused before any policy
@@ -386,7 +389,8 @@ session summary's Access tab (`SESSION_SUMMARY.md`); this section is the worker'
   one row per consumer that has a policy), `global`, or `session`. `entry` is the policy's `id`, `label`, `source`, `effect`,
   `origin`, `created` and why it broke. NOTHING ELSE: the row type has no field for a value, a call's arguments or a result,
   so a consumer whose policies talk about files shows PATHS and nothing a file held.
-- **The layers never change a verdict.** For the consumers that exist (`fetch`, `sh`, `act`), `judgeCall` takes the strictest
+- **The layers never change a verdict.** Of the seven consumers (`fetch`, `sh`, `act`, `setting`, `files`, `page` and
+  `files-edit`), `files` is a hiding rule and never judged here. For the others `judgeCall` takes the strictest
   effect across every scope (`deny`, then `ask`, then `allow`), so a session `allow` does not override a global `deny`.
   `overrides` follows that order: a row beats the rows of the same consumer with a weaker effect, on a call both match; equal
   effects override nothing. `wins` is true when no row of the consumer beats it. The layer only decides which of two rows of the

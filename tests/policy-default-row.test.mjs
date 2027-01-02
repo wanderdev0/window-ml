@@ -28,6 +28,8 @@ const CALLS = {
     ],
     act: ["click", "type"].map((a) => ({ name: a, facts: P.actFacts("https://x.example/", a, button), free: false })),
     setting: ["ordinary", "guarded"].map((c) => ({ name: c, facts: settingFacts({ key: "theme", from: "auto", to: "dark", class: c, widens: false }), free: false })),
+    "files-edit": [false, true].map((referenced) => ({ name: `a delete under attached/, referenced ${referenced}`, free: false,
+        facts: P.filesEditFacts({ op: "delete", path: "attached/f1/a.txt", exists: true, referenced, attachedAt: "2026-12-01T00:00:00Z", size: 3, lastRead: "2026-12-01T00:00:00Z" }) })),
     page: [{ name: "a page's tool", facts: P.pageToolFacts("https://x.example", "add", "ab".repeat(32), { a: 1 }), free: false }],
     sh: [
         { name: "a read inside a root", facts: inRoot, placement: "host-sandbox", free: true },

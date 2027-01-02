@@ -354,6 +354,7 @@ test("an answered ask's line names what its card named, for every kind that draw
         ["sheet", { sheet: "https://docs.google.com/spreadsheets/d/abc/edit", id: "abc" }, "Asked to read the Google Sheet https://docs.google.com/spreadsheets/d/abc/edit: allowed after 3 s"],
         ["server", { bundle: "search", fn: "find", args: { q: "cats" }, card }, "Asked to make the server call Send q=cats to search on Search: allowed after 3 s"],
         ["page", { origin: "https://shop.example", tool: "add_to_cart", args: { sku: "K9" } }, "Asked to run the page's tool add_to_cart from https://shop.example: allowed after 3 s"],
+        ["files-edit", { op: "remove", path: "attached/f1/notes.txt", size: 12 }, "Asked to delete notes.txt: allowed after 3 s"],
         // Facts without the field, and a kind this build does not know: the kind alone, as before.
         ["fetch", {}, "Asked to run fetch: allowed after 3 s"],
         ["sheet", { sheet: 7 }, "Asked to run sheet: allowed after 3 s"],

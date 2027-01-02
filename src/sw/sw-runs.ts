@@ -31,7 +31,7 @@ import { TokenStore } from "../pointers/token-pipe";
 import type { DeletedFile, FilePointer } from "../pointers/file-pointer";
 import { defineState } from "../state-registry";
 import { type CurrentSnapshot } from "../agent/current-context";
-import { contextTextOf, messageRow, pointerRow } from "../agent/state-rows";
+import { contextTextOf, messageRow, pointerRow, settledTextOf } from "../agent/state-rows";
 import { releaseShOutputs } from "./sw-shell-call";
 import { forgetArrivalRun } from "./nav-arrival";
 import { isExtensionSender } from "./sw-site-access";
@@ -960,6 +960,18 @@ defineState({
 function contextText(runId: string): string | null {
     const msgs = contextByRun.get(runId)?.().messages ?? bgRuns.get(runId)?.messages;
     return msgs ? contextTextOf(msgs) : null;
+}
+
+/**
+ * Whether the messages a run's next model call gets name an attached file: every form it is named in (its pointer, a
+ * chip, its path) holds its id. The calls running now are not counted, or the call that deletes a file would name it.
+ * @param runId the run
+ * @param id the file's pointer id
+ * @returns null when this worker holds no context for the run
+ */
+export function contextNamesFile(runId: string, id: string): boolean | null {
+    const msgs = contextByRun.get(runId)?.().messages ?? bgRuns.get(runId)?.messages;
+    return msgs ? settledTextOf(msgs).includes(id) : null;
 }
 
 defineState({

@@ -30,6 +30,8 @@ const QUOTA = 4 * 1024 * 1024;
 /** A registered value and its session fake (same length), for the splice rows. */
 const VALUE = "s3cr3t-value-0001";
 const FAKE = "RDCTabcdefghijklm";
+/** What the server refuses a delete of keep.csv with. */
+const REFUSED = "keep.csv may not be deleted: no rule allows it.";
 let shim = null, server = null, handler = null, nextId = 1, cid = 0;
 const posted = [];
 const flag = new Int32Array(new SharedArrayBuffer(4));
@@ -52,7 +54,7 @@ before(async () => {
     fs.writeFileSync(path.join(shim, "pyodide", "pyodide.mjs"),
         `import { loadPyodide as real } from ${JSON.stringify(pathToFileURL(path.join(DIST, "pyodide", "pyodide.mjs")).href)};\n` +
         `export const loadPyodide = (o) => real({ ...o, indexURL: ${JSON.stringify(path.join(DIST, "pyodide") + "/")}, packageBaseUrl: ${JSON.stringify(path.join(DIST, "pyodide") + "/")} });\n`);
-    server = new Worker(new URL("./fixtures/files-server-real.mjs", import.meta.url), { workerData: { deleted: [{ id: "aaaaaaa", name: "a.csv", size: 3, turn: 1, at: Date.UTC(2026, 11, 25, 14, 3), by: "person" }], quotaBytes: QUOTA, session: "s1", forms: [{ find: "tok3n-abc", ci: true, put: "[REDACTED:K]" }, { name: "K2", index: 0, find: VALUE, put: "[REDACTED:K2]", fake: FAKE, marker: "[REDACTED:K2]" }] } });
+    server = new Worker(new URL("./fixtures/files-server-real.mjs", import.meta.url), { workerData: { deleted: [{ id: "aaaaaaa", name: "a.csv", size: 3, turn: 1, at: Date.UTC(2026, 11, 25, 14, 3), by: "person" }], attached: ["keep.csv", "drop.csv"].map((name, i) => ({ handle: `ccccccc${i}`.slice(1), name, key: `k${i}`, bytes: 3, sha256: "s", attachedMs: 1, turn: 1 })), refuseDelete: REFUSED, quotaBytes: QUOTA, session: "s1", forms: [{ find: "tok3n-abc", ci: true, put: "[REDACTED:K]" }, { name: "K2", index: 0, find: VALUE, put: "[REDACTED:K2]", fake: FAKE, marker: "[REDACTED:K2]" }] } });
     server.unref();
     const ready = new Promise((r) => server.on("message", (m) => { if (m?.ready) r(); else if (m?.cid) { replies.get(m.cid)?.(m); replies.delete(m.cid); } }));
     const shared = allocFilesShared();
@@ -435,6 +437,31 @@ test("real reader: a later cell's error says nothing of a deleted file an earlie
     await cell("open('/files/attached/aaaaaaa/a.csv')", "run-gone");
     const r = await cell("raise FileNotFoundError(44, 'No such file or directory', '/files/attached/aaaaaaa/a.csv')", "run-gone");
     assert.ok(!r.error.includes("was deleted"), r.error);
+});
+
+// --- a change under attached/ that is not made ---
+
+const KEEP = "/files/attached/cccccc0/keep.csv";
+
+test("real reader: a refused delete of an attached file is an OSError, and a cell that fails on it ends with the reader's sentence, once", T, async () => {
+    const r = await cell(`import os\nos.remove('${KEEP}')`);
+    assert.equal(r.ok, false);
+    assert.match(r.error, /OSError: \[Errno \d+\] /);
+    assert.ok(r.error.endsWith(`\n${REFUSED}`), r.error);
+    assert.equal(r.error.split(REFUSED).length, 2, r.error);
+    const w = await cell(`open('${KEEP}', 'w')`);
+    assert.ok(w.error.endsWith("\nwrite is not available under attached/; only deleting a file is."), w.error);
+    assert.equal(await ok("import os\nos.remove('/files/attached/cccccc1/drop.csv')\nprint('gone')"), "gone", "one that is allowed says nothing");
+});
+
+test("real reader: the refusal's sentence is not added when the cell caught it and failed on something else, nor to a later cell", T, async () => {
+    const other = await cell(`import os\ntry: os.remove('${KEEP}')\nexcept OSError: pass\nraise ValueError('mine')`, "run-refused");
+    assert.ok(!other.error.includes(REFUSED), other.error);
+    const root = await cell(`import os\ntry: os.remove('${KEEP}')\nexcept OSError: pass\nopen('/files/top.txt', 'w')`, "run-refused");
+    assert.match(root.error, /OSError: /);
+    assert.ok(!root.error.includes(REFUSED), root.error);
+    const later = await cell("import errno\nraise OSError(errno.EROFS, 'Read-only file system')", "run-refused");
+    assert.ok(!later.error.includes(REFUSED), later.error);
 });
 
 // --- a file open when the channel ends is discarded and noted (last: it ends the channel) ---

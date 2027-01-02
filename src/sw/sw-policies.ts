@@ -33,8 +33,10 @@ import type { SettingChange } from "./sw-change-setting";
  *  (docs/spec/MODEL_SETTINGS.md): an `allow` frees only an ordinary key's change, never a guarded one. `files` is a
  *  hiding rule (POLICIES.md, "Hiding files", ruling 34): its effect is `hide` or `show` and its source a path or a glob,
  *  never a script, so `judgeCall` never evaluates it; `filesHideEntries` reads it. `page` is a tool a page offers a run
- *  (docs/spec/FUNCTION_SURFACE.md): judged on the origin, the tool, its descriptor hash and its arguments, and never freed by the built-in default. */
-export type PolicyConsumer = "fetch" | "sh" | "act" | "setting" | "files" | "page";
+ *  (docs/spec/FUNCTION_SURFACE.md): judged on the origin, the tool, its descriptor hash and its arguments, and never freed by the built-in default.
+ *  `files-edit` is a model's change under `attached/` (docs/spec/FILE_MANAGE.md, "The `files-edit` consumer"),
+ *  judged when it is asked for and again directly before it is made (sw-files-manage.ts). */
+export type PolicyConsumer = "fetch" | "sh" | "act" | "setting" | "files" | "page" | "files-edit";
 
 /** Where a policy came from: written by the person, added by answering an approval card, or proposed by the model and
  *  approved by the person on its own card (`propose_policy`). */
@@ -433,6 +435,8 @@ const DEFAULT_ROWS: Record<Exclude<PolicyConsumer, "files">, DefaultRow | null> 
         label: "Built-in: a setting change no policy matches asks" },
     page: { probe: () => pageToolFacts("https://probe.invalid", "probe", "0".repeat(64), null),
         label: "Built-in: a call to a tool a page offers asks" },
+    "files-edit": { probe: () => filesEditFacts({ op: "delete", path: "attached/a000001/probe", exists: true, referenced: null, attachedAt: null, size: null, lastRead: null }),
+        label: "Built-in: a delete under attached/ that no policy matches asks" },
     sh: null,
 };
 
@@ -592,6 +596,30 @@ function judgeAt(runId: string | undefined, consumer: PolicyConsumer, facts: Rec
     if (undescribed) return { decision: undefined, broken, undescribed: { ...undescribed } };
     const gone = lapsedCover(runId, consumer, facts, at);
     return { decision: undefined, broken, ...(gone ? { lapsed: gone } : {}) };
+}
+
+/** What a `files-edit` rule reads about one change under `attached/`; a fact the worker could not resolve is `null`, and no allow holds over one. */
+export type FilesEditFacts = {
+    /** what the change does: `delete` is the one a rule can allow */
+    op: string;
+    /** the file, normalised, below `/files/` */
+    path: string;
+    exists: boolean | null;
+    /** whether the messages the next turn would send name the file */
+    referenced: boolean | null;
+    /** a UTC time in `c.now`'s form, as `lastRead` */
+    attachedAt: string | null;
+    size: number | null;
+    lastRead: string | null;
+};
+
+/**
+ * The facts a `files-edit` policy sees: the file's own, with the delete as one write to its path. The path carries no
+ * `inRoot`, which no bound covers, so the built-in default never frees a delete.
+ * @param f what the worker resolved about the file, now
+ */
+export function filesEditFacts(f: FilesEditFacts): FilesEditFacts & { kind: "files-edit"; effects: EffectsData } {
+    return { kind: "files-edit", ...f, effects: [{ op: "write", res: { kind: "fs", path: `/files/${f.path}` } }] };
 }
 
 /**
@@ -1006,7 +1034,8 @@ export function withPolicies<T extends object>(current: T, runId: string): T & {
 /** A run's policies as the model reads them (`ml.current.policies`): what each allows or refuses, as written. A
  *  `files` rule is left out: a hidden file reads as absent, and its path in this list would say it exists. */
 export function policiesForModel(runId: string): { scope: StoredPolicy["scope"]; effect: StoredPolicy["effect"]; label: string; source: string }[] {
-    return [...globals, ...(byRun.get(runId) ?? [])].filter((p) => p.consumer !== "files").map((p) => ({ scope: p.scope, effect: p.effect, label: saidLabel(p.label), source: forPerson(p.source) }));
+    return [...globals, ...(byRun.get(runId) ?? [])].filter((p) => p.consumer !== "files")
+        .map((p) => ({ scope: p.scope, effect: p.effect, label: saidLabel(p.label), source: forPerson(p.source) }));
 }
 
 /**

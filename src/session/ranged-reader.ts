@@ -1,6 +1,7 @@
 // ranged-reader.ts — the ONE ranged reader under `/files` (FILE_ATTACHMENTS.md, "`/files/` read by range, and
 // `ml.fs`", slice 1): a session's files read by range through channels, nothing loaded whole, for every front end.
 
+import { attachedOpRefusal, isAttachedFilePath } from "./files-manage";
 import { maskName, maskOverlap, type SecretForm } from "../secret-mask";
 import { applySplice, fakeOverlap, fakeSecretBytes, findSlots, resolveSlots, type FakedForm } from "../secret-fake";
 import { holdsShownMarker } from "../secret-scrub";
@@ -96,6 +97,9 @@ export interface RangedReaderBaseDeps {
     /** The browser's estimate of the storage it has left, in bytes (`navigator.storage.estimate`), or null where it gives
      *  none: what `statfs` caps the quota left with. Absent, `statfs` reports the quota alone. */
     storageFree?: () => Promise<number | null>;
+    /** Delete one attached file for the run whose session this is, as its policies or the person allow (sw-files-manage.ts
+     *  `deleteAttachedForRun`, which judges it). Absent, every change under `attached/` is a plain EROFS. */
+    runDelete?: (session: string, path: string, call: { deleted: number; caller?: string }) => Promise<{ ok: unknown } | { fail: string; message: string }>;
     /** A file whose pending part was discarded because its channel went with the file not committed. */
     onLost?: (rec: LostWrite) => void;
     /** A commit whose content carried a session's fakes or markers: what was restored, per name, and how many stayed
@@ -117,7 +121,8 @@ export type PersonChannel = FilesChannel & {
  * transaction belongs to the channel that made it and the session it was made under; the channel's end closes them.
  * Bytes are read by range from stored Blobs into the caller's buffer, never a whole file and never a buffer per chunk.
  * Writes land under `agent/` only, in the store of run-made files, each transaction at its commit; with no store, or
- * anywhere else, a write answers EROFS.
+ * anywhere else, a write answers EROFS. The one change under `attached/` is the delete of a file, as a policy or the person allows, which is
+ * done at its call and by the worker, never at a commit.
  */
 export class RangedReader {
     private readonly volumes: Record<VolumeName, Volume>;
@@ -234,7 +239,7 @@ export class RangedReader {
             }
             return out;
         };
-        const lists = { held: await said(held, (f) => f.turn), deleted: await said(gone.map((d) => ({ id: d.id, name: d.name, size: d.size, turn: d.turn, at: d.at, by: "person" as const })), (d) => d.at) };
+        const lists = { held: await said(held, (f) => f.turn), deleted: await said(gone.map((d) => ({ id: d.id, name: d.name, size: d.size, turn: d.turn, at: d.at, by: d.by === "run" ? "run" as const : "person" as const })), (d) => d.at) };
         return lists.deleted.length ? { ...lists, ...(partial ? { partial: true as const } : {}) } : undefined;
     }
 
@@ -432,6 +437,8 @@ export class RangedReader {
          */
         const writable = async (s: string, path: unknown, syscall: string): Promise<{ path: string; given: string; node: VNode | null }> => {
             const given = canonical(path, syscall);
+            if (given.startsWith("attached/") && reader.deps.runDelete)
+                throw { ...fsError("EROFS", syscall, given, attachedOpRefusal(syscall === "open" || syscall === "copyfile" ? "write" : syscall).message), why: "files-edit" } satisfies FsError;
             if (!agent || !given.startsWith("agent/")) throw fsError("EROFS", syscall, given, "read-only file system");
             const { path: p, node } = await lookup(s, given, syscall);
             if (!node) {
@@ -445,6 +452,16 @@ export class RangedReader {
             }
             if (await isHidden(s, p)) throw hiddenRefusal(syscall, given);
             return { path: p, given, node };
+        };
+        let caller: string | undefined;   // state: plumbing — the code now calling on this channel, by the id the worker gave it
+        let deletedAttached = 0;   // state: plumbing — how many attached files the call on this channel has deleted
+        /** Delete the attached file at `given` for the channel's run, now: a call's removals under `attached/` are not one transaction. */
+        const deleteAttached = async (s: string, given: string): Promise<void> => {
+            const r = await reader.deps.runDelete!(s, given, { deleted: deletedAttached, ...(caller !== undefined ? { caller } : {}) });
+            if (r && "ok" in r) { deletedAttached++; return; }
+            if (r?.fail === "not-found") throw await missing(s, given, "unlink");
+            if (r?.fail === "forbidden") throw { ...fsError("EROFS", "unlink", given, r.message), why: "files-edit" } satisfies FsError;
+            throw fsError("EIO", "unlink", given);
         };
         /**
          * Refuse a path that would set a new name holding a character no new name may (new-name.ts): every segment that
@@ -574,6 +591,7 @@ export class RangedReader {
                 // A session change closes what the channel had open, so a descriptor never comes back to life; a file
                 // not committed is discarded and reported, as at the channel's end.
                 if (next !== session) { for (const id of [...txs.keys()]) discard(id, true); fds.clear(); txns.clear(); dropCells(); }
+                if (next !== session) deletedAttached = 0;
                 session = next;
             },
             stat: (path, opts) => call("stat", async (s) => {
@@ -737,7 +755,10 @@ export class RangedReader {
                 if (a.node?.kind === "dir" && a.path !== b.path && await movesHidden(s, rel(a.path), rel(b.path))) throw movedHiddenRefusal("rename", a.given);
                 return named({ op: "rename", from: rel(a.path), to: rel(b.path), ...(opts?.noReplace ? { noReplace: true as const } : {}) }, a, b);
             }),
-            unlink: (path, txn) => change("unlink", txn, async (s) => { const a = await writable(s, path, "unlink"); return named({ op: "unlink", path: rel(a.path) }, a); }),
+            unlink: (path, txn) => reader.deps.runDelete && vol === reader.volumes.files && isAttachedFilePath(path) ? call("unlink", async (s) => {
+                txnOf(s, txn, "unlink");
+                await deleteAttached(s, canonical(path, "unlink"));
+            }) : change("unlink", txn, async (s) => { const a = await writable(s, path, "unlink"); return named({ op: "unlink", path: rel(a.path) }, a); }),
             mkdir: (path, txn) => change("mkdir", txn, async (s) => {
                 const p = canonical(path, "mkdir");
                 if (p === "agent") throw fsError("EEXIST", "mkdir", p);
@@ -814,7 +835,9 @@ export class RangedReader {
                 reader.stored.set(s, now);
             }),
             abortTx: (txn) => call("abort", (s) => { discard(txnOf(s, txn, "abort"), false); }),
+            callStart(id) { deletedAttached = 0; caller = id; },
             cellOpen() {
+                deletedAttached = 0;
                 const scope = "c" + [...crypto.getRandomValues(new Uint8Array(8))].map((x) => x.toString(16).padStart(2, "0")).join("");
                 if (agent && !disposed && session !== null) cells.set(scope, session);
                 return scope;

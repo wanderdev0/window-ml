@@ -18,7 +18,7 @@ export const FS_IDLE_MS = 10 * 60 * 1000;
 /** The most exec channels open at once; past it the least recently used closes. */
 export const FS_CHANNELS_MAX = 32;
 
-/** An answer: the reader's data, or its errno code, with ENOSPC's line or a deleted file's sentence beside it. */
+/** An answer: the reader's data, or its errno code, with ENOSPC's line, a deleted file's sentence or that of a change not made beside it. */
 export type FsServeAnswer = { ok: unknown } | { code: string; hint?: string };
 
 /** The longest line passed to the worker: the reader's, with a path in it, is far shorter. */
@@ -34,7 +34,7 @@ const OPS: readonly unknown[] = [...FS_READ_OPS, ...FS_WRITE_OPS];
  * @returns `call` for an `FS_CALL`, `end` for an `FS_END`, and `size` (open channels, for tests)
  */
 export function fsServer(open: () => FilesChannel, now: () => number = Date.now) {
-    const chans = new Map<string, { channel: FilesChannel; session: string; last: number }>();   // state: plumbing — an exec's channel, closed with it
+    const chans = new Map<string, { channel: FilesChannel; session: string; last: number; busy: number }>();   // state: plumbing — an exec's channel, closed with it
     const drop = (key: string) => {
         const c = chans.get(key);
         if (!c) return;
@@ -43,8 +43,9 @@ export function fsServer(open: () => FilesChannel, now: () => number = Date.now)
     };
     const sweep = () => {
         const t = now();
-        for (const [k, c] of chans) if (t - c.last > FS_IDLE_MS) drop(k);
-        while (chans.size > FS_CHANNELS_MAX) drop(chans.keys().next().value as string);
+        for (const [k, c] of chans) if (!c.busy && t - c.last > FS_IDLE_MS) drop(k);
+        // Never one that is serving a call: a delete may be waiting for the person.
+        for (const [k, c] of chans) { if (chans.size <= FS_CHANNELS_MAX) break; if (!c.busy) drop(k); }
     };
     return {
         /**
@@ -63,12 +64,14 @@ export function fsServer(open: () => FilesChannel, now: () => number = Date.now)
             if (!c) {
                 const channel = open();
                 channel.setSession(session);
-                c = { channel, session, last: now() };
+                channel.callStart?.(key);
+                c = { channel, session, last: now(), busy: 0 };
             }
             // Most recently used last, so the oldest is first to go.
             chans.delete(key);
             c.last = now();
             chans.set(key, c);
+            c.busy++;
             sweep();
             const ch = c.channel, a = args as any[];
             try {
@@ -110,8 +113,10 @@ export function fsServer(open: () => FilesChannel, now: () => number = Date.now)
                 if (code === "ENOSPC" && typeof msg === "string" && msg.startsWith("ENOSPC: ") && msg.length <= FS_HINT_MAX) return { code, hint: msg };
                 // The sentence for a file the person deleted, by the same way.
                 if (code === "ENOENT" && (e as { why?: unknown }).why === "deleted" && typeof msg === "string" && msg.length <= FS_HINT_MAX) return { code, hint: msg };
+                // The sentence for a change under attached/ that was not made, by the same way.
+                if (code === "EROFS" && (e as { why?: unknown }).why === "files-edit" && typeof msg === "string" && msg.length <= FS_HINT_MAX) return { code, hint: msg };
                 return { code: typeof code === "string" && /^E[A-Z]+$/.test(code) ? code : "EIO" };
-            }
+            } finally { c.busy--; c.last = now(); }
         },
         /** An exec's end: its channel closes every descriptor it opened. */
         end(key: unknown): void { if (typeof key === "string") drop(key); },

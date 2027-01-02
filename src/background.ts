@@ -4,7 +4,7 @@
 // shared contract types.
 import { dropTabInput, inputMadeDecision, inputMarkBack } from "./sw/trusted-window";
 import { inTabOrder, pageHashFor, tabOriginOf, WORKER_RUN_REFUSED } from "./sw/page-session-map";
-import { finishOpenFileDeletes } from "./sw/sw-files-manage";
+import { filesRunDelete, finishOpenFileDeletes } from "./sw/sw-files-manage";
 import { mapPageEvent, pageSessionKey } from "./session/page-session-key";
 import { storedSessionOf } from "./session/stored-session-shape";
 import { HASH_RE } from "./contract/contract-run";
@@ -1298,6 +1298,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
     if (message.type === "PY_DONE") { void pythonDone(message, sender); return false; }
     if (message.type === "PY_REAPED") { pythonReaped(message, sender, noteRunLine); return false; }
     if (message.type === "PY_NS_DROPPED") { pythonNamespaceDropped(message, sender); return false; }
+    if (message.type === "FILES_RUN_DELETE") { void filesRunDelete(message, sender).then(sendResponse); return true; }
     if (message.type === "FILES_ATTACHED") { void Promise.resolve(filesAttached(message, sender)).then(sendResponse); return true; }
     if (message.type === "FILES_SECRET_FORMS") { void filesSecretForms(message, sender).then(sendResponse); return true; }
     if (message.type === "FILES_BOOK_CHUNK") { void bookChunk(message, sender).then(sendResponse); return true; }

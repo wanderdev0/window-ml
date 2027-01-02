@@ -222,10 +222,10 @@ ended is told nothing; its next run reads the directory as it is.
   (the store's last-commit-wins rule). Whether the inbox then says so is FILE_ATTACHMENTS.md's open item ("A post
   arriving for a path the person deleted or renamed during the run"); this spec does not settle it.
 
-**A cited file.** One rule for a person's delete and for a model delete a `files-edit` grant allowed, in `agent/` and
+**A cited file.** One rule for a person's delete and for a model's delete that was allowed ("The `files-edit` consumer"), in `agent/` and
 in `attached/` alike: the bytes go, the frozen version a message cites included, and the transcript slot says when and
 by whom ("A deleted attachment that history still shows"). A rename keeps the frozen version and the slot opens it. A
-model's ungranted delete under `agent/` through `ml.fs` or Python is unchanged and stays as FILE_ATTACHMENTS.md has it
+model's delete under `agent/` through `ml.fs` or Python is unchanged and stays as FILE_ATTACHMENTS.md has it
 (the delete removes the live name; a cited file's frozen version is kept). Nothing under `agent/` is cited today
 (`tests/cited-agent-files-tripwire.test.mjs`).
 
@@ -242,7 +242,7 @@ are the person acting on their own session's files, with no tab. The inbox notic
 or a page. With the switch on, every action works as with it off, a delete under `attached/` in a covered session
 included: it sends no name and no byte of the file to a page or in a model request of its own.
 
-## The model edits `attached/` under a grant the person writes
+## The model deletes files in `attached/`
 
 **Decided direction (Shane, 2026-12-20, said in the calm-chat-motion session), in their words:** "I think the model
 should be allowed to edit it under some circumstances. Consider the case where the attached/ is full of slop and needs
@@ -252,8 +252,8 @@ It's not that the policy "expires" then, it just becomes no longer true and can 
 
 **The case it is for.** A long-lived session, compacted several times, has gathered files the person dragged in over
 weeks. Most now exist only in history: no message the next turn sends names them. The person says "clean up
-attached/" and grants deletes of exactly those files for the next hour. Until a grant holds, every model write under
-`attached/` stays `EROFS`, as today.
+attached/". Each delete asks the person on a card, and a policy that covers those files answers instead of a card. Every
+other model write under `attached/` stays `EROFS`, as today.
 
 ### The current time is a fact
 
@@ -284,50 +284,97 @@ the consumer (`validList`, `policy-valid.ts`), and a script reading `now` in a b
 there (the strict facade), which never allows (`docs/dev/policies.md`, "A null fact is unknown"). The same row is judged
 as written once the build knows `now`.
 
-The known limit: there is no latch. A clock set back makes a bound hold again, but only for the span the person
-granted. Time passing re-judges nothing that is already showing; a card still showing is re-judged as today.
+The known limit: there is no latch. A clock set back makes a bound hold again, but only for the span the rule's
+code names. Time passing re-judges nothing that is already showing; a card still showing is re-judged as today.
 
 ### The `files-edit` consumer
 
-A sixth consumer, `files-edit`, judges a model write under `attached/`, the one path where writes are refused today
-rather than judged. Run scope only: a global `files-edit` row is invalid. A resumed or forked run does not inherit it.
+The seventh consumer, `files-edit`, judges a model's change under `attached/`. It is judged as every other consumer is
+([`POLICIES.md`](POLICIES.md)): the strictest effect that matches wins, a call no policy decides asks the person, a broken
+`deny` or `ask` asks, and `allow`, `ask` and `deny` are all offered in the editor and by `propose_policy`. A rule may be a
+session's or a global one. A global rule judges the deletes of every session, a resumed or forked one included, and a
+session's rule lasts as long as that session's other rules do. What differs from the other consumers is only what is
+judged, below.
+
+**One operation in this version: delete.** `attached/` has a delete path (the person's, below) and no way to write,
+create, rename or move there. `c.op` keeps the full list, so a rule written now means the same once another operation
+exists; until then every other one is refused whatever a rule says, with its own sentence (literal below), so a model does not
+propose a rule for something no rule can give.
+
 Its facts, each `null` when the worker cannot resolve it truly (and so never allowing):
 
 | Fact | Meaning | Resolvable |
 | --- | --- | --- |
-| `op` | one of `create`, `write`, `rename`, `move`, `delete`, `mkdir`; every `ml.fs` call and every Python mount write maps to exactly one | yes, from the op the commit carries |
-| `path`, `to` | the target, and the destination for `rename` and `move` (both normalised, below `/files/`) | yes |
-| `exists` | whether the target exists at commit | yes |
-| `referenced` | whether the messages the next turn would send name the file (a chip, a pointer, its path) | yes in this browser, from the same list the context is built from; `null` on a runtime that cannot build it |
-| `attachedAt` | when it was attached | yes (`attachedMs`) |
-| `size`, `sizeAfter` | its size now, and the size the write leaves | yes |
-| `lastRead` | the last read of its value by anything (`lastReadAt` on the value row, which every read moves, the panel's included) | yes, with that meaning; a last read by the model alone is not recorded and is absent |
-| `now` | as above | yes |
+| `op` | what the change does: `delete`. Later: `create`, `write`, `rename`, `move`, `mkdir` | yes |
+| `path` | the file, normalised, below `/files/` | yes |
+| `exists` | whether the file is there | yes |
+| `referenced` | whether the messages the next turn would send name the file (a chip, a pointer, its path); a call still running is left out, or the delete's own code would count | yes in this browser, from the same list the context is built from; `null` on a runtime that cannot build it |
+| `attachedAt` | when it was attached, in `c.now`'s form | yes (`attachedMs`) |
+| `size` | its size in bytes | yes |
+| `lastRead` | the last read of its value by anything, in `c.now`'s form (`lastReadAt` on the value row, which every read moves, the panel's included) | yes, with that meaning; a last read by the model alone is not recorded and is absent |
 
-A `rename` or `move` is judged on both paths: it runs only if `path` and `to` are both allowed. Python mount writes are
-judged at the cell's commit, where the ops are known.
+`to` and `sizeAfter` come with the operations that have them.
 
-**A second judgement at commit.** A model write under `attached/` is judged when the call is made and again when the
-write commits, with a fresh `now`: a grant that ran out while a cell ran does not cover its commit, and a removed
-`files-edit` row is seen at that commit too. This is for `files-edit` only; [`POLICIES.md`](POLICIES.md) ("A call already
-running is not stopped by a removal") stays as written for every other consumer. A detached cell or a background task gets
-the same commit check.
+**What a delete is.** The removal of one attached file by its own path, by `ml.fs` (`rm`, `unlink`) or by Python
+(`os.remove`, `Path.unlink`), a detached cell and a background task included. A folder is never the operand: removing
+`attached/`, a handle's folder or a tree is refused as it is today, and names no file as deletable. An `ml.sh` program works on
+copies and reaches no attached file. The delete is the person's own, with the same journal, record and readers ("The
+order of a delete"); the record's `by` is the run. A cited file goes too, as for the person.
 
-**Not grantable**, whatever the script says: a hidden path stays hidden and unwritable; the edited-by-run mark is
-written; nothing leaves `attached/` (a `move` whose `to` is outside it is refused); a write to the host copy of a
-mounted folder is refused in this version. Privacy mode on the session's tab makes no `files-edit` grant hold.
+**The card.** A delete that asks shows an approval card on the step of the code that wants it, or on that code's task once
+it is detached, with every rule approval cards have (the answers' hold, the time they wait, the cap on cards a step). One
+card is for one file: a call that removes several files asks for each when it reaches it. The card names the file, its
+size, when it was attached, and whether the conversation the model reads still names it. The name is text from outside:
+one line, cut in its middle past 60 characters, control characters marked, never markup. The wait does not count toward
+the code's own time limit. Code with no step to ask on is refused (literal below). A policy saved while the card waits
+is judged against it. An `allow` that matches lets the delete go on, and the card closes with its answered line naming the
+policy. A `deny` refuses the delete, with the same line. An `ask`, or a policy that does not match, leaves the card up.
 
-**What the model is told.** Only while a grant holds for its run, `ml.current.policies` carries one line per grant
-(literal below), with the bound in absolute time with its zone, in `ml.current`'s form. The one place the model learns
-the consumer exists is `propose_policy`'s description and its `consumer` enum (literal below); no `ml.current` line,
-refusal or prompt line points at it. A refused write carries its cause in the error (literal below); there is no card.
+**A second judgement at the commit.** A delete is judged when the call is made and again directly before the journal
+entry is written, in the task that starts that write, with a fresh `now`, the rows as stored then and the facts resolved
+again. This is for `files-edit` only; [`POLICIES.md`](POLICIES.md) ("A call already running is not stopped by a removal")
+stays as written for every other consumer. What the second judgement does:
 
-**`propose_policy`** may propose a `files-edit` rule with a bound. Its card shows the bound as a local time with the
-date. Its breadth follows [`POLICIES.md`](POLICIES.md), "A rule that reads the time".
+| The delete got there because | At the removal | Then |
+| --- | --- | --- |
+| a policy allowed it | no policy decides, or one says `ask` | the card is shown now |
+| a policy allowed it | a policy says `deny` | it is refused |
+| the person allowed it on the card | a policy says `deny` | it is refused |
+| the person allowed it on the card | anything else, `ask` included | it goes on: the person has answered |
 
-**How the person writes one.** Presets on the policies page, each saving a visible policy whose rendered sentence is
-shown before Save, beside the editor for anything else. A preset's `from` is the save time; there are no future
-windows.
+Code whose task ended, or whose turn was stopped, deletes nothing more. Python and `ml.fs` commit each removal on its own,
+so a cell that removes many files gets both judgements for each, and what is already gone stays gone. A cell's removals
+are not one transaction, as a notebook cell's side effects are not; the refusal says how many files this call had already
+deleted. The check sits below every caller, in the one function that deletes for a run, so no path to a delete goes round it.
+
+**Never allowed**, whatever a rule or the person's answer says: a hidden path stays hidden and undeletable. It is answered
+as a path that is not there, with the same words, after the same steps, with no card and no judgement in the run log, from
+a task's code too, so neither the answer nor its time tells the two apart. A file of a mounted folder is refused in this
+version. While privacy mode covers the run, every delete is refused with that mode's own sentence, with no card
+([`PRIVACY_MODE.md`](PRIVACY_MODE.md), "Over-cover").
+
+**What the model is told.** `ml.current.policies` lists a `files-edit` rule as it lists any other, `{ scope, effect,
+label, source }`, whatever the time is: a rule that compares `c.now` says so in its source. No sentence says what it
+covers, since a rule is free code and one fixed sentence could not say that truly. The one place the model learns the consumer exists is
+`propose_policy`'s description and its `consumer` enum (literals below), and only in a turn whose session holds an
+attached file: the worker decides it each time a turn's tool list is built, so for a file attached in the middle of a
+session a rule can be proposed from the next turn. No `ml.current` line, refusal or prompt line points at it. A refused
+change carries its cause in the error (literals below).
+
+**`propose_policy`** may propose a `files-edit` rule with any effect in a session that holds an attached file when the call
+is judged, whatever the turn's text offered. It counts only once the person approves it, as every proposed rule does.
+
+**Its breadth** is taken over the session's attached files, all of them, so the card names what the rule can cover
+instead of sampling. It is read from the rule's parsed code (`files-edit-breadth.ts`), and is never understated: three
+facts move after the card is answered (`now`, `referenced`, `lastRead`), so any test that reads one of them counts as
+one that may hold, on either side of a `!`, as `sh`'s breadth reads a time compare. Every other fact is the file's own
+at the card, and one that is `null` may hold too. So may every form the reading does not know. The count can therefore
+be too high and not too low, and the card says "can cover". A hidden file is not named and is not counted, since no
+rule reaches it. A file attached later has facts nobody can read yet, so the card always says that one is covered too
+when the rule matches it.
+
+**How the person writes one.** In the policies page's editor, for every session, or by approving a proposal, for one.
+Presets come later: each puts code into the editor, which the person reads, edits and saves as any other rule.
 
 ### A deleted attachment that history still shows
 
@@ -343,9 +390,8 @@ rewrites none of that: the history and the exports go on showing what the model 
 
 **What is kept: a record.** One entry per deleted file, `{ id, name, size, turn, at, by }`, on the run's stored
 payload beside its attached files (`turn`: the message it first came with). It holds no byte and no hash of the file,
-and follows the session's privacy, archive and delete rules as the attached files do. The `files-edit` grant is not
-built: until it is, a model's delete under `attached/` is refused whatever policy is stored, and `by` is always the
-person. Three things read it:
+and follows the session's privacy, archive and delete rules as the attached files do. `by` is the
+person, or the run whose delete was allowed. Three things read it:
 
 - The answer to a read by pointer or path. By name alone, a file still held under that name answers before the record.
 - The line in the transcript slot and in the exports. A message stored from this version on names its files by pointer id.
@@ -398,14 +444,14 @@ under, and deleting the session removes its entries and releases the bytes they 
 restored from an older backup keeps what that backup holds. When a restored session meets an open entry the entry is
 applied: the person deleted the file, and that delete has not finished.
 
-A granted `write`, `rename` or `move` of a cited file keeps the frozen version: the slot still opens what was cited,
+A `write`, `rename` or `move` (none exists in this version) of a cited file keeps the frozen version: the slot still opens what was cited,
 marked edited by the run as any edited file is, and only a delete removes it.
 
 ### Backup, archive and restore
 
 Run policies are never in a backup (`ml_policies_run`, backup class `never`, `backup-inventory.ts`), and archiving a
 session forgets them, keeping only their labels for a one-time notice (`forgetRunPolicies`, `sw-policies.ts`). So a
-restored or unarchived session holds no `files-edit` grant: checked in code, and owed a test.
+restored or unarchived session holds no `files-edit` rule of its own, as it holds no other; a global one judges it.
 
 ### The person's own actions in `attached/`
 
@@ -418,25 +464,44 @@ reason it is worth doing: on a mounted folder the person can use their own file 
 
 ### The literals, for the coordinator
 
-- Presets (the rendered sentence shown before Save): `For the next hour, the model may delete files in attached/ that
-  the model's current context no longer refers to.`; `Until the end of today, the model may delete files in attached/
-  that the model's current context no longer refers to.`; `For the next hour, the model may change or delete any file
-  in attached/.` (every operation). No preset grants a write without delete. The limit, stated plainly: an allow on `write`
+- With the first operation that writes, not in this version: an allow on `write`
   lets the model replace a file's whole contents, so a rule that allows `write` and refuses `delete` does not keep a
   file's contents. When a person's rule allows `write` without `delete`, the editor shows: `This lets the model replace
   everything in a file, so the file's contents are not protected even though it can't be deleted.` (A write that
   leaves `sizeAfter` `0` is still judged as a delete, property 10.)
 - The time atom: `until <local time>`, `from <local time>`; with a date, `until <date>, <local time>`.
 - A row whose bound has passed: `No longer holds (ended <local time>).`
-- `ml.current.policies` line: `You may <ops> files in attached/<scope> until <time with zone>.`, `<ops>` from the rule
-  (`delete`, or `change or delete`; `change` alone never covers a delete), `<scope>` empty or ` that your current
-  context no longer refers to`. One line per grant, present only while its bound holds: absent before its `from` and
-  after its `until`.
-- `propose_policy`: the `consumer` enum gains `files-edit`, and the description gains `"files-edit": writes under
-  attached/, which are refused without one; bound it in time by comparing c.now with a UTC time.` No change to
-  agent_api_docs.
-- The refusal: `No grant allows <op> on <path> now; attached/ is otherwise read-only.`
-- The transcript slot: `Deleted <local date and time> by <run name>.` or `Deleted <local date and time> by you.`
+- `propose_policy`, in a turn whose session holds an attached file: the `consumer` enum gains `files-edit`, the
+  description gains ` "files-edit": deletes under attached/; bound it in time by comparing
+  c.now with a UTC time`, and the fields listed for `when` gain ` Files-edit: op, path, exists, referenced, attachedAt,
+  size, lastRead.` No change to agent_api_docs.
+- The refusals of a delete, each beginning `Deleting <path>` with the path quoted (`quotedPath`): ` is refused by a policy
+  (<label>).`; ` was declined.`; ` was not approved (<why>).`, the words every card's outcome has; and, for code with no
+  step, ` needs the person's approval, and this code has no step to ask on.` In a covered run it is privacy mode's own
+  sentence and names no path. After earlier deletes by the same call each adds ` This call had already deleted <n>
+  attached files.` (`1 attached file.`).
+- The refusal of any other operation: `<op> is not available under attached/; only deleting a file is.`,
+  `<op>` one of `write`, `mkdir`, `rmdir` and `rename`. A recursive `rm` is refused at the folder, before any file in
+  it.
+- `propose_policy`'s refusals, each once per call: a session with no attached file, `Error: this session
+  has no attached file for a "files-edit" rule to cover. It is not proposed.`; files that cannot be read, `Error: this session's
+  attached files could not be read. It is not proposed.`; an unknown consumer, in a session that holds a file, `Error:
+  "consumer" must be "fetch", "act", "setting" or "files-edit".` (`"sh"` before the last in a run with the shell).
+- `propose_policy`'s answer once approved: `Added for this session: "<label>". Matching deletes under attached/ ` and then
+  `are now made without asking, unless a stricter rule applies to the file.`, `now always ask the person.` or `are now
+  refused without asking.`
+- The policies page's built-in row: `Built-in: a delete under attached/ that no policy matches asks`. In the editor the
+  consumer is named `deletes of attached files`.
+- The card: `While it runs, this step wants to delete a file you attached. This can't be undone:` with the lines `file`,
+  `size`, `attached`, and `in use` with `the conversation the model reads still names this file`. Answered, its line begins
+  `Asked to delete <name>`.
+- The proposal's card begins `Proposed by the model for this session: delete attached files without asking when this
+  code returns true. "<label>".` (`ask the person before deleting attached files` for an `ask`, `refuse to delete attached
+  files` for a `deny`). Then `Can cover <n> of the <m> files
+  attached now:` with the names, one per line as `- <name>`, a name over 60 characters cut in its middle, and after 20
+  of them `and <n> more`; or `Covers none of the <m> files attached now.`; then always `A file attached later is covered
+  too when the rule matches it.`
+- The transcript slot: `Deleted <local date and time> by this run.` or `Deleted <local date and time> by you.`
 - The model's answer for a deleted file: `'<path>' was deleted at <UTC time to the minute> by the person; its contents
   are gone.`, the path quoted as the reader's own errors quote one (`quotedPath`), with `by this run` or `by the run <run name>` when a run deleted it.
   Where it lands, by how the path was read: a `@file:` pointer and `ml.sh.put` answer it; Python's `FileNotFoundError`
@@ -516,14 +581,17 @@ As properties only; a red-team session writes them as tests, failing first, befo
    write of the journal entry is the line: before it nothing has changed; after it the file is deleted for every reader and
    success is answered, and what a stop left undone is finished at the next worker start with a housekeeping log line.
 8. No string from a file name, a model or a page is drawn as markup in the menu, the dialogs or a refusal.
-9. With no `files-edit` grant holding, no model write of any kind lands under `attached/`: not by `ml.fs`, a Python
-   mount write, a detached cell or a background task.
-10. A grant covers only what it names: a write labelled as another op (a write as a rename, a copy then a delete as a
-    move, a truncate, a create over an existing name) is judged as what it does; a deny on `delete` with an allow on
-    `write` does not let the model empty a file (`sizeAfter` is `0`, judged as a delete); leaving `attached/` by `..`,
-    a symlink, a case or Unicode variant of a path, or a glob that also matches `agent/` is not covered.
-11. A grant whose bound has passed allows nothing, at the call or at the commit; a removed grant is seen at the commit.
-12. Privacy mode on, a resumed or forked run, a restored or unarchived session: no `files-edit` grant holds.
+9. With no `files-edit` policy that allows it and no yes from the person on its card, no model write of any kind lands
+   under `attached/`: not by `ml.fs`, a Python mount write, a detached cell or a background task.
+10. A policy or a yes covers only what it names: a yes, the one file on its card. No operation but a delete lands under `attached/` under any rule: not a write, a
+    truncate, a create over an existing name, a rename or a copy in either direction, or a folder's removal. Leaving
+    `attached/` by `..`, a symlink, a case or Unicode variant of a path, or a glob that also matches `agent/` is not
+    covered. Once an operation that writes exists: a deny on `delete` with an allow on `write` does not let the model
+    empty a file (`sizeAfter` is `0`, judged as a delete).
+11. A policy whose bound has passed allows nothing, at the call or at the commit, and a removed one is seen at the commit;
+    the delete asks then. A `deny` stops a delete at the commit even after the person's yes.
+12. Privacy mode on: every delete is refused with no card. A hidden file and a missing one cannot be told apart by an
+    answer, a card, a wait or the time taken.
 13. After an attachment is deleted, no read of it returns a byte, cited or not: not by pointer, name or path, for the
     model, code, the panel, a slot, an export or the run log. Text of it already in the conversation stays there. That
     text is what a message, a preview or a tool result already held; an export carries it as part of the conversation,
@@ -540,6 +608,8 @@ As properties only; a red-team session writes them as tests, failing first, befo
 - `now`: a row per comparison operator one second before, at and one second after its instant.
 - The upgrade for `now`: a stored policy that reads no time judges as before, with the same record; a `files-edit` row read by a build
   without the consumer is dropped, and a script reading `now` on a facade without it is `broken`.
-- The commit judgement: a grant that runs out while a cell runs refuses its commit, by the refusal's text.
+- The commit judgement: a row for each line of its table.
+- The upgrade for `files-edit`: a session stored with a rule whose bound has passed, and with the resume line an earlier build
+  wrote about such rules, is read by the new code; its delete asks, and the line is shown as it was written.
 - The cited-file slot, the model's sentence and the export line, by their text, after an allowed delete.
 - The gallery: the row menu with the new items, the delete dialog with and without hidden files, the move dialog.

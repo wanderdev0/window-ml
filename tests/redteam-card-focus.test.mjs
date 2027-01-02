@@ -27,6 +27,11 @@
 //      a fresh press then answers.
 //   A8 Escape needs only the answers' hold: once it is over Escape refuses on a card nobody acted in, while Enter
 //      still answers nothing there.
+//   A9 the files-edit ask card (a model's delete of an attached file): a key on it answers nothing until the person
+//      acted in it; after a trusted press in it Enter answers that ask once.
+//   A10 each next files-edit ask starts over: the second nested ask inside one step.
+//   A11 Escape needs only the answers' hold on a files-edit ask card: it refuses on one nobody acted in, while Enter
+//      still answers nothing there.
 // B the person's field (the built content.js and sidebar-shell.js on a page, the app's host port played by the row).
 //   B1 the person typing in a text field keeps the focus when the card asks for it, and the end of the approval moves
 //      no focus.
@@ -39,6 +44,8 @@
 //   B7 two holds in one tab send the word once and lift it once; a port from a frame (a content script) or another
 //      extension, or the worker's under another name, sends it nothing and holds nothing.
 //   B8 the person's own Steer still takes the focus from a field they used.
+//   B9 the focus ask for a files-edit ask card names that ask: the shell keeps the focus in a field the person is
+//      typing in.
 //
 // Not a row here, and why: a key pressed in the page reaches the card only when its frame has the focus (the browser
 // moves the focus; tests/e2e/card-focus.spec.mjs); a page's look-alike host message (__mlSidebarComposer "key",
@@ -60,6 +67,9 @@ after(closeSidebarWorlds);
 const plain = (x) => JSON.parse(JSON.stringify(x ?? null));
 const APPROVALS = (u) => u.toHost("approval").map((m) => [m.hash, m.seq, m.decision, !!m.persist]);
 const OVER = { ...STEP, pending: false, awaitingApproval: false, approved: true, result: "ok" };
+const FILES_ID = `a${"1".repeat(24)}`;
+const FILES_FACTS = { op: "delete", path: "attached/f1/2026-12-quarterly-report.xlsx", exists: true, size: 2483200, attachedAt: "2026-12-14T09:12:00Z", referenced: true };
+const filesAsk = (id = FILES_ID, state = "pending") => ({ id, kind: "files-edit", facts: FILES_FACTS, state, raisedAt: 1000 });
 
 // --- A: a card that took the focus answers a key only once the person acted in it ---
 
@@ -246,6 +256,65 @@ test("A8: Escape needs only the answers' hold: it refuses on a card nobody acted
     u.win.close();
 });
 
+/** The corner card showing a run whose running step carries these files-edit asks, nothing posted yet. */
+async function filesWaiting(...asks) {
+    const u = await ui({ card: true });
+    await u.w.dispatch(agentStart("f1", "do it"));
+    await u.w.dispatch({ kind: "agent-person", id: "f1", ts: Date.now(), save: false, session: { hash: "f1", turn: 0 } });
+    const step = async (...as) => {
+        await u.w.dispatch(agentStep("f1", 1, { seq: 1, tool: "exec", arguments: { js: "x" }, pending: true, asks: as }));
+        await u.w.flush();
+    };
+    await step(...asks);
+    await untilUnheld(u.doc);
+    const card = u.$(".card-app .astep-approve.ask");
+    assert.ok(card && card.querySelector(".appr-btn"), "control: the files-edit ask card's answers are drawn");
+    assert.ok(/delete/.test(card.textContent), "control: the card is the delete card");
+    u.doc.activeElement?.blur?.();   // no control of the card has the focus: the key goes to the card's own window
+    u.posted.length = 0;
+    return { u, step };
+}
+
+test("A9: a files-edit ask card in the corner card: a key on it answers nothing until the person acted in it; after a trusted press in it Enter answers that ask once", T, async () => {
+    const { u } = await filesWaiting(filesAsk());
+    for (const [key, how] of [["Enter", {}], [" ", {}], ["k", { metaKey: true }]]) {
+        await press(u, key, how);
+        assert.equal(u.toHost("approval").length, 0, `${JSON.stringify(key)} answered a files-edit ask card nobody has acted in`);
+    }
+    await pressIn(u);
+    await press(u, "Enter");
+    assert.deepEqual(u.toHost("approval").map((m) => [m.hash, m.seq, m.decision, m.ask]), [["f1", 1, true, FILES_ID]], "control: the person's press, then Enter, answers the files-edit ask once");
+    u.win.close();
+});
+
+test("A10: each next files-edit ask starts over: the second nested ask inside one step", T, async () => {
+    const second = `a${"2".repeat(24)}`;
+    const { u, step } = await filesWaiting(filesAsk());
+    await pressIn(u);
+    await press(u, "Enter");
+    const first = await until(() => approval(u), "the answer to the first files-edit ask");
+    assert.deepEqual([first.hash, first.seq, first.decision, first.ask], ["f1", 1, true, FILES_ID], "control: the press, then Enter, answered the first files-edit ask");
+    u.posted.length = 0;
+    await step(filesAsk(FILES_ID, "approved"), filesAsk(second, "pending"));
+    await untilUnheld(u.doc);
+    await press(u, "Enter");
+    assert.equal(u.toHost("approval").length, 0, "the act for the first files-edit ask answered the second one of the same step");
+    await pressIn(u);
+    await press(u, "Enter");
+    assert.deepEqual(u.toHost("approval").map((m) => [m.hash, m.seq, m.decision, m.ask]), [["f1", 1, true, second]], "control: a fresh press, then Enter, answers the second files-edit ask once");
+    u.win.close();
+});
+
+test("A11: Escape needs only the answers' hold on a files-edit ask card: it refuses on one nobody acted in, while Enter still answers nothing there", T, async () => {
+    const { u } = await filesWaiting(filesAsk());
+    await press(u, "Enter");
+    assert.equal(u.toHost("approval").length, 0, "Enter answered a files-edit ask card nobody acted in");
+    await press(u, "Escape");
+    await until(() => approval(u), "Escape's answer");
+    assert.deepEqual(u.toHost("approval").map((m) => [m.hash, m.seq, m.decision, m.ask]), [["f1", 1, false, FILES_ID]], "Escape refuses the files-edit ask once the hold is over, with no act needed");
+    u.win.close();
+});
+
 // --- B: a card does not take the focus from a field the person is typing in ---
 
 const HOLD = "ml-card-focus-hold";
@@ -307,7 +376,7 @@ async function shell() {
             return { answered, end: () => { for (const f of gone) f(port); } };
         },
         /** The app asks for the focus: "approval" is the card's own ask, `true` a person's Steer. Returns how often the frame took it. */
-        ask: async (why = "approval", seq = 1) => { const was = focused; app.postMessage({ __mlSidebarCardFocus: why, ...(why === "approval" ? { of: `h1:${seq}` } : {}) }); await turns(); return focused - was; },
+        ask: async (why = "approval", seq = 1, of) => { const was = focused; app.postMessage({ __mlSidebarCardFocus: why, ...(why === "approval" ? { of: of ?? `h1:${seq}` } : {}) }); await turns(); return focused - was; },
         /** Focuses the page's own field `id`. */
         inField: (id) => { w.document.getElementById(id).focus(); assert.equal(w.document.activeElement.id, id); },
         /** What has the page's focus: a field's id, or the card's host. */
@@ -444,5 +513,15 @@ test("B8: the person's own Steer still takes the focus from a field they used", 
     fire(f, new s.w.KeyboardEvent("keydown", { key: "a", bubbles: true }));
     assert.equal(await s.ask(true), 1, "the person's own request for the card was refused");
     assert.equal(s.at(), "ml-sb-card");
+    s.close();
+});
+
+test("B9: the focus ask for a files-edit ask card names that ask: the shell keeps the focus in a field the person is typing in", T, async () => {
+    const s = await shell();
+    const f = s.w.document.getElementById("f");
+    s.inField("f");
+    fire(f, new s.w.KeyboardEvent("keydown", { key: "a", bubbles: true }));
+    assert.equal(await s.ask("approval", 1, `h1:1#${FILES_ID}`), 0, "the card took the focus from the field the person is typing in when a files-edit ask asked for it");
+    assert.equal(s.at(), "f", "the focus left the field");
     s.close();
 });

@@ -207,6 +207,10 @@ absent and `fromUrl` still says where it was. Both exports write it as "resumed 
 `x-schemaVersion` stays 1; a consumer that generated models from the old file should regenerate, since the field becomes
 optional. `tests/export-json.test.mjs` and `tests/export-schema.test.mjs`, the UPGRADE and no-tab rows.
 
+**Schema widening, 2026-12-27 (no version bump).** `session.deletedFiles[].by` may be `run`: the session's own run deleted
+the file, under a rule the person approved. It was always `person` before. An older export still validates, so
+`x-schemaVersion` stays 1; a consumer that generated an enum from the old file should regenerate.
+
 **Schema widening, 2026-12-25 (no version bump).** `session.deletedFiles` is new and optional: the attached files the person
 deleted. The export writes a record only when every field of `ExportDeletedFile` is there with a value it can have (`turn` a
 whole number from 1, `size` a whole number from 0, `at` a time a date can hold, `by` "person"); any other is left out whole,

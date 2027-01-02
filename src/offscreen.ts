@@ -47,7 +47,7 @@ import { createPdfHost } from "./pdf/pdf-host";
 import { type PdfMessage, type PdfReadReply, type PdfRenderReply } from "./pdf/pdf-wire";
 import { b64ToBytes, bytesToB64 } from "./contract/bytes-b64";
 import { importTestCode } from "./python/pkg-install-test";
-import { attachFiles, beginCellEdits, detachFiles, endCellEdits, filesMessage, readWholeFile, setFilesReader } from "./python/files-host";
+import { attachFiles, beginCellEdits, beginCellFiles, detachFiles, endCellEdits, filesMessage, readWholeFile, setFilesReader } from "./python/files-host";
 import type { CellEdits } from "./session/cell-edits";
 import { ML_TABLE_FILE_MAX, tableAnswerBytes } from "./python/table-answer";
 import { fakeKeyOf } from "./sw/ml-wire-serve";
@@ -111,6 +111,8 @@ const filesReader = new RangedReader({ hidden: filesHide.rule, hiddenWhy: filesH
         if (typeof bytes !== "number" || !Number.isSafeInteger(bytes) || bytes <= 0) throw new Error("the quota could not be read");
         return bytes;
     },
+    // A model's delete under attached/: the worker judges it over the run's rules and does it.
+    runDelete: (session, path, call) => chrome.runtime.sendMessage({ type: "FILES_RUN_DELETE", session, path, deleted: call.deleted, ...(call.caller !== undefined ? { caller: call.caller } : {}) }),
     // What statfs caps the quota left with: the browser's estimate for this extension's storage, rounded by the browser.
     storageFree: async () => {
         const e = await navigator.storage?.estimate?.();
@@ -670,6 +672,7 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
         if (e.data?.started) {
             const entry = own(e.data.id, "started");
             if (entry) entry.started = true;   // the one a bench Stop may interrupt (`PY_INTERRUPT`)
+            beginCellFiles(principal, entry?.wire?.worker ? entry.wire.client : undefined);
             if (entry?.wire?.run && !entry.place) entry.place = nextPlace(w, entry.wire.run);
             // The cell's edit scope opens as its own code starts, on its run's channel: a worker runs one cell at a time.
             if (entry?.edits && entry.scope === undefined) entry.scope = beginCellEdits(principal);

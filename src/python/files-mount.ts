@@ -144,6 +144,10 @@ export function makeFilesMount(deps: FilesMountDeps) {
     // later cell never shows an older one; `inWords` appends it once to a cell that failed on it.
     let noSpace: string | undefined;   // state: cache — this cell's, emptied with the refusals
 
+    // THE READER'S SENTENCE FOR A CHANGE UNDER `attached/` no grant allows, kept and appended the same way. An EROFS with
+    // no sentence empties it, so it never stands beside another path's failure.
+    let ungranted: string | undefined;   // state: cache — this cell's, emptied with the refusals
+
     /** One request, its refusal raised as the errno Python sees. */
     function req(op: FilesOp, args: unknown[], bytes?: Uint8Array): any {
         stats.requests++;
@@ -159,6 +163,7 @@ export function makeFilesMount(deps: FilesMountDeps) {
                     gone.length = Math.min(gone.length, REFUSALS_KEPT);
                 }
                 if (e.code === "ENOSPC" && e.message.startsWith("ENOSPC: ")) noSpace = e.message;
+                if (e.code === "EROFS") ungranted = e.ungranted ? e.message : undefined;
                 throw new FS.ErrnoError(ERRNO_CODES[e.code] ?? ERRNO_CODES.EIO);
             }
             if (e instanceof Interrupted) throw new FS.ErrnoError(ERRNO_CODES.EINTR);
@@ -454,6 +459,7 @@ export function makeFilesMount(deps: FilesMountDeps) {
         refusals.length = 0;
         gone.length = 0;
         noSpace = undefined;
+        ungranted = undefined;
         try { FS.unmount(FILES_AT); } catch { /* not mounted yet */ }
         FS.mkdirTree(FILES_AT);
         FS.mount(type, {}, FILES_AT);
@@ -491,6 +497,7 @@ export function makeFilesMount(deps: FilesMountDeps) {
         // the core's own number (51 in Pyodide, not Linux's 28): a cell that caught it and failed on something else, or
         // whose text merely holds the errno, gets nothing.
         const last = out.trimEnd().split("\n").pop() ?? "";
+        if (ungranted && last.startsWith(`OSError: [Errno ${ERRNO_CODES.EROFS}] `) && !out.includes(ungranted)) return `${out.trimEnd()}\n${ungranted}`;
         return noSpace && last.startsWith(`OSError: [Errno ${ERRNO_CODES.ENOSPC}] `) && !out.includes(noSpace) ? `${out.trimEnd()}\n${noSpace}` : out;
     }
     /** {@link inWords}'s first part: each PermissionError the mount caused, and each FileNotFoundError of a deleted file, in the reader's words. */

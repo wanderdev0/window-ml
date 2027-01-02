@@ -3,6 +3,7 @@
 import type { StepAsk } from "./contract/contract-debug";
 import { PAGE_ASK_KIND } from "./page-ask";
 import { putSubject } from "./shell/sh-put";
+import { filesEditSubject } from "./session/files-edit-ask";
 import { serverCardLines } from "./tools/server-ask";
 
 /**
@@ -19,6 +20,7 @@ export function askSaid(a: Pick<StepAsk, "kind" | "facts">): { verb: string; wha
         case "put": return { verb: "write", what: putSubject(f) };
         case "fetch": return { verb: "fetch", what: text(f?.url) };
         case "sheet": return { verb: "read the Google Sheet", what: text(f?.sheet) };
+        case "files-edit": return { verb: "delete", what: filesEditSubject(f) };
         case "server": return { verb: "make the server call", what: serverCardLines(f)?.[0]?.value ?? "" };
         case PAGE_ASK_KIND: {
             const tool = text(f?.tool), origin = text(f?.origin);

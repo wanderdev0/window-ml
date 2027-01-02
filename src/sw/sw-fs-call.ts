@@ -8,6 +8,8 @@
 import { ensureOffscreen } from "./sw-offscreen";
 import type { IsoAnswer, IsoFsOp } from "./iso-channel";
 import { FS_HINT_MAX } from "../session/fs-serve";
+import { PRIVACY_REFUSAL } from "./sw-privacy";
+import { holdDeleteCaller, type RunDeleteCaller } from "./run-delete-caller";
 
 /** The one text an `ml.fs` error carries from here; the world builds Node's message from the code (ml-fs.ts). */
 export const FS_CALL_FAILED = "ml.fs: the session's files could not be read.";
@@ -40,6 +42,20 @@ export function withDeletedSaid(result: string, said: readonly string[]): string
     return !hit || result.includes(hit) ? result : `${result}\n${hit}`;
 }
 
+/** A sentence for a change under `attached/` that was not made (sw-files-manage.ts, files-manage.ts `attachedOpRefusal`). */
+const notMade = (h: string): boolean => /^(?:Deleting '|[a-z]+ is not available under attached\/;)/.test(h) || h.startsWith(PRIVACY_REFUSAL);
+
+/**
+ * An exec's result with the sentence for a refused change under `attached/` appended, once: `ml.fs` says only Node's
+ * EROFS. Only when the exec failed on an EROFS; a script that caught it gets its result as it is.
+ * @param result the exec's result text
+ * @param said the sentence `refusalSaid()` kept, if any
+ */
+export function withRefusalSaid(result: string, said: string | undefined): string {
+    if (!said || !/^The exec threw: [^\n]*\bEROFS\b/.test(result) || result.includes(said)) return result;
+    return `${result}\n${said}`;
+}
+
 /** How the worker reaches the offscreen document; replaced in tests. */
 export interface FsCallDeps { send: (msg: unknown) => Promise<unknown> }
 
@@ -49,17 +65,22 @@ const defaultDeps: FsCallDeps = { send: async (msg) => { await ensureOffscreen()
  * `ml.fs`'s reads for one isolated exec of a run.
  * @param runId the run, whose session the reads are of
  * @param deps how to reach the offscreen document
+ * @param caller the exec as the worker knows it, which a delete that needs the person asks for; absent, such a delete is refused
  * @returns `fs`, the iso server's dependency, and `end`, which closes the exec's channel (call it when the exec ends)
  */
-export function fsCallFor(runId: string, deps: FsCallDeps = defaultDeps): { fs: (op: IsoFsOp, args: unknown[]) => Promise<IsoAnswer>; end: () => void; noSpace: () => string | undefined; deletedSaid: () => readonly string[] } {
+export function fsCallFor(runId: string, deps: FsCallDeps = defaultDeps, caller?: RunDeleteCaller): { fs: (op: IsoFsOp, args: unknown[]) => Promise<IsoAnswer>; end: () => void; noSpace: () => string | undefined; deletedSaid: () => readonly string[]; refusalSaid: () => string | undefined } {
     const key = crypto.randomUUID();
+    const release = caller && holdDeleteCaller(key, runId, caller);
     let used = false;
     // The reader's ENOSPC line, kept here for the exec's result (`withNoSpace`), never given to the world.
     let hint: string | undefined;   // state: plumbing — one exec's, gone with it
     // The sentences for deleted files this exec asked for, kept the same way (`withDeletedSaid`), one a file.
     const gone = new Set<string>();   // state: plumbing — one exec's, gone with it
+    // The sentence for this exec's newest refused change under attached/, kept the same way (`withRefusalSaid`).
+    let refused: string | undefined;   // state: plumbing — one exec's, gone with it
     return {
         noSpace: () => hint,
+        refusalSaid: () => refused,
         deletedSaid: () => [...gone],
         async fs(op, args) {
             used = true;
@@ -70,9 +91,12 @@ export function fsCallFor(runId: string, deps: FsCallDeps = defaultDeps): { fs: 
             const h = (r as { hint?: unknown } | null)?.hint;
             if (code === "ENOSPC" && typeof h === "string" && h.startsWith("ENOSPC: ") && h.length <= FS_HINT_MAX) hint = h;
             if (code === "ENOENT" && typeof h === "string" && h.length <= FS_HINT_MAX && deletedIdOf(h)) gone.add(h);
+            // An EROFS with no sentence empties it: it is never said beside another path's failure.
+            if (code === "EROFS") refused = typeof h === "string" && h.length <= FS_HINT_MAX && notMade(h) ? h : undefined;
             return { error: FS_CALL_FAILED, code: typeof code === "string" && /^E[A-Z]+$/.test(code) ? code : "EIO" };
         },
         end() {
+            release?.();
             if (used) deps.send({ type: "FS_END", key }).catch(() => undefined);
         },
     };

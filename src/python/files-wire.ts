@@ -35,7 +35,8 @@ export interface FilesRequest {
 
 /** A thrown reply: the status code, raised by the mount as the matching errno. */
 export class FilesReplyError extends Error {
-    constructor(readonly code: FsErrorCode, message: string, /** The reader says the person deleted the file. */ readonly deleted = false) { super(message); }
+    constructor(readonly code: FsErrorCode, message: string, /** The reader says the person deleted the file. */ readonly deleted = false,
+        /** The reader's sentence for a change under `attached/` no grant allows. */ readonly ungranted = false) { super(message); }
 }
 
 /**
@@ -67,13 +68,14 @@ export function makeRequester(shared: FilesShared, post: (m: unknown, transfer?:
         const status = Atomics.load(ctl, RESP_STATUS), len = Atomics.load(ctl, RESP_LEN);
         if (status) {
             const code = (FS_CODES[status] ?? "EIO") as FsErrorCode;
-            let message = code as string, deleted = false;
+            let message = code as string, deleted = false, ungranted = false;
             try {
-                const said = JSON.parse(td.decode(data.slice(0, len))) as { message?: string; deleted?: boolean };
+                const said = JSON.parse(td.decode(data.slice(0, len))) as { message?: string; deleted?: boolean; ungranted?: boolean };
                 message = String(said.message ?? code);
                 deleted = said.deleted === true;
+                ungranted = said.ungranted === true;
             } catch { /* the code alone */ }
-            throw new FilesReplyError(code, message, deleted);
+            throw new FilesReplyError(code, message, deleted, ungranted);
         }
         if (op === "read") return len;
         return len ? JSON.parse(td.decode(data.slice(0, len))) : undefined;
@@ -138,7 +140,7 @@ export function serveFiles(shared: FilesShared, channel: FilesChannel) {
         } catch (e) {
             const err = e as Partial<FsError>;
             const status = Math.max(1, FS_CODES.indexOf((err?.code ?? "EIO") as FsErrorCode));
-            reply(id, status, te.encode(JSON.stringify({ message: String(err?.message ?? err?.code ?? e), ...(err?.why === "deleted" ? { deleted: true } : {}) })));
+            reply(id, status, te.encode(JSON.stringify({ message: String(err?.message ?? err?.code ?? e), ...(err?.why === "deleted" ? { deleted: true } : {}), ...(err?.why === "files-edit" ? { ungranted: true } : {}) })));
         } finally { abandoned.delete(id); }
     }
     function handle(msg: unknown): boolean {

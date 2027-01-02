@@ -1,4 +1,4 @@
-// sw-file-deletes.ts — the journal of attached files the person deleted: one stored entry is the delete, kept until every stored copy of the run names the file no more and its bytes are released (docs/spec/FILE_MANAGE.md, "The order of a delete").
+// sw-file-deletes.ts — the journal of attached files that were deleted: one stored entry is the delete, kept until every stored copy of the run names the file no more and its bytes are released (docs/spec/FILE_MANAGE.md, "The order of a delete").
 
 // A run's payload is stored twice (its snapshot and the saved session), so no one write of it can be the delete. The entry
 // is: written first, applied to every payload read from storage while it is open ({@link withDeletes}), and carried on
@@ -47,9 +47,11 @@ export function fileDeletesReady(): Promise<boolean> {
 
 // Every write replaces the whole list, so they go one after another or two at once lose one.
 let writes: Promise<unknown> = Promise.resolve();   // state: plumbing — orders this worker's writes of the journal
-function write(next: (l: readonly FileDelete[]) => FileDelete[], landed?: () => void): Promise<void> {
+function write(next: (l: readonly FileDelete[]) => FileDelete[], landed?: () => void, check?: () => Promise<() => void>): Promise<void> {
     const w = writes.then(async () => {
         if (!(await fileDeletesReady())) throw new Error("the journal could not be read");
+        const judge = await check?.();
+        judge?.();   // no await from here to the set: what was judged is what is written
         const list = next(open), store = area();
         if (!store) throw new Error("no storage");
         await store.set({ [FILE_DELETES_KEY]: list });
@@ -66,12 +68,14 @@ const same = (a: FileDelete, b: FileDelete): boolean => a.session === b.session 
  * Delete a file: write its entry. Rejects, with nothing changed, when the write failed or {@link FILE_DELETES_MAX} are open.
  * @param entry the delete
  * @param landed changes the copies in memory, run in the same task as the write's answer
+ * @param check run when this write's turn has come: it reads what it needs, and the function it gives, run in the task
+ *  that starts the write, throws to refuse the delete
  */
-export function openFileDelete(entry: FileDelete, landed: () => void): Promise<void> {
+export function openFileDelete(entry: FileDelete, landed: () => void, check?: () => Promise<() => void>): Promise<void> {
     return write((l) => {
         if (l.length >= FILE_DELETES_MAX) throw new Error("too many deletes are unfinished");
         return [...l.filter((e) => !same(e, entry)), entry];
-    }, landed);
+    }, landed, check);
 }
 
 /** Take a finished delete out of the journal: no stored copy names the file and its bytes are released. */

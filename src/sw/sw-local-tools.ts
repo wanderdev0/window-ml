@@ -121,10 +121,11 @@ export function workerFacing(runId: string, p: StartRunPayload): StartRunPayload
  * The text a run the worker drives reads for each of its worker tools the worker builds (`workerFacing`), by name.
  * @param runId the run
  * @param p its payload
+ * @param files the session holds an attached file that is not hidden (`runHoldsFile`)
  * @returns name → the description and parameters the model reads; a worker tool the worker builds none of is absent
  */
-export function workerTexts(runId: string, p: StartRunPayload): Map<string, { description: string; parameters: MlTool["parameters"] }> {
-    const built = workerToolTexts(runId, p.tools.filter((t) => !t.remote).map((t) => t.name), p.shell === true);
+export function workerTexts(runId: string, p: StartRunPayload, files = false): Map<string, { description: string; parameters: MlTool["parameters"] }> {
+    const built = workerToolTexts(runId, p.tools.filter((t) => !t.remote).map((t) => t.name), p.shell === true, files);
     if (!built.length) return new Map();
     const ours = new Set(built.map((t) => t.name));
     // The stored descriptors stand in for the rest: the chain reads which tools the set holds (agent_api_docs, exec).

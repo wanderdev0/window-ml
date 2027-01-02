@@ -103,6 +103,8 @@ interface RunCtx {
     runId: string; tabId: number; tabUrl: () => string; python: boolean;
     /** The run was started with the shell (its payload's `shell`): propose_policy then accepts an "sh" rule. */
     shell?: boolean;
+    /** The session holds an attached file the model may know of: propose_policy's text then offers "files-edit". */
+    files?: boolean;
     cache: Map<string, FetchResult>;
     /** Every model call its worker tools made, beside each call's own count: what the reports add up to. */
     meter: CallSpend;
@@ -886,13 +888,14 @@ export function buildWorkerTools(runId: string, tabId: number, tabUrl: () => str
  * @param runId the run
  * @param names the run's tool names; only those in {@link WORKER_TOOL_NAMES} are built
  * @param shell the run was started with the shell (its payload's `shell`)
+ * @param files the session holds an attached file that is not hidden
  * @returns the tools, as built, to read their texts from
  */
-export function workerToolTexts(runId: string, names: readonly string[], shell = false): MlTool[] {
+export function workerToolTexts(runId: string, names: readonly string[], shell = false, files = false): MlTool[] {
     const wanted = names.filter((n) => WORKER_TOOL_NAMES.has(n));
     if (!wanted.length) return [];
     const ctx = newRunCtx(runId, -1, () => "", names.includes("python_exec"));
-    ctx.shell = shell;
+    ctx.shell = shell; ctx.files = files;
     return makeWorkerTools(runId, ctx, wanted);
 }
 
@@ -947,7 +950,7 @@ function makeWorkerTools(runId: string, ctx: RunCtx, wanted: readonly string[]):
     const pageAnswer = () => makeDomTools(defineTool).find((t) => t.name === "answer")!;
     // `look` and `locate` are none of these: the run host builds them for each call (worker-look.ts, worker-locate.ts).
     return wanted.map((n) => (n === "fetch_url" ? leasedFetchTool(ctx, ml) : n === "python_exec" ? countedPythonTool(ctx, ml) : n === "agent_api_docs" ? apiDocsTool(defineTool, docs) : n === "answer" ? workerAnswerTool(runId, pageAnswer())
-        : n === "propose_policy" ? proposePolicyTool(defineTool, { check: (a) => checkProposals(a, { shell: ctx.shell === true }), added: (q) => runPolicies(runId).find((r) => r.consumer === q.consumer && r.source === q.source && r.effect === q.effect)?.label }, { shell: ctx.shell === true })
+        : n === "propose_policy" ? proposePolicyTool(defineTool, { check: (a) => checkProposals(a, { shell: ctx.shell === true, answered: true }), added: (q) => runPolicies(runId).find((r) => r.consumer === q.consumer && r.source === q.source && r.effect === q.effect)?.label }, { shell: ctx.shell === true, files: ctx.files === true })
         : n === "task" ? taskTool(defineTool, { act: (a) => taskAction(runId, a) })
         : n === "propose_manifest" ? proposeManifestTool(defineTool, { outcome: (a) => isLibraryDraft(a) ? libraryOutcome(runId, a) : proposalOutcome(runId, a) })
         : n === "propose_files_rule" ? proposeFilesRuleTool(defineTool, { outcome: (a) => filesRuleOutcome(runId, a) })
