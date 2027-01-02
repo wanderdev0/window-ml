@@ -626,7 +626,7 @@ async function filesPage({ tree, roots, host: tune, rt: over = {}, hash = "a1b2c
     const { SessionSummaryPage } = await import("../src/chat/session-summary.tsx");
     const { ChatStore } = await import("../src/chat/chat-store.ts");
     const { FakeHost } = await import("../src/chat/fake-host.ts");
-    const fake = new FakeHost({ runtimes: [rt()], sessions: [{ summary: row({ id: { runtime: "local", hash } }) }] });
+    const fake = new FakeHost({ runtimes: [rt({ grants: [{ scope: "view" }] })], sessions: [{ summary: row({ id: { runtime: "local", hash } }) }] });
     const key = `local:${hash}`;
     if (tree) fake.setFiles(key, tree);
     fake.setRoots(key, roots ?? []);
@@ -652,16 +652,16 @@ const TREE = [
 test("files tab: the count, what runs' files use of the limit with a bar, and attached files apart from it", async () => {
     const p = await filesPage({ tree: TREE, props: { filesQuota: 10240 } });
     assert.equal(p.text("count"), "4 files: 1 attached, 3 made by runs");
-    assert.equal(p.text("used"), "Files made by runs use 5.01 KB of 10.00 KB");
+    assert.equal(p.text("used"), "Files made by runs use 5.01 KiB of 10.00 KiB");
     assert.equal(p.el.querySelector(".sum-files-bar .usage-fill").style.width, "50.1%");
-    assert.equal(p.text("attached"), "Attached files use 1.00 KB, not counted in the limit.");
+    assert.equal(p.text("attached"), "Attached files use 1.00 KiB, not counted in the limit.");
     assert.ok(!p.text("over"), "under the limit, no warning");
     p.done();
 });
 
 test("files tab: a limit nobody gave is said to be unknown, with no bar and no 0", async () => {
     const p = await filesPage({ tree: TREE });
-    assert.equal(p.text("used"), "Files made by runs use 5.01 KB; the limit is not known");
+    assert.equal(p.text("used"), "Files made by runs use 5.01 KiB; the limit is not known");
     assert.ok(!p.el.querySelector(".sum-files-bar"));
     p.done();
 });
