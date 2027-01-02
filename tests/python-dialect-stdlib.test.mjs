@@ -535,6 +535,23 @@ series = pandas.Series([1, 2])`;
     }
 });
 
+test("collections: beside a defaultdict the cell does not own, a library function handed a value that cannot be looked into asks", T, async (t) => {
+    if (skip) return t.skip(skip);
+    const setup = "import collections, pandas\nd = collections.defaultdict(list, {1: [2]})\nseries = pandas.Series([1, 2])";
+    for (const [arg, kind] of [["zip([d])", "zip"], ["zip([1], [2])", "zip"], ["map(str, [1])", "map"], ["enumerate([d])", "enumerate"], ["reversed([d])", "list_reverseiterator"], ["[zip([d])]", "zip"], ["values=zip([d])", "zip"]]) {
+        const ns = fresh(), code = `v = series.isin(${arg})`;
+        assert.equal((await cell(setup, ns, false)).error, null);
+        const r = await cell(`n = len(d)\n${code}`, ns);
+        assert.ok(r.refused.includes(`isin() is handed a value the dialect cannot look into (${kind})`), `${code}: ${r.refused || r.error || "ran inside"}`);
+        assert.equal(held(ns, "dict(d)"), "{1: [2]}");
+    }
+    // A cell that reaches no such defaultdict is not asked for it.
+    const ns = fresh();
+    assert.equal((await cell(setup, ns, false)).error, null);
+    const r = await cell("v = series.isin(map(int, ['1'])).tolist()", ns);
+    assert.deepEqual([r.refused, r.error, held(ns, "v")], ["", null, "[True, False]"]);
+});
+
 test("collections: no way of reading a defaultdict the cell does not own writes it", T, async (t) => {
     if (skip) return t.skip(skip);
     // pin: each of these runs or asks, and the dict and its factory stay as they were.
