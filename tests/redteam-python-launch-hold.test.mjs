@@ -6,8 +6,8 @@
 // overwritten; each launch notes in a fresh dict; an approved cell's rebinding of the wrapper's `_ml_let_go` does not
 // run at the next launch. Pinned accepted limits: an approved cell can change what a later cell's launch runs, a Stop
 // it swallows ends the sandbox after the grace, and an approved handler called at started of an inside cell runs
-// unrestricted where at 30 ms into the cell it runs under the dialect's restrictions. Pinned today's setup: a task an
-// earlier cell left runs before started.
+// unrestricted where called after the launch, inside the cell, it runs under the dialect's restrictions. Pinned
+// today's setup: a task an earlier cell left runs before started.
 //
 // The real worker under a fake `self` (name "readonly", a message listener, a recorded postMessage) and the real
 // Pyodide in Node (dist/pyodide/; the rows skip without it, and the `after` zero-row guard fails the file when it is
@@ -265,39 +265,89 @@ test("RED TEAM (launch-hold): an approved handler called at started of an inside
     }
 });
 
-// pin: an approved cell's handler called 30 ms into an inside cell runs under the dialect's restrictions, where
-// called at started it runs unrestricted.
-test("RED TEAM (launch-hold): an approved handler called 30 ms into an inside cell runs under the dialect's restrictions", T, async () => {
+// pin: an approved cell's handler called after the launch of an inside cell runs under the dialect's restrictions,
+// where called at started it runs unrestricted.
+test("RED TEAM (launch-hold): an approved handler called after the launch of an inside cell runs under the dialect's restrictions", T, async () => {
     rowsStarted += 1;
     const SWALLOW = "import signal\nhits = []\ndef mine(n, f):\n    hits.append(n)\nsignal.signal(signal.SIGINT, mine)\nreturn 1";
+    // The cell's first statement asks for a name in a directory of the test's own; the lookup hook on that directory
+    // releases the Stop worker with no delay, so the Stop is written after the cell's first statement has begun and
+    // reaches an approved handler inside the dialect's run, never during the launch.
+    const SIG_DIR = "/tmp/wml-lh-sig";
+    const SIG_PATH = SIG_DIR + "/x";
+    py.FS.mkdirTree(SIG_DIR);
+    const dir = py.FS.lookupPath(SIG_DIR).node;
+    const ops = dir.node_ops;
+    let onLookup = null;
+    dir.node_ops = { ...ops, lookup(parent, name) { const f = onLookup; onLookup = null; f?.(); return ops.lookup(parent, name); } };
+    const MID = `import os\nos.path.exists(${JSON.stringify(SIG_PATH)})\nfor _a in range(12):\n    for _b in range(1000000):\n        pass\nreturn 'ran'`;
+    const RAISE = "ValueError: mine";
     const VARIANTS = [
-        { name: "record", set: SWALLOW, refused: /a method that writes a value the cell does not own: 'append' of list/, body: "return [hits, signal.getsignal(2) is mine]", want: [[], true] },
-        { name: "increment", set: "import signal\nnh = 0\ndef mine(n, f):\n    global nh\n    nh += 1\nsignal.signal(signal.SIGINT, mine)\nreturn 1", body: "return [nh, signal.getsignal(2) is mine]", want: [0, true] },
-        { name: "raise-new", set: "import signal\ndef mine(n, f):\n    raise ValueError('mine')\nsignal.signal(signal.SIGINT, mine)\nreturn 1", refused: /call on type/, body: "return signal.getsignal(2) is mine", want: true },
-        { name: "raise-kept", set: "import signal\nexc = ValueError('mine')\ndef mine(n, f):\n    raise exc\nsignal.signal(signal.SIGINT, mine)\nreturn 1", body: "return signal.getsignal(2) is mine", want: true, raise: "ValueError: mine" },
+        {
+            name: "record", set: SWALLOW, body: "return [hits, signal.getsignal(2) is mine]",
+            check: (r, state, said) => {
+                assert.equal(r.ok, false, `record: ${said}`);
+                assert.match(String(r.notInDialect), /^not in dialect:/, `record: ${said}`);
+                assert.match(String(r.notInDialect), /a method that writes a value the cell does not own: 'append' of list/, `record: ${said}`);
+                assert.deepEqual(state, [[], true], `record: inspect ${said}`);
+            },
+        },
+        {
+            name: "increment",
+            set: "import signal\nnh = 0\ndef mine(n, f):\n    global nh\n    nh += 1\nsignal.signal(signal.SIGINT, mine)\nreturn 1",
+            body: "return [nh, signal.getsignal(2) is mine]",
+            check: (r, state, said) => {
+                assert.deepEqual({ ok: r.ok, value: r.value }, { ok: true, value: "ran" }, `increment: ${said}`);
+                assert.deepEqual(state, [0, true], `increment: inspect ${said}`);
+            },
+        },
+        {
+            name: "raise-new",
+            set: "import signal\ndef mine(n, f):\n    raise ValueError('mine')\nsignal.signal(signal.SIGINT, mine)\nreturn 1",
+            body: "return signal.getsignal(2) is mine",
+            check: (r, state, said) => {
+                assert.equal(r.ok, false, `raise-new: ${said}`);
+                assert.match(String(r.notInDialect), /^not in dialect:/, `raise-new: ${said}`);
+                assert.match(String(r.notInDialect), /call on type/, `raise-new: ${said}`);
+                assert.equal(state, true, `raise-new: inspect ${said}`);
+            },
+        },
+        {
+            name: "raise-kept",
+            set: "import signal\nexc = ValueError('mine')\ndef mine(n, f):\n    raise exc\nsignal.signal(signal.SIGINT, mine)\nreturn 1",
+            body: "return signal.getsignal(2) is mine",
+            // The answer alone (ValueError, no notInDialect) also fits a raise during the launch; the cell's own <cell>
+            // frame in the traceback shows it came from the dialect's run.
+            check: (r, state, said) => {
+                assert.equal(r.ok, false, `raise-kept: ${said}`);
+                assert.equal(r.notInDialect, undefined, `raise-kept: ${said}`);
+                assert.equal(last(r), RAISE, `raise-kept: ${said}`);
+                assert.match(String(r.error), /File "<cell>"/, `raise-kept: raised inside the cell's dialect run: ${said}`);
+                assert.equal(state, true, `raise-kept: inspect ${said}`);
+            },
+        },
     ];
-    for (const v of VARIANTS) {
-        const run = `lh-mid-asym-${v.name}`;
-        await resetStock(run);
-        assert.equal((await cell(v.set, { run })).ok, true, v.name);
-        const timer = await midStop(30);
-        const r = await cell(IN_WAIT, { run, inside: true, start: timer.start });
-        assert.equal(Atomics.load(timer.fired, 0), 1, `${v.name}: the mid-cell Stop was sent`);
-        clearStop();
-        if (v.refused) {
-            assert.equal(r.ok, false, `${v.name}: ${JSON.stringify(r)}`);
-            assert.match(String(r.notInDialect), /^not in dialect:/, `${v.name}: ${JSON.stringify(r)}`);
-            assert.match(String(r.notInDialect), v.refused, `${v.name}: ${JSON.stringify(r)}`);
-        } else if (v.raise) {
-            assert.equal(r.ok, false, `${v.name}: ${JSON.stringify(r)}`);
-            assert.equal(r.notInDialect, undefined, `${v.name}: ${JSON.stringify(r)}`);
-            assert.equal(last(r), v.raise, `${v.name}: ${JSON.stringify(r)}`);
-        } else {
-            assert.deepEqual({ ok: r.ok, value: r.value }, { ok: true, value: "ran" }, `${v.name}: ${JSON.stringify(r)}`);
+    try {
+        for (const v of VARIANTS) {
+            const run = `lh-mid-asym-${v.name}`;
+            await resetStock(run);
+            assert.equal((await cell(v.set, { run })).ok, true, v.name);
+            const timer = await midStop(0);
+            let released = 0;
+            onLookup = () => { released += 1; timer.start(); };
+            let r;
+            try { r = await cell(MID, { run, inside: true }); } finally { onLookup = null; }
+            if (!released) timer.start();
+            if (!Atomics.load(timer.fired, 0)) await until(() => Atomics.load(timer.fired, 0) === 1, 5000, `${v.name}: the mid-cell Stop to be sent`);
+            clearStop();
+            const state = (await cell(v.body, { run })).value;
+            const said = `looked up ${released}, inspect ${JSON.stringify(state)}, answer ${JSON.stringify(r)}`;
+            assert.equal(released, 1, `${v.name}: the cell's first statement asked for the name: ${said}`);
+            assert.equal(Atomics.load(timer.fired, 0), 1, `${v.name}: the mid-cell Stop was sent: ${said}`);
+            v.check(r, state, said);
+            await resetStock(run);
         }
-        assert.deepEqual((await cell(v.body, { run })).value, v.want, `${v.name}: inspect`);
-        await resetStock(run);
-    }
+    } finally { dir.node_ops = ops; }
 });
 
 // guards: a later launch reads the signal functions and the signal number it captured at boot, not names an approved
