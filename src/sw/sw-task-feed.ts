@@ -144,8 +144,8 @@ export async function personTail(payload: unknown): Promise<TaskTailAnswer | { e
  * Wire the feed to the session server: the index names each run's session, and a task's title is read from it as the
  * task detaches. Called once, by the module that owns the server.
  * @param s the session server
- * @param runtimeId this browser's runtime id (sw-sessions.ts `localRuntimeId`)
- * @param local whether an id names this browser, by either name (sw-sessions.ts `isLocalRuntime`)
+ * @param runtimeId this browser's runtime id (local-runtime.ts `localRuntimeId`)
+ * @param local whether an id names this browser, by either name (local-runtime.ts `isLocalRuntime`)
  */
 export function bindTaskFeed(s: SessionServer, runtimeId: () => string, local: (id: unknown) => boolean): void {
     server = s;

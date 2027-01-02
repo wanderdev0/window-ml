@@ -4,7 +4,7 @@ import type { TaskFeed, TaskStopAnswer, TaskTailAnswer } from "../contract/contr
 import { saysMade } from "./made";
 
 /** The runtime the extension pages' task list answers for: this browser, by the name every page knows it by ("local" stays
- *  an alias for whatever this browser's id is, sw-sessions.ts `isLocalRuntime`). */
+ *  an alias for whatever this browser's id is, local-runtime.ts `isLocalRuntime`). */
 export const THIS_BROWSER_RUNTIME = "local";
 
 /**

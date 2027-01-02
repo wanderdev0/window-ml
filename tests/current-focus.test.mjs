@@ -36,7 +36,10 @@ const CHAT_PAGES = [
     ["chat, this session", chatAt({ session: `local:${HASH}` }), "chat-this-session"],
     ["chat, this session's summary", chatAt({ session: `local:${HASH}`, summary: "summary" }), "chat-this-session"],
     ["chat, a tab of this session's summary", chatAt({ session: `local:${HASH}`, summary: "tasks" }), "chat-this-session"],
-    ["chat, this session under a key that needs encoding", chatAt({ session: `lab/box 2:${HASH}` }), "chat-this-session"],
+    ["chat, this session under this browser's other id, one that needs encoding", chatAt({ session: `own/id 2:${HASH}` }), "chat-this-session"],
+    ["chat, a copy of this session on another runtime", chatAt({ session: `lab/box 2:${HASH}` }), "chat-other"],
+    ["chat, a copy on a runtime whose id holds this browser's", chatAt({ session: `x:local:${HASH}` }), "chat-other"],
+    ["chat, this session's hash under no runtime", chatAt({ session: HASH }), "chat-other"],
     ["chat, another", chatAt({ session: "local:deadbeef" }), "chat-other"],
     ["chat, no session", CHAT, "chat-other"],
     ["chat, its search", chatAt({ main: "search" }), "chat-other"],
@@ -57,7 +60,7 @@ const STATES = [
 ];
 
 test("every focus state gives the tool's line and the field the same answer", () => {
-    const ctx = { agentTabId: 7, runHash: HASH, chatPageUrl: CHAT };
+    const ctx = { agentTabId: 7, runHash: HASH, ownsRuntime: (id) => ["local", "own/id 2"].includes(id), chatPageUrl: CHAT };
     for (const [name, f, words, where] of STATES) {
         assert.equal(userFocusLine(f, { ...ctx, detail: "coarse" }), words && `user focus: ${words} (as of 11:52:03)`, name);
         assert.equal(focusWhere(f, ctx), where, name);
@@ -109,11 +112,14 @@ test("the run's own tab, the setting off, a covered tab and a browser that does 
 
 test("a tab with no address is looked up among the extension's own pages; when that fails there is no key", async () => {
     stored = {}; cover([]);
-    const base = snap(), page = (url) => ({ tabId: 9, documentUrl: url });
-    const elsewhere = { tabId: 12, documentUrl: chatAt({ session: `local:${HASH}` }) };
+    const base = snap(), page = (url, frameId = 0) => ({ tabId: 9, frameId, documentUrl: url });
+    const elsewhere = { tabId: 12, frameId: 0, documentUrl: chatAt({ session: `local:${HASH}` }) };
     for (const [name, list, where, words] of [
         ["listed, this session", [elsewhere, page(chatAt({ session: `local:${HASH}` }))], "chat-this-session", "the chat page, reading this conversation"],
         ["listed, another session", [elsewhere, page(chatAt({ session: "local:deadbeef" }))], "chat-other", "the chat page, not on this conversation"],
+        ["listed, a copy of this session on another runtime", [page(chatAt({ session: `lab/box 2:${HASH}` }))], "chat-other", "the chat page, not on this conversation"],
+        ["a frame inside the page is listed first", [page("chrome-extension://abc/frame.html", 4), page(chatAt({ session: `local:${HASH}` }))], "chat-this-session", "the chat page, reading this conversation"],
+        ["only a frame inside the tab is listed", [page(chatAt({ session: `local:${HASH}` }), 4)], "other-tab", "another tab"],
         ["answered, and the tab is not listed", [elsewhere], "other-tab", "another tab"],
         ["the list is refused", new Error("unread"), null, null],
     ]) {
@@ -122,6 +128,9 @@ test("a tab with no address is looked up among the extension's own pages; when t
         const line = await focusLineFor(HASH, 7, "coarse");
         if (words) assert.ok(line.startsWith(`user focus: ${words} (as of `), `${name}: ${line}`); else assert.equal(line, null, name);
     }
+    win = window_(); own = new Error("unread");
+    assert.deepEqual(await withFocus(base, HASH, 7, true), { ...base, focus: { where: "other-tab" } }, "a site's own address needs no list, so a refused one does not matter");
+    win = window_({ url: undefined, title: undefined });
     own = [page(chatAt({ session: `local:${HASH}` }))]; cover([9]);
     assert.deepEqual(await withFocus(base, HASH, 7, true), base, "a covered tab is no key, whatever the list says");
     assert.equal(await focusLineFor(HASH, 7, "coarse"), null, "and no line");
