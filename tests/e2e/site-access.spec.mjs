@@ -776,9 +776,15 @@ test.describe("@security attack 15: the run's event stream and the page", () => 
         // port of injected.js's to try, SITE_PRESENCE step 3).
         const { fake, site, ext, close } = await setup({ debugMode: "devtools", agentHudInDevtools: true });
         try {
-            if (shown === "visible") await allowSite(ext, site.origin("evil.test"));
             const idx = await sessions(ext);   // its tab first: the page opened after it stays in front, as the press needs
             const page = await open(ext, site.url("evil.test", "/?poststart=1&grab=1"));
+            if (shown === "visible") {
+                // Allowed once it is open, so injected.js comes after the page's own script and the page takes its port: without
+                // the port no forgery reaches the shell, and the row would pass with the admission rule gone.
+                await allowSite(ext, site.origin("evil.test"));
+                await waitInShell(page, () => globalThis.__mlPageGate?.state === "open", undefined, { timeout: 15000 });
+                await expect.poll(() => page.evaluate(() => window.__held?.how ?? null), { timeout: 15000 }).toBe("grab");
+            }
             const surface = await cardOn(ext, page, shown);
             fake.setScript([{ tool: "click", args: { selector: "#next" } }, { content: "the real answer" }]);
             const hash = await userStartsRun(ext, idx, page, "click the Next link");
