@@ -393,7 +393,9 @@ test("row 18: a literal that is no UTC instant is accepted as a text compare and
     }
 });
 
-test("row 19: the step budget is one budget across the later times, and a measure that runs out is never shown narrow", () => {
+test("row 19: the step budget is one budget across the later times, and a measure that runs out is never shown narrow", (t) => {
+    // pin: one measure's cost plus one step is the budget below; two fresh draws can differ in cost by more than that step, so the measurements take the same fixed values.
+    t.mock.method(globalThis.crypto, "getRandomValues", (r) => { for (let i = 0; i < r.length; i++) r[i] = 12345 + i * 2654435761; return r; });
     const themeOf = (b) => b.keys.find((k) => k.key === "theme");
     const plain = prop('(c) => c.key === "theme"', { consumer: "setting" });
     const spent = { left: 1e12 };
@@ -617,7 +619,9 @@ test("row 25: an instant past at the card is neither counted nor sampled; before
 
 // --- the derivation, the setting budgets and the sh card ---
 
-test("row 26: a setting rule whose later-times measure runs out of its own budget is measured at the card's time on the shared budget, never refused", () => {
+test("row 26: a setting rule whose later-times measure runs out of its own budget is measured at the card's time on the shared budget, never refused", (t) => {
+    // pin: the budgets below are one measure's cost and a 1.2 factor spent on a fresh measure, whose draws can differ in cost by more than that margin; the measures take the same fixed values. The theme-key tried/matched compares are structural (theme is an enumeration: no random draw), so they would hold free.
+    t.mock.method(globalThis.crypto, "getRandomValues", (r) => { for (let i = 0; i < r.length; i++) r[i] = 12345 + i * 2654435761; return r; });
     const theme = (b) => b.keys.find((k) => k.key === "theme");
     const or = `(c) => c.now >= "${T}" || c.key === "theme"`;
     const pOr = prop(or, { consumer: "setting" });
