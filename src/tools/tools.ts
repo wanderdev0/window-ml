@@ -33,7 +33,7 @@ import { truncate, clipOut, clipValue, errText, elPath, normalizeText, clickSele
 import { expandPointers, execCodeIn } from "../pointers/pointer-macro";   // `@tool:` fantasy syntax → a real dereference call
 import { EMPTY_TEXT } from "./tool-answer";
 import { fetchFieldHint } from "../ml/fetch-field-hint";
-import { execErrorLine, execErrorExcerpt, evalWrapper, asyncWrapper } from "./exec-trace";       // a stack frame → the model's own line number
+import { execErrorLine, execErrorExcerpt, evalWrapper, asyncWrapper, scriptLines } from "./exec-trace";       // a stack frame → the model's own line number
 import { runPipe, pipeHint, PIPE_SYNTAX, PIPE_REF } from "../pointers/text-pipe";
 import { outputCapParams, retryParams } from "./tool-params";
 import { DEREF_TOOL, type DerefRead } from "../pointers/token-pipe";
@@ -630,7 +630,7 @@ export const makeDomTools = (defineTool: (tool?: Partial<MlTool>) => MlTool, ver
                             // it so its resolved value comes back. A multi-statement body isn't a
                             // valid parenthesized expression → SyntaxError at construction → fall
                             // back to the plain body (there the model must `return` explicitly).
-                            const expr = js.trim().replace(/;\s*$/, "");
+                            const expr = js.trimEnd().replace(/;\s*$/, "");   // its first lines stay: an error names its line by them
                             let fn: (...a: unknown[]) => Promise<unknown>;
                             try { fn = asyncWrapper(wrapParams, `return (${expr})`); }
                             catch { fn = asyncWrapper(wrapParams, js); }
@@ -684,7 +684,7 @@ export const makeDomTools = (defineTool: (tool?: Partial<MlTool>) => MlTool, ver
                     // reader (and the model) half an answer. Null whenever it cannot be known — a frame from
                     // inside a library the code called, a stack the engine did not provide — because a
                     // confident wrong line is worse than none: it sends you to read innocent code.
-                    const at = await execErrorLine((failed as Error)?.stack, wrapKind, wrapParams, js.split("\n").length);
+                    const at = await execErrorLine((failed as Error)?.stack, wrapKind, wrapParams, scriptLines(js).length);
                     // Told to the MODEL too, not only drawn: it is retrying this code, and "line 12" is the
                     // difference between a targeted fix and a rewrite.
                     // On a long line (a script sent as one line, say) the number alone does not say where, so a
