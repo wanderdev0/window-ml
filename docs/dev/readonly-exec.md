@@ -508,6 +508,11 @@ reset it, and the run ends when it is spent (ruling 104). It needs no restrictio
 - A MUTABLE BINDING does not change any of that. A counter cannot buy call depth, which is fixed by the source, and it
   cannot buy steps, which are spent by every turn.
 
+A waiting `await` spends no steps: a promise that never settles, a page's among them, holds the survey until the run's
+Stop (`tests/readonly-stop.test.mjs`). The worker waits for a survey it sent to the page no longer than
+`PAGE_SILENCE_CAP_MS` (four minutes, `tests/page-reachable.test.mjs`), and then the call asks the person; the page's
+interpreter is not told. A page-built run's own survey and the worker realm have no such cap.
+
 On the page realm a replaced built-in can still loop outside the count (`docs/plan/repl/README.md`, ruling 102); that
 is unchanged.
 
@@ -1198,21 +1203,31 @@ all fixed with HALTING cases in the same file;
 over deep nesting (5,000 levels, 755 ms). Polynomial regex backtracking, open when this was written, is priced since 2026-10-22 (the `REGEX_UNITS_PER_STEP`
 row). Open: DOM query cost on the page realm (Known gaps).
 
-**5. Reads that run page code, or make the browser fetch.** On the page realm, yes for a read: a getter, a `Proxy` trap, `toJSON` in `JSON.stringify` (a `toJSON` is also something a SCRIPT
-can write, in either realm, on an object or array it built: the expansion walk refuses an array or a plain object
-carrying one, whoever wrote it, since what it returns would be serialised unwalked), `Symbol.iterator` in a spread, `for…of`, destructuring, `Promise.all` or
-`Promise.allSettled` over a page iterable, and a redefined prototype method, which is every built-in call. Accepted, as above: it is the page's
-world and the page leg holds nothing of the run's. A conversion is not among them: what a host call or an operator would
-convert is judged first, so a page object's `valueOf`, `toString` and `Symbol.toPrimitive` do not run (`converts`, below). The same judging covers a String or Number object written as JSON, each own field of an options object or array, and a String object that is walked. A method the script calls by name on a page's value
-(`o.toString()`, `o.join(',')`) is a call, not a conversion, and is the page's if the page redefined it. So is what a search calls on a page's regex: its `exec`, its `Symbol.match` and the like.
-The collection constructors, `Array.from` and `Object.fromEntries` take no iterator from a page. `tests/readonly-soundness.test.mjs` pins that a getter runs and that
-the page realm has no `ml.current`. The worker realm reads only copies of data (`ml.current`, deep-copied; pointer values,
-strings and tables), and the expansion walk added here reads members as data, never running a getter. Network: none.
-In Chromium 151 a survey that reads computed style (background images, fonts, a `::before` URL), geometry (`offsetHeight`,
-`getBoundingClientRect`, `innerText`) and attributes of elements in a `display:none` subtree, on a `display:none` element
-and of a lazy image below the fold starts no request (`tests/e2e/readonly-loads.spec.mjs`, the dialect bundled into a real
-page). Settled by measurement, not by the specification, which does not say. A read that forces layout costs time, which
-is the page realm's DOM gap above.
+**5. Reads that run page code, or make the browser fetch.** On the page realm, yes for a read: a getter, a `Proxy` trap,
+a page object's own `then`, run by `await`, `return`, `Promise.all` and `.then()`, `toJSON` in `JSON.stringify` (a
+`toJSON` is also something a SCRIPT can write, in either realm, on an object or array it built: the expansion walk
+refuses an array or a plain object that carries one as its own field, whoever wrote it, since what it returns would be
+serialised unwalked. It does not refuse a FUNCTION that carries one: a page's function inside a page array or a page
+object has its `toJSON` run. `JSON.stringify({ a: f })` and `JSON.stringify([f])` with `f` read from the page by name
+run none, since such a read gives the inert reference. The `then` and the `toJSON` entries hold for a page's function as
+for any page object, also when it is an item of a list the script built or what a callback answered; the function itself
+is never called), `Symbol.iterator` in a spread, `for…of`, destructuring,
+`Promise.all` or `Promise.allSettled` over a page iterable, and a redefined prototype method, which is every built-in
+call. Accepted, as above: it is the page's world and the page leg holds nothing of the run's. A conversion is not among
+them: what a host call or an operator would convert is judged first, so a page object's `valueOf`, `toString` and
+`Symbol.toPrimitive` do not run (`converts`, below). The same judging covers a String or Number object written as JSON,
+each own field of an options object or array, and a String object that is walked. A method the script calls by name on a
+page's value (`o.toString()`, `o.join(',')`) is a call, not a conversion, and is the page's if the page redefined it. So
+is what a search calls on a page's regex: its `exec`, its `Symbol.match` and the like. The collection constructors,
+`Array.from` and `Object.fromEntries` take no iterator from a page. `tests/readonly-soundness.test.mjs` pins that a
+getter, a page object's `then` and a page function's `toJSON` run, and that the page realm has no `ml.current`. The
+worker realm reads only copies of data (`ml.current`, deep-copied; pointer values, strings and tables), and the
+expansion walk added here reads members as data, never running a getter. Network: none. In Chromium 151 a survey that
+reads computed style (background images, fonts, a `::before` URL), geometry (`offsetHeight`, `getBoundingClientRect`,
+`innerText`) and attributes of elements in a `display:none` subtree, on a `display:none` element and of a lazy image
+below the fold starts no request (`tests/e2e/readonly-loads.spec.mjs`, the dialect bundled into a real page). Settled by
+measurement, not by the specification, which does not say. A read that forces layout costs time, which is the page
+realm's DOM gap above.
 
 **6. The fallback.**
 
