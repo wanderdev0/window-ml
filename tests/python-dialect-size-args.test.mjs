@@ -70,6 +70,10 @@ class Lies(int):
     def __index__(self):
         spied.append(1)
         return 1
+    def _no(self, other):
+        spied.append(1)
+        return 0
+    __lt__ = __gt__ = __mul__ = __rmul__ = __add__ = __radd__ = __floordiv__ = _no
 class Whole(np.int64): pass
 class Array(np.ndarray): pass
 def held(x):
@@ -174,6 +178,20 @@ row("a bound of any kind never costs less than the same plain number", () => {
         const at = (x) => `price("${m}", ${args.join(", ").replace("V", x)})`;
         assert.equal(get(`${at(v)}[0] >= ${at("1")}[0]`), true, `${m} ${v}`);
     }
+});
+
+row("expandtabs by keyword costs what it costs by position, and a negative tab size still pays for the text it reads", () => {
+    assert.deepEqual(get(`price("str.expandtabs", tabsize=${BIG})`), get(`price("str.expandtabs", ${BIG})`));
+    assert.ok(get(`[RECV.update(str="a" * ${BIG} + "\\t"), price("str.expandtabs", -${BIG}), RECV.update(str="a\\tb")]`)[1][0] > 0);
+});
+
+row("center pays for a long receiver whatever the width", () => {
+    assert.ok(get(`[RECV.update(bytes=b"a" * ${BIG}), price("bytes.center", 1), RECV.update(bytes=b"a\\tb")]`)[1][0] > 0);
+});
+
+row("a set method given a dict's items pays for the pairs, more than for the keys alone", () => {
+    const [items, keys] = get(`[price("set.issubset", dict.fromkeys(range(100000)).items())[0], price("set.issubset", dict.fromkeys(range(100000)))[0]]`);
+    assert.ok(items > keys, `${items} ${keys}`);
 });
 
 // --- a stated limit: an array's items are not charged ---

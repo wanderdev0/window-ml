@@ -2,6 +2,7 @@
 
 import { CALLERS_SETUP } from "./python-dialect-callers";
 import { SCANS_SETUP } from "./python-dialect-scan";
+import { TIMESTAMP_SETUP } from "./python-dialect-timestamp";
 import { MEMBERS_SETUP } from "./python-dialect-stdlib";
 import { COLLECTIONS_SETUP } from "./python-dialect-collections";
 
@@ -190,6 +191,13 @@ def _ml_inside_run(_src, _g):
     if _why:
         _ml_not_in_dialect = _why
         return None
+    # The two pandas classes hold our functions and zone files are read from where they were, read now and not assumed
+    # (python-dialect-timestamp.ts).
+    _time_why = vars(_rs).get("_ml_time_why")
+    _why = _time_why() if _time_why is not None else ""
+    if _why:
+        _ml_not_in_dialect = _why
+        return None
     # Decimal arithmetic sets the thread context's sticky flags (Inexact, Rounded) from C, a write the ownership check
     # never sees, so a later cell would read what an inside cell computed. The context's flags and traps are put back
     # as they were, whatever the run did; its other fields an inside cell cannot set (the context is never owned).
@@ -297,13 +305,18 @@ def _ml_inside_run(_src, _g):
  * (`put_back`, `(cwd, environ)`), recorded before the run and cleared once complete or once the cell is kept: a
  * record of exactly `(str, {str: str})` is put back, any other is dropped, and so is one whose put-back raises (what it
  * put back stays); a directory that is gone is skipped and the environment still put back.
- * Between the two it switches the collector on again when an inside run left it off (`collects`).
+ * Before that it puts the dunder functions of python-dialect-timestamp.ts on the two pandas classes for an inside cell,
+ * and the classes' own back for any other, so a cell outside the dialect pays nothing for them.
+ * Between the two records it switches the collector on again when an inside run left it off (`collects`).
  */
 export const CTX_HEAL = /* python */ `
-def _ml_ctx_heal():
+def _ml_ctx_heal(_inside):
     import sys as _sys
     # A module's class, from a module: a name in \`types\` is what an earlier full cell last put there.
     _module = type(_sys)
+    _switch = vars(_sys.modules["restricted"]).get("_ml_time_switch") if type(_sys.modules.get("restricted")) is _module else None
+    if _switch is not None:
+        _switch(_inside)
     _slot = _sys.modules.get("_ml_ctx_slot")
     if _slot is None:
         return
@@ -465,7 +478,7 @@ eval(compile(${JSON.stringify(value)}, "<dialect>", "eval"), _ml_own)
  * leaves every cell outside (it asks).
  * @param files the dialect's data files by name (whitelist.json, manifest-*.json)
  */
-export const dialectSetup = (files: Record<string, string>): string => inOwnDict(/* python */ `${CALLERS_SETUP}${SCANS_SETUP}${MEMBERS_SETUP}${COLLECTIONS_SETUP}
+export const dialectSetup = (files: Record<string, string>): string => inOwnDict(/* python */ `${CALLERS_SETUP}${SCANS_SETUP}${TIMESTAMP_SETUP}${MEMBERS_SETUP}${COLLECTIONS_SETUP}
 def _ml_dialect_setup(_files):
     import importlib.util, json, os
     if importlib.util.find_spec("_restricted") is None or importlib.util.find_spec("restricted") is None:
@@ -494,6 +507,7 @@ def _ml_dialect_setup(_files):
             or _ml_out_args(_restricted, restricted, _done["modules"].get("numpy", []))
             or _ml_zone_functions(_restricted, restricted, _done["modules"].get("pandas", []))
             or _ml_read_csv_inside(_restricted, restricted, _done)
+            or _ml_timestamps(_restricted, restricted, _done["modules"])
             or _ml_os_reads(_restricted, restricted, _done["modules"])
             or _ml_members(_restricted, restricted, _done["modules"])
             or _ml_callers_after(_restricted, restricted, {**_done["modules"], **${JSON.stringify(DIALECT_OS_READS)}},
