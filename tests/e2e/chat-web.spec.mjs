@@ -10231,3 +10231,213 @@ test("pause marks: the values wrap inside a narrow code block, widen no scroll, 
         expect(errors).toEqual([]);
     }
 });
+
+// --- the files panel on a touch screen: a selected entry whose name the row cuts is shown whole at the panel's foot ---
+
+const RLO = "\u202e";
+const LONG_DIR = `quarterly-figures-for-the-northern-region-${RLO}gnp.exe-and-a-tail-that-runs-far-past-any-row-or-tile-${RLO}end`;
+const LONG_BIN = `calibration-dump-of-the-second-sensor-array-${RLO}txt.scr-kept-for-the-audit-of-next-spring-${RLO}.bin`;
+const LONG_TXT = `notes-from-the-meeting-about-the-second-sensor-array-and-what-was-decided-there-afterwards.txt`;
+const marked = (name) => name.replaceAll(RLO, "\u27e8U+202E\u27e9");
+const namedFiles = (...names) => [{ name: "agent", children: names.map((n) => (n.endsWith("/") ? { name: n.slice(0, -1), children: [] } : { name: n, size: 10, mtimeMs: 1795100000000 })) }];
+const strip = (page) => page.locator(".fp-selname");
+/** The files panel on `agent/` holding `names` (a trailing `/` is a folder), and a finger that rests on a row until the selection says `count`. */
+async function namedPanel(names, mode, { viewport = PHONE, touch = true } = {}) {
+    const opened = await open(viewport, `#/s/${encodeURIComponent(CHAT)}`, { "view.filesMode": mode }, touch);
+    const { page } = opened;
+    await page.evaluate(([k, t]) => { globalThis.__chatFake.setFiles(k, t); globalThis.__chatFake.filesChanged(k); }, [CHAT, namedFiles(...names)]);
+    await openFilesPanel(page);
+    const agent = page.locator(".fp-body [data-sel='agent']");
+    if (mode === "tree") await agent.locator(".tri").click();
+    else await (touch ? agent.locator(".fp-name").tap() : agent.dblclick());
+    const at = (name) => page.locator(`.fp-body [data-sel="agent/${name.replace(/\/$/, "")}"]`);
+    await at(names[0]).waitFor();
+    const cdp = touch ? await page.context().newCDPSession(page) : null;
+    const hold = async (row, count) => {
+        const b = await row.locator(".fp-name").boundingBox();
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: b.x + Math.min(b.width / 2, 40), y: b.y + b.height / 2 }] });
+        await expect(page.locator(".fp-selcount")).toHaveText(`${count} selected`);
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    };
+    return { ...opened, at, hold, cdp };
+}
+/** Whether a row's name is cut: by the browser's ellipsis, or by a tile that keeps only its start and ending. */
+const isCut = (row) => row.locator(".fp-name").evaluate((el) => el.dataset.fit === "cut" || el.scrollWidth > el.clientWidth);
+
+test("files panel by touch: a held folder, or a file with or without a preview, shows its whole name and markers below the list, and the row does not move", async () => {
+    for (const mode of ["tree", "list", "grid"]) {
+        const { page, errors, at, hold } = await namedPanel([`${LONG_DIR}/`, LONG_BIN, LONG_TXT], mode);
+        for (const name of [LONG_DIR, LONG_BIN, LONG_TXT]) {
+            await expect.poll(() => isCut(at(name)), `${mode}: the row cuts the name`).toBe(true);
+            const before = await at(name).boundingBox();
+            await hold(at(name), 1);
+            await expect(strip(page), mode).toHaveText(marked(name));
+            await expect(strip(page).locator(".ctl-mark"), mode).toHaveCount(name.split(RLO).length - 1);
+            expect(await at(name).boundingBox(), `${mode}: the held row stayed put`).toEqual(before);
+            await expect(page.getByRole("note", { name: "Full name" })).toHaveCount(1);
+            const drawn = await strip(page).evaluate((el) => ({ wraps: el.scrollWidth <= el.clientWidth, top: el.getBoundingClientRect().top, body: el.previousElementSibling.getBoundingClientRect().bottom }));
+            expect(drawn.wraps, `${mode}: wrapped, never cut`).toBe(true);
+            expect(drawn.top, `${mode}: below the list, not over it`).toBeGreaterThanOrEqual(drawn.body - 0.5);
+            await page.locator(".fp-selclear").tap();
+            await expect(strip(page)).toHaveCount(0);
+        }
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
+test("files panel by touch: a held entry of a folder on disk, which is read-only, shows its whole name too", async () => {
+    for (const mode of ["tree", "list", "grid"]) {
+        const { page, errors } = await open(PHONE, `#/s/${encodeURIComponent(CHAT)}`, { "view.files": true, "view.filesMode": mode }, true);
+        await page.evaluate(([k, dir]) => { globalThis.__chatFake.setRoots(k, [{ name: "work", children: [{ name: dir, children: [] }] }]); globalThis.__chatFake.filesChanged(k); }, [CHAT, LONG_DIR]);
+        await page.locator(".fp-root").tap();
+        await page.locator(".fp-root-menu").getByText("work", { exact: true }).tap();
+        const row = page.locator(`.fp-body [data-sel="${LONG_DIR}"]`);
+        await row.waitFor();
+        const cdp = await page.context().newCDPSession(page);
+        const b = await row.locator(".fp-name").boundingBox();
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: b.x + 30, y: b.y + b.height / 2 }] });
+        await expect(page.locator(".fp-selcount")).toHaveText("1 selected");
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        await expect(strip(page), mode).toHaveText(marked(LONG_DIR));
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
+test("files panel by touch: no strip for a name that fits or for two rows, and it goes with the selection and the session", async () => {
+    const { page, errors, at, hold } = await namedPanel([LONG_BIN, "a.txt"], "list");
+    await hold(at("a.txt"), 1);
+    await expect(strip(page), "a name that fits").toHaveCount(0);
+    await page.locator(".fp-selclear").tap();
+    await hold(at(LONG_BIN), 1);
+    await expect(strip(page)).toHaveCount(1);
+    await hold(at("a.txt"), 2);
+    await expect(strip(page), "two selected").toHaveCount(0);
+    await hold(at("a.txt"), 1);
+    await expect(strip(page), "one again").toHaveCount(1);
+    await page.evaluate((k) => { location.hash = `#/s/${encodeURIComponent(k)}`; }, POINTERS);
+    await expect(strip(page), "another session").toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files panel by touch: the strip is there exactly while the view on screen cuts the selected name", async () => {
+    // The list cuts both names; a tile of the grid holds the shorter one whole on its two lines.
+    const MID = "sensor-array-run-notes.bin";
+    const { page, errors, at, hold } = await namedPanel([MID, LONG_BIN], "list");
+    const view = async (name) => {
+        await page.getByRole("radio", { name: `${name} view` }).tap();
+        await expect(page.locator(".fp-body")).toHaveAttribute("data-mode", name.toLowerCase());
+    };
+    for (const [name, inGrid] of [[MID, false], [LONG_BIN, true]]) {
+        await hold(at(name), 1);
+        for (const [mode, cut] of [["List", true], ["Grid", inGrid], ["List", true]]) {
+            await view(mode);
+            await expect(page.locator(".fp-selcount"), "the selection is kept across views").toHaveText("1 selected");
+            await expect.poll(() => isCut(at(name)), `${mode} cuts ${name}`).toBe(cut);
+            await expect(strip(page), `${mode}, ${name}`).toHaveCount(cut ? 1 : 0);
+        }
+        await page.locator(".fp-selclear").tap();
+    }
+    await hold(at(LONG_BIN), 1);
+    await expect(strip(page)).toHaveCount(1);
+    await page.getByRole("button", { name: "Up to the parent folder" }).tap();
+    await expect(page.locator(".fp-body [data-sel='agent']")).toBeVisible();
+    await expect(strip(page), "another folder: the selected row is not drawn").toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files panel with a mouse: a cut name selected draws no strip", async () => {
+    for (const mode of ["tree", "list", "grid"]) {
+        const { page, errors, at } = await namedPanel([`${LONG_DIR.repeat(3)}/`], mode, { viewport: DESKTOP, touch: false });
+        const row = at(LONG_DIR.repeat(3));
+        await expect.poll(() => isCut(row), `${mode}: the row cuts the name`).toBe(true);
+        await row.click();
+        await expect(page.locator(".fp-selcount")).toHaveText("1 selected");
+        await expect(strip(page), mode).toHaveCount(0);
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
+test("files panel by touch: markup and markdown in a held name are drawn as text", async () => {
+    const name = "<img src=x onerror=window.__pwned=1><b>bold<b> **strong** _em_ [link](x) `code` and  two spaces, long enough to be cut";
+    const { page, errors, at, hold } = await namedPanel([name], "list");
+    const row = page.locator(".fp-lrow").first();
+    await hold(row, 1);
+    await expect(strip(page)).toHaveCount(1);
+    expect(await strip(page).evaluate((el) => el.textContent)).toBe(name);
+    await expect(strip(page).locator("img, b, strong, em, a, code")).toHaveCount(0);
+    expect(await page.evaluate(() => window.__pwned)).toBeUndefined();
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files panel by touch: a 255-character name keeps the strip within a third of the panel, where a finger scrolls it", async () => {
+    const name = `${RLO}abcd`.repeat(51);
+    const { page, errors, at, hold, cdp } = await namedPanel([name], "list", { viewport: { width: 390, height: 600 } });
+    await hold(at(name), 1);
+    await expect(strip(page)).toHaveText(marked(name));
+    const size = await strip(page).evaluate((el) => ({ h: el.getBoundingClientRect().height, panel: el.parentElement.getBoundingClientRect().height, scroll: el.scrollHeight, client: el.clientHeight, bottom: el.getBoundingClientRect().bottom, win: innerHeight }));
+    expect(size.h, "within a third").toBeLessThanOrEqual(size.panel / 3 + 1);
+    expect(size.scroll, "more than it shows").toBeGreaterThan(size.client);
+    expect(size.bottom, "inside the window").toBeLessThanOrEqual(size.win + 0.5);
+    const rows = await at(name).boundingBox();
+    const b = await strip(page).boundingBox();
+    const finger = (type, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x: Math.round(b.x + b.width / 2), y: Math.round(y) }] });
+    const from = b.y + b.height - 30;
+    await finger("touchStart", from);
+    for (let i = 1; i <= 10; i++) { await finger("touchMove", from - i * 10); await page.waitForTimeout(16); }
+    await finger("touchEnd");
+    await expect.poll(() => strip(page).evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    expect(await at(name).boundingBox(), "the list kept its place").toEqual(rows);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files panel by touch: a new width draws or removes the strip for the selected name", async () => {
+    const names = Array.from({ length: 40 }, (_, i) => `${"n".repeat(10 + i)}.bin`);
+    const { page, errors, at, hold } = await namedPanel(names, "tree");
+    const cut = [];
+    for (const n of names) cut.push(await isCut(at(n)));
+    const name = names[cut.indexOf(true) - 1];
+    expect(name, "the longest name this width holds").toBeTruthy();
+    await hold(at(name), 1);
+    await expect(page.locator(".fp-selcount")).toHaveText("1 selected");
+    await expect(strip(page)).toHaveCount(0);
+    await page.setViewportSize({ width: PHONE.width - 50, height: PHONE.height });
+    await expect.poll(() => isCut(at(name)), "the narrower row cuts it").toBe(true);
+    await expect(strip(page)).toHaveText(name);
+    await page.setViewportSize(PHONE);
+    await expect.poll(() => isCut(at(name)), "the first width holds it again").toBe(false);
+    await expect(strip(page)).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files panel by touch: an attached file drawn in place of its folder shows the file's whole name", async () => {
+    const { page, errors, hold } = await namedPanel(["a.txt"], "tree");
+    await page.evaluate(([k, n]) => { globalThis.__chatFake.setFiles(k, [{ name: "attached", children: [{ name: "c41d7a0", children: [{ name: n, size: 10, mtimeMs: 1795100000000 }] }] }]); globalThis.__chatFake.filesChanged(k); }, [CHAT, LONG_TXT]);
+    await page.locator(".fp-body [data-sel='attached'] .tri").click();
+    const row = page.locator(".fp-body [data-sel='attached/c41d7a0']");
+    await expect(row).toContainText(LONG_TXT);
+    await hold(row, 1);
+    await expect(strip(page)).toHaveText(LONG_TXT);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files panel by touch: the last row of a long list, held at the foot, is scrolled clear of the strip", async () => {
+    const names = [...Array.from({ length: 30 }, (_, i) => `f${String(i).padStart(2, "0")}.txt`), `z-${LONG_BIN}`];
+    const { page, errors, at, hold } = await namedPanel(names, "list");
+    const last = at(`z-${LONG_BIN}`);
+    await page.locator(".fp-body").evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await hold(last, 1);
+    await expect(strip(page)).toHaveCount(1);
+    await expect.poll(() => last.evaluate((r) => r.getBoundingClientRect().bottom - r.closest(".fp-body").getBoundingClientRect().bottom)).toBeLessThanOrEqual(0.5);
+    await expect(page.locator(".fp-selcount")).toHaveText("1 selected");
+    expect(errors).toEqual([]);
+    await page.close();
+});

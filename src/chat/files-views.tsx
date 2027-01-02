@@ -292,6 +292,18 @@ export function SelectionBar({ n, onClear, onMove, onDelete, onDownload, move = 
     );
 }
 
+/**
+ * The whole name of the one selected entry, wrapped at the foot of the panel: what a finger has in place of the tip, where
+ * the row or tile cuts the name. A name too long for the room it is given scrolls inside.
+ *
+ * @group chat
+ * @gallery long {"name": "quarterly-figures-for-the-northern-region-as-sent-by-the-second-office-after-the-audit-with-every-appendix-and-the-notes-of-the-meeting.xlsx"}
+ * @param name the name, as the listing shows it
+ */
+export function SelectedName({ name }: { name: string }) {
+    return <div class="fp-selname" role="note" aria-label="Full name"><Name text={name} /></div>;
+}
+
 const modeIcon: Record<FilesMode, ComponentChildren> = {
     tree: <path d="M3 3.5h3 M5.5 8h3 M5.5 12.5h3 M3 3.5v9 M3 8h2.5 M3 12.5h2.5 M10 8h3 M10 12.5h3" />,
     list: <path d="M2.5 4h2 M6.5 4h7 M2.5 8h2 M6.5 8h7 M2.5 12h2 M6.5 12h7" />,
