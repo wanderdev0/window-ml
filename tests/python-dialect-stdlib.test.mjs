@@ -198,18 +198,16 @@ test("json: a cell outside the dialect reads and writes as plain Python does, pa
 
 // --- the re flags ------------------------------------------------------------------------------------------------------------
 
-test("json: what a call that stopped before it read leaves does not reach an approved cell", T, async (t) => {
+test("json: what a call that stopped before it read leaves does not reach the answer's own JSON", T, async (t) => {
     if (skip) return t.skip(skip);
-    const ns = fresh(), deep = JSON_MAX_DEPTH + 1;
-    const r = await cell(`import json\nv = json.loads('\\ufeff' + '[' * ${deep} + ']' * ${deep})`, ns);
-    assert.match(shown(ns, r), /JSONDecodeError: Unexpected UTF-8 BOM/);
-    for (const code of ["json.loads('[1]')", "json.dumps([1])"]) {
-        await cell(`import json\ntry:\n    json.loads('\\ufeff' + '[' * ${deep} + ']' * ${deep})\nexcept ValueError: pass`, ns, false);
-        const own = await cell(`import json\nv = json.loads('\\ufeff' + '[' * ${deep} + ']' * ${deep})`, ns);
-        assert.ok(own.error, code);
-        const next = await cell(`import json\nv = ${code}`, ns, false);
-        assert.deepEqual([next.error, shown(ns, next)], [null, code.includes("loads") ? "[1]" : "'[1]'"], code);
-    }
+    // The wrapper writes the cell's answer with json.dumps after the run, so it is the first to meet a leftover.
+    const ns = fresh(), deep = JSON_MAX_DEPTH + 1, answer = async (text) => {
+        const r = await cell(`import json\nv = json.loads('\\ufeff' + ${text})`, ns);
+        assert.match(shown(ns, r), /JSONDecodeError: Unexpected UTF-8 BOM/);
+        return String(ns.get("_json_result"));
+    };
+    assert.equal(await answer("'[1]'"), "null");
+    assert.equal(await answer(`'[' * ${deep} + ']' * ${deep}`), "null");
 });
 
 test("re: every admitted flag, and flags joined, work where re takes them and can be kept", T, async (t) => {
@@ -428,8 +426,14 @@ test("collections: a refused cell leaves each as it was, a key read into a defau
     assert.ok(r.refused);
     assert.equal(String(py.globals.get("repr")(ns.get("x"))), was);
     // Each write alone, by a cell that is refused only after it ran.
-    for (const write of ["x['c'].update('b')", "x['d']['new']", "x['d']['new'].append(1)", "x['d']['a'].append(2)", "x['q'].extend([3, 4])", "x['o'].move_to_end('a')", "x['o'].pop('a')", "x['o']['c'] = 3", "x['o'].clear()"]) {
-        const late = await cell(`import os\n${write}\nos.system('x')`, ns);
+    for (const write of ["x['c'].update('b')", "x['d']['new']", "x['d']['new'].append(1)", "x['d']['a'].append(2)", "x['q'].extend([3, 4])", "x['o'].move_to_end('a')", "x['o'].pop('a')", "x['o']['c'] = 3", "x['o'].clear()",
+        // pandas reads the missing key here, so the interpreter's own record of the cell's writes does not hold it.
+        "'%(zz)s' % x['d']", "pandas.DataFrame({'k': ['zz']})['k'].map(x['d'])"]) {
+        const other = fresh();
+        await cell(make, other);
+        assert.equal((await cell(`import pandas\n${write}`, other)).refused, "", write);
+        assert.notEqual(String(py.globals.get("repr")(other.get("x"))), was, `${write} writes`);
+        const late = await cell(`import os, pandas\n${write}\nos.system('x')`, ns);
         assert.match(late.refused, /'system'.*\(line 3\)/, write);
         assert.equal(String(py.globals.get("repr")(ns.get("x"))), was, write);
     }
@@ -508,8 +512,11 @@ test("collections: one defaultdict the cell owns does not vouch for another, and
     assert.equal((await cell(`${FROM}own = defaultdict(int)`, ns)).refused, "");
     for (let i = 0; i < 2; i++) {
         assert.equal((await cell(`v = own['k${i}']`, ns)).refused, "");
-        for (const code of ["v = (own['q'], i['zz'])", "v = (i['zz'], own['q'])", "v = (own['q'], d['zz'])", "v = i['zz']", "v = d['zz']", "a, b = own, d\nv = b['zz']"]) {
-            assert.ok((await cell(code, ns)).refused, code);
+        // A key that is there asks too: which keys are read is known only as the cell runs.
+        const reads = ["v = (own['q'], i['a'])", "v = (i['a'], own['q'])", "v = (own['q'], i['zz'])", "v = i['a']", "v = i['zz']"];
+        for (const code of [...reads, "v = (own['q'], d['zz'])", "v = d['zz']", "a, b = own, d\nv = b['zz']"]) {
+            const r = await cell(code, ns);
+            assert.ok(r.refused && (!reads.includes(code) || r.refused.includes("item access on collections.defaultdict")), `${code}: ${r.refused}`);
             assert.equal(held(ns, "[dict(d), dict(i), ran, 'q' in own]"), "[{'a': 1}, {'a': 1}, [], False]", code);
         }
     }
