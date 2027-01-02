@@ -11,7 +11,7 @@
 // CI_FLAKY_CACHE), where finished job logs are kept by job id, since they never change. Needs the `gh` CLI, logged in. A test that no log in the window
 // lists is reported as unknown: main never ran it (a test added on a branch), which is not the same as "not flaky".
 
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,9 +41,10 @@ export function cleanLog(text) {
     });
 }
 
-/** A Playwright list-reporter title with its location and trailing `(16.3s)` / `(retry #1)` notes removed. */
+/** A Playwright list-reporter title with its location, its trailing `(16.3s)` / `(retry #1)` notes and the `─` padding of the
+ *  summary's lists removed. */
 function playwrightKey(rest) {
-    let t = rest.trim();
+    let t = rest.replace(/[\s─]+$/, "").trim();
     let retry = null;
     for (;;) {
         const m = /\s+\((?:retry #(\d+)|\d+(?:\.\d+)?(?:ms|s|m))\)$/.exec(t);
@@ -58,7 +59,8 @@ function playwrightKey(rest) {
  * Read one Playwright list-reporter log into one record per test: `{key, file, status, attempts}`, where `key` is
  * `file › describe › title` without line and column (those move when a spec is edited), and `status` is `passed`,
  * `flaky` (failed, then passed on a retry) or `failed` (failed every attempt). The summary's `flaky` and `failed` lists
- * decide where they exist; the marks (✓ passed, ✘ failed) decide otherwise.
+ * decide where they exist; the marks (✓ passed, ✘ failed) decide otherwise. A test with a ✘ that a complete summary lists
+ * nowhere failed as it is declared to (`test.fail()`), so it is `passed`.
  *
  * @param {string} text a raw job log
  * @returns {{tests: {key: string, file: string, status: "passed"|"flaky"|"failed", attempts: number}[], summary: {failed: number, flaky: number, passed: number, skipped: number}}}
@@ -67,20 +69,22 @@ export function parsePlaywrightLog(text) {
     const byKey = new Map();
     const summary = { failed: 0, flaky: 0, passed: 0, skipped: 0 };
     const listed = { failed: new Set(), flaky: new Set() };
-    let section = null;
+    let section = null, ended = false, interrupted = false;
     const rec = (key, file) => { if (!byKey.has(key)) byKey.set(key, { key, file, ok: 0, bad: 0 }); return byKey.get(key); };
     const loc = /^(\S+?):\d+:\d+ › (.*)$/;
     for (const line of cleanLog(text)) {
         const mark = /^\s*([✘✓])\s+\d+\s+(\S+?):\d+:\d+ › (.*)$/.exec(line);
         if (mark) {
             section = null;
+            ended = false;
             const { key } = playwrightKey(`${mark[2]} › ${mark[3]}`);
             const r = rec(key, mark[2]);
             if (mark[1] === "✓") r.ok++; else r.bad++;
             continue;
         }
+        if (/^\s*\d+ interrupted\b/.test(line)) { interrupted = true; section = null; continue; }
         const sum = /^\s*(\d+) (failed|flaky|passed|skipped)\b/.exec(line);
-        if (sum) { summary[sum[2]] = Number(sum[1]); section = sum[2] === "failed" || sum[2] === "flaky" ? sum[2] : null; continue; }
+        if (sum) { summary[sum[2]] = Number(sum[1]); section = sum[2] === "failed" || sum[2] === "flaky" ? sum[2] : null; if (sum[2] === "passed") ended = true; continue; }
         const member = section && /^\s{2,}(\S+?:\d+:\d+ › .*)$/.exec(line);
         if (member) {
             const m = loc.exec(member[1]);
@@ -94,6 +98,7 @@ export function parsePlaywrightLog(text) {
         let status = r.bad && r.ok ? "flaky" : r.bad ? "failed" : "passed";
         if (listed.flaky.has(r.key)) status = "flaky";
         else if (listed.failed.has(r.key)) status = "failed";
+        else if (ended && !interrupted) status = "passed";
         return { key: r.key, file: r.file, status, attempts: r.ok + r.bad };
     });
     return { tests, summary };
@@ -255,14 +260,44 @@ function gh(args) {
     return r.stdout;
 }
 
+/** `gh` without blocking, for the calls made side by side. */
+const ghAsync = (args) => new Promise((resolve, reject) => execFile("gh", args, { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
+    (e, out, err) => (e ? reject(new Error(`gh ${args.slice(0, 3).join(" ")} failed: ${String(err || e.message).trim().slice(0, 300)}`)) : resolve(out))));
+
+/** How many GitHub reads run side by side: enough to shorten a scan of 150 logs, few enough for the API's rate rules. */
+const AT_ONCE = 6;
+
+/**
+ * `fn` over `items`, at most `atOnce` at a time; the results in the items' order. The first failure rejects, and no
+ * further item is started.
+ *
+ * @template T, R
+ * @param {T[]} items
+ * @param {number} atOnce
+ * @param {(item: T) => Promise<R>} fn
+ * @returns {Promise<R[]>}
+ */
+export async function mapSome(items, atOnce, fn) {
+    const out = new Array(items.length);
+    let next = 0, failed = false;
+    const worker = async () => {
+        while (!failed && next < items.length) {
+            const i = next++;
+            try { out[i] = await fn(items[i]); } catch (e) { failed = true; throw e; }
+        }
+    };
+    await Promise.all(Array.from({ length: Math.min(atOnce, items.length) }, worker));
+    return out;
+}
+
 /** The folder finished job logs are kept in, or null: nothing is written unless one is named. */
 let CACHE = process.env.CI_FLAKY_CACHE || null;
 
 /** A finished job's log, from the cache by job id when there is one, else from GitHub (and then cached, gzipped). */
-function jobLog(jobId) {
+async function jobLog(jobId) {
     const f = CACHE && path.join(CACHE, `${jobId}.log.gz`);
     if (f && existsSync(f)) return zlib.gunzipSync(readFileSync(f)).toString("utf8");
-    const text = gh(["api", "--allow-escape-sequences", `repos/${REPO}/actions/jobs/${jobId}/logs`]);
+    const text = await ghAsync(["api", "--allow-escape-sequences", `repos/${REPO}/actions/jobs/${jobId}/logs`]);
     if (f) {
         mkdirSync(CACHE, { recursive: true });
         writeFileSync(f, zlib.gzipSync(text));
@@ -279,38 +314,47 @@ function jobLog(jobId) {
 export function kindOf(name) { return E2E_JOB.test(name) ? "e2e" : UNIT_JOB.test(name) ? "unit" : null; }
 
 /** The jobs of a run that finished and hold a test list: `{id, name, kind, conclusion}`. */
-function testJobs(runId) {
-    const j = JSON.parse(gh(["api", `repos/${REPO}/actions/runs/${runId}/jobs?per_page=100`]));
+async function testJobs(runId) {
+    const j = JSON.parse(await ghAsync(["api", `repos/${REPO}/actions/runs/${runId}/jobs?per_page=100`]));
     return j.jobs.filter((x) => kindOf(x.name) && (x.conclusion === "success" || x.conclusion === "failure"))
         .map((x) => ({ id: x.id, name: x.name, kind: kindOf(x.name), conclusion: x.conclusion }));
 }
 
-/** The last `n` finished push runs of the workflow on main: `{id, url}`. */
-function mainRuns(n) {
-    const rows = JSON.parse(gh(["run", "list", "--repo", REPO, "--workflow", WORKFLOW, "--branch", "main", "--event", "push",
-        "--status", "completed", "--limit", String(n * 2), "--json", "databaseId,conclusion,url"]));
-    return rows.filter((r) => r.conclusion === "success" || r.conclusion === "failure").slice(0, n).map((r) => ({ id: r.databaseId, url: r.url }));
+/**
+ * The last `n` push runs of the workflow on main that ended by themselves, newest first: `{id, url}`. Passed and failed
+ * runs are asked for apart: most runs on main are cancelled for a newer one, and would fill a list of all finished runs.
+ *
+ * @param {number} n
+ * @param {(conclusion: "success"|"failure", limit: number) => {databaseId: number, url: string}[]} [list] reads one conclusion's runs, newest first
+ * @returns {{id: number, url: string}[]}
+ */
+export function mainRuns(n, list = (conclusion, limit) => JSON.parse(gh(["run", "list", "--repo", REPO, "--workflow", WORKFLOW, "--branch", "main",
+    "--event", "push", "--status", conclusion, "--limit", String(limit), "--json", "databaseId,url"]))) {
+    return [...list("success", n), ...list("failure", n)].sort((a, b) => b.databaseId - a.databaseId).slice(0, n).map((r) => ({ id: r.databaseId, url: r.url }));
 }
 
 /** Parse every test job of the last `n` main runs; progress goes to stderr. */
-function loadMain(n) {
+async function loadMain(n) {
     const runs = mainRuns(n);
-    return runs.map((r, i) => {
-        process.stderr.write(`\rreading run ${i + 1}/${runs.length}`);
-        const jobs = testJobs(r.id).map((j) => ({ kind: j.kind, tests: parseJobLog(j.kind, jobLog(j.id)).tests }));
-        return { ...r, jobs };
+    const jobs = (await mapSome(runs, AT_ONCE, (r) => testJobs(r.id))).flatMap((list, i) => list.map((j) => ({ ...j, run: i })));
+    let read = 0;
+    const parsed = await mapSome(jobs, AT_ONCE, async (j) => {
+        const { tests } = parseJobLog(j.kind, await jobLog(j.id));
+        process.stderr.write(`\rread ${++read} of ${jobs.length} logs of ${runs.length} runs`);
+        return { kind: j.kind, tests };
     });
+    return runs.map((r, i) => ({ ...r, jobs: parsed.filter((_, k) => jobs[k].run === i) }));
 }
 
 /** The tests that failed in a PR's latest CI run, from its failed e2e and unit jobs: `{kind, key}`. */
-function prFailures(pr) {
+async function prFailures(pr) {
     const checks = JSON.parse(gh(["pr", "checks", String(pr), "--repo", REPO, "--json", "name,bucket,link"]));
     const out = [];
     for (const c of checks) {
         const kind = kindOf(c.name);
         const id = /\/job\/(\d+)/.exec(c.link || "")?.[1];
         if (!kind || c.bucket !== "fail" || !id) continue;
-        for (const t of parseJobLog(kind, jobLog(id)).tests) if (t.status === "failed") out.push({ kind, key: t.key, job: c.name });
+        for (const t of parseJobLog(kind, await jobLog(id)).tests) if (t.status === "failed") out.push({ kind, key: t.key, job: c.name });
     }
     return out;
 }
@@ -328,10 +372,10 @@ async function main(argv) {
     const cache = take("--cache");
     if (cache) CACHE = path.resolve(cache);
     if (!pr && !args.length) { console.error("usage: node scripts/ci-flaky.mjs '<title regex>' | --pr <number> [--runs N] [--cache <dir>] [--json]"); process.exit(2); }
-    const main_ = loadMain(runsN);
+    const main_ = await loadMain(runsN);
     process.stderr.write("\n");
     if (pr) {
-        const fails = prFailures(pr);
+        const fails = await prFailures(pr);
         const rows = fails.map((f) => {
             const e = tally(main_, (k, kind) => kind === f.kind && k === f.key)[0];
             return { ...f, seen: e?.seen ?? 0, failed: e?.failed.length ?? 0, flaky: e?.flaky.length ?? 0, verdict: verdict(e, main_.length) };

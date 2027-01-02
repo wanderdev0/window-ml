@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { cleanLog, flakeHintFromReport, flakeHintLines, kindOf, parseNodeTestLog, parsePlaywrightLog, shellRegexLiteral, tally, verdict } from "../scripts/ci-flaky.mjs";
+import { cleanLog, flakeHintFromReport, flakeHintLines, kindOf, mainRuns, mapSome, parseNodeTestLog, parsePlaywrightLog, shellRegexLiteral, tally, verdict } from "../scripts/ci-flaky.mjs";
 
 const T = "2026-12-19T17:27:04.3983107Z ";
 const FILE = "tests/e2e/site-access.spec.mjs";
@@ -63,6 +63,31 @@ test("a test that passed first try is `passed`; a skipped mark makes no record; 
 test("the summary's flaky list decides when the marks alone are cut off", () => {
     const log = `${T}  ✓  1 a.spec.mjs:1:1 › t (1s) (retry #1)\n${T}  1 flaky\n${T}    a.spec.mjs:1:1 › t\n`;
     assert.equal(parsePlaywrightLog(log).tests[0].status, "flaky");
+});
+
+test("a ✘ that a complete summary lists nowhere failed as declared (`test.fail()`), and is `passed`", () => {
+    const other = `${T}  1 failed\n${T}    b.spec.mjs:2:2 › really failed`;
+    for (const summary of [`${T}  7 passed (1m)`, `${other}\n${T}  7 passed (1m)`]) {
+        const { tests } = parsePlaywrightLog(`${T}  ✘  1 a.spec.mjs:1:1 › declared to fail (1s)\n${summary}`);
+        assert.equal(tests.find((t) => t.key === "a.spec.mjs › declared to fail").status, "passed", summary);
+        assert.equal(tests.find((t) => t.key === "b.spec.mjs › really failed")?.status, summary.includes("really") ? "failed" : undefined);
+    }
+});
+
+test("an entry the summary pads with ─ is the marks' own test: one record, `failed` or `flaky`", () => {
+    const pad = (t) => `${T}${`    ${t} `.padEnd(100, "─")}`;
+    const { tests } = parsePlaywrightLog([
+        `${T}  ✘  1 a.spec.mjs:1:1 › short (1s)`, `${T}  ✘  2 a.spec.mjs:1:1 › short (1s) (retry #1)`,
+        `${T}  ✘  3 a.spec.mjs:5:1 › shaky (1s)`, `${T}  ✓  4 a.spec.mjs:5:1 › shaky (1s) (retry #1)`,
+        `${T}  1 failed`, pad("a.spec.mjs:1:1 › short"), `${T}  1 flaky`, pad("a.spec.mjs:5:1 › shaky"), `${T}  7 passed (1m)`,
+    ].join("\n"));
+    assert.deepEqual(tests.map((t) => [t.key, t.status]), [["a.spec.mjs › short", "failed"], ["a.spec.mjs › shaky", "flaky"]]);
+});
+
+test("a ✘ keeps its `failed` when the summary is cut off, was interrupted, or was printed before it", () => {
+    const mark = `${T}  ✘  1 a.spec.mjs:1:1 › t (1s)`;
+    for (const log of [mark, `${mark}\n${T}  2 skipped`, `${mark}\n${T}  1 interrupted\n${T}    a.spec.mjs:1:1 › t\n${T}  7 passed (1m)`, `${T}  7 passed (1m)\n${mark}`])
+        assert.equal(parsePlaywrightLog(log).tests[0].status, "failed", log);
 });
 
 // --- Playwright: the marks alone, when the job ended before the summary printed ---
@@ -144,6 +169,27 @@ test("one run listing a test twice (a title in two files) counts as its worst st
 test("a test both flaky and failed on main gets `failed on main too`, not `known flake`", () => {
     const both = tally([run(1, [{ key: "x", status: "flaky" }]), run(2, [{ key: "x", status: "failed" }])], () => true)[0];
     assert.equal(verdict(both, 2), "failed on main too (2 of 2)");
+});
+
+// --- which runs on main are read ---
+
+test("mainRuns reads the newest n of the passed and failed runs together, and asks for no cancelled one", () => {
+    const rows = { success: [9, 5, 4, 1], failure: [8, 7, 2] }, asked = [];
+    const list = (conclusion, limit) => { asked.push(conclusion); return rows[conclusion].slice(0, limit).map((id) => ({ databaseId: id, url: `https://x/${id}` })); };
+    for (const [n, ids] of [[1, [9]], [4, [9, 8, 7, 5]], [7, [9, 8, 7, 5, 4, 2, 1]], [30, [9, 8, 7, 5, 4, 2, 1]]])
+        assert.deepEqual(mainRuns(n, list), ids.map((id) => ({ id, url: `https://x/${id}` })), `n = ${n}`);
+    assert.deepEqual([...new Set(asked)].sort(), ["failure", "success"]);
+});
+
+test("mapSome keeps the items' order, runs at most `atOnce` together, and starts nothing after a failure", async () => {
+    let now = 0, most = 0;
+    const out = await mapSome([5, 1, 4, 2, 3], 2, async (x) => { most = Math.max(most, ++now); for (let i = 0; i < x; i++) await null; now--; return x * 10; });
+    assert.deepEqual([out, most], [[50, 10, 40, 20, 30], 2]);
+    assert.deepEqual(await mapSome([], 2, async () => assert.fail("no item")), []);
+    const started = [];
+    await assert.rejects(mapSome([1, 2, 3, 4, 5], 2, async (x) => { started.push(x); if (x === 1) throw new Error("one failed"); for (let i = 0; i < 5; i++) await null; }), /one failed/);
+    await new Promise((r) => setImmediate(r));   // the other worker has ended its item by now
+    assert.deepEqual(started, [1, 2]);
 });
 
 // --- which CI jobs hold a test list ---
