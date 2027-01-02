@@ -72,6 +72,7 @@ const GENRES = {
         about: "text on an approval surface: control, direction and invisible characters marked, in arguments, names, reasons, rendered Markdown and tips",
         files: [
             "drawn-characters.test.mjs",
+            "drawn-code-views.test.mjs",
             "js-own-tokens.test.mjs",
             "visible-approval-text.test.mjs",
             "visible-outside-readers.test.mjs",

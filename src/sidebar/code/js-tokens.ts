@@ -20,10 +20,11 @@ const HEAD = "(async function () { {\n", TAIL = "\n} })";
 
 /**
  * The ways `exec` reads a script, in the order it tries them (tools.ts): as a script, as the one expression an async
- * function returns, as that function's body. Each gives the text before and after, and the script itself.
+ * function returns, as that function's body. Each gives the text before and after, and the script itself. In none is a
+ * string at its start a directive: `evalWrapper` (exec-trace.ts) puts a statement before it, in a function.
  */
 const READINGS: readonly ((code: string) => [head: string, body: string, tail: string])[] = [   // state: fixed
-    (code) => ["", code, ""],
+    (code) => ["(function () { void 0;", code, "\n})"],
     (code) => [`${HEAD}return (`, code.replace(/;(?=\s*$)/, " ").trimEnd(), `)${TAIL}`],
     (code) => [HEAD, code, TAIL],
 ];

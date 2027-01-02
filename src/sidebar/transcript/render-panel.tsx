@@ -19,7 +19,7 @@ import { downloadBlob } from "../export/download";   // a table too large for th
 import { elementReference } from "../../dom/dom";
 import { pyFormat, pyLines, lineChanged } from "../../python/py-format";
 import { siteInFormatted } from "../../line-map";
-import { hasLoneLineEnd, shownLineMap } from "../code/line-ends";
+import { hasLoneLineEnd, lineEndBreaks, shownLineMap, withBreaks } from "../code/line-ends";
 import { services, type StoredTableRead } from "../services";
 import { splitCuts, strippedInsideOf, type MarkPart } from "./turn-scan";
 import { RedactedMark } from "./user-text";
@@ -802,8 +802,11 @@ export function CodeDiff({ revision, after, lang, hash, seq, failed, view: initi
     const atStep = ctxStep({ hash, seq });
     const root = useRef<HTMLDivElement>(null);
     const narrow = useNarrow(root, splitMinPx);
-    const before = lang === "python" ? pyFormat(revision.before).text : displaySource(revision.before, lang, true);
-    const rows = useMemo(() => codeDiff(before, after), [before, after]);
+    const before = lang === "python" ? (hasLoneLineEnd(revision.before, "python") ? revision.before : pyFormat(revision.before).text) : displaySource(revision.before, lang, true);
+    const rows = useMemo(() => {
+        const lines = (code: string): string => withBreaks(code, lineEndBreaks(code, lang));   // a row is a line of the language
+        return codeDiff(lines(before), lines(after));
+    }, [before, after, lang]);
     // Nothing to show is not the same as nothing to say: a retry whose source is IDENTICAL is a fact worth
     // stating, since the model believes it changed something. There is no diff to switch to then.
     const stat = rows ? diffStat(rows) : { added: 0, removed: 0 };
@@ -938,7 +941,7 @@ function PythonInRender({ d, live, failLine, ctx, failed, pause, toolsHosted, re
                         {ctx && !toolsHosted && !d.revision ? <CodeTools ctx={ctx} lang="python" src={fmt.text} /> : null}
                         <Code text={asWritten ? d.code : fmt.text} lang="python" hash={ctx?.hash} atStep={ctxStep(ctx)} lineIds="pyline" markLine={failAt} markTitle={failNote} notes={notesForBlock(ctx, rv)} pause={paused.length ? paused : undefined} refused={refused} />
                     </div>);
-                return d.revision ? <CodeDiff revision={d.revision} after={fmt.text} lang="python" hash={ctx?.hash} seq={ctx?.seq} failed={failed}
+                return d.revision ? <CodeDiff revision={d.revision} after={asWritten ? d.code : fmt.text} lang="python" hash={ctx?.hash} seq={ctx?.seq} failed={failed}
                     tools={ctx ? <CodeTools ctx={ctx} lang="python" src={fmt.text} /> : null}>{blk}</CodeDiff> : blk;
             })()}
         </div>
@@ -1466,7 +1469,10 @@ export function useFind<T = never>(box: { current: HTMLElement | null }, reveal:
  *  for a descriptor that is not code. */
 export function inLineMap(d: RenderDescriptor | undefined): number[] | null {
     if (!d) return null;
-    if (d.type === "python-in") { const f = pyFormat(d.code); return f.changed ? f.map : null; }
+    if (d.type === "python-in") {
+        if (hasLoneLineEnd(d.code, "python")) return null;   // drawn as written
+        const f = pyFormat(d.code); return f.changed ? f.map : null;
+    }
     if (d.type === "code") {
         const shown = displaySource(d.text, d.lang, d.format, d.marks);
         return shownLineMap(d.text, shown, d.lang);

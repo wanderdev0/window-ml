@@ -137,6 +137,35 @@ test("`await` is a name in a script and a word in an async function, and a reflo
     assert.equal(sameScript("await /x /g", "await /x/g"), false, "a pattern with a blank in it is another pattern");
 });
 
+test("a string at a script's start is no directive in any way the run reads it, so what follows is read as the run reads it", () => {
+    let seen = 0;
+    for (const quoted of [`"use strict"`, `'use asm'`, `/* n */ "use strict"`, `"use strict"; "use asm"`]) {
+        // Each is refused where the string is a directive, and accepted where it is a string: an old octal, a name kept in strict code.
+        for (const [loose, drawn] of [["a=010", "a = 010"], ["interface=1", "interface = 1"]]) {
+            for (const [way, tail] of [["a script", ""], ["a function's body", ";return 1"]]) {
+                const code = `${quoted};${loose}${tail}`;
+                assert.ok(runs(code), `${way}: ${code}`);
+                assert.equal(sameScript(code, code.replace(loose, drawn)), true, `${way}: ${code}`);
+                assert.equal(sameScript(code, code.replace(loose, `${drawn}0`)), false, `${way}: other tokens`);
+                seen++;
+            }
+        }
+    }
+    assert.equal(seen, 16);
+    for (const [code, joined] of [[`await\n"use strict";new.target`, `await "use strict";\nnew.target`], [`"use strict";var a=010;await\n"x"`, `"use strict";\nvar a = 010;\nawait "x"`]]) {
+        assert.ok(runs(code), code);
+        assert.equal(sameScript(code, joined), false, code);
+        assert.equal(shown(code), code);
+    }
+});
+
+test("a last semicolon stays where only the one-expression reading takes the script", () => {
+    const code = "{ a: await 1, b: 2 };";
+    assert.ok(runs(code.slice(0, -1)), "the run takes the last semicolon off before it reads the expression");
+    assert.equal(sameScript(code, `${code}\n`), true);
+    assert.equal(sameScript(code, "{ a: await 1, b: 2 }"), false);
+});
+
 test("a script the run refuses keeps a quoted string whole where it has tokens, and has a break at every line end where it has none", () => {
     let seen = 0;
     for (const c of ["\u2028", "\u2029"]) for (const q of ["'", '"']) {

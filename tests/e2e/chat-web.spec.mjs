@@ -10277,6 +10277,49 @@ test("at a phone's width a waiting exec paints its marks, and the statement afte
     await page.close();
 });
 
+test("a waiting revised exec paints its marks and its lines in each view, in place and full size", async () => {
+    const hash = "c0de202e", key = `laptop:${hash}`, [CR, LS, RLO] = [0x0D, 0x2028, 0x202E].map((n) => String.fromCharCode(n));
+    const js = `first = 1 // n${RLO}${CR}second = 2 // m${LS}third = 3`, before = `first = 1\nthird = 4`;
+    const { page, errors } = await open(DESKTOP);
+    await page.evaluate(([k, h, code, was]) => {
+        const fake = globalThis.__chatFake, base = { id: h, ts: Date.now(), save: true, session: { hash: h, turn: 0 } };
+        const revision = { ref: "9d3822f", tool: "exec", seq: 1, before: was };
+        fake.addSession({ id: { runtime: "laptop", hash: h }, kind: "agent", status: "waiting", createdTs: Date.now(), lastTs: Date.now(), pendingApprovals: 1, saved: true, task: "Count the rows" });
+        fake.emit(k, { ...base, kind: "agent", task: "Count the rows", model: "fake", maxSteps: 10 });
+        fake.emit(k, { ...base, kind: "agent-step", step: 1, seq: 1, pending: true, awaitingApproval: true, tool: "exec", arguments: { js: code }, renderIn: { type: "code", text: code, lang: "javascript", format: true, revision } });
+    }, [key, hash, js, before]);
+    await page.goto(server.url + `#/s/${encodeURIComponent(key)}`);
+    const shown = page.locator('.astep.tool[data-astep-seq="1"] .r-diff');
+    const painted = async (pre, name) => {
+        for (const mark of ["⟨U+202E⟩", "⟨U+000D⟩", "⟨U+2028⟩"]) await expect(pre.locator(".ctl-mark", { hasText: mark }).first(), `${name}: ${mark}`).toBeVisible();
+        const tops = await pre.evaluate((el) => ["first", "second", "third"].map((word) => {
+            const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            let top = null;
+            for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+                const at = n.data.indexOf(word);
+                if (at < 0) continue;
+                const range = document.createRange();
+                range.setStart(n, at);
+                range.setEnd(n, at + word.length);
+                top = range.getBoundingClientRect().top;
+            }
+            return top;
+        }));
+        expect(tops[1], `${name}: the second statement is on a lower line`).toBeGreaterThan(tops[0]);
+        expect(tops[2], `${name}: the third statement is on a lower line`).toBeGreaterThan(tops[1]);
+    };
+    for (const view of ["code", "diff", "split"]) {
+        await shown.locator(".r-diff-segbtn", { hasText: view }).click();
+        await painted(shown.locator("pre.code"), `${view} in place`);
+        await shown.locator(".r-diff-max").click();
+        await painted(page.locator(".r-max pre.code"), `${view} full size`);
+        await page.locator('.r-max [aria-label="Close"]').click();
+        await expect(page.locator(".r-max")).toHaveCount(0);
+    }
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 test("a waiting exec that names a pointer draws it marked in its code as written, in the calm view and out of it", async () => {
     const hash = "c0deab12", key = `laptop:${hash}`, from = "@tool:ab12", before = "a=1; r=", mid = `ml.dereference("${from}")`;
     const { page, errors } = await open(DESKTOP);
