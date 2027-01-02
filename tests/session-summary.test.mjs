@@ -672,6 +672,17 @@ test("files tab: at the limit it says runs cannot write", async () => {
     p.done();
 });
 
+test("files tab: the bar is marked nearly full from 90% of the limit, by bytes, and past it", async () => {
+    for (const [bytes, near] of [[899, false], [900, true], [1001, true]]) {
+        const p = await filesPage({ tree: [d("agent", [f("a.bin", bytes)])], props: { filesQuota: 1000 } });
+        assert.equal(p.el.querySelector(".sum-files-bar").classList.contains("near"), near, `${bytes} of 1000`);
+        p.done();
+    }
+    const unknown = await filesPage({ tree: [d("agent", [f("a.bin", 1001)])] });
+    sameNode(unknown.el.querySelector(".sum-files-bar"), null);
+    unknown.done();
+});
+
 test("files tab: folders on disk are named, said to be outside the limit, and never listed", async () => {
     const p = await filesPage({ tree: TREE, roots: [{ name: "work", children: [f("huge.iso", 9e9)] }] });
     const disk = p.el.querySelector('[data-part="disk"]').textContent;

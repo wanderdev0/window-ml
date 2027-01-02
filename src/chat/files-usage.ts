@@ -14,6 +14,12 @@ export type VirtualTop = (typeof VIRTUAL_TOPS)[number];
 /** The most listings one walk asks for: a runtime is untrusted, and a session's tree is rarely past a few dozen folders. */
 export const WALK_LISTINGS_MAX = 200;
 
+/** The share of the limit, in percent, from which the storage bar shows the run-made files as nearly filling it. */
+export const NEARLY_FULL_PERCENT = 90;
+
+/** Whether `bytes` are {@link NEARLY_FULL_PERCENT} of `quota` or more; whole numbers are compared, so the boundary is exact. */
+export const nearlyFull = (bytes: number, quota: number): boolean => bytes * 100 >= quota * NEARLY_FULL_PERCENT;
+
 /** One file found: its shown path, the name its row shows, its folder as the rows write it, and its size. */
 export interface VirtualFile { path: string; name: string; folder: string; size: number }
 
