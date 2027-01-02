@@ -182,9 +182,21 @@ Order of work, one PR each:
 
 ### Files tab
 
-Owned by calm-chat-motion (moved from files-host by the coordinator, 2026-12-20). **Proposed, not built.** The tab
-holds no file tree: the files panel is where files are browsed. It holds what the person can act on, in numbers, and
-the way to the panel. Today it reads "This session's files. There is no file store yet." (`session-summary.tsx`).
+**Status: built without `files.stats` (`session-files.tsx`).** The tab holds no file tree: the files panel is where files are
+browsed. It holds numbers, the folders on disk by name, the largest files once asked for, and the way to the panel.
+
+What it reads today, all of it what the files panel reads:
+
+- The count from the root `files.list`; the sizes from a walk of `attached/` and `agent/` (`files-usage.ts`, at most
+  `WALK_LISTINGS_MAX` listings, past which a sum reads `at least`). A folder on disk is never walked. Each attached file
+  counts once per handle folder, so the same bytes attached twice count twice.
+- The limit is the `filesQuotaMB` setting, known only to this browser's extension pages (`ChatExtras.filesQuota`, and the
+  sidebar's own config). On the web build and for a hub runtime it reads `the limit is not known`, and no bar is drawn;
+  where there is a bar, its fill is amber from 90% of the limit and red at it.
+- No hidden count is drawn.
+
+The rest of this section is the proposal the built tab started from. `files.stats` would replace the walk and carry the
+limit to every client.
 
 | Row | Shown when | Literal |
 | --- | --- | --- |

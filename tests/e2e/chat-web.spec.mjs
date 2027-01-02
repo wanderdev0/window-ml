@@ -1978,9 +1978,8 @@ test("Summary opens the session's summary page from a row's menu and from the op
     await expect(lineOf("asks")).toHaveText("1 pending");
     await expect(lineOf("model")).toHaveText("qwen3:32b");
     await expect(lineOf("tab")).toContainText("flights.example");
-    // The tabs not built yet each say what they will hold, in one line.
     await dialog.getByRole("tab", { name: "Files" }).click();
-    await expect(dialog.locator(".sum-empty")).toHaveText(/files/i);
+    await expect(dialog.locator(".sum-files [data-field=count]")).toContainText("made by runs");
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await page.close();

@@ -610,3 +610,239 @@ test("the composer's token totals are drawn in the dev view and the panel's focu
         assert.match(await draw(false, false), /in.*out/, "and back again");
     } finally { render(null, host); focusMode.value = was; root.removeAttribute("data-calm"); }
 });
+
+// --- the files tab: what a session's files take, the folders on disk, and the largest files once asked ---
+
+const { walkVirtual, largestFiles, fileCounts, WALK_LISTINGS_MAX } = await import("../src/chat/files-usage.ts");
+
+async function filesPage({ tree, roots, host: tune, rt: over = {}, hash = "a1b2c3d4", props = {}, dialog } = {}) {
+    const { JSDOM } = await import("jsdom");
+    const { createRequire } = await import("node:module");
+    const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { pretendToBeVisual: true, url: "https://chat.test/" });
+    for (const k of ["localStorage", "window", "document", "Node", "FileReader", "Event", "HTMLElement", "ShadowRoot"]) {
+        Object.defineProperty(globalThis, k, { value: dom.window[k], configurable: true, writable: true });
+    }
+    const { h, render } = createRequire(import.meta.url)("preact");
+    const { SessionSummaryPage, SessionSummaryDialog, summaryFor, summaryTab } = await import("../src/chat/session-summary.tsx");
+    const { ChatStore } = await import("../src/chat/chat-store.ts");
+    const { FakeHost } = await import("../src/chat/fake-host.ts");
+    const fake = new FakeHost({ runtimes: [rt({ grants: [{ scope: "view" }] })], sessions: [{ summary: row({ id: { runtime: "local", hash } }) }] });
+    const key = `local:${hash}`;
+    if (tree) fake.setFiles(key, tree);
+    fake.setRoots(key, roots ?? []);
+    tune?.(fake);
+    const store = new ChatStore(fake);
+    store.start();
+    const el = dom.window.document.getElementById("root");
+    const tick = () => new Promise((r) => setTimeout(r, 40));
+    // `dialog`: the card a surface mounts, given these props, in place of the page it frames.
+    if (dialog) {
+        summaryFor.value = key;
+        summaryTab.value = "files";
+        render(h(SessionSummaryDialog, { store, ...dialog }), el);
+    } else render(h(SessionSummaryPage, { s: row({ id: { runtime: "local", hash } }), rt: rt(over), title: "t", store, tab: "files", ...props }), el);
+    await tick();
+    // A dialog is portaled out of `el`.
+    const text = (field) => (dialog ? dom.window.document.body : el).querySelector(`[data-field="${field}"]`)?.textContent;
+    const press = async (label) => { [...el.querySelectorAll("button")].find((b) => b.textContent === label).click(); await tick(); };
+    const listed = () => fake.commands.filter((c) => c.type === "files.list");
+    return { el, fake, store, key, tick, text, press, listed, done: () => { render(null, el); if (dialog) { summaryFor.value = null; summaryTab.value = "summary"; } } };
+}
+const f = (name, size, extra = {}) => ({ name, size, ...extra });
+const d = (name, children) => ({ name, children });
+const TREE = [
+    d("attached", [d("aaa1111", [f("notes.txt", 1024)])]),
+    d("agent", [f("small.txt", 10), d("deep", [d("er", [f("big.bin", 3072)])]), f("mid.csv", 2048)]),
+];
+
+test("files tab: the count, what runs' files use of the limit with a bar, and attached files apart from it", async () => {
+    const p = await filesPage({ tree: TREE, props: { filesQuota: 10240 } });
+    assert.equal(p.text("count"), "4 files: 1 attached, 3 made by runs");
+    assert.equal(p.text("used"), "Files made by runs use 5.01 KiB of 10.00 KiB");
+    assert.equal(p.el.querySelector(".sum-files-bar .usage-fill").style.width, "50.1%");
+    assert.equal(p.text("attached"), "Attached files use 1.00 KiB, not counted in the limit.");
+    assert.ok(!p.text("over"), "under the limit, no warning");
+    p.done();
+});
+
+test("files tab: a limit nobody gave is said to be unknown, with no bar and no 0", async () => {
+    const p = await filesPage({ tree: TREE });
+    assert.equal(p.text("used"), "Files made by runs use 5.01 KiB; the limit is not known");
+    assert.ok(!p.el.querySelector(".sum-files-bar"));
+    p.done();
+});
+
+test("files tab: at the limit it says runs cannot write", async () => {
+    const p = await filesPage({ tree: TREE, props: { filesQuota: 5130 } });
+    assert.equal(p.text("over"), "Runs can't write files until you delete some.");
+    p.done();
+});
+
+test("files tab: the bar is marked nearly full from 90% of the limit, by bytes, and full at it", async () => {
+    for (const [bytes, mark] of [[899, ""], [900, "near"], [999, "near"], [1000, "over"], [1001, "over"]]) {
+        const p = await filesPage({ tree: [d("agent", [f("a.bin", bytes)])], props: { filesQuota: 1000 } });
+        assert.deepEqual([...p.el.querySelector(".sum-files-bar").classList].filter((c) => c === "near" || c === "over").join(), mark, `${bytes} of 1000`);
+        p.done();
+    }
+    const unknown = await filesPage({ tree: [d("agent", [f("a.bin", 1001)])] });
+    sameNode(unknown.el.querySelector(".sum-files-bar"), null);
+    unknown.done();
+});
+
+test("files tab: folders on disk are named, said to be outside the limit, and never listed", async () => {
+    const p = await filesPage({ tree: TREE, roots: [{ name: "work", children: [f("huge.iso", 9e9)] }] });
+    const disk = p.el.querySelector('[data-part="disk"]').textContent;
+    assert.match(disk, /Folders on disk.*not counted in the limit.*work/);
+    assert.ok(!p.listed().some((c) => c.mount), "no listing names a mount");
+    assert.doesNotMatch(p.el.textContent, /huge\.iso|GB/);
+    p.done();
+    const none = await filesPage({ tree: TREE });
+    assert.match(none.el.querySelector('[data-part="disk"]').textContent, /None mounted\./);
+    none.done();
+});
+
+test("files tab: the largest files are listed only after the press, biggest first, and a row shows the file", async () => {
+    const opened = [];
+    const p = await filesPage({ tree: TREE, props: { onOpenFile: (path) => opened.push(path) } });
+    assert.equal(p.el.querySelectorAll(".sum-files-name").length, 0);
+    assert.doesNotMatch(p.el.textContent, /big\.bin|notes\.txt/);
+    await p.press("Largest files");
+    const rows = [...p.el.querySelectorAll('[data-part="virtual"] .sum-files-row')];
+    assert.deepEqual(rows.map((r) => r.querySelector(".sum-files-name").textContent), ["big.bin", "mid.csv", "notes.txt", "small.txt"]);
+    assert.equal(rows[0].querySelector(".sum-files-where").textContent, "agent/deep/er");
+    rows[0].click();
+    assert.deepEqual(opened, ["agent/deep/er/big.bin"]);
+    p.done();
+});
+
+test("files tab: the sizes and the list follow a files-changed", async () => {
+    const p = await filesPage({ tree: TREE });
+    await p.press("Largest files");
+    p.fake.setFiles(p.key, [d("agent", [f("only.bin", 100)])]);
+    p.store.filesChanged(p.key);
+    await p.tick();
+    assert.equal(p.text("used"), "Files made by runs use 100 B; the limit is not known");
+    assert.deepEqual([...p.el.querySelectorAll(".sum-files-name")].map((e) => e.textContent), ["only.bin"]);
+    p.done();
+});
+
+test("files tab: a session with no files says so, with no sum and no button to look for large ones", async () => {
+    const p = await filesPage({ tree: [] });
+    assert.match(p.el.textContent, /No files yet\./);
+    assert.ok(!p.el.querySelector('[data-field="used"]'));
+    assert.doesNotMatch(p.el.textContent, /Largest/);
+    p.done();
+});
+
+test("files tab: an offline runtime is asked nothing, and one that lists no files says so; neither draws a 0", async () => {
+    const off = await filesPage({ tree: TREE, rt: { online: false } });
+    assert.match(off.el.textContent, /offline, so what its files take is not known/);
+    assert.equal(off.listed().length, 0);
+    off.done();
+    const old = await filesPage({ host: (h) => { h.filesListed = false; } });
+    assert.match(old.el.textContent, /does not list files/);
+    assert.doesNotMatch(old.el.querySelector("#sum-panel").textContent, /\b0\b/);
+    old.done();
+});
+
+test("files tab: a runtime that does not count run-made files has them counted from the walk", async () => {
+    const p = await filesPage({ tree: TREE, host: (h) => { h.filesCountsAgent = false; } });
+    assert.equal(p.text("count"), "4 files: 1 attached, 3 made by runs");
+    p.done();
+});
+
+test("files tab: a file name with markup is drawn as text", async () => {
+    const name = "<img src=x onerror=alert(1)>.txt";
+    const p = await filesPage({ tree: [d("agent", [f(name, 5)])], roots: [{ name: "<b>root</b>", children: [] }] });
+    await p.press("Largest files");
+    assert.equal(p.el.querySelector(".sum-files-name").textContent, name);
+    assert.ok(!p.el.querySelector("#sum-panel img, #sum-panel b"));
+    assert.match(p.el.querySelector('[data-part="disk"]').textContent, /<b>root<\/b>/);
+    assert.ok(!p.el.querySelector("#sum-panel [title]"));
+    p.done();
+});
+
+test("the walk: a folder of more than one page is summed from every page, asked for by its cursor", async () => {
+    const file = (name, size) => ({ name, kind: "file", size });
+    const asked = [];
+    const walk = await walkVirtual(async (path, cursor) => {
+        asked.push([path, cursor]);
+        if (path !== "agent") return { ok: false, error: { code: "not-found", message: "no" } };
+        return { ok: true, data: cursor === "page2" ? { entries: [file("b", 20)] } : { entries: [file("a", 3)], next: "page2" } };
+    });
+    assert.deepEqual(walk.agent, { files: 2, bytes: 23, partial: false });
+    assert.deepEqual(asked.filter(([path]) => path === "agent"), [["agent", undefined], ["agent", "page2"]]);
+});
+
+test("the walk: a file's path ends in the name the listing takes, and its row shows its real name", async () => {
+    const found = [];
+    await walkVirtual(async (path) => path === "agent"
+        ? { ok: true, data: { entries: [{ name: "shown.txt", realName: "real name.txt", kind: "file", size: 1 }] } }
+        : { ok: false, error: { code: "not-found", message: "no" } }, (x) => found.push(x));
+    assert.deepEqual(found.map((x) => [x.path, x.name]), [["agent/shown.txt", "real name.txt"]]);
+});
+
+test("files tab: a change that arrives while the sizes are being read is read after it", async () => {
+    const p = await filesPage({ tree: [d("agent", [f("old.bin", 100)])] });
+    // The next listing of `agent/` answers with what it held when asked, once released.
+    const list = p.store.listFiles.bind(p.store);
+    let release, held = 0;
+    const gate = new Promise((r) => { release = r; });
+    p.store.listFiles = async (key, path, cursor) => {
+        const answer = await list(key, path, cursor);
+        if (path === "agent" && held === 0) { held++; await gate; }
+        return answer;
+    };
+    p.store.filesChanged(p.key);
+    await p.tick();
+    assert.equal(held, 1, "the old read is open");
+    const walks = () => p.listed().filter((c) => c.path === "agent").length;
+    const asked = walks();
+    p.fake.setFiles(p.key, [d("agent", [f("new.bin", 300)])]);
+    p.store.filesChanged(p.key);
+    await p.tick();
+    assert.equal(walks(), asked, "the old read is still open, and no second walk runs beside it");
+    release();
+    await p.tick();
+    assert.equal(p.text("used"), "Files made by runs use 300 B; the limit is not known");
+    p.done();
+});
+
+test("files tab: a sum that could not read every folder is said as at least that much", async () => {
+    const p = await filesPage({ tree: [d("agent", [f("a.bin", 100), d("twin", [f("x", 1)]), d("twin", [f("y", 1)])])] });
+    assert.equal(p.text("used"), "Files made by runs use at least 100 B; the limit is not known");
+    p.done();
+});
+
+test("files tab: the dialog takes the limit from what the surface can read of the runtime", async () => {
+    const asked = [];
+    const p = await filesPage({ tree: TREE, dialog: { extras: { filesQuota: (id) => { asked.push(id); return 10240; } } } });
+    assert.equal(p.text("used"), "Files made by runs use 5.01 KiB of 10.00 KiB");
+    assert.equal(asked[0], "local");
+    p.done();
+});
+
+test("the walk: a folder that would not list, or a name two folders share, makes the sum a lower bound; a failed top is unknown", async () => {
+    const dir = (name) => ({ name, kind: "dir", size: 0 });
+    const file = (name, size) => ({ name, kind: "file", size });
+    const ok = (entries) => ({ ok: true, data: { entries } });
+    const bad = (code) => ({ ok: false, error: { code, message: "no" } });
+    const pages = { agent: ok([dir("a"), dir("twin"), dir("twin"), file("x", 4)]), "agent/a": bad("unavailable"), attached: bad("unavailable") };
+    const walk = await walkVirtual(async (path) => pages[path] ?? bad("not-found"));
+    assert.deepEqual(walk.agent, { files: 1, bytes: 4, partial: true });
+    assert.equal(walk.attached, null);
+    assert.deepEqual(fileCounts(undefined, walk), { attached: null, agent: null });
+    assert.deepEqual((await walkVirtual(async () => bad("not-found"))).agent, { files: 0, bytes: 0, partial: false });
+});
+
+test("the walk: it stops asking at its bound and says the sum is partial", async () => {
+    let asked = 0;
+    const walk = await walkVirtual(async () => { asked++; return { ok: true, data: { entries: [{ name: "d", kind: "dir", size: 0 }] } }; });
+    assert.equal(asked, WALK_LISTINGS_MAX);
+    assert.equal(walk.agent.partial, true);
+});
+
+test("largestFiles: by size then path, cut at n", () => {
+    const v = (path, size) => ({ path, name: path, folder: "", size });
+    assert.deepEqual(largestFiles([v("b", 1), v("a", 1), v("c", 9)], 2).map((x) => x.path), ["c", "a"]);
+});

@@ -52,7 +52,7 @@ import type { ChatExtras } from "./extras";
 import { clientUi, lightboxSrc, type ClientPlatform } from "./platform";
 import { tabFocus } from "./page-chip";
 import { sessionWhere } from "./session-where";
-import { fileGoTo, fileGoToHere } from "../sidebar/transcript/file-goto";
+import { fileGoTo, fileGoToHere, requestFileGoTo } from "../sidebar/transcript/file-goto";
 import { filesButtonShown, filesLabel, FilesPanel, filesOpen, loadFilesOpen, setFilesOpen } from "./files-panel";
 import { SessionList } from "./session-list";
 import { OverlayShell } from "./overlay-shell";
@@ -841,6 +841,8 @@ export function ChatApp({ store, platform, extras }: { store: ChatStore; platfor
     // An edits row's "go to" (file-goto.ts): this page answers it, and opening the panel for it is the person's own gesture.
     useEffect(() => { fileGoToHere.value = true; return () => { fileGoToHere.value = false; }; }, []);
     useEffect(() => fileGoTo.subscribe(() => { const a = fileGoTo.peek(); if (a && key && a.hash === parseSessionKey(key)?.hash) setFilesOpen(true); }), [key]);
+    /** The files panel of one session, opened from its summary page, which may not be the session on screen. */
+    const showFiles = (k: SessionKey) => { setStarting(null); mainView.value = null; openSession(k); setFilesOpen(true); };
     // The runtime whose settings this device may edit: one that reports `localSettings` and this device can draw.
     // Not gated on `online`: these read and write this browser's own storage, which needs no worker, and the browser
     // stops an idle worker every half minute, which took the Extension tab away with it.
@@ -930,7 +932,8 @@ export function ChatApp({ store, platform, extras }: { store: ChatStore; platfor
             <DeleteConfirm store={store} />
             <RenameDialog store={store} />
             <GroupDialog />
-            <SessionSummaryDialog store={store} extras={extras} />
+            <SessionSummaryDialog store={store} extras={extras} openFiles={showFiles}
+                openFile={(k, path) => { showFiles(k); requestFileGoTo(k, path); }} />
             <ExportChat />
         </div>
     );

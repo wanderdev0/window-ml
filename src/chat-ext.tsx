@@ -45,7 +45,7 @@ import { panelStorage } from "./sidebar/resource/chart-interaction";
 import { residentNow } from "./sidebar/resource/panel-facts";
 import { residentReader } from "./sidebar/resident-reader";
 import { askScan } from "./sidebar/scan-ask";
-import { DEFAULT_CONFIG, SETTING_PLACES, type MlConfig } from "./contract";
+import { DEFAULT_CONFIG, filesQuotaBytes, SETTING_PLACES, type MlConfig } from "./contract";
 
 /**
  * The extension's device adapter.
@@ -160,6 +160,7 @@ const extras: ChatExtras = {
     // The bench itself, not its drawer: the page's dock is the drawer here (edge, size, zoom, close).
     bench: (id) => (localRuntimes.has(id) ? <PythonBench /> : null),
     settings: (id) => (localRuntimes.has(id) ? <SettingsPane /> : null),
+    filesQuota: (id) => (localRuntimes.has(id) ? filesQuotaBytes(config.value.filesQuotaMB) : null),
     housekeeping: (id) => (localRuntimes.has(id) ? <HousekeepingView /> : null),
     // No capability is asked of the runtime for this one, unlike the resource panel: those graphs describe a box
     // the runtime reports on, while this log is read out of THIS browser's worker — so a device that can draw it

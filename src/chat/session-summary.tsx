@@ -1,9 +1,9 @@
 // session-summary.tsx — the session summary page: what one session is and what it holds, opened from its "..." menu.
 //
 // docs/spec/SESSION_SUMMARY.md. The page READS: every line comes from a source that answers it for this session, and a
-// field with no source, or whose source answers "unknown", draws NOTHING (no zero, no "idle", no dash). The summary tab
-// draws from the index row (`SessionSummary`) and the runtime (`RuntimeInfo`), plus the token totals where this page has
-// read the session's calls (`sessionMap`); a tab with nothing to fill it says in one line what it would hold.
+// field with no source, or whose source answers "unknown", draws NOTHING on the summary tab (no zero, no "idle", no
+// dash). The summary tab draws from the index row (`SessionSummary`) and the runtime (`RuntimeInfo`), plus the token
+// totals where this page has read the session's calls (`sessionMap`); each other tab is mounted from its own module.
 
 import { signal } from "@preact/signals";
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -30,6 +30,7 @@ import { SummaryTab, SUMMARY_TABS } from "./route";
 import { AccessTab } from "./session-access";
 import type { PolicyRow } from "../sw/sw-policy-view";
 import { tabFocus } from "./page-chip";
+import { SessionFiles } from "./session-files";
 
 /** The session whose summary is open, by key, or null. One at a time, drawn by `SessionSummaryDialog`, which reads the
  *  row and the runtime LIVE from the store so the page follows the session while it is open. */
@@ -196,11 +197,6 @@ const STRIP_FADE = 40;
 
 const TAB_NAME: Record<SummaryTab, string> = { summary: "Summary", usage: "Usage", resources: "Resources", files: "Files", access: "Access", tasks: "Tasks" };
 
-/** What a tab with nothing drawn yet says, in one line: what it would hold, and why it is empty. */
-const EMPTY_TAB: Record<Exclude<SummaryTab, "summary" | "usage" | "resources" | "access" | "tasks">, string> = {
-    files: "This session's files. There is no file store yet.",
-};
-
 /**
  * The Access tab with its rows read: this session's policies through `services().sessionPolicies`, read again when any
  * policy changes. Rows are held with the session they were read for, so another session's are never drawn while the new
@@ -242,7 +238,13 @@ function SummaryList({ s, rt, now, mapKey, showTab }: { s: SessionSummary; rt: R
  * @gallery {"s":{"id":{"runtime":"local","hash":"a1b2c3d4"},"kind":"agent","status":"waiting","title":"Plot the fare prices","model":"qwen3:32b","createdTs":1795100000000,"lastTs":1795103000000,"pendingApprovals":2,"saved":true,"page":{"url":"https://flights.example/search","title":"Flights AMS → LIS"},"startedBy":{"id":"local","kind":"local","name":"This browser"}},"rt":{"id":"local","name":"This browser","kind":"browser","online":true,"contractVersion":1,"capabilities":{},"grants":[]},"title":"Plot the fare prices","now":1795103120000}
  * @group chat
  */
-export function SessionSummaryPage({ s, rt, title, now = Date.now(), extras, sidebar, bareKeys, tab: shownTab, onTab, policy, onAllPolicies, showTab, onClose }: { s: SessionSummary; rt: RuntimeInfo; title: string; now?: number; extras?: ChatExtras; sidebar?: boolean; bareKeys?: boolean;
+export function SessionSummaryPage({ s, rt, title, now = Date.now(), extras, sidebar, bareKeys, tab: shownTab, onTab, policy, onAllPolicies, showTab, store, filesQuota, onOpenFile, onOpenFiles, onClose }: { s: SessionSummary; rt: RuntimeInfo; title: string; now?: number; extras?: ChatExtras; sidebar?: boolean; bareKeys?: boolean;
+    /** what the Files tab lists through; absent (the gallery), that tab says the files cannot be read here */
+    store?: ChatStore;
+    /** the limit on what this session's runs may keep, in bytes; absent or null, not known */
+    filesQuota?: number | null;
+    /** show one of the session's files, or its files, in the files panel; absent, the tab offers neither */
+    onOpenFile?: (path: string) => void; onOpenFiles?: () => void;
     /** the open tab, where the frame holds it (the chat page's dialog, whose address names it); its own state otherwise */
     tab?: SummaryTab; onTab?: (t: SummaryTab) => void;
     /** the one policy the Access tab shows, and what clears it */
@@ -286,7 +288,8 @@ export function SessionSummaryPage({ s, rt, title, now = Date.now(), extras, sid
                     : tab === "resources" ? <ResourcesTab s={s} rt={rt} extras={extras} sidebar={sidebar} />
                     : tab === "tasks" ? <TasksTab s={s} />
                     : tab === "access" ? <AccessPane s={s} focus={policy} onAll={() => onAllPolicies?.()} />
-                    : <p class="sum-empty">{EMPTY_TAB[tab]}</p>}
+                    : store ? <SessionFiles store={store} sessionKey={sessionKey(s.id)} rt={rt} quotaBytes={filesQuota} onOpenFile={onOpenFile} onOpenFiles={onOpenFiles} />
+                        : <p class="sum-empty">The files cannot be read here.</p>}
             </div>
         </div>
     );
@@ -318,7 +321,11 @@ export function SessionTasksPill({ s }: { s: SessionSummary | undefined }) {
  *  dismissable overlay the spec asks for: closing it leaves the transcript where it was. A session that leaves the
  *  index while open (deleted, its runtime gone) closes it.
  *  @gallery none draws only while `summaryFor` names a session; the page it frames is `SessionSummaryPage` */
-export function SessionSummaryDialog({ store, extras, sidebar }: { store: ChatStore; extras?: ChatExtras; sidebar?: boolean }) {
+export function SessionSummaryDialog({ store, extras, sidebar, filesQuota, openFile, openFiles }: { store: ChatStore; extras?: ChatExtras; sidebar?: boolean;
+    /** the files limit where the frame knows it and no `extras` says it (the sidebar) */
+    filesQuota?: number;
+    /** show a file of a session, or its files, where this surface can; the dialog closes first */
+    openFile?: (key: SessionKey, path: string) => void; openFiles?: (key: SessionKey) => void }) {
     const key = summaryFor.value;
     const s = key ? store.index.value.get(key) : undefined;
     const rt = s ? store.runtimes.value.find((r) => r.id === s.id.runtime) : undefined;
@@ -335,7 +342,10 @@ export function SessionSummaryDialog({ store, extras, sidebar }: { store: ChatSt
         <Dialog onClose={close} labelledBy="sum-h" wide>
             <SessionSummaryPage s={s} rt={rt} title={s.title || s.task || "Session"} extras={extras} sidebar={sidebar} bareKeys={sidebar}
                 tab={summaryTab.value} onTab={(t) => { summaryTab.value = t; summaryPolicy.value = null; }}
-                policy={summaryPolicy.value?.key === key ? summaryPolicy.value.id : undefined} onAllPolicies={() => (summaryPolicy.value = null)} showTab={tabFocus(store, rt, s)} onClose={close} />
+                policy={summaryPolicy.value?.key === key ? summaryPolicy.value.id : undefined} onAllPolicies={() => (summaryPolicy.value = null)} showTab={tabFocus(store, rt, s)} onClose={close}
+                store={store} filesQuota={filesQuota ?? extras?.filesQuota?.(rt.id)}
+                onOpenFile={openFile ? (path) => { close(); openFile(sessionKey(s.id), path); } : undefined}
+                onOpenFiles={openFiles ? () => { close(); openFiles(sessionKey(s.id)); } : undefined} />
         </Dialog>
     );
 }

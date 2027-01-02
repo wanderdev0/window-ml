@@ -19,10 +19,12 @@ import { pinned, PINNED_KEY } from "../chat/view-mode";
 import type { SessionSummary } from "../session/session-host";
 import { openSessionPolicy, SessionSummaryDialog, SessionTasksPill, summaryFor, summaryTab } from "../chat/session-summary";
 import { taskHost } from "./step-tasks";
+import { askFileOpen } from "./transcript/file-goto";
+import { filesQuotaBytes } from "../contract";
 import { IconLog, IconMore } from "./icons";
 import { bareHash, services } from "./services";
 import { forgetSessionReduced, titleTried } from "./debug-reducer";
-import { markReturn, rev, view, type Session } from "./store";
+import { config, markReturn, rev, view, type Session } from "./store";
 import { useDismiss } from "./use-dismiss";
 
 // state: plumbing — the frame's one leased store over the sessions port, and how many views hold it
@@ -190,7 +192,8 @@ export function DetailSessionMenu({ hash }: { hash: string }) {
     return (
         <>
             <HeaderMenu session={s && rt ? (close) => <SessionActions store={store} s={s} rt={rt} title={s.title || s.task || "Session"} onPicked={close} /> : null} />
-            <SessionSummaryDialog store={store} sidebar />
+            <SessionSummaryDialog store={store} sidebar filesQuota={filesQuotaBytes(config.value.filesQuotaMB)}
+                openFile={services().openChatAtFile ? (key, path) => askFileOpen(services().openChatAtFile!, key, path) : undefined} />
             <RenameDialog store={store} />
             <DeleteConfirm store={store} onDeleted={dropDeleted} />
             <Notices store={store} />
