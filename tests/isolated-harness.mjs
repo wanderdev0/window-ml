@@ -163,8 +163,8 @@ export async function runOn(path, scripts, { between, onEnd, fetches = [{ url: D
             id ??= /@tool:([0-9a-f]{7})/.exec(tools[0] ?? "")?.[1];
             const step = steps[n++];
             if (!step) return jsonResponse({ choices: [{ message: { content: "done" } }] });
-            // `{ end: true }`: the turn ends here and the person sends a follow-up, whose turn takes the steps after it.
-            if (step.end) { setTimeout(() => void (async () => { await onEnd?.(bg, hash); await bg.context.__mlUserRunActionForTest(hash, "send", { text: "go on", surface: "hud" }); })(), 0); return jsonResponse({ choices: [{ message: { content: "done" } }] }); }
+            // `{ end: true }`: the turn ends here and the person sends a follow-up, whose turn takes the steps after it. `origin`: where that follow-up was typed, a phone say.
+            if (step.end) { setTimeout(() => void (async () => { await onEnd?.(bg, hash); await bg.context.__mlUserRunActionForTest(hash, "send", { text: "go on", surface: "hud" }, step.origin); })(), 0); return jsonResponse({ choices: [{ message: { content: "done" } }] }); }
             if (step.script) await between?.(n - 1 - fetches.length, { bg, idb, id });
             const args = step.script ? { js: step.script(id), ...(step.world ? { world: step.world } : {}) } : typeof step.args === "function" ? step.args(id) : step.args;
             return jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: `c${n}`, type: "function", function: { name: step.name, arguments: JSON.stringify(args) } }] } }] });

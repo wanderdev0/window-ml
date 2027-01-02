@@ -518,6 +518,34 @@ refused, because `npm test` or `make` can run git under a repository's config, a
 answer; the first PR that reads any of them from a policy sends them as `null` instead, with a fixture of the old shape
 (AGENTS.md: test the upgrade).
 
+**A temporary grant for one command.** The worker names the grant kind `git-worktree` for `git worktree add`, `prune`
+and `remove`, and only where the shipped git manifest describes the call; no manifest can name one. A call that gets it
+needs no approval when it runs under the host's sandbox, meets the free tier's other conditions, and the host's
+`hello.grants` lists the kind. Otherwise it is judged as if there were no grant. Without the grant the three always ask:
+each is described as changing names anywhere in its repository. The manifest declares what the command writes, and
+policies are judged first: a deny refuses, an ask policy asks, and an allow for `add` covers neither `prune` nor
+`remove`. The worker sends the grant only for a call whose answer was free or allow, or that the person approved; the
+host cannot see that answer, so this half is the worker's to hold and to test. The host holds the other half ([its
+protocol](https://github.com/wanderdev0/window-ml-host/blob/main/docs/PROTOCOL.md)) and takes nothing but the kind from
+the worker.
+
+`git worktree add`'s commit is described as a written path, so a card may list a name the command does not write, and a
+path rule that does not cover it leaves the call asking. A command whose form the host does not take (a `.` or `..` part
+after the start of its path, or a repository the grant is not for) is refused by the host with its reason, and nothing
+runs. The call is not started again without the grant. `asked` is `{ write: "none", exec: "program-only" }` for a call
+with the grant: what the host runs it under.
+
+`remove` deletes the ignored files in its folder too, a `.env` among them. It does not ask for them: the run log lists
+them as they were just before, and so does the card where an ask policy raises one. The folder itself being secret or
+hidden asks as any path does. The folder is inside a root the person shared, and git refuses one with changed files, or
+with untracked files its ignore rules do not cover. The list is of files, up to a fixed number and with a count of the
+rest, or it says that they could not be listed. It comes from a sandboxed call of its own, judged by the same policies
+and never a card: a file made or removed between the two is not in it, and nothing compares it with what git deleted.
+
+The person sees a grant's outcome on the call's card and in the run log. A name listed as `unexpected` is shown there as
+a warning, and the result's `grant` carries it. Names from the repository are marked and bounded in all three. A host
+that answers without `done.grant` is shown as unknown.
+
 **The free tier is the built-in default policy**, the one subset rule in [`EFFECTS.md`](EFFECTS.md); on the plain host it
 reads `(c) => c.effects.pairs.every((e) => e.op === "read" && e.res.kind === "fs" && e.res.inRoot && !e.res.secret)`, a universal
 over the set so that `use`, `alloc`, `exec`, `net` and `unknown` are out without being named.

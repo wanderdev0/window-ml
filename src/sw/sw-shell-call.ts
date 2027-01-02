@@ -14,7 +14,7 @@ import type { EffectsData } from "../effects";
 import type { ShCallSpan, ShPolicyRefusal, ShUnasked } from "../contract";
 import type { TokenStore } from "../pointers/token-pipe";
 import { bytesOf, HostError, hostTakesEnvelope, READ_CHUNK, type HostClient, type HostPutFacts, type HostEnvelope, type HostFacts, type HostStream } from "../shell/host-protocol";
-import { credentialFor, envelopeFor, isShipped, factsFlavour, flavourReplan, envelopeMismatch, envelopeText, manifestFor, manifestsFor, parseShRun, planSpawn, protectedChangesText, shFacts, shOut, shOutcome, shResult, wireCodeOf, REVEALS_CAUSE, revealsAllowOf, revealsListed, ShRefused, SH_HEAD_BYTES, SH_LEASE_MS, type ShFacts, type ShOut, type ShPlan, type ShResult, type ShRunRequest, utf8CutTail } from "../shell/sh-call";
+import { credentialFor, envelopeFor, GRANT_ENVELOPE, grantNotes, ignoredNames, removesWorktree, isShipped, factsFlavour, flavourReplan, envelopeMismatch, envelopeText, manifestFor, manifestsFor, parseShRun, planSpawn, protectedChangesText, shFacts, shOut, shOutcome, shResult, wireCodeOf, REVEALS_CAUSE, revealsAllowOf, revealsListed, ShRefused, SH_HEAD_BYTES, SH_LEASE_MS, type ShFacts, type ShOut, type ShPlan, type ShResult, type ShRunRequest, utf8CutTail } from "../shell/sh-call";
 import { SH_HOST_TIMEOUT_MS } from "../shell/sh-limits";
 import { OUTPUT_CAP } from "../contract/contract-pointers";
 import { detachedCapMs, detachTask, SIGN_IN_HINT, TASK_AWAIT_MAX_MS, taskCallEnded, taskEndedRefusal, wakeLead, wakesOnFinish, type TailAnswer, type TaskOutcome } from "./sw-tasks";
@@ -36,6 +36,7 @@ import { registryReady, registrySubsNow } from "./sw-secret-registry";
 import { cutsInJson, margin, scrubRange, shiftCuts, type RedactionCut, type RegistrySub } from "../secret-registry";
 import { holdOutput, shellHost, ShellUnavailable, withShell, type ShellHost } from "./sw-shell";
 import { hideRuleWords, spawnBound } from "./sw-spawn";
+import { ignoredFiles, maskedGrant } from "./sw-ignored-files";
 import { manifestsReady, storedManifests } from "./sw-manifests";
 import { flavourOf, revealingName, type ProgramManifest } from "../shell/program-manifest";
 import { operandArgs, operandChanges, type RanCall } from "../shell/manifest-proposal";
@@ -479,7 +480,7 @@ async function runCall(ctx: ShCallContext, req: ShRunRequest, started: (h: Shell
             // No session mounts an uploads folder yet (FILE_ATTACHMENTS.md H16), so no call passes `files` and `/files`
             // stays the browser sandbox's; once one does, `hostMapsFiles(h.hello)` gates it.
             const session = { cwd, roots, stored, tilde: h.hello.tilde === true };
-            const place = { roots, stored, platform: h.hello.platform, revealsAllow, hideRules: hideRuleWords(ctx.runId) };
+            const place = { roots, stored, platform: h.hello.platform, revealsAllow, hideRules: hideRuleWords(ctx.runId), ...(Array.isArray(h.hello.grants) ? { grants: h.hello.grants } : {}) };
             let plan = planSpawn(req, session);
             if (plan.filesRefusal) return refuse("Refused", plan.filesRefusal);
             // A credential the host injects, only when its hello lists the provider (an older host would ignore it).
@@ -511,6 +512,10 @@ async function runCall(ctx: ShCallContext, req: ShRunRequest, started: (h: Shell
                         }
                     }
                     f = shFacts(facts, version, place);
+                    // Before the card, which carries the list; a call a policy refuses is not listed for.
+                    if (removesWorktree(f) && judgeCall(ctx.runId, "sh", asPolicyFacts(f), f.placement).decision !== "deny") {
+                        f.ignored = await ignoredFiles({ host: h, runId: ctx.runId, owner: ownerOf(ctx), over: () => ctx.signal.aborted || taskOver(ctx), signal: ctx.signal, place, version }, facts, f);
+                    }
                 }
                 catch (e) { await discard(); throw e; }
                 const v = await decide(ctx, f);
@@ -531,7 +536,8 @@ async function runCall(ctx: ShCallContext, req: ShRunRequest, started: (h: Shell
                 // hold an envelope"), and `hostTakesEnvelope` already excludes a bwrap without Landlock. The script's
                 // word is never an input: `envelopeFor` reads only the facts the person or the policy approved.
                 // Absent = today's floor, never a silent widening.
-                asked = f.placement === "host-sandbox" && hostTakesEnvelope(h.hello) ? envelopeFor(f) : undefined;
+                // A call with a grant runs under the grant's own, so that one is what is asked.
+                asked = f.grant ? GRANT_ENVELOPE : f.placement === "host-sandbox" && hostTakesEnvelope(h.hello) ? envelopeFor(f) : undefined;
                 // An undescribed call's operands, read around it: what a draft that later calls it a reader is checked
                 // against, since its evidence run under `write: none` cannot see a write the program swallows.
                 const before = f.described ? undefined : await readOperands(h, ctx.runId, facts);
@@ -539,7 +545,7 @@ async function runCall(ctx: ShCallContext, req: ShRunRequest, started: (h: Shell
                 try {
                     // Again after the read: nothing awaits between this and the start.
                     if (ctx.signal.aborted) { await discard(); return refuse("Denied", "ml.sh: the run was cancelled"); }
-                    try { await h.client.start(id, asked); }
+                    try { await h.client.start(id, asked, f.grant); }
                     catch (e) {
                         if (!(e instanceof HostError && e.code === "PinChanged")) throw e;
                         // The script changed after its facts were read: it is another program than the one judged. Its fresh
@@ -569,7 +575,8 @@ async function runCall(ctx: ShCallContext, req: ShRunRequest, started: (h: Shell
             }
             const stdout = await keep(ctx, h, done.stdout, f);
             const stderr = await keep(ctx, h, done.stderr, f);
-            const result: ShResult = shResult(done, f, plan.description, { stdout, stderr }, asked, verdict);
+            if (f.grant) done = { ...done, grant: await maskedGrant(done.grant) as typeof done.grant };
+            const result: ShResult = shResult(done, f, plan.description, { stdout, stderr }, asked, verdict, f.grant);
             recordRunLog(ctx.runId, { ...(result.ok ? {} : { level: "warn" as const }), subsystem: "shell", kind: "run", reason: verdict.by === "person" ? "person" : verdict.by === "builtin" ? "builtin" : "policy",
                 ms: done.durationMs, detail: { seq: ctx.seq, program: f.argv[0] ?? "", code: done.code ?? -1, placement: f.placement,
                     ...(result.killed ? { killed: result.killed } : {}), ...(result.peakFootprint !== undefined ? { peakFootprint: result.peakFootprint } : {}),
@@ -581,6 +588,10 @@ async function runCall(ctx: ShCallContext, req: ShRunRequest, started: (h: Shell
                     detail: { seq: ctx.seq, program: f.argv[0] ?? "", count: result.protectedChanged.length, changes: protectedChangesText(result.protectedChanged, !!result.protectedChangedTruncated, MAX_DETAIL_STRING),
                         ...(result.protectedChangedTruncated ? { truncated: true } : {}) } });
             }
+            if (f.ignored !== undefined) logIgnored(ctx, f);
+            const left = result.grant !== undefined ? grantNotes(result.grant, MAX_DETAIL_STRING) : [];
+            for (const text of left) recordRunLog(ctx.runId, { level: "warn", subsystem: "shell", kind: "grant-left", reason: f.grant!,
+                detail: { seq: ctx.seq, program: f.argv[0] ?? "", ...(result.grant ? { count: result.grant.unexpected.length, ...(result.grant.unexpectedTruncated ? { atLeast: true } : {}) } : {}), left: text } });
             if (verdict.askId) await noteAskOutcome(ctx.runId, ctx.seq, verdict.askId, shOutcome(result));
             const k = `${ctx.runId}:${ctx.seq}`;
             // A call no one was asked about is drawn under its step from this, in the card's words: what ran without
@@ -593,6 +604,19 @@ async function runCall(ctx: ShCallContext, req: ShRunRequest, started: (h: Shell
             return { ok: result };
         });
     } catch (e) { return failure(e); }
+}
+
+/** How many names one record of the ignored files holds (a record keeps 16 values). */
+const IGNORED_PER_RECORD = 12;
+
+/** The ignored files a `git worktree remove` was about to delete, on the run log: file by file, then the count. */
+function logIgnored(ctx: ShCallContext, f: ShFacts): void {
+    const g = f.ignored ?? null, names = g ? ignoredNames(g) : [];
+    for (let i = 0; i === 0 || i < names.length; i += IGNORED_PER_RECORD) {
+        recordRunLog(ctx.runId, { ...(g === null ? { level: "warn" as const } : {}), subsystem: "shell", kind: "ignored-files", reason: g === null ? "not-listed" : "just-before",
+            detail: { seq: ctx.seq, ...(g ? { count: g.count } : {}), ...(g?.atLeast ? { atLeast: true } : {}),
+                ...Object.fromEntries(names.slice(i, i + IGNORED_PER_RECORD).map((n, k) => [`file${i + k + 1}`, n])) } });
+    }
 }
 
 /** The owner the host records for a call (its `status`, its orphan list): the run and the step's seq, never the script's word. */
@@ -654,6 +678,7 @@ function envelopeDetail(r: ShResult): Record<string, string | number | boolean> 
         protectedChanged: r.protectedChanged ? r.protectedChanged.length : "unknown",
         ...(r.hiddenSecrets ? { hiddenSecrets: r.hiddenSecrets.length + (r.hiddenSecretsMore ?? 0) } : {}),
         ...(r.protectedChangedTruncated ? { protectedChangedTruncated: true } : {}),
+        ...(r.grant !== undefined ? { grant: r.grant?.kind ?? "unknown" } : {}),
     };
 }
 

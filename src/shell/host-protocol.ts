@@ -63,6 +63,18 @@ export interface HostHello {
      *  native connection, false over the hub. Absent from an older host, which sends numbers. Nothing branches on it: the
      *  three go back as they came in either form. */
     basisStrings?: boolean;
+    /** The grant kinds `start` takes ({@link HostGrantKind}): `[]` where the sandbox cannot hold one and over the hub.
+     *  Absent from an older host, which ignores `grant`: the worker's only gate ({@link hostTakesGrant}). */
+    grants?: string[];
+}
+
+/** A grant kind the worker may send on `start`: what one `git worktree add`, `prune` or `remove` needs beyond the
+ *  ordinary sandbox (window-ml-host PROTOCOL.md, `start`). */
+export type HostGrantKind = "git-worktree";
+
+/** Whether this host holds a call to `kind`: `hello.grants` is a list naming it. */
+export function hostTakesGrant(hello: Pick<HostHello, "grants"> | null | undefined, kind: HostGrantKind): boolean {
+    return Array.isArray(hello?.grants) && hello.grants.includes(kind);
 }
 
 /** Whether this host binds a spawn by its `hideList`: `hello.hideList` is exactly `true`. */
@@ -249,6 +261,24 @@ export interface HostDone {
     protectedChanged?: HostProtectedChange[];
     /** The host cut `protectedChanged` at its bound (256 changes or 512 KiB); absent = the list is complete. */
     protectedChangedTruncated?: true;
+    /** What a call with a grant left on the disk. Absent when none was sent, and when the call never started. */
+    grant?: HostDoneGrant;
+}
+
+/** A name under the deepest root that holds it. */
+export interface HostRootName { root: string; name: string }
+
+/** `done.grant`, read from the disk when the call ended: the worktree's entry in `.git/worktrees` and its folder (`null`
+ *  when nothing is there, and for `prune`), and every other new name in `.git/worktrees`. */
+export interface HostDoneGrant {
+    kind: HostGrantKind;
+    entry: HostRootName | null;
+    folder: HostRootName | null;
+    unexpected: string[];
+    /** The host cut `unexpected` at its bound; absent = the list is complete. */
+    unexpectedTruncated?: true;
+    /** An `add` ended with another directory at its path than the one the host made. */
+    replaced?: true;
 }
 
 /** One protected name that changed during a call: the root as the host resolved it, the name under it (`.envrc`,
@@ -511,9 +541,10 @@ export class HostClient {
      * `sandbox.landlockAbi` ({@link hostTakesEnvelope}).
      * @param id the call's id
      * @param envelope the narrowing to ask for, or absent for the floor
+     * @param grant the grant kind to ask for, only when {@link hostTakesGrant}; the host decides the rest from the disk
      */
-    start(id: string, envelope?: HostEnvelope): Promise<{ id: string; pid: number }> {
-        return this.call("start", envelope === undefined ? { id } : { id, envelope });
+    start(id: string, envelope?: HostEnvelope, grant?: HostGrantKind): Promise<{ id: string; pid: number }> {
+        return this.call("start", { id, ...(envelope === undefined ? {} : { envelope }), ...(grant === undefined ? {} : { grant: { kind: grant } }) });
     }
     discard(id: string): Promise<Record<string, never>> { return this.call("discard", { id }); }
     /** Expand a pattern within the roots (PROTOCOL.md, "`glob`"): the matches relative to `cwd`, sorted, and whether the

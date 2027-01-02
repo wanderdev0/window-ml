@@ -11,7 +11,9 @@ import type { CallDescription, Flavour, ProgramManifest } from "./program-manife
 import type { RepoRemote } from "./resource-target";
 import { CREDENTIAL_PROVIDERS, describeCall, flavourOf, hardenArgv, revealsRefusal } from "./program-manifest";
 import { claimsTopLevelName, type EffectsData, type Resource } from "../effects";
-import type { HostDone, HostDoneEnvelope, HostEnvelope, HostFacts, HostPathArg, HostPlacement, HostProtectedChange, HostSpawn, HostStream, HostTilde, HostFilesMapped } from "./host-protocol";
+import type { HostDone, HostDoneEnvelope, HostEnvelope, HostFacts, HostGrantKind, HostPathArg, HostPlacement, HostDoneGrant, HostProtectedChange, HostRootName, HostSpawn, HostStream, HostTilde, HostFilesMapped } from "./host-protocol";
+import { hostTakesGrant } from "./host-protocol";
+import { visibleControlsLine } from "../agent/security";
 import { binaryKind } from "../sw/body-read";
 import { BOX_PREFIX, FILE_PREFIX, POINT_PREFIX, TOOL_TOKEN_PREFIX, VIEW_PREFIX } from "../pointers/token-prefixes";
 import { applicable, storedMisses, type StoredManifest } from "./stored-manifests";
@@ -439,6 +441,12 @@ export interface ShFacts {
     /** Whether the program has a manifest at all: false is a program nobody annotated. An allow the model proposed
      *  answers a call of a program that has one only when `described` holds (`judgeCall`). No policy can read it (policy-realm.ts, `JUDGE_ONLY`). */
     annotated: boolean;
+    /** The grant kind this call is sent with on `start` ({@link grantFor}); absent when it gets none. Set by the worker
+     *  from its own table, and no policy can read it (policy-realm.ts, `JUDGE_ONLY`). */
+    grant?: HostGrantKind;
+    /** For a `git worktree remove` with the grant: the files git ignores in the folder, as they were just before; `null`
+     *  = they could not be listed. No policy can read it (policy-realm.ts, `JUDGE_ONLY`). */
+    ignored?: IgnoredFiles | null;
     why: string[];
     /** The call starts another program (`find -exec`, `xargs`, a git alias): its own word is not the whole story. */
     runner: boolean;
@@ -533,6 +541,7 @@ export function shFacts(facts: HostFacts, version: string | null = null, place?:
     const why: string[] = [];
     let effects: EffectsData = "unknown";
     let described = false;
+    let subcommand: readonly string[] = [];
     let runner = false;
     if (!m) why.push(`${facts.argv[0]} has no program manifest`);
     else if (facts.program.inRoot && !m.entrypoint && entry?.scope !== "workspace") {
@@ -556,6 +565,7 @@ export function shFacts(facts: HostFacts, version: string | null = null, place?:
         const d = describeCall(facts.argv, m, { envSet: facts.env.set, resolve, remotes: remotesOf(facts.repo), ...(version !== null ? { version } : {}), ...(fl ? { flavour: fl.flavour } : {}) });
         effects = d.effects;
         described = d.described;
+        subcommand = d.subcommand;
         runner = d.runner;
         why.push(...d.why);
         const misses = [...entrypointMisses(facts, m, place ? rootsOf(m, { roots: place.roots, ...(st ? { rootOf: st.rootOf } : {}) }) : []),
@@ -569,6 +579,7 @@ export function shFacts(facts: HostFacts, version: string | null = null, place?:
         effects = "unknown";
         described = false;
     }
+    const grant = m && described && facts.placement === "host-sandbox" ? grantFor(m, facts.argv, subcommand, place?.grants) : undefined;
     return {
         argv: [...facts.argv],
         program: { path: facts.program.path, inRoot: facts.program.inRoot, version },
@@ -580,6 +591,7 @@ export function shFacts(facts: HostFacts, version: string | null = null, place?:
         repo: facts.repo ? { root: facts.repo.root, reasons: [...facts.repo.reasons], remotes: remotesOf(facts.repo), ...(typeof facts.repo.remotesWhy === "string" ? { remotesWhy: facts.repo.remotesWhy } : {}) } : null,
         repoConfigRunsCode: facts.repoConfigRunsCode,
         effects, described, annotated: m !== undefined, why, runner,
+        ...(grant ? { grant } : {}),
         mode: facts.mode, sandboxed: facts.sandboxed, placement: facts.placement,
         credential: credentialOf(facts, m),
         // Absent list, absent from the config: nothing is listed, so a revealing call asks.
@@ -604,8 +616,29 @@ function remotesOf(repo: HostFacts["repo"]): RepoRemote[] | null {
 }
 
 /** Where a call's facts are described: the roots, the manifests, `hello.platform` (for `flavourOf`), the programs listed as
- *  revealing, and the words of each hiding rule by id (`hide <pattern>`), which a held path's card line names. */
-export type ShFactsPlace = { roots: readonly string[]; manifests?: readonly ProgramManifest[]; stored?: readonly StoredManifest[]; platform?: string; revealsAllow?: readonly string[]; hideRules?: Readonly<Record<string, string>> };
+ *  revealing, the words of each hiding rule by id (`hide <pattern>`), which a held path's card line names, and the grant
+ *  kinds the host takes (`hello.grants`). */
+export type ShFactsPlace = { roots: readonly string[]; manifests?: readonly ProgramManifest[]; stored?: readonly StoredManifest[]; platform?: string; revealsAllow?: readonly string[]; hideRules?: Readonly<Record<string, string>>; grants?: readonly string[] };
+
+/** The commands of a SHIPPED manifest that run with a grant, by program and subcommand. The worker's own table: no
+ *  manifest can name a grant (SHELL.md, "A temporary grant for one command"). */
+const GRANTS: ReadonlyMap<string, HostGrantKind> = new Map([["git worktree add", "git-worktree"], ["git worktree prune", "git-worktree"], ["git worktree remove", "git-worktree"]]);   // state: fixed
+
+/**
+ * The grant kind a described call is sent with, or undefined. Only where the manifest in force is the shipped one itself
+ * (never a stored copy, whatever it holds), the subcommand the description read is in {@link GRANTS} with nothing before
+ * it but the worker's own `--no-pager`, and the host lists the kind. The host checks everything else from the disk.
+ * @param m the manifest the call was described by
+ * @param argv the call's argv, hardening included
+ * @param subcommand the subcommand path the description read
+ * @param grants `hello.grants`; absent from an older host
+ */
+export function grantFor(m: ProgramManifest, argv: readonly string[], subcommand: readonly string[], grants: readonly string[] | undefined): HostGrantKind | undefined {
+    const kind = isShipped(m) ? GRANTS.get([m.program, ...subcommand].join(" ")) : undefined;
+    if (!kind || !hostTakesGrant({ grants: grants as string[] | undefined }, kind)) return undefined;
+    const at = argv[1] === "--no-pager" ? 2 : 1;
+    return subcommand.every((w, i) => argv[at + i] === w) ? kind : undefined;
+}
 
 /** The manifest a call's facts are described by, chosen as `shFacts` chooses it, and the stored manifests it came from. */
 function factsManifest(facts: HostFacts, place?: ShFactsPlace): { m: ProgramManifest | undefined; st: ReturnType<typeof manifestsFor> | undefined } {
@@ -693,6 +726,10 @@ export function scriptOf(argv: readonly string[]): string | null {
 /** The floor's report name: what an absent envelope on `start` means, and what `done` calls it. */
 const FLOOR: HostDoneEnvelope = { write: "today", exec: "any" };
 
+/** What a call with a grant runs under, whatever else it was sent with (window-ml-host PROTOCOL.md, `done.grant`): sent
+ *  on `start` beside the grant, so what was asked and what the host applied are compared as for any other call. */
+export const GRANT_ENVELOPE: HostEnvelope = { write: "none", exec: "program-only" };   // state: fixed
+
 /**
  * The "Sandbox applied" line: what the host reported, never what the worker asked for. An older host reports
  * nothing (`null`), which is unknown, never narrow; a report that is not what was asked for says so.
@@ -747,12 +784,43 @@ export function protectedChangesText(changes: readonly HostProtectedChange[], mo
     return `changed during this call: ${items.length}${more ? "+" : ""} protected names, unlisted`.slice(0, maxLen);
 }
 
+/** The files git ignores in a worktree about to be removed: the first {@link IGNORED_SHOWN} by name, relative to it, each
+ *  cut at {@link GRANT_NAME_CHARS}. */
+export interface IgnoredFiles {
+    files: string[];
+    count: number;
+    /** The list was cut before its end, so there are at least `count`. */
+    atLeast?: true;
+}
+
+/** How many ignored files are named; the rest are a count. */
+export const IGNORED_SHOWN = 48;
+
+/** Whether a call is a `git worktree remove` with the grant, whose shape {@link grantFor} has fixed. */
+export const removesWorktree = (f: Pick<ShFacts, "grant" | "argv">): boolean => f.grant === "git-worktree" && f.argv[f.argv[1] === "--no-pager" ? 3 : 2] === "remove";
+
+/** The names as a line shows them, each quoted where it needs it, its control and direction characters shown. */
+export const ignoredNames = (g: IgnoredFiles): string[] => g.files.map((n) => visibleControlsLine(quoteArg(n)));
+
+/**
+ * The card's line for the ignored files a `git worktree remove` deletes. Human-facing text.
+ * @param g the list, or null when it could not be read
+ * @returns one line
+ */
+export function ignoredLine(g: IgnoredFiles | null): ShCardLine {
+    const label = "Ignored files as they were just before";
+    if (g === null) return { label, value: "could not be listed; the command deletes them too", warn: true };
+    if (!g.count) return g.atLeast ? { label, value: "at least one; the command deletes them too", warn: true } : { label, value: "none" };
+    const more = g.count - g.files.length;
+    return { label, value: `${ignoredNames(g).join(", ")}${more || g.atLeast ? `, and ${more ? `${more}${g.atLeast ? "+" : ""} ` : ""}more` : ""}; the command deletes them too`, warn: true };
+}
+
 /** How many protected changes a step's ask keeps for its card. The script's result carries the host's whole list. */
 export const SH_CHANGES_SHOWN = 16;
 
 /** What a finished call reports beside its exit, kept on the person's ask so the card can say it once the call ran.
  *  `protectedChanged` is cut at {@link SH_CHANGES_SHOWN}, with `protectedChangedTruncated` set when it was. */
-export type ShOutcome = Pick<ShResult, "ran" | "envelope" | "asked" | "protectedChanged" | "protectedChangedTruncated">;
+export type ShOutcome = Pick<ShResult, "ran" | "envelope" | "asked" | "protectedChanged" | "protectedChangedTruncated" | "grant">;
 
 /**
  * A result's outcome, small enough to ride the step's event.
@@ -765,7 +833,30 @@ export function shOutcome(r: ShResult): ShOutcome {
         ran: r.ran, envelope: r.envelope, ...(r.asked !== undefined ? { asked: r.asked } : {}),
         protectedChanged: cut ? list.slice(0, SH_CHANGES_SHOWN) : list,
         ...(cut || r.protectedChangedTruncated ? { protectedChangedTruncated: true as const } : {}),
+        ...(r.grant !== undefined ? { grant: r.grant && r.grant.unexpected.length > SH_CHANGES_SHOWN ? { ...r.grant, unexpected: r.grant.unexpected.slice(0, SH_CHANGES_SHOWN), unexpectedTruncated: true as const } : r.grant } : {}),
     };
+}
+
+/**
+ * What a command with a grant left that the person has to know of, a sentence each: other new names in
+ * `.git/worktrees`, another directory at the path, or a report that never came. Names come from the disk, so each is
+ * quoted where it needs it; `doneGrantOf` has shown its control and direction characters. Human-facing text.
+ * @param g the result's `grant`
+ * @param maxLen the most characters one sentence may take (the run log's detail cap); at least 80
+ * @returns the sentences; none when the command left only what it was for
+ */
+export function grantNotes(g: HostDoneGrant | null, maxLen = Infinity): string[] {
+    if (g === null) return ["The host did not report what this command left on the disk."];
+    const out: string[] = [];
+    if (g.unexpected.length) {
+        const names = g.unexpected.map(quoteArg), more = g.unexpectedTruncated === true;
+        const text = (k: number): string => `Other new names in .git/worktrees after this command: ${names.slice(0, k).join(", ")}${k < names.length ? `${k ? ", and " : ""}${names.length - k}${more ? "+" : ""} more` : more ? ", and more" : ""}.`;
+        let k = names.length;
+        while (k > 0 && text(k).length > maxLen) k--;
+        out.push(k ? text(k) : `${names.length}${more ? "+" : ""} other new names in .git/worktrees after this command; none listed.`);
+    }
+    if (g.replaced) out.push("Another directory was at the path when the command ended than the one made for it. It was left as it is, and no worktree is registered for it.");
+    return out;
 }
 
 /**
@@ -780,6 +871,7 @@ export function shOutcomeLines(o: ShOutcome): ShCardLine[] {
     lines.push(ch === null ? { label: "Protected names", value: "unknown (the host did not report them)" }
         : !ch.length ? { label: "Protected names", value: "none changed during this call" }
         : { label: "Protected names", value: protectedChangesText(ch, !!o.protectedChangedTruncated), warn: true });
+    if (o.grant !== undefined) lines.push(...grantNotes(o.grant).map((value) => ({ label: "Worktrees", value, warn: true })));
     return lines;
 }
 
@@ -804,6 +896,7 @@ export function shCardLines(f: ShFacts, applied?: HostDoneEnvelope | null, asked
         { label: "In", value: f.cwd.path + (f.cwd.inRoot ? "" : " (outside the workspace roots)"), ...(f.cwd.inRoot ? {} : { warn: true }) },
         ...tildeLines(f.tilde ?? []),
         ...hiddenSecretsLines(f.hiddenSecrets ?? []),
+        ...(f.ignored !== undefined ? [ignoredLine(f.ignored)] : []),
         ...filesLines(f.files ?? []),
         f.sandboxed
             ? { label: "Sandbox", value: f.credential?.held ? `on: writes only inside the workspace roots, network to ${f.credential.hosts ? f.credential.hosts.join(", ") : "any host"} on ${portsText(f.credential.ports)} only` : "on: writes only inside the workspace roots, no network" }
@@ -916,6 +1009,9 @@ export interface ShResult {
     protectedChanged: HostProtectedChange[] | null;
     /** The host cut `protectedChanged` at its bound; absent = the list is complete. */
     protectedChangedTruncated?: true;
+    /** What the call's grant left on the disk ({@link HostDoneGrant}). `null` = a grant was sent and the host reported
+     *  nothing readable: unknown, never "nothing". Absent = no grant was sent. */
+    grant?: HostDoneGrant | null;
     /** How many more than {@link SH_HIDDEN_SHOWN} were held; absent when the list is complete. */
     hiddenSecretsMore?: number;
     /** The files at the roots' tops the sandbox held unreadable for this call, at most {@link SH_HIDDEN_SHOWN}; absent
@@ -942,6 +1038,42 @@ function protectedChangedOf(v: unknown): HostProtectedChange[] | null {
     const ok = (c: unknown): c is HostProtectedChange => typeof c === "object" && c !== null
         && typeof (c as HostProtectedChange).root === "string" && typeof (c as HostProtectedChange).name === "string" && CHANGE_KINDS.has((c as HostProtectedChange).change);
     return v.every(ok) ? v.map((c) => ({ root: c.root, name: c.name, change: c.change })) : null;
+}
+
+/** How many of the other new names a result carries: they come from the disk, and the model reads them. */
+export const GRANT_NAMES_SHOWN = 64;
+/** The most characters of one such name. */
+export const GRANT_NAME_CHARS = 100;
+
+/** A name from the disk as a result carries it: control and direction characters shown, cut at {@link GRANT_NAME_CHARS}. */
+const grantName = (n: string): string => boundedName(visibleControlsLine(n));
+
+/** A name cut at {@link GRANT_NAME_CHARS} characters, the last of them then `…`. Mask registered secrets first: a cut
+ *  value is no longer found. */
+export function boundedName(n: string): string {
+    const chars = [...n];
+    return chars.length > GRANT_NAME_CHARS ? `${chars.slice(0, GRANT_NAME_CHARS - 1).join("")}…` : n;
+}
+
+/**
+ * `done.grant` as the result carries it, its other names bounded ({@link GRANT_NAMES_SHOWN}, {@link GRANT_NAME_CHARS}). A report with a known field of another shape is unknown (`null`), never a
+ * shorter one that would read as complete; a field this version does not know is left out and changes nothing.
+ * @param v what `done` carried
+ */
+export function doneGrantOf(v: unknown): HostDoneGrant | null {
+    if (typeof v !== "object" || v === null) return null;
+    const g = v as Record<string, unknown>;
+    const place = (x: unknown): HostRootName | null | undefined => {
+        if (x === null) return null;
+        const p = x as HostRootName | undefined;
+        return typeof p === "object" && typeof p.root === "string" && typeof p.name === "string" ? { root: p.root, name: grantName(p.name) } : undefined;
+    };
+    const flag = (x: unknown): boolean => x === undefined || typeof x === "boolean";
+    const entry = place(g.entry), folder = place(g.folder), names = g.unexpected;
+    if (g.kind !== "git-worktree" || entry === undefined || folder === undefined || !Array.isArray(names)
+        || !Array.from(names).every((n): n is string => typeof n === "string") || !flag(g.unexpectedTruncated) || !flag(g.replaced)) return null;
+    return { kind: "git-worktree", entry, folder, unexpected: names.slice(0, GRANT_NAMES_SHOWN).map(grantName),
+        ...(g.unexpectedTruncated === true || names.length > GRANT_NAMES_SHOWN ? { unexpectedTruncated: true as const } : {}), ...(g.replaced === true ? { replaced: true as const } : {}) };
 }
 
 /**
@@ -999,9 +1131,10 @@ export function shOut(s: HostStream, token: string | null, head: Uint8Array): Sh
  * @param out the two streams, already shaped
  * @param asked the envelope sent on `start`, or undefined when none was (today's floor)
  * @param allowed who let it run (`by`), and how long the call waited for the person when it did
+ * @param grant the grant kind sent on `start`, or undefined when none was
  * @returns the result, every fact before the two streams
  */
-export function shResult(done: HostDone, facts: Pick<ShFacts, "placement"> & Partial<Pick<ShFacts, "hiddenSecrets">>, description: CallDescription | null, out: { stdout: ShOut; stderr: ShOut }, asked?: HostEnvelope, allowed?: { by: string; waitedMs?: number }): ShResult {
+export function shResult(done: HostDone, facts: Pick<ShFacts, "placement"> & Partial<Pick<ShFacts, "hiddenSecrets">>, description: CallDescription | null, out: { stdout: ShOut; stderr: ShOut }, asked?: HostEnvelope, allowed?: { by: string; waitedMs?: number }, grant?: HostGrantKind): ShResult {
     const okCodes = description?.okCodes ?? [0];
     const ok = !done.error && !done.killed && !done.timedOut && !done.cancelled && done.code !== null && okCodes.includes(done.code);
     const changed = protectedChangedOf(done.protectedChanged);
@@ -1017,6 +1150,7 @@ export function shResult(done: HostDone, facts: Pick<ShFacts, "placement"> & Par
         envelope: done.envelope ?? null,
         // The lists last among the facts: they can be long, and a long one can pass exec's cap by itself.
         protectedChanged: changed, ...(changed !== null && done.protectedChangedTruncated === true ? { protectedChangedTruncated: true as const } : {}),
+        ...(grant !== undefined ? { grant: doneGrantOf(done.grant) } : {}),
         ...(facts.hiddenSecrets?.length ? { ...(facts.hiddenSecrets.length > SH_HIDDEN_SHOWN ? { hiddenSecretsMore: facts.hiddenSecrets.length - SH_HIDDEN_SHOWN } : {}), hiddenSecrets: facts.hiddenSecrets.slice(0, SH_HIDDEN_SHOWN) } : {}),
         stdout: out.stdout, stderr: out.stderr,
     };

@@ -130,6 +130,19 @@ alone never reads a cut list as whole. A call the PERSON allowed gets its `ShOut
 "Protected names" once it ran. A call a policy or the default allowed has no ask, so for it the run log and the
 script's result are the only surfaces.
 
+**The temporary grant** (SHELL.md, "A temporary grant for one command"). `grantFor` (sh-call.ts) decides from the
+described call, the shipped manifest object itself and `hello.grants`; `ShFacts.grant` carries the kind to `judgeCall`
+and `start`, and no policy can read it (`JUDGE_ONLY`, policy-realm.ts). `start` sends `GRANT_ENVELOPE` beside it, which
+is also what `asked` reports. The result's `grant` is the host's report, `null` when none came, absent for a call
+without one. The run log's `shell`/`run` record says `grant` (the kind, or `unknown`), and `shell`/`grant-left` at warn
+says what the command left that it should not have. Before a `remove` starts, `ignoredFiles` (sw-ignored-files.ts) lists
+the folder's ignored files with a `git ls-files` of its own: `null` means they could not be listed and never "none". A
+folder outside the roots, secret-looking or held by a rule is not listed, whoever allowed the removal. The names are
+masked, then cut at `GRANT_NAME_CHARS`. The list goes to the card (`ShFacts.ignored`) and to `shell`/`ignored-files`; the
+script's result does not carry it. While a folder is being removed the host answers `Busy` to file calls into or out of
+it, and on macOS to every call that may write its root (window-ml-host's PROTOCOL.md, `start`); a script sees a refused
+`ml.sh` call as `Failed`, with the host's `Busy: ` sentence as its text.
+
 **A result's facts come before its streams** (`ShResult`, `shResult` in `sh-call.ts`): exec cuts what the model reads
 of a returned value, so a plain `return await ml.sh.run(...)` loses output, which has a pointer, before any fact (with
 a long stdout, stderr and its pointer too: a script that needs it returns `r.stderr`). Among the facts the two lists
