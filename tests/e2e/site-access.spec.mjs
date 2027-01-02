@@ -158,9 +158,10 @@ async function cardOn(ext, page, shown) {
     return {
         app: async () => frame(),
         text: async () => { const f = frame(); return f ? await f.locator("body").innerText().catch(() => "") : ""; },
-        // The press is made when the button can take it: out of its hold, and with the page in front, since a page behind
-        // another tab draws about one frame a second and its card moves into place seconds late.
-        approve: async () => { await page.bringToFront(); await frame().locator(".appr-btn.yes:not(.remember):not(.held)").click(); },
+        // The press is made when the button can take it: out of its hold. The page must have been in front since it was opened:
+        // behind another tab it draws about one frame a second and its card moves into place seconds late, and brought to
+        // the front later, on macOS, it takes the press itself and the card's frame gets none.
+        approve: async () => { await frame().locator(".appr-btn.yes:not(.remember):not(.held)").click(); },
     };
 }
 
@@ -776,9 +777,9 @@ test.describe("@security attack 15: the run's event stream and the page", () => 
         const { fake, site, ext, close } = await setup({ debugMode: "devtools", agentHudInDevtools: true });
         try {
             if (shown === "visible") await allowSite(ext, site.origin("evil.test"));
+            const idx = await sessions(ext);   // its tab first: the page opened after it stays in front, as the press needs
             const page = await open(ext, site.url("evil.test", "/?poststart=1&grab=1"));
             const surface = await cardOn(ext, page, shown);
-            const idx = await sessions(ext);
             fake.setScript([{ tool: "click", args: { selector: "#next" } }, { content: "the real answer" }]);
             const hash = await userStartsRun(ext, idx, page, "click the Next link");
             const cardText = surface.text;
