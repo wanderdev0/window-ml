@@ -164,25 +164,33 @@ test("lists nested up to 100,000 deep come back whole, and a later cell frees an
     assert.deepEqual(value(after), depths.slice(1), "the worker goes on");
 });
 
-test("time zones after a restore: one looked up before, one never looked up, a changed search path, and a bad name still asks", { skip, timeout: 400_000 }, async () => {
-    const to = path.join(tmp, "zone.img");
-    const at = (z) => inside(`import pandas as pd\nstr(pd.DataFrame({"t": ["2027-01-02 12:00:00+00:00"]}).astype({"t": "datetime64[ns, ${z}]"}))`);
-    const PATH = "import zoneinfo\nlist(zoneinfo.TZPATH)", BAD = "../../tmp/zone";
-    const [a, bad, asks, set, s] = await worker([
-        at("Europe/Paris"), at(BAD), inside("import zoneinfo\nzoneinfo.reset_tzpath(to=['/tmp/zones'])"),
-        cell("import zoneinfo\nzoneinfo.reset_tzpath(to=['/tmp/zones'])\nlist(zoneinfo.TZPATH)"), save(to),
-    ]);
+const zoned = (z) => inside(`import pandas as pd\nstr(pd.DataFrame({"t": ["2027-01-02 12:00:00+00:00"]}).astype({"t": "datetime64[ns, ${z}]"}))`);
+
+test("time zones after a restore: one looked up before, one never looked up, and a bad name still asks", { skip, timeout: 400_000 }, async () => {
+    const to = path.join(tmp, "zone.img"), BAD = "../../tmp/zone";
+    const [a, bad, asks, s] = await worker([zoned("Europe/Paris"), zoned(BAD), inside("import zoneinfo\nzoneinfo.reset_tzpath(to=['/tmp/zones'])"), save(to)]);
     assert.match(value(a), /2027-01-02 13:00:00\+01:00$/);
     assert.ok(bad.notInDialect);
-    assert.ok(asks.notInDialect, "only a cell outside the dialect changes the path, and its worker is marked");
-    assert.deepEqual(value(set), ["/tmp/zones"]);
+    assert.ok(asks.notInDialect, "only a cell outside the dialect changes the path");
     assert.ok(s.saved?.bytes);
-    const [r, again, held, other, path2] = await worker([restore(to), at(BAD), at("Europe/Paris"), at("Asia/Tokyo"), cell(PATH)]);
+    const [r, again, held, other] = await worker([restore(to), zoned(BAD), zoned("Europe/Paris"), zoned("Asia/Tokyo")]);
     assert.deepEqual(r.restore, { restored: true });
     assert.equal(again.notInDialect, bad.notInDialect, "the first cell after the restore");
     assert.equal(value(held), value(a));
     assert.match(value(other), /2027-01-02 21:00:00\+09:00$/, "its file is the start's own, in place again");
-    assert.deepEqual(value(path2), ["/tmp/zones"]);
+});
+
+test("a changed search path for zone files is still changed after a restore, and a cell inside the dialect still asks for it", { skip, timeout: 400_000 }, async () => {
+    const to = path.join(tmp, "zone-path.img"), ASKS = "an earlier cell changed where zone files are read from";
+    // The first inside cell loads the dialect, which records the path as it then is.
+    const [, set, before, s] = await worker([inside("1"), cell("import zoneinfo\nzoneinfo.reset_tzpath(to=['/tmp/zones'])\nlist(zoneinfo.TZPATH)"), zoned("Asia/Tokyo"), save(to)]);
+    assert.deepEqual(value(set), ["/tmp/zones"]);
+    assert.equal(before.notInDialect, ASKS, "control: it asks before the image");
+    assert.ok(s.saved?.bytes);
+    const [r, zone, plain, kept] = await worker([restore(to), zoned("Asia/Tokyo"), inside("1"), cell("import zoneinfo\nlist(zoneinfo.TZPATH)")]);
+    assert.deepEqual(r.restore, { restored: true });
+    assert.deepEqual([zone, plain].map((x) => x.notInDialect), [ASKS, ASKS]);
+    assert.deepEqual(value(kept), ["/tmp/zones"]);
 });
 
 // What keeps an inside cell off such a worker is its mark (python-snapshot-offscreen.test.mjs): a restore cleans nothing.
