@@ -374,8 +374,8 @@ test("ENUMERATED: a line break in a sentence's formula moves the next line down 
     const forms = [(c, s) => `${c} x\\\\[${s}]y`, (c, s) => `${c}{x\\\\[${s}]y}`, (c, s) => `${c}{x}\\\\[${s}]y`, (c, s) => `${c}{red}x\\\\[${s}]y`, (c, s) => `${c}{red}{x\\\\[${s}]y}`, (c, s) => `\\color{red}${c} x\\\\[${s}]y`];
     const shapes = new Set();
     let up = 0;
-    for (const c of ["", ...COMMANDS]) for (const form of forms) {
-        const tex = form(c, "-9em"), own = typeset(tex, false);
+    for (const size of ["-9em", "-.5em"]) for (const c of ["", ...COMMANDS]) for (const form of forms) {
+        const tex = form(c, size), own = typeset(tex, false);
         if (own === null || !own.includes("katex-newline")) continue;
         const was = breaks(own), is = breaks(typesetter()(tex, false));
         assert.deepEqual(is, was.map((b) => ({ ...b, down: Math.max(0, b.down) })), tex);

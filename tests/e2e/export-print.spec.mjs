@@ -85,3 +85,17 @@ test("a letter that a negative space pulls out of its box, at the very start of 
         expect(seen.far, `${name}, ${on}: what is past it does not`).toBe(false);
     }
 });
+
+// guards: src/sidebar/sidebar.css .tex-piece in a heading
+test("on screen, the formulas on two lines of a heading stand in boxes that do not meet, at every level", async ({ page }) => {
+    const sheet = readFileSync(new URL("../../src/sidebar/sidebar.css", import.meta.url), "utf8");
+    await page.setContent(`<style>${sheet} body { height: auto; overflow: visible; }</style><div class="md">${[1, 2, 3, 4, 5, 6].map((n) => `<h${n}>First \\(x\\)<br>then \\(y\\)</h${n}>`).join("")}</div>`);
+    const piece = await printed("So \\(x\\) here.", "").then((html) => /<span class="tex-piece">.*?(?= here\.)/s.exec(html)[0]);
+    const gaps = await page.evaluate((piece) => [...document.querySelectorAll(".md > *")].map((h) => {
+        h.innerHTML = h.innerHTML.replace(/\\\([xy]\\\)/g, () => piece);
+        const [a, b] = [...h.querySelectorAll(".tex-piece")].map((e) => e.getBoundingClientRect());
+        return { level: h.localName, gap: b.top - a.bottom };
+    }), piece);
+    expect(gaps.map((g) => g.level)).toEqual(["h1", "h2", "h3", "h4", "h5", "h6"]);
+    for (const { level, gap } of gaps) expect(gap, level).toBeGreaterThanOrEqual(-0.01);
+});
