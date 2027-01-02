@@ -220,10 +220,12 @@ test("the card's inline JSON fallback shows control and direction characters in 
     for (const [place, build] of TREE_PLACES) for (const c of CLASS) {
         const args = build(`x${c}y`);
         drawn(h(ApprovalBody, { st: step(args), hash: "aaaa1111", goal: "" }), (root) => {
-            const body = root.querySelector(".action-body");
+            // The arguments are the card's Arguments fold (`.action-codeblk`, open for a tool's sentence).
+            const body = root.querySelector(".action-codeblk");
             assert.ok(body, `${place}, ${hex(c)}`);
             assert.ok(body.textContent.includes(`x${json(c)}y`), `${place}, ${hex(c)} in ${JSON.stringify(body.textContent)}`);
-            expectNoRaw(body.textContent, `${place}, ${hex(c)}`, true);
+            // The JSON block is several lines: the line feeds between its rows stay; every ruled character is still marked.
+            expectNoRaw(body.textContent, `${place}, ${hex(c)}`);
             expectMark(body, c, place);
             assert.deepEqual(JSON.parse(body.textContent.slice(body.textContent.indexOf("{"), body.textContent.lastIndexOf("}") + 1)), args, `${place}, ${hex(c)}`);
         });
@@ -238,15 +240,17 @@ test("every part of an approval sentence shows control and direction characters 
     for (const c of CLASS) {
         const x = `x${c}y`, shown = `x${prose(c)}y`;
         for (const [where, st] of [
-            ["target", act({ target: x })], ["kind", act({ kind: x })], ["verb", act({ verb: `Run${c}` })], ["note", act({ note: x })],
-            ["typed input", act({ verb: "Type", input: x }, { text: x }, "type")], ["asYou", act({ asYou: x })],
-            ["crossOrigin", act({ crossOrigin: x })], ["offMachine", act({ offMachine: x })],
-            ["link", act({ verb: "fetch", target: `https://a.example/${x}` }, {}, "fetch_url")],
+            // The reply's kind, target and crossOrigin are the page's words: drawn apart in `.action-page`.
+            ["target", act({ target: x })], ["kind", act({ kind: x })], ["crossOrigin", act({ crossOrigin: x })],
+            // The statement comes from the call's own arguments: its tool name, typed text, the server it goes to, a URL.
+            ["tool name", act({}, {}, x)], ["typed input", act({}, { text: x }, "type")],
+            ["offMachine", act({ offMachine: x }, {}, "my_tool")],
+            ["link", act({}, { url: `https://a.example/${x}` }, "navigate")],
         ]) drawn(h(ApprovalBody, { st, hash: "aaaa1111", goal: "" }), (root) => {
             const line = root.querySelector(".action-sentence"), card = root.querySelector(".action-card");
-            const want = where === "verb" ? `run${prose(c)}` : shown;
-            assert.ok(card.textContent.includes(want), `${where}, ${hex(c)} in ${JSON.stringify(card.textContent)}`);
-            expectNoRaw(card.textContent, `${where}, ${hex(c)}`, true);
+            assert.ok(card.textContent.includes(shown), `${where}, ${hex(c)} in ${JSON.stringify(card.textContent)}`);
+            // The card holds its Arguments JSON block (several lines, line feeds kept); every ruled character is still marked.
+            expectNoRaw(card.textContent, `${where}, ${hex(c)}`);
             assert.ok(card.querySelector(MARK_CLS), `${where}, ${hex(c)}`);
             if (where === "link") {
                 const a = line.querySelector("a");
@@ -255,11 +259,22 @@ test("every part of an approval sentence shows control and direction characters 
             }
         });
     }
-    drawn(h(IntentSentence, { intent: { verb: "Type", kind: "field", target: "t\u202e", input: "a\n\tb ⟨U+202E⟩", note: "n\u200b" } }), (root) => {
+    // The reply's own verb, note and asYou are not parts of the sentence (the verb is the call's, the note its own
+    // few words, the as-you line the URL's host): a reply carrying them draws none of them.
+    for (const c of ["\u202e", "\u0000"]) {
+        const forged = `FORGED${c}WORD`;
+        drawn(h(ApprovalBody, { st: act({ verb: forged, note: forged, asYou: forged }), hash: "aaaa1111", goal: "" }), (root) => {
+            const card = root.querySelector(".action-card");
+            assert.ok(!card.textContent.includes("FORGED"), `${hex(c)}: the reply's verb, note and asYou are not drawn: ${JSON.stringify(card.textContent)}`);
+            expectNoRaw(card.textContent, `reply verb/note/asYou, ${hex(c)}`, true);
+        });
+    }
+    // An element intent names its selector (ElementName).
+    drawn(h(IntentSentence, { intent: { verb: "Type", kind: "field", selector: "s\u202e", input: "a\n\tb ⟨U+202E⟩", note: "n\u200b" } }), (root) => {
         const text = root.textContent;
         assert.ok(text.includes(`a${prose("\n")}${prose("\t")}b ⟨U+202E⟩`), "a one-line surface shows its line feed and tab");
         expectNoRaw(text, "intent sentence", true);
-        assert.equal(root.querySelectorAll(MARK_CLS).length, 4, "target, line feed, tab and note; the typed marker is not an element");
+        assert.equal(root.querySelectorAll(MARK_CLS).length, 4, "selector, line feed, tab and note; the typed marker is not an element");
     });
     const loc = "127.0.0.1\u202e";
     drawn(h(IntentSentence, { intent: { verb: "fetch", target: "https://x.example", local: loc } }), (root) => {
@@ -284,19 +299,24 @@ test("a click and a type on a real page element show control and direction chara
         assert.ok(plain.textContent.includes("Pay now"));
         assert.equal(plain.querySelector(MARK_CLS), null, "a plain button draws no marker");
         const line = sentence(clickTool, { selector: "#buy" });
-        const target = line.querySelector(".action-target");
-        assert.ok(target.textContent.includes(`Pay${prose("\u202e")} now${prose("\u200b")}`), JSON.stringify(target.textContent));
+        // The element's accessible name is the page's word: drawn in `.action-page`, apart from the call's selector.
+        const pageLine = line.querySelector(".action-page");
+        assert.ok(pageLine, "the element's name has its own line");
+        assert.ok(pageLine.textContent.includes(`Pay${prose("\u202e")} now${prose("\u200b")}`), JSON.stringify(pageLine.textContent));
+        assert.ok(line.querySelector(".action-target").textContent.includes("#buy"), "the sentence's target is the call's selector");
         expectNoRaw(line.textContent, "click target", true);
         assert.deepEqual([...line.querySelectorAll(MARK_CLS)].map((m) => m.textContent), [prose("\u202e"), prose("\u200b")]);
         doc.getElementById("focus").focus();
         const focused = sentence(clickTool, { selector: "@focus" });
-        assert.ok(focused.querySelector(".action-target").textContent.includes(`Send${prose("\u202a")} it`), JSON.stringify(focused.textContent));
+        assert.ok(focused.querySelector(".action-page").textContent.includes(`Send${prose("\u202a")} it`), JSON.stringify(focused.textContent));
         expectNoRaw(focused.textContent, "@focus", true);
 
         page.innerHTML = `<input id="field" aria-label="Search\u2066 query">`;
         const typed = sentence(typeTool, { selector: "#field", text: "a\u202eb\n\tc" });
         const [typedIn, typeTarget] = [...typed.querySelectorAll(".action-target")];
-        assert.ok(typeTarget.textContent.includes(`Search${prose("\u2066")} query`), JSON.stringify(typeTarget.textContent));
+        const typePage = typed.querySelector(".action-page");
+        assert.ok(typePage && typePage.textContent.includes(`Search${prose("\u2066")} query`), JSON.stringify(typed.textContent));
+        assert.ok(typeTarget.textContent.includes("#field"), "the type's target is the call's selector");
         assert.equal(typedIn.textContent, `a${prose("\u202e")}b${prose("\n")}${prose("\t")}c`, "typed text is drawn on one line");
         expectNoRaw(typed.textContent, "type", true);
         assert.ok(typed.querySelectorAll(MARK_CLS).length >= 4);
@@ -313,14 +333,14 @@ test("an element's text holding a whitespace character that collapses to a space
             page.innerHTML = `<button id="ws">a${c}b</button>`;
             const renderIn = clickTool.render({}, { selector: "#ws" });
             drawn(h(ApprovalBody, { st: step({ selector: "#ws" }, { tool: "click", renderIn }), hash: "aaaa1111", goal: "" }), (root) => {
-                const target = root.querySelector(".action-target");
-                assert.ok(!target.textContent.includes("ab"), `${hex(c)}: something visible stands between a and b: ${JSON.stringify(target.textContent)}`);
+                const target = root.querySelector(".action-page");
+                assert.ok(target && !target.textContent.includes("ab"), `${hex(c)}: something visible stands between a and b: ${JSON.stringify(target && target.textContent)}`);
                 expectNoRaw(root.querySelector(".action-sentence").textContent, `collapse, ${hex(c)}`, true);
             });
         }
         page.innerHTML = `<button id="plain">a b</button>`;
         drawn(h(ApprovalBody, { st: step({ selector: "#plain" }, { tool: "click", renderIn: clickTool.render({}, { selector: "#plain" }) }), hash: "aaaa1111", goal: "" }), (root) => {
-            assert.equal(root.querySelector(".action-target").textContent.includes("a b"), true);
+            assert.equal(root.querySelector(".action-page").textContent.includes("a b"), true);
             assert.equal(root.querySelector(MARK_CLS), null);
         });
     } finally { page.innerHTML = ""; }
@@ -539,4 +559,29 @@ test("a copy action on the arguments yields the exact original text, not the mar
         await wait(20);
         assert.equal(copied[1], '$["k\u202e"]');
     } finally { render(null, root); }
+});
+
+// --- a navigate card's no-tab words ---
+
+test("a navigate card draws the worker's fixed no-tab verb and note only when each is that exact text for the call's own address", async () => {
+    const { OPEN_TAB_VERB, noAccessText } = await import("../src/no-tab-words.ts");
+    const nav = (reply, url = "https://a.example/page") => step({ url }, { tool: "navigate", renderIn: { type: "action", verb: "go to", target: url, ...reply } });
+    const shown = (st) => drawn(h(ApprovalBody, { st, hash: "aaaa1111", goal: "" }), (root) => root.querySelector(".action-card").textContent);
+    // The worker's own verb and note for this call's address are drawn.
+    const own = shown(nav({ verb: OPEN_TAB_VERB, note: noAccessText("https://a.example") }));
+    assert.ok(own.includes(OPEN_TAB_VERB), `the fixed verb is drawn: ${own}`);
+    assert.ok(own.includes(noAccessText("https://a.example")), `the note for the call's own origin is drawn: ${own}`);
+    // A note naming any other origin is left out; the call's own address decides the note, the fixed text the verb.
+    const other = shown(nav({ verb: OPEN_TAB_VERB, note: noAccessText("https://evil.example") }));
+    assert.ok(other.includes(OPEN_TAB_VERB), `the fixed verb is drawn: ${other}`);
+    assert.ok(!other.includes("does not let window.ml run on"), `a note for another origin is not drawn: ${other}`);
+    // A verb that is not the exact fixed text is not drawn; the sentence keeps its own verb.
+    const forged = shown(nav({ verb: `${OPEN_TAB_VERB} https://evil.example`, note: noAccessText("https://a.example") }));
+    assert.ok(!forged.includes(OPEN_TAB_VERB), `a forged verb is not drawn: ${forged}`);
+    assert.ok(forged.includes("go to"), `the sentence keeps its own verb: ${forged}`);
+    assert.ok(forged.includes(noAccessText("https://a.example")), `the note for the call's own origin is drawn: ${forged}`);
+    // Only a navigate sentence reads them: a click reply carrying the same fixed words draws neither.
+    const click = shown(act({ verb: OPEN_TAB_VERB, note: noAccessText("https://a.example") }));
+    assert.ok(!click.includes(OPEN_TAB_VERB), `a click card draws no no-tab verb: ${click}`);
+    assert.ok(!click.includes("does not let window.ml run on"), `a click card draws no no-tab note: ${click}`);
 });

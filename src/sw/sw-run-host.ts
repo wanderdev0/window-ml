@@ -45,6 +45,7 @@ import { type RequestHint, hintSession, HASH_RE } from "../contract/contract-run
 import { externalSheetIds, clipOut, clipValue, isCurrentPage } from "../dom/dom";
 import { sealedDescribe } from "../tools/tools";
 import { sealedRefused } from "../tools/builtin-tools";
+import { asksPageWords, callCard, withPageWords } from "./call-card";
 import { misplacedAsk, misplacedRefusal, REPLY_ASKS } from "./reply-asks";
 import { extractGrants, fetchUrlLiterals, tabGrantsForCall } from "./grant-extract";
 import { cdpClick, cdpShadowResolve, cdpKeyType, cdpEval, hasDebuggerPermission, releaseDebugger, releaseDebuggerAfter } from "./sw-cdp";
@@ -894,6 +895,11 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
     };
     // Privacy mode (gate 6): a covered tab has no URL here, so nothing resolved against it reaches a result or a fetch.
     const tabUrlNow = (): string => pageUrlShown(runId, tabId, p.pageUrl);
+    /** Whether a call's In is drawn by the worker's own copy of the tool, or there is no page to ask. */
+    const drawnHere = (name: string): boolean => (byWorker() && runsInWorker(p, name)) || (name === "navigate" && isNoTab(tabId));   // a navigate from no tab opens one: no-tab-nav.ts draws it
+    /** The In of a call the page runs, from the call's own arguments (call-card.ts). */
+    const cardOf = (name: string, args: Record<string, unknown>): import("../contract").RenderDescriptor =>
+        callCard(name, args, { tabUrl: tabUrlNow() || undefined, server: p.tools.find((t) => t.name === name)?.remote?.toolId });
     /** `url` as the browser resolves it on the page the run's tab is on now: the one rule the navigate and fetch_url gates
      *  judge an origin by. A scheme-relative URL takes the page's scheme, and https only when there is no page. Throws on
      *  one that cannot be read. */
@@ -1151,6 +1157,25 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         const local = await runLocalTool(payload, onStream, turnStopped, subTally.addLate);
         if (local) { workerEnvelopes.add(local); return local; }
         return toPage(documentId);
+    };
+    /**
+     * The page's words beside a card that is already up: asked of the page without running the call, and shown by emitting
+     * the same step again while its gate still waits. The card states the call either way (call-card.ts). A line that moves
+     * the card's buttons starts their hold again (docs/spec/ASYNC_CALLS.md, "The hold").
+     * @param key the gate
+     * @param shown the step as it was emitted
+     * @param emit emits a step
+     */
+    const addPageWords = async (key: string, tool: string, args: Record<string, unknown>, shown: Record<string, unknown>, emit: (ev: Record<string, unknown>) => void): Promise<void> => {
+        if (isNoTab(tabId) || !shown.renderIn || !asksPageWords(tool, { server: p.tools.find((t) => t.name === tool)?.remote?.toolId })) return;
+        const reply = await sendTool({ runId, name: tool, args, renderOnly: true }).catch(() => null) as { renderIn?: unknown } | null;
+        // Masked before the words are cut, so a cut never leaves part of a registered value, and once more after: taking
+        // characters out of a word can make one whole.
+        const said = reply?.renderIn ? await forStored(reply.renderIn).catch(() => undefined) : undefined;
+        const card = withPageWords(shown.renderIn as import("../contract").RenderDescriptor, said);
+        if (card === shown.renderIn || !pendingApprovals.has(key)) return;
+        const renderIn = await forStored(card).catch(() => undefined);
+        if (renderIn && pendingApprovals.has(key)) emit({ ...shown, renderIn });
     };
     const abortCtl = new AbortController();   // CANCEL_RUN aborts this → the loop resolves { cancelled }
     // This turn sent a cell to the JS sandbox: its end (and its Stop) ends the run's JS worker (sw-js-run.ts `endJsRun`).
@@ -2821,6 +2846,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // the model's text and may carry what it read elsewhere, which a step that never runs there should not
                     // lend the page (docs/spec/SITE_ACCESS.md slice 2).
                     if (name === "exec") return typeof args.js === "string" ? execIn(args.js, byWorker()) : undefined;
+                    // A call that can wait for the person states its own arguments (call-card.ts), before its card as on it.
+                    if (!drawnHere(name) && p.tools.some((t) => t.name === name && t.requiresApproval)) return cardOf(name, args);
                     const env = await sendTool({ runId, name, args, renderOnly: true })
                         .catch(() => null) as { renderIn?: import("../contract").RenderDescriptor } | null;
                     return env?.renderIn;
@@ -3046,10 +3073,14 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                         if ("error" in c) return { approved: false, source: "worker", feedback: c.error.replace(/^Error: /, "") };
                         setting = c.change; renderIn = c.card;
                     }
-                    if (!renderIn) try {
+                    // A tool the worker runs is drawn by the worker's own copy of it. Any other card states the call's own
+                    // arguments, and what the page says about the call is asked once the card is up (`addPageWords` below).
+                    const stated = !renderIn && !drawnHere(tool);
+                    if (stated) renderIn = cardOf(tool, args);
+                    else if (!renderIn) try {
                         const env = await sendTool({ runId, name: tool, args, renderOnly: true }) as { renderIn?: unknown };
                         renderIn = env?.renderIn;
-                    } catch { /* page gone → no preview, fall back to raw args */ }
+                    } catch { /* no preview: the raw args */ }
                     // A `world` that moves this exec away from where the default would run it is said on the card: under an
                     // isolated default, a page that steers the model to its own world is then seen by the person approving.
                     if (tool === "exec" && byWorker() && typeof args.js === "string" && args.world != null && renderIn && typeof renderIn === "object") {
@@ -3226,7 +3257,9 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                         // approvalRouting "external" SUPPRESSES the UI buttons (the gate still blocks — only the
                         // __mlApprovals channel resolves it); "ui"/"both" show them as before.
                         if (setting) { const k = setting.key; stopWatch = watchSetting(k, () => { resolveApproval(key, { approved: false, source: "worker", feedback: settingChangedElsewhere(k) }); }); }
-                        emitStep({ step, seq, pending: true, awaitingApproval: p.approvalRouting !== "external", approvalExternal: p.approvalRouting === "external" || undefined, tool, arguments: args, renderIn, grants: grants.length ? grants : undefined, askWhy });
+                        const shown = { step, seq, pending: true, awaitingApproval: p.approvalRouting !== "external", approvalExternal: p.approvalRouting === "external" || undefined, tool, arguments: args, renderIn, grants: grants.length ? grants : undefined, askWhy };
+                        emitStep(shown);
+                        if (stated) void addPageWords(key, tool, args, shown, emitStep);
                     });
                 },
                 isSheetApproved: (id) => approvedSheets.has(id),

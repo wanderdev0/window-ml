@@ -192,7 +192,7 @@ test("the In cell's one-line preview shows the class, the characters a whitespac
 test("the off-mode card's inline JSON shows the class in keys and values", () => {
     for (const c of CLASS) for (const args of [{ [`x${c}y`]: 1 }, { k: `x${c}y` }, { l: [{ [`x${c}y`]: 1 }] }])
         drawn(h(ApprovalBody, { st: step(args), hash: "aaaa1111", goal: "" }), (root) => {
-            const text = root.querySelector(".action-body").textContent;
+            const text = root.querySelector(".disc-body code").textContent;
             assert.ok(text.includes(`x${inJson(c)}y`), `${hex(c)} in ${JSON.stringify(text)}`);
             assert.deepEqual(rawIn(text), [], hex(c));
         });
@@ -231,9 +231,9 @@ test("a click on the sentence's link opens the exact address", () => {
     services.installServices({ ...was, openLink: (u) => { opened.push(u); } });
     try {
         const url = "https://a.example/x\u200by";
-        drawn(h(ApprovalBody, { st: step({}, { tool: "fetch_url", renderIn: { type: "action", verb: "fetch", target: url } }), hash: "r1", goal: "" }), (root) =>
+        drawn(h(ApprovalBody, { st: step({ url }, { tool: "fetch_url" }), hash: "r1", goal: "" }), (root) =>
             root.querySelector("a.action-link").dispatchEvent(new win.MouseEvent("click", { bubbles: true, cancelable: true })));
-        assert.deepEqual(opened, [url]);
+        assert.deepEqual(opened, [new URL(url).href], "the canonical address, which is the one requested");
     } finally { services.installServices(was); }
 });
 
@@ -241,20 +241,19 @@ test("the approval sentence shows the class in every part of it, and its link ke
     for (const c of CLASS) {
         const x = `x${c}y`, shown = `x${mark(c)}y`;
         const act = (over, args = {}, tool = "click") => step(args, { tool, renderIn: { type: "action", verb: "Click", kind: "button", target: "Buy", ...over } });
+        const link = `https://a.example/${x}`;
         for (const [st, where] of [
-            [act({ target: x }), "target"], [act({ kind: x }), "kind"], [act({ note: x }), "note"], [act({ verb: "Type", input: x }, { text: x }, "type"), "input"],
-            [act({ asYou: x }), "asYou"], [act({ verb: "fetch", target: `https://a.example/${x}` }, {}, "fetch_url"), "link"],
+            [act({ target: x }), "the page's name"], [act({ kind: x }), "the page's kind"], [act({}, { selector: x }), "selector"],
+            [act({}, { text: x }, "type"), "input"], [step({ url: link }, { tool: "navigate" }), "link"], [step({}, { tool: x }), "tool name"],
         ]) drawn(h(ApprovalBody, { st, hash: "aaaa1111", goal: "" }), (root) => {
             const line = root.querySelector(".action-sentence");
             assert.ok(line.textContent.includes(shown), `${where}, ${hex(c)} in ${JSON.stringify(line.textContent)}`);
             assert.deepEqual(rawIn(line.textContent), [], `${where}, ${hex(c)}`);
             assert.ok(line.querySelector(".ctl-mark"), where);
-            if (where === "link") assert.equal(line.querySelector("a").getAttribute("href"), `https://a.example/${x}`);
+            if (where === "link") assert.equal(line.querySelector("a").getAttribute("href"), link);
         });
-        drawn(h(ApprovalBody, { st: act({ crossOrigin: x, offMachine: x }), hash: "aaaa1111", goal: "" }), (root) => {
-            const hosts = [...root.querySelectorAll(".xorigin-host")].map((e) => e.textContent);
-            assert.deepEqual(hosts, [shown, shown], hex(c));
-        });
+        for (const [st, selector] of [[act({ crossOrigin: x }), ".action-page .xorigin-host"], [step({}, { tool: "send_report", renderIn: { type: "action", verb: "Run", offMachine: x } }), ".xorigin-host"]])
+            drawn(h(ApprovalBody, { st, hash: "aaaa1111", goal: "" }), (root) => assert.equal(root.querySelector(selector).textContent, shown, hex(c)));
     }
 });
 

@@ -185,7 +185,7 @@ test("a sheet's title shows the class", () => {
 test("the off-mode card shows the class in the goal, the code and the tool's name", () => {
     drawn(h(ApprovalBody, { st: { tool: "exec", arguments: { js: `f("${bad("code")}")` } }, hash: "h", goal: bad("goal") }), (root) => { shows(root, "goal"); showsEach(root, "code"); });
     drawn(h(ApprovalBody, { st: { tool: bad("tool"), arguments: {} }, hash: "h", goal: "g" }), (root) => shows(root, "tool"));
-    drawn(h(ApprovalBody, { st: { tool: "t", arguments: {}, renderIn: { type: "keyval", pairs: [[bad("key"), bad("val")]] } }, hash: "h", goal: "g" }), (root) => shows(root, "key", "val"));
+    drawn(h(ApprovalBody, { st: { tool: "python_install", arguments: {}, renderIn: { type: "keyval", pairs: [[bad("key"), bad("val")]] } }, hash: "h", goal: "g" }), (root) => shows(root, "key", "val"));
 });
 
 // --- nested asks ---

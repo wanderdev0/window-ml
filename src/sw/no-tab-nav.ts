@@ -2,6 +2,7 @@
 // worker opens the tab, waits for its load, and the run moves onto it at its next step boundary.
 
 import type { RenderDescriptor } from "../contract";
+import { noAccessText, OPEN_TAB_VERB } from "../no-tab-words";
 import { personMoveWaits, queueNavMove } from "./move-run";
 import { recordRunLog } from "./sw-run-log";
 import { privacyRefusal, sessionCovered } from "./sw-privacy";
@@ -42,9 +43,6 @@ async function siteOpenable(origin: string): Promise<boolean> {
     return chrome.permissions.contains({ origins: [`${origin}/*`] }).catch(() => true);
 }
 
-/** What the card says when the extension may not run on the destination. */
-const noAccessText = (origin: string): string => `This browser does not let window.ml run on ${origin}, so the run could not continue there.`;
-
 /**
  * The approval card's In for a navigate from no tab: drawn by the worker, since there is no page to draw it. It names the
  * destination as the browser would read it, and whether the extension may run there, before any tab opens.
@@ -55,7 +53,7 @@ export async function noTabNavRender(url: string): Promise<RenderDescriptor | un
     const dest = noTabNavTarget(url);
     if (!dest) return undefined;
     const open = await siteOpenable(dest.origin);
-    return { type: "action", verb: "open a new tab at", target: dest.href, ...(open ? {} : { note: noAccessText(dest.origin) }) };
+    return { type: "action", verb: OPEN_TAB_VERB, target: dest.href, ...(open ? {} : { note: noAccessText(dest.origin) }) };
 }
 
 /** What the model reads when its navigate meets a move the person asked for, which is made instead. */

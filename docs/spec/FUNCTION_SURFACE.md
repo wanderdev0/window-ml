@@ -490,8 +490,11 @@ without a card. That is a new policy consumer, `page`, keyed on origin, tool nam
 matches page tool X. It is set by the person only, in Settings or from the card; `propose_policy` refuses it, and an
 origin grant alone allows nothing, and no model-read text names `page` as a consumer. The card is the worker's,
 showing the origin, the tool's name as written by the page and the arguments in their fake form, with a registered
-secret's NAME beside its fake and never its value; never the page's own render. An allow trusts the page's handler as
-it is at call time. The hash covers the description and the parameters, and the name is in the key. A limit: a
+secret's NAME beside its fake and never its value; never the page's own render. The same holds for every tool: an
+approval card states the call's own arguments, as the worker holds them (the selector or point, the typed text, the
+address, the code). What a page says about a call is shown beside them, named as the page's word, and never in their
+place. A page's reply adds no buttons to a card and takes none away. An allow trusts the page's handler as it is at
+call time. The hash covers the description and the parameters, and the name is in the key. A limit: a
 changed `summary` or `capabilities` does not ask again.
 
 **Equality.** These runs have no top-level twin, so the function form is compared against the page-started top-level

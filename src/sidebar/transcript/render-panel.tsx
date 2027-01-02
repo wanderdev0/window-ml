@@ -2,7 +2,7 @@
 // registry (RenderPanel) is keyed by `type`; a tool supplies one (page-side) or we
 // auto-derive image/elements, else the default In:/Out: renders the raw result.
 // Extracted from app.tsx; leans on the shared primitives in ./ui-kit.
-import type { ComponentChildren } from "preact";
+import { createContext, type ComponentChildren } from "preact";
 import { GLYPH, RESOLVED_LABEL, rungLabel, rungMeta } from "../export/fetch-ladder";
 import { IconBack, IconCheck, IconClose, IconCopy, IconExpand, IconEye, IconEyeOff, IconForward, IconRows, IconSummary } from "../icons";
 import { scrollToStepSeq, revisionStepSeq } from "./step-scroll";
@@ -31,7 +31,7 @@ import { poolColor } from "../palette";
 import { timeForOffset, alignedMarks, elideHour, hhmmss, hhmmssms, fmtDelta, fmtDur, hourNow, armHourTick, dayBreaks, fmtAge } from "../timestamps";
 import { limitAt, type StepLimit } from "../step-limit";
 import { markdown, truncate, pretty, highlight } from "../format";
-import { codeNotes, notesState, notesHidden, fetchLineNotes, toggleLineNotes, LocalAddressLine } from "./summaries";
+import { codeNotes, notesState, notesHidden, fetchLineNotes, toggleLineNotes, LocalAddressLine, PageLine } from "./summaries";
 import { localHostOf } from "../../local-address";
 import { Prose } from "./prose";
 import { stepBefore } from "../../pointers/answer-tokens";
@@ -51,7 +51,7 @@ import { DiffLines, SplitLines } from "../code-diff";
 import { ApprovalSurface, SurfaceText, useSurfaceText, VisibleText } from "../visible-text";
 import { RuleCardRender } from "../card/rule-card-view";
 import { RuleDeck } from "../card/rule-deck";
-import { deckRules } from "../card/rule-seen";
+import { deckOf } from "../card/rule-seen";
 import { visibleControls, type MarkForm } from "../../agent/security";
 import { Dialog } from "../dialog";
 import { copyText } from "../clipboard";
@@ -710,7 +710,7 @@ function CodeTools({ ctx, lang, src }: { ctx: CodeCtx; lang: string; src: string
  *  card or a several-rule proposal (they keep their own), and not a revising call, whose diff header holds it. */
 export function hostsCodeTools(d: RenderDescriptor): boolean {
     if (d.type === "python-in") return !d.revision;
-    return d.type === "code" && !d.revision && !d.card && !(d.rules && d.rules.length > 1) && !deckRules(d);
+    return d.type === "code" && !d.revision && !d.card && !(d.rules && d.rules.length > 1) && !deckOf(d);
 }
 
 /** A step's code toolbar, drawn by the step where the block has a row above it, so no button lies over code. The source is
@@ -1895,7 +1895,7 @@ export function CodeRender({ d, failLine, ctx, failed, gate, args, toolsHosted, 
     // rule has a card; otherwise one section per rule, all at once. `text` stays the whole proposal (the raw view and the
     // export read it); either way these are the same rules, each under its own effect and its own measured note.
     const deckGate = ctx && ctx.seq != null ? stepKey(ctx.hash, ctx.seq) : gate;
-    if (deckGate && deckRules(d)) return (
+    if (deckGate && deckOf(d)) return (
         <div class="code-block rule-sections" data-cite="in">
             <RuleDeck key={d.text} d={d} gate={deckGate} hash={ctx?.hash} atStep={ctxStep(ctx)} args={args} />
         </div>
@@ -2169,6 +2169,9 @@ function FetchLadder({ attempts, resolvedBy }: { attempts: import("../../contrac
     );
 }
 
+/** True over a step's In while the approval under it states the call, so the In does not say its warning lines again. */
+export const SaidAtGate = createContext(false);
+
 /** `lineMap` is the IN block's reflow map, handed to the OUT block so a failure can name the row the
  *  reader is actually looking at. The two are separate descriptors that cannot see each other; only the
  *  step holds both, so it is the step that passes this across.
@@ -2181,6 +2184,7 @@ function FetchLadder({ attempts, resolvedBy }: { attempts: import("../../contrac
  *  @gallery paused on a long call {"d":{"type":"python-in","mode":"script","code":"r = await ml.sh.run(['echo', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'cccccccccccccccccccccccccccccc'])\nprint(r)"},"pause":{"line":1,"col":10,"endLine":1,"endCol":139}}
  *  @gallery-flow sections slide in the calm chat tests/gallery-flows/RenderPanelSections.mjs {"d":{"type":"python-out","value":"{\"ls\":\"total 32\\nline\\ttab\",\"n\":3}","stdout":"one\ntwo\nthree\nfour\nfive\nsix"}} */
 export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause, gate, args, toolsHosted, refusedAt }: { d: RenderDescriptor; marks?: [number, number][]; live?: boolean; failLine?: number | null; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[]; gate?: string; args?: unknown; toolsHosted?: boolean; refusedAt?: RefusedAt }) {
+    const gateSays = useContext(SaidAtGate);
     switch (d.type) {
         case "image": {
             // If the label references an @pt/@box (e.g. look's `element "@pt:…"`), hovering the shot
@@ -2204,11 +2208,14 @@ export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, li
             // targets a page element (selector — hover → outline, right-click → copy a reference); otherwise a
             // clean verb + URL line for a navigate/fetch (NOT raw JSON, and NOT the card's "Agent wants to …"
             // sentence — that's ApprovalBody's job; the log stays a plain debugging view).
-            if (d.selector) return <RenderElements items={[{ path: d.selector, ...(d.target ? { text: d.target } : {}) }]} />;
+            if (d.selector) {
+                const el = <RenderElements items={[{ path: d.selector, ...(d.target ? { text: d.target } : {}), ...(d.index ? { index: d.index } : {}) }]} />;
+                return d.page && !gateSays ? <>{el}<PageLine page={d.page} /></> : el;
+            }
             if (d.target) {
                 const target = d.target;
                 // A fetch's URL, which after the call is the one the answer came from, a redirect's included.
-                const local = d.verb === "fetch" ? localHostOf(target) : null;
+                const local = d.verb === "fetch" && !gateSays ? localHostOf(target) : null;
                 return (
                     <div class="r-action">
                         <div>
@@ -2222,6 +2229,7 @@ export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, li
                             {d.note ? <span class="r-action-note"> · <SurfaceText text={d.note} line /></span> : null}
                         </div>
                         {local ? <LocalAddressLine host={local} /> : null}
+                        {gateSays ? null : <PageLine page={d.page} />}
                         {/* The Markdown ladder — which URL these bytes actually came from, and whether the
                             Markdown is the site's own or ours. Absent unless negotiation ran. */}
                         {d.attempts?.length ? <FetchLadder attempts={d.attempts} resolvedBy={d.resolvedBy} /> : null}
@@ -2239,6 +2247,17 @@ export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, li
                     </div>
                 );
             }
+            // A waiting call with nothing to name (a type into the focused element): the verb, and the page's words apart.
+            if (d.page || d.input != null) return (
+                <div class="r-action">
+                    <div>
+                        <span class="r-action-verb"><SurfaceText text={d.verb} line /></span>
+                        {d.input != null ? <> <b class="r-action-input">“<SurfaceText text={truncate(d.input, 120)} line />”</b></> : null}
+                        {d.kind ? <> <SurfaceText text={d.kind} line /></> : null}
+                    </div>
+                    {gateSays ? null : <PageLine page={d.page} />}
+                </div>
+            );
             return <Code text={pretty(d)} lang="json" />;
         case "locate": return <LocateRender d={d} />;
         case "python-in": return <PythonInRender d={d} live={live} failLine={failLine} ctx={ctx} failed={failed} pause={pause} toolsHosted={toolsHosted} refusedAt={refusedAt} />;

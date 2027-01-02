@@ -71,20 +71,22 @@ export function PkgCardRender({ request, verdict }: { request: { name: string; v
 
 /**
  * Whether a step's card is a refused python_install card, whose footer offers Dismiss alone.
+ * @param tool the step's tool name: only python_install has such a card
  * @param d the step's renderIn
  * @returns true for a `packages` descriptor whose verdict is a refusal
  */
-export function isRefusedPkgCard(d: unknown): boolean {
-    return typeof d === "object" && d !== null && (d as { type?: unknown }).type === "packages" && (d as { verdict?: { ok?: unknown } }).verdict?.ok === false;
+export function isRefusedPkgCard(tool: string | undefined, d: unknown): boolean {
+    return tool === "python_install" && typeof d === "object" && d !== null && (d as { type?: unknown }).type === "packages" && (d as { verdict?: { ok?: unknown } }).verdict?.ok === false;
 }
 
 /**
  * The rows a python_install card shows, which its approval carries back; undefined for any other card.
+ * @param tool the step's tool name: only python_install has such a card
  * @param d the step's renderIn
  * @returns the rows, or undefined
  */
-export function pkgCardRows(d: unknown): PkgRow[] | undefined {
-    if (typeof d !== "object" || d === null || (d as { type?: unknown }).type !== "packages") return undefined;
+export function pkgCardRows(tool: string | undefined, d: unknown): PkgRow[] | undefined {
+    if (tool !== "python_install" || typeof d !== "object" || d === null || (d as { type?: unknown }).type !== "packages") return undefined;
     const v = (d as { verdict?: PkgCard }).verdict;
     return v && v.ok ? v.files : undefined;
 }

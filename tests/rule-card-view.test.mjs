@@ -547,15 +547,15 @@ test("a proposal with a rule that has no card of fields is no deck: every rule i
 test("with no step to keep what was shown for, nothing is counted as unseen", async () => {
     const d = proposal(["allow", "deny"]);
     const { unseenRules } = await import("../src/sidebar/card/rule-seen.ts");
-    assert.equal(unseenRules(undefined, d), 0);
-    assert.equal(unseenRules("h:1", d), 2, "the control: with a step they are kept");
+    assert.equal(unseenRules(undefined, "propose_policy", d), 0);
+    assert.equal(unseenRules("h:1", "propose_policy", d), 2, "the control: with a step they are kept");
 });
 
 test("another proposal on the same step starts unseen", async () => {
     const { noteRuleShown, unseenRules } = await import("../src/sidebar/card/rule-seen.ts");
     const a = proposal(["allow", "deny"]), b = proposal(["allow", "ask"]);
     noteRuleShown("h:2", a, 0); noteRuleShown("h:2", a, 1);
-    assert.deepEqual([unseenRules("h:2", a), unseenRules("h:2", b), unseenRules("h:3", a)], [0, 2, 2]);
+    assert.deepEqual(["h:2", "h:2", "h:3"].map((gate, i) => unseenRules(gate, "propose_policy", i === 1 ? b : a)), [0, 2, 2]);
 });
 
 // --- the question and the button, by the step's tool name -----------------------------------------------
@@ -605,6 +605,6 @@ test("a proposal drawn with no count of what it adds is not called new", async (
 test("another tool whose descriptor has a card keeps the ordinary question and Approve", async () => {
     const w = await shown("q3", step("q3", { tool: "page_tool" }));
     const gate = w.shadow.querySelector(".astep-approve");
-    assert.match(gate.querySelector(".appr-ask").textContent, /Approve running page_tool\?/);
+    assert.equal(gate.querySelector(".action-sentence").textContent, "Agent wants to run the tool “page_tool”.");
     assert.equal(gate.querySelector(".appr-btn.yes").textContent, "Approve");
 });

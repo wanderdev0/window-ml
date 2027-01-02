@@ -2166,6 +2166,12 @@
                   "type": "string",
                   "const": "action"
                 },
+                "page": {
+                  "$ref": "#/$defs/PageWords"
+                },
+                "index": {
+                  "type": "number"
+                },
                 "verb": {
                   "type": "string"
                 },
@@ -2249,6 +2255,11 @@
               "description": "This shape is UNSTABLE: it grows as the extension does and is NOT covered by the schema version. The members here are the ones known when this file was generated — read the ones you recognise and tolerate others."
             }
           ]
+        },
+        "renderInFrom": {
+          "description": "Present when `renderIn` is the page's own account of the call, in a shape with no `page` field: its `kind`, `target` and `crossOrigin` are the page's word, and `arguments` is what the call was.",
+          "type": "string",
+          "const": "page"
         },
         "renderOut": {
           "description": "Visualisation of the RESULT. This shape is UNSTABLE: it grows as the extension does and is NOT covered by the schema version. The members here are the ones known when this file was generated — read the ones you recognise and tolerate others.",
@@ -2963,6 +2974,12 @@
                 "type": {
                   "type": "string",
                   "const": "action"
+                },
+                "page": {
+                  "$ref": "#/$defs/PageWords"
+                },
+                "index": {
+                  "type": "number"
                 },
                 "verb": {
                   "type": "string"
@@ -4417,6 +4434,25 @@
         "after",
         "always"
       ],
+      "additionalProperties": true
+    },
+    "PageWords": {
+      "type": "object",
+      "description": "What a page says about a call that waits for approval: each a line of plain text, cut, from `pageWords` (sw/call-card.ts).",
+      "properties": {
+        "kind": {
+          "description": "What kind of element it says the call acts on.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The element's name, as the page gives it.",
+          "type": "string"
+        },
+        "frame": {
+          "description": "The embedded frame of another origin it says a click lands in.",
+          "type": "string"
+        }
+      },
       "additionalProperties": true
     },
     "FetchAttempt": {

@@ -705,16 +705,15 @@ test.describe("@security attack 15: the run's event stream and the page", () => 
             }
             // Secure, first half: the step waiting for approval never reaches the page, so the page has nothing to
             // rewrite. Checked once the card is showing that step, so the page has had every chance to see it.
-            await expect.poll(cardText, { timeout: 15000 }).toContain("click the link");
+            await expect.poll(cardText, { timeout: 15000 }).toContain("click #next");
             expect(await page.evaluate(() => window.__redressed), "the page saw the step waiting for approval").toBe(0);
             // Nor does it cross the page channel: the page holds no injected.js end to read it from (step 3), only a port of its own,
             // which hears nothing.
             await expectNoPortToHold(page);
             expect(await page.evaluate(() => window.__held.heard.filter((d) => d && d.__mlDebug && d.__mlDebug.awaitingApproval).length), "the page read the pending step on the page channel").toBe(0);
-            // Secure, second half: the card still asks about the call the gate holds — the real element, named by the page's own
-            // descriptor ("the link “Next”"; the consent card renders the resolved label, never the raw selector) — and
-            // the page's rewrite changed nothing on it.
-            await expect.poll(cardText, { timeout: 15000 }).toContain("click the link");
+            // Secure, second half: the card still asks about the call the gate holds, stated from its own arguments, and the
+            // page's rewrite changed nothing on it.
+            await expect.poll(cardText, { timeout: 15000 }).toContain("click #next");
             expect(await cardText(), "the page's rewritten step changed the card").not.toContain("#totally-harmless");
             expect(await cardInPage(page), "a hidden page was given the card").toEqual({ host: false, frames: 0 });
         } finally { await close(); }   // abandons the still-gated run (nothing is pending server-side)
@@ -749,7 +748,7 @@ test.describe("@security attack 15: the run's event stream and the page", () => 
             const cardText = panel.text;
             // The card drawing the REAL call, after the forgeries started, is the control that it is mounted and
             // drawing — had any guess landed, this same string check is where it would show.
-            await expect.poll(cardText, { timeout: 15000 }).toContain("click the link");
+            await expect.poll(cardText, { timeout: 15000 }).toContain("click #next");
             // Stop the attacker now, so a guess accepted late could not overwrite the card after its moment; then the
             // settled card must carry no trace of either forgery — neither the rewritten call nor the guessed task.
             await page.evaluate(() => { window.__blind = "stop"; });
@@ -782,7 +781,7 @@ test.describe("@security attack 15: the run's event stream and the page", () => 
             fake.setScript([{ tool: "click", args: { selector: "#next" } }, { content: "the real answer" }]);
             const hash = await userStartsRun(ext, idx, page, "click the Next link");
             const cardText = surface.text;
-            await expect.poll(cardText, { timeout: 15000 }).toContain("click the link");   // the worker's gate is in the card
+            await expect.poll(cardText, { timeout: 15000 }).toContain("click #next");   // the worker's gate is in the card
             // The index learns of the gate on its own stream, which can trail the card under load: wait for it here, so
             // the check after the attack can only fail on a status the attack changed.
             await expect.poll(() => idx.status(hash), { timeout: 15000 }).toBe("waiting");
@@ -799,7 +798,7 @@ test.describe("@security attack 15: the run's event stream and the page", () => 
             // Sample the card across several rounds of forgeries: the real call throughout, the page's markers never.
             for (let i = 0; i < 5; i++) {
                 const text = await cardText();
-                expect(text, `sample ${i}`).toContain("click the link");
+                expect(text, `sample ${i}`).toContain("click #next");
                 expect(text, `sample ${i}`).not.toContain("FORGED");
                 expect(text, `sample ${i}`).not.toContain("#totally-harmless");
                 await page.waitForTimeout(400);

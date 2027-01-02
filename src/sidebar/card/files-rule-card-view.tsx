@@ -36,6 +36,6 @@ export function FilesRuleCardRender({ d }: { d: FilesRuleCard }) {
 }
 
 /** The answer a files-rule card offers beyond "This session": whether "Always" is drawn. Undefined for any other card. */
-export function filesRuleAnswers(d: unknown): { always: boolean } | undefined {
-    return typeof d === "object" && d !== null && (d as { type?: unknown }).type === "files-rule" ? { always: (d as { always?: unknown }).always === true } : undefined;
+export function filesRuleAnswers(tool: string | undefined, d: unknown): { always: boolean } | undefined {
+    return tool === "propose_files_rule" && typeof d === "object" && d !== null && (d as { type?: unknown }).type === "files-rule" ? { always: (d as { always?: unknown }).always === true } : undefined;
 }

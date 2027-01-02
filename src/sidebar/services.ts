@@ -31,7 +31,7 @@ export type SideCallResult = { ok: true; content: string; requestId?: string } |
 
 /** A page element or canvas point the UI outlines on the session's page. `kind: "approve"` marks the target of an
  *  approval being considered. */
-export type HighlightRef = { selector?: string; token?: string; kind?: "approve" } | null;
+export type HighlightRef = { selector?: string; index?: number; token?: string; kind?: "approve" } | null;
 
 /** Everything the shared session components ask of their host. */
 export interface SidebarServices {

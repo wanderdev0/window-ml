@@ -35,9 +35,9 @@ export function approvalWords(tool: string | undefined, render?: RenderDescripto
  * @param gate the step the deck is drawn for ({@link unseenRules})
  */
 export function acceptWait(gate: string | undefined, tool: string | undefined, render?: RenderDescriptor): string | undefined {
-    const left = unseenRules(gate, render);
+    const left = unseenRules(gate, tool, render);
     if (!left) return undefined;
-    return `See every policy to ${(approvalWords(tool, render)?.yes ?? "Approve").toLowerCase()}. ${left} of ${deckRules(render)!.length} not seen yet.`;
+    return `See every policy to ${(approvalWords(tool, render)?.yes ?? "Approve").toLowerCase()}. ${left} of ${deckRules(tool, render)!.length} not seen yet.`;
 }
 
 /**

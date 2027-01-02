@@ -41,6 +41,7 @@ export function exportedAsks(asks: readonly StepAsk[]): ExportedAsk[] {
 import { eventsFrom } from "../resource/model-stats";
 import type { ResourceEvent } from "../../resource/resource-timeline";
 import { isTurn } from "../../session/deleted-slot";
+import { pageWordsOf, WORKER_CARD_TOOLS } from "../transcript/call-statement";
 import { count, subTallies } from "../../session/sub-tallies";
 import { refusedAtOf, whyWithPlace } from "../../refused-at";
 
@@ -77,6 +78,12 @@ export function offeredToolsOf(offered: DebugPageTools): DebugOfferedTool[] {
  *  UI state, not a record of what happened. */
 function isRecorded(st: AgentStep): boolean {
     return !st.pending && !st.awaitingApproval;
+}
+
+/** Whether a step's `renderIn` holds a page's words in the fields stored before `page`, where nothing else says whose they are. */
+function renderInFromPage(st: AgentStep): boolean {
+    const d = st.renderIn, tool = st.tool || "";
+    return tool !== "exec" && !WORKER_CARD_TOOLS.has(tool) && d?.type === "action" && !(d.page && typeof d.page === "object") && !!pageWordsOf(st);
 }
 
 function stepToJson(st: AgentStep): ExportStep {
@@ -124,6 +131,7 @@ function stepToJson(st: AgentStep): ExportStep {
 
         elements: st.elements,
         renderIn: st.renderIn,
+        renderInFrom: renderInFromPage(st) ? "page" : undefined,
         renderOut: st.renderOut,
         feedback: st.feedback,
         imageRefused: st.imageRefused,

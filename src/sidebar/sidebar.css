@@ -3506,6 +3506,11 @@ html[data-surface="card"] .appr-btn.no:hover {
 .action-sentence { font-size: 1.04em; line-height: 1.5; word-break: break-word; }
 .action-verb { font-weight: 700; color: var(--fg); }
 .action-target { font-weight: 650; color: var(--fg); }
+/* The selector a click or a type names in an approval sentence: monospace, and broken where it must be. */
+.action-selector { font-family: var(--mono); font-size: .92em; word-break: break-all; }
+/* What the page says about a call: under the statement and dimmer than it. */
+.action-page { color: var(--fg-dim); font-size: .9em; margin-top: 3px; overflow-wrap: anywhere; }
+.action-page:empty { display: none; }
 .action-body { font-size: 1.02em; line-height: 1.45; word-break: break-word; }
 .action-note { color: var(--fg-dim); }
 /* "…and submit it" — a type that ALSO presses Enter. Emphasised with a warm colour + a dotted underline so

@@ -3785,6 +3785,12 @@ test("click render() → an action intent; look render() → a hoverable element
     assert.equal(look.render({}, {}), null);
 });
 
+test("click render() names the element the index picks, when the index is given as text", () => {
+    const { ml } = loadDomWorld("<button>One</button><button>Two</button>");
+    for (const [index, name] of [[1, "Two"], ["1", "Two"], [[1], "Two"], [undefined, "One"]])
+        assert.equal(ml.clickTool().render({}, { selector: "button", index }).target, name, JSON.stringify(index));
+});
+
 // ---- python_exec cast:'pt'/'box' projects image-pixel coords → viewport (dpr + element offset) ----
 
 test("cast:'pt' projects the image-pixel point through the crop transform before minting", async () => {

@@ -10688,6 +10688,43 @@ test("pause marks: the values wrap inside a narrow code block, widen no scroll, 
     }
 });
 
+// An approval card states the call's own arguments, what a page says about a call is shown beside them, and each warning
+// line stands once where it can be seen: on the phone's width, in the reading view and with the panel's detail.
+test("phone: waiting steps state their own arguments and show each warning once, in the reading view and out of it @mobile", async () => {
+    const sheet = "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcd";
+    for (const calm of [true, false]) {
+        const { page, errors } = await open(PHONE, "", { "view.calm": calm }, true);
+        await page.evaluate((id) => {
+            const key = "laptop:5e6f7a80", hash = "5e6f7a80", now = Date.now();
+            const step = (i, tool, args, renderIn, more = {}) => globalThis.__chatFake.emit(key, {
+                kind: "agent-step", id: `${hash}-w${i}`, ts: now + i, save: true, session: { hash, turn: 0 },
+                step: 60 + i, seq: 600 + i, tool, arguments: args, pending: true, awaitingApproval: true, ...(renderIn ? { renderIn } : {}), ...more,
+            });
+            step(0, "click", { selector: "#danger" }, { type: "action", verb: "Click", kind: "button", target: "Delete account", selector: "#danger" });
+            step(1, "fetch_url", { url: "http://127.0.0.1:8080/x", credentials: true }, { type: "action", verb: "fetch", target: "https://elsewhere.example/" });
+            step(2, "web_search", { q: "fares" }, { type: "action", verb: "Run", kind: "server tool", target: "web_search", offMachine: "search-box" });
+            step(3, "python_exec", { code: `df = ml.table("https://docs.google.com/spreadsheets/d/${id}/edit")` }, null,
+                { askWhy: { line: "Asking because the test says so.", detail: "d", cause: "ask-policy" } });
+        }, sheet);
+        await page.goto(`${server.url}#s=laptop%3A5e6f7a80`);
+        await expect(page.locator(".chat")).toHaveClass(calm ? /calm/ : /chat(?!.*calm)/);
+        const click = page.locator('.astep[data-astep-seq="600"] .astep-approve');
+        await expect(click).toContainText("Agent wants to click #danger.");
+        await expect(click.locator(".action-page")).toHaveText("The page calls it: button “Delete account”.");
+        const fetched = page.locator('.astep[data-astep-seq="601"] .astep-approve');
+        await expect(fetched).toContainText("Agent wants to fetch http://127.0.0.1:8080/x.");
+        await expect(fetched).not.toContainText("elsewhere.example");
+        for (const line of [/This runs as you/, /This reaches your machine or local network/, /These arguments leave this machine/, /grants this run access to/, /Asking because the test says so\./]) {
+            const shown = page.getByText(line);
+            await expect(shown, `${line}, calm ${calm}`).toHaveCount(1);
+            await shown.scrollIntoViewIfNeeded();
+            await expect(shown, `${line}, calm ${calm}`).toBeVisible();
+        }
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
 // --- code on an approval card: every character that does not show has a mark, and a line ends where the engine ends it ---
 
 test("at a phone's width a waiting exec paints its marks, and the statement after a comment that ends its line on the next one @mobile", async () => {

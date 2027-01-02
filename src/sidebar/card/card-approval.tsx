@@ -9,6 +9,8 @@ import { truncate } from "../format";
 import { IconWarn } from "../icons";
 import { Code, SheetChip, highlightApprove, highlightPos, clearHighlight, inlineJson, stepKey } from "../ui-kit";
 import { RenderPanel } from "../transcript/render-panel";
+import { ownCard } from "../transcript/call-statement";
+import { Disclosure } from "../disclosure";
 import { ApprovalSurface, VisibleText } from "../visible-text";
 import { IntentSentence, intentFor, codeOf, ensureCodeSummary, ensureActionSummary, codeSummaries } from "../transcript/summaries";
 import { refusedOnShown, displaySource } from "../code-block";
@@ -19,6 +21,8 @@ import { HostAccessNote, JsBridgeNote, OutputRaiseNote, externalSheetGrant } fro
 /** THE CONSENT SURFACE for a gated call — what the agent wants to do, said as an intent sentence with
  *  the part that matters picked out, plus the actual code or arguments (you cannot approve what you
  *  cannot see). The utility model glosses a code snippet in plain English above it, best-effort.
+ *  @group approval
+ *  @gallery a click with page words {"st": {"step": 1, "seq": 1, "tool": "click", "arguments": {"selector": "#search > button.primary"}, "pending": true, "awaitingApproval": true, "renderIn": {"type": "action", "verb": "Click", "selector": "#search > button.primary", "page": {"kind": "button", "name": "Search"}}}, "hash": "g1", "goal": "Find the fare to Lisbon"}
  *  @gallery unquoted JSX template {"st": {"step": 1, "seq": 1, "tool": "exec", "arguments": {"js": "x"}, "pending": true, "awaitingApproval": true, "renderIn": {"type": "code", "lang": "javascript", "text": "const v0 = ml.view.compile(\"(d) => <p>\\n    <b>{d.title}</b>\\n    <span>{d.price}</span>\\n</p>\");\nreturn v0;", "format": true, "note": "1 unquoted JSX template turned into text", "templates": [{"start": 27, "end": 95, "from": "(d) => <p>\n    <b>{d.title}</b>\n    <span>{d.price}</span>\n</p>"}]}}, "hash": "g1", "goal": "Draw the fare card"} */
 export function ApprovalBody({ st, hash, goal }: { st: AgentStep; hash: string; goal: string }) {
     const rv = rev.value;   // subscribe: the utility-model gloss lands on a rev bump (this reads a signal →
@@ -26,15 +30,21 @@ export function ApprovalBody({ st, hash, goal }: { st: AgentStep; hash: string; 
     const code = codeOf(st);
     const intent = intentFor(st);
     const key = st.seq != null ? stepKey(hash, st.seq) : "";
+    // What the page is asked to outline: the call's own selector. The focused element has none to give.
+    const sel = intent?.selector && intent.selector !== "@focus" ? intent.selector : undefined;
     useEffect(() => {
-        const sel = intent?.selector;
-        if (sel) highlightApprove(/^@(?:pt|box):[0-9a-f]+/.test(sel) ? { token: sel } : { selector: sel });
+        if (sel) highlightApprove(/^@(?:pt|box):[0-9a-f]+/.test(sel) ? { token: sel } : { selector: sel, ...(intent?.index ? { index: intent.index } : {}) });
         if (code && st.seq != null) ensureCodeSummary(hash, st.seq, code.lang, code.text);
-        else if (!code && !intent?.target && st.seq != null) ensureActionSummary(hash, st.seq, st.tool || "", st.arguments || {});
+        else if (!code && (!intent || intent.tool !== undefined) && st.seq != null) ensureActionSummary(hash, st.seq, st.tool || "", st.arguments || {});
         return () => { clearHighlight(); highlightPos.value = ""; };
     }, [st.seq]);
     const summary = key ? codeSummaries.get(key) : undefined;
     const pos = highlightPos.value;
+    // The raw call, under every card that does not show its code. Open for a tool whose sentence says nothing of them.
+    const args = st.arguments && Object.keys(st.arguments).length
+        ? <Disclosure key={key} label="Arguments" defaultOpen={intent?.tool !== undefined}><div class="action-codeblk"><Code text={JSON.stringify(st.arguments, null, 2)} lang="json" visible="json" noLinks /></div></Disclosure>
+        : null;
+    const own = ownCard(st.tool, st.renderIn);
     const sheets = externalSheetGrant(st.arguments);
     // What the call's own render marks in its code, as the step draws it: an expanded pointer, a template turned into text.
     const drawn = st.renderIn?.type === "code" ? st.renderIn : undefined;
@@ -43,7 +53,6 @@ export function ApprovalBody({ st, hash, goal }: { st: AgentStep; hash: string; 
     const refused = !code || !refusedAt ? undefined
         : code.lang === "python" ? refusalMarkIn(pyLines(code.text), refusedAt)
         : refusedOnShown(refusedAt, st.arguments?.js ?? st.arguments?.code, code.text, displaySource(code.text, code.lang, true, drawn?.marks));
-    const isType = !!intent && intent.verb.toLowerCase() === "type";
     return (
         <ApprovalSurface.Provider value={true}>
         <div class="action" data-rev={rv}>
@@ -61,26 +70,19 @@ export function ApprovalBody({ st, hash, goal }: { st: AgentStep; hash: string; 
                         {/* The sentence is SHARED with the transcript's approval (summaries.tsx): one decision,
                             one wording. `link` (navigate, fetch) styles the URL as a significant action — leaving
                             for another page, or sending a request off this one, is worth calling out. */}
+                        {intent.tool !== undefined && summary ? <div class="action-summary ml-reveal"><VisibleText text={summary} /></div> : null}
                         <IntentSentence intent={intent} />
-                        {intent.selector ? <div class="action-loc"><span class="loc-dot" aria-hidden="true" />Highlighted on the page{pos ? <> · <b>{pos}</b></> : null}</div> : null}
-                        {/* CROSS-ORIGIN iframe = the one privileged case: a real debugger click reaching INTO
-                            embedded third-party content that uses your session there. Chrome's debug banner only
-                            appears AFTER you approve, so warn here, visually, BEFORE. (Same-origin frames / shadow
-                            roots don't warn — not a security boundary.) */}
-                        {intent.crossOrigin ? <div class="action-xorigin"><IconWarn /><span><b>Privileged click into an embedded cross-origin frame</b> — <b class="xorigin-host"><VisibleText text={intent.crossOrigin} line /></b>. It uses a real debugger click and your session on that site.</span></div> : null}
-                        {/* A REMOTE call. The risk is not "this might change your page" but "this sends your
-                            data somewhere", which has no read-only version to auto-approve — so it gets its
-                            own warning rather than borrowing the frame-click one, whose words describe a
-                            debugger click that is not happening here. */}
-                        {intent.offMachine ? <div class="action-xorigin"><IconWarn /><span><b>These arguments leave this machine</b> — they are sent to <b class="xorigin-host"><VisibleText text={intent.offMachine} line /></b> on the configured server, which runs the tool and can act on them.</span></div> : null}
+                        {sel ? <div class="action-loc"><span class="loc-dot" aria-hidden="true" />Highlighted on the page{pos ? <> · <b>{pos}</b></> : null}</div> : null}
+                        {args}
                       </div>
                     : <div class="action-card">
                         {/* Utility-model gloss (if any) ABOVE the render — but it must NOT replace a
                             deterministic render (e.g. navigate's destination URL); a consent card has to keep
                             showing WHAT it's approving. Summary + render stack, like the code case does. */}
                         {summary ? <div class="action-summary ml-reveal"><VisibleText text={summary} /></div> : null}
-                        {st.renderIn ? <RenderPanel d={st.renderIn} gate={key || undefined} args={st.arguments} />
+                        {own ? <RenderPanel d={own} gate={key || undefined} args={st.arguments} />
                             : (summary ? null : <div class="action-body dim">Run <b><VisibleText text={st.tool || ""} line /></b>{st.arguments && Object.keys(st.arguments).length ? <> with <VisibleText text={inlineJson(st.arguments)} form="json" line /></> : null}</div>)}
+                        {args}
                       </div>}
             {sheets.length
                 ? <div class="action-sheets"><IconWarn /><span>Grants this run access to {sheets.map((id, i) => <SheetChip key={i} id={id} />)} for the session.</span></div>

@@ -511,6 +511,9 @@ export interface ExportStep {
     elements?: number;
     /** Visualisation of the CALL, as the sidebar rendered it. Data, never code. */
     renderIn?: RenderDescriptor;
+    /** Present when `renderIn` is the page's own account of the call, in a shape with no `page` field: its `kind`,
+     *  `target` and `crossOrigin` are the page's word, and `arguments` is what the call was. */
+    renderInFrom?: "page";
     /** Visualisation of the RESULT. */
     renderOut?: RenderDescriptor;
     /** What was fed back into the model's context off the back of this step (a crop

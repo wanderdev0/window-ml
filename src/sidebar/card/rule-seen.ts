@@ -1,5 +1,6 @@
 // rule-seen.ts — which rules of a several-rule proposal the person was shown: what holds Accept back until each was.
 
+import { ownCard } from "../transcript/call-statement";
 import { signal } from "@preact/signals";
 import type { RenderDescriptor, RuleCard } from "../../contract";
 
@@ -11,9 +12,18 @@ export type DeckRule = { effect: string; source: string; note: string; card: Rul
  * a proposal with a rule that has no card of fields, whose line in the list could not say that it carries a warning.
  * @param d the call as the worker drew it
  */
-export function deckRules(d: RenderDescriptor | undefined): DeckRule[] | undefined {
+export function deckOf(d: RenderDescriptor | undefined): DeckRule[] | undefined {
     const rules = d?.type === "code" && Array.isArray(d.rules) ? d.rules : [];
     return rules.length > 1 && rules.every((r) => r?.card && typeof r.card === "object") ? rules as DeckRule[] : undefined;
+}
+
+/**
+ * The deck of a step's call, by its tool: only a policy tool's proposal has one, whatever another call's render holds.
+ * @param tool the step's tool name
+ * @param d the step's renderIn
+ */
+export function deckRules(tool: string | undefined, d: RenderDescriptor | undefined): DeckRule[] | undefined {
+    return deckOf(ownCard(tool, d));
 }
 
 /**
@@ -50,7 +60,7 @@ export function ruleShown(gate: string, d: RenderDescriptor, index: number): boo
  * without a deck, and without a `gate`, where the deck is not drawn either: every rule is then on screen at once.
  * @param gate the step the deck is drawn for
  */
-export function unseenRules(gate: string | undefined, d: RenderDescriptor | undefined): number {
-    const rules = gate ? deckRules(d) : undefined;
+export function unseenRules(gate: string | undefined, tool: string | undefined, d: RenderDescriptor | undefined): number {
+    const rules = gate ? deckRules(tool, d) : undefined;
     return rules ? rules.filter((_, i) => !ruleShown(gate!, d!, i)).length : 0;
 }

@@ -68,10 +68,10 @@ import { isRefusedPkgCard } from "../card/pkg-card-view";
 import { filesRuleAnswers } from "../card/files-rule-card-view";
 export { JsonNode, JtKey, jtPreview, type JsonSchemaNode } from "./json-tree";
 import { StepEditsRow } from "./step-edits-row";
-import { RenderPanel, OutputCell, SeenSplit, PlainOutput, StrippedInside, RanFor, RunningFor, StepCodeTools, hostsCodeTools, inLineMap, type CodeCtx } from "./render-panel";
+import { RenderPanel, OutputCell, SeenSplit, PlainOutput, StrippedInside, RanFor, RunningFor, StepCodeTools, hostsCodeTools, inLineMap, SaidAtGate, type CodeCtx } from "./render-panel";
 import { ReplyBubble } from "./reply";
 import { noteLiveAnswer } from "./streaming-md";
-import { CodeExplain, IntentSentence, codeOf, intentFor } from "./summaries";
+import { CodeExplain, IntentSentence, codeOf, intentFor, waitingIn } from "./summaries";
 import { groupTurns } from "../debug-reducer";
 import { EarlierInThread, tail } from "./transcript-window";
 import type { AgentTurnGroup } from "../debug-reducer";
@@ -452,7 +452,8 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     const saidTitle = typeof st.arguments?.[CALL_TITLE] === "string" ? String(st.arguments[CALL_TITLE]).trim() : "";
     const paramSchema = toolDef?.parameters as JsonSchemaNode | undefined;
     // Each slot renders from its own descriptor; the block falls back to raw when absent.
-    const inRender = st.renderIn;
+    // A step that waits for approval draws its In from the call's arguments (`waitingIn`); any other draws its render.
+    const inRender = st.pending && st.awaitingApproval ? waitingIn(st) : st.renderIn;
     const outRender = st.renderOut;
     const issues = st.argIssues?.length ? st.argIssues : null;
     // The DEEPEST user frame of a python traceback, or — for JS, which has no traceback to read — the line
@@ -481,8 +482,10 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     // This gate's answer handed back as not taken (a nested ask's is the ask card's to say): the controls come back.
     const refusal = hash && st.seq != null ? notTaken.get(stepKey(hash, st.seq)) : undefined;
     const handedBack = refusal?.ask ? undefined : refusal;
-    // What the call WANTS, deterministically, from the tool's own render — null for a tool that offers none.
-    const intent = (awaiting || fading) ? intentFor(st) : null;
+    // What the call WANTS, from its own arguments — null for a tool whose card the worker draws whole.
+    const stated = (awaiting || fading) ? intentFor(st) : null;
+    // A sentence that carries the facts of the call. Of another tool it says only that it runs, so its arguments unfurl.
+    const intent = stated?.tool === undefined ? stated : null;
     // A pending approval AUTO-UNFURLS the In so you review the call before deciding (no extra click).
     // So does being the step someone just navigated TO — from a lane block or an answer citation, both of
     // which say "open this step". Landing on a collapsed row that merely pulses is the promise half-kept:
@@ -573,7 +576,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     // `decided` clears `awaiting` in the same render, so the body unmounted in one tick and a card you had just
     // been reading became a one-line row with no motion between the two. You are not told where it went.
     const decide = (ok: boolean, persist = false, feedback?: string) => {
-        if (!mayAnswerNow(hash) || (ok && unseenRules(ruleGate, st.renderIn))) return;
+        if (!mayAnswerNow(hash) || (ok && unseenRules(ruleGate, st.tool, st.renderIn))) return;
         setDecided(true);
         // `fading` keeps the GATE CARD mounted for the same beat. It is the biggest thing on the step and it is
         // what you were looking at, so animating only the body left the card itself blinking out. A flag of its
@@ -719,21 +722,23 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                     {issues ? <div class="tt tt-row arg-issues"><IconWarn /><span>arg schema: <VisibleText text={issues.join("; ")} line /></span><span class="tt-pop wrap left" role="tooltip">The args don't match this tool's parameter schema.</span></div> : null}
                     {st.reused?.length ? <ReusedBlock reused={st.reused} /> : null}
                     {args || inRender
-                        ? <IoBlock label="In" args={st.arguments} tip="The arguments the model passed to this tool call."
-                            preview={<VisibleText text={inlineJson(args || {})} form="json" line />} render={inRender}
-                            /* WHERE IT BROKE, from the Out's traceback, marked on the In's code. The step is
-                               the only place that holds both halves — the two RenderDescriptors are rendered
-                               in separate blocks and neither can see the other. */
-                            failLine={failLine}
-                            ctx={codeCtx} toolsInHead={toolsInHead}
-                            failed={stepFailed}
-                            /* WHERE THE CELL PAUSED, while its approval waits (ask-card.tsx `pausedSites`), or a task it detached asks
-                               (task-ask-deck.tsx `taskPauseSites`): drawn on python_exec's code. */
-                            pause={[...pausedSites(st, hash ?? undefined, live), ...taskPauses]}
-                            /* WHERE THE DIALECT REFUSED IT, while the step waits for its answer: drawn as a stopped line is, and a step that was answered is stopped nowhere. */
-                            refusedAt={awaiting ? refusedPlaceOf(st.askWhy) : undefined}
-                            /* The names it takes from earlier scripts are not in its text, so they stand under it, in the raw view only. */
-                            raw={<><RawArgs args={args || {}} schema={paramSchema} />{st.usesNames?.length ? <RawArgs args={{ usesNames: st.usesNames }} /> : null}</>} rawText={rawArgsText(args || {})} />
+                        ? <SaidAtGate.Provider value={!!(gate && stated && !approvalWords(st.tool, st.renderIn))}>
+                            <IoBlock label="In" args={st.arguments} tip="The arguments the model passed to this tool call."
+                                preview={<VisibleText text={inlineJson(args || {})} form="json" line />} render={inRender}
+                                /* WHERE IT BROKE, from the Out's traceback, marked on the In's code. The step is
+                                   the only place that holds both halves — the two RenderDescriptors are rendered
+                                   in separate blocks and neither can see the other. */
+                                failLine={failLine}
+                                ctx={codeCtx} toolsInHead={toolsInHead}
+                                failed={stepFailed}
+                                /* WHERE THE CELL PAUSED, while its approval waits (ask-card.tsx `pausedSites`), or a task it detached asks
+                                   (task-ask-deck.tsx `taskPauseSites`): drawn on python_exec's code. */
+                                pause={[...pausedSites(st, hash ?? undefined, live), ...taskPauses]}
+                                /* WHERE THE DIALECT REFUSED IT, while the step waits for its answer: drawn as a stopped line is, and a step that was answered is stopped nowhere. */
+                                refusedAt={awaiting ? refusedPlaceOf(st.askWhy) : undefined}
+                                /* The names it takes from earlier scripts are not in its text, so they stand under it, in the raw view only. */
+                                raw={<><RawArgs args={args || {}} schema={paramSchema} />{st.usesNames?.length ? <RawArgs args={{ usesNames: st.usesNames }} /> : null}</>} rawText={rawArgsText(args || {})} />
+                        </SaidAtGate.Provider>
                         : null}
                     {/* THE PROGRAMS THIS STEP STARTED (`ml.sh`), between the code that started them and what it printed: it is the order
                         things happened in, and it folds and unfolds with the step. A call still WAITING on you stays outside
@@ -795,8 +800,8 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                         in — the rendered arguments are directly above either way. */}
                     {approvalWords(st.tool, st.renderIn)
                         ? <span class="appr-ask">{approvalWords(st.tool, st.renderIn)!.ask}</span>
-                        : intent
-                        ? <IntentSentence intent={intent} />
+                        : stated
+                        ? <IntentSentence intent={stated} />
                         : <span class="appr-ask">Approve running <b><VisibleText text={st.tool || ""} line /></b>?</span>}
                     {/* THE REQUEST STAYS, THE BUTTONS GO, when the runtime no longer holds this gate. `approval.answer`
                         does not refuse one it has forgotten — it resolves nothing and reports it — so the buttons sat
@@ -804,7 +809,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                         worth reading, so only the row is replaced. */}
                     {live && mayAnswer && acceptWait(ruleGate, st.tool, st.renderIn) ? <span class="appr-wait">{acceptWait(ruleGate, st.tool, st.renderIn)}</span> : null}
                     {live
-                        ? <AnswerScope session={hash}><ApprovalRow wait={!!unseenRules(ruleGate, st.renderIn)} tool={st.tool} render={st.renderIn} grants={!!showGrants} decide={decide} dismissOnly={isRefusedPkgCard(st.renderIn)} filesRule={filesRuleAnswers(st.renderIn)} /></AnswerScope>
+                        ? <AnswerScope session={hash}><ApprovalRow wait={!!unseenRules(ruleGate, st.tool, st.renderIn)} tool={st.tool} render={st.renderIn} grants={!!showGrants} decide={decide} dismissOnly={isRefusedPkgCard(st.tool, st.renderIn)} filesRule={filesRuleAnswers(st.tool, st.renderIn)} /></AnswerScope>
                         : <span class="appr-dead">This run ended before anyone answered, so there is nothing left to approve.</span>}
                     {handedBack ? <div class="card-cmp-err" role="status">{handedBack.text}</div> : null}
                 </div>

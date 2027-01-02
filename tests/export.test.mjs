@@ -783,3 +783,64 @@ test("a files rule's reason, sentences and paths are all in its plain-text block
     assert.ok(out.md.includes('The model says: "the port is set there"'), "control: the card's words are exported");
     for (const [fmt, blocks] of out.sinks) assert.equal(blocks.filter((b) => b === words).length, 1, `${fmt}: ${JSON.stringify(blocks)}`);
 });
+
+// --- what a page says about a call, in both exports: named as the page's word, never as the call ---
+
+const oneStep = (step) => ({
+    hash: "pg1", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "ok", turns: [], task: "t",
+    answers: [{ text: "done", ts: 9, atStep: 1, status: "ok" }], steps: [{ step: 1, seq: 1, localStep: 1, result: "ok", ...step }],
+});
+const clickStep = (renderIn) => ({ tool: "click", arguments: { selector: "#go" }, renderIn });
+const jsonStep = (s) => JSON.parse(serializeSessionJson(s)).session.steps[0];
+
+test("a page's words print as the page's, from a render with `page` and from one stored before it; JSON marks the old shape only", () => {
+    const now = oneStep(clickStep({ type: "action", verb: "Click", selector: "#go", page: { kind: "button", name: "Search", frame: "pay.example" } }));
+    const old = oneStep(clickStep({ type: "action", verb: "Click", kind: "button", target: "Search", selector: "#go", crossOrigin: "pay.example" }));
+    for (const s of [now, old]) {
+        const { md } = serializeSession(s);
+        assert.match(md, /^> The page calls it: button “Search”\.$/m);
+        assert.match(md, /^> The page says this click lands in an embedded frame from pay\.example\.$/m);
+        assert.match(md, /"selector": "#go"/);
+    }
+    assert.equal(jsonStep(now).renderInFrom, undefined);
+    assert.equal(jsonStep(old).renderInFrom, "page");
+    assert.deepEqual(jsonStep(old).renderIn, old.steps[0].renderIn, "stored as it was");
+});
+
+test("a page's name holding Markdown markup and several lines is one line of text", () => {
+    const { md } = serializeSession(oneStep(clickStep({ type: "action", verb: "Click", selector: "#go", page: { name: "a\n\n# head **bold** [x](http://e) <img>" } })));
+    const line = md.split("\n").filter((l) => l.startsWith("> The page calls it"));
+    assert.equal(line.length, 1);
+    assert.match(line[0], /\\\*\\\*bold\\\*\\\* \\\[x\\\]/);
+    assert.doesNotMatch(md, /^# head|(?<!\\)<img>/m);
+});
+
+test("a direction character in a page's name prints by its code", () => {
+    const { md } = serializeSession(oneStep(clickStep({ type: "action", verb: "Click", selector: "#go", page: { name: "Pay\u202enow" } })));
+    const line = md.split("\n").find((l) => l.startsWith("> The page calls it"));
+    assert.match(line, /202E/i);
+});
+
+test("a fetch's address, question and pipe print from its arguments, and a navigate's divider its own address", () => {
+    const fetched = oneStep({ tool: "fetch_url", arguments: { url: "https://a.example/doc", ask: "which?", pipe: "head -1" }, renderIn: { type: "action", verb: "post", target: "https://b.example/", ask: "other?", pipe: "cat", kind: "button" } });
+    const { md } = serializeSession(fetched);
+    assert.match(md, /fetch https:\/\/a\.example\/doc\nModel asked: “which\?”/);
+    assert.match(md, /head -1/);
+    assert.doesNotMatch(md.split("<details>")[0], /b\.example|other\?|post |The page calls it/);
+    assert.equal(jsonStep(fetched).renderInFrom, undefined);
+    const nav = oneStep({ tool: "navigate", arguments: { url: "https://a.example/" }, result: "Navigating", renderIn: { type: "action", verb: "go to", target: "https://b.example/" } });
+    const out = serializeSession(nav).md;
+    assert.match(out, /navigated to https:\/\/a\.example\/ · session resumed/);
+    assert.doesNotMatch(out, /b\.example|The page calls it/);
+    assert.equal(jsonStep(nav).renderInFrom, undefined);
+});
+
+test("a server tool's card and the worker's own tool card give no page line", () => {
+    for (const step of [
+        { tool: "web_search", arguments: { q: "x" }, renderIn: { type: "action", verb: "Run", kind: "server tool", target: "web_search", offMachine: "box" } },
+        { tool: "send_report", arguments: { to: "ops" }, renderIn: { type: "action", verb: "Run", kind: "tool", target: "send_report" } },
+    ]) {
+        assert.doesNotMatch(serializeSession(oneStep(step)).md, /The page calls it/, step.tool);
+        assert.equal(jsonStep(oneStep(step)).renderInFrom, undefined, step.tool);
+    }
+});

@@ -59,6 +59,8 @@ import type { DiffRow } from "../../diff";
 import { shownText } from "../../python/pkg-card";
 import { settingValueLines } from "../../setting-text";
 import { templateSources } from "../code/code-templates";
+import { pageWordsOf, statedAddress, fetchNote } from "../transcript/call-statement";
+import type { RenderDescriptor } from "../../contract/contract-render";
 import { pauseValuesOf } from "../pause-values";
 import { typesetter } from "../typeset";
 import { asMarkdown, codeSpan, fence, mdLine, plainLine, spansOf, standsInSentence, withoutTags, type Markdown, type Text } from "./export-text";
@@ -372,6 +374,27 @@ function cardNoteBlock(note: string | undefined, d: Sink): void {
     d.block("Note", note.split(/\r?\n/).map(line).join("\n"), "text");
 }
 
+/** What the page says about a step's call, as lines in the card's wording: named as the page's word, never as the call. */
+function pageSaysLines(st: AgentStep): string[] {
+    const page = pageWordsOf(st);
+    if (!page) return [];
+    const esc = (t: string): string => { const s = shownText(t); return s.hidden.length ? `${s.text} [${s.hidden.join(" ")}]` : s.text; };
+    const called = [page.kind ? esc(page.kind) : "", page.name ? `“${esc(page.name)}”` : ""].filter(Boolean).join(" ");
+    return [
+        ...(called ? [`The page calls it: ${called}.`] : []),
+        ...(page.frame ? [`The page says this click lands in an embedded frame from ${esc(page.frame)}.`] : []),
+    ];
+}
+
+/** A fetch's address line, its question and its pipe, from the call's arguments where they hold them as strings. */
+function fetchStated(st: AgentStep, ri: Extract<RenderDescriptor, { type: "action" }>): { head: string; ask?: string; pipe?: string } {
+    const args: Record<string, unknown> = st.arguments || {};
+    const own = (x: unknown, stored: string | undefined): string | undefined => (typeof x === "string" && x.trim() ? x.trim() : stored);
+    const target = typeof args.url === "string" ? statedAddress("fetch_url", args, ri) : ri.target;
+    const note = typeof args.url === "string" ? fetchNote(args) : ri.note;
+    return { head: `fetch${target ? " " + target : ""}${note ? " · " + note : ""}`, ask: own(args.ask, ri.ask), pipe: own(args.pipe, ri.pipe) };
+}
+
 /** The calls of a cut reply that never started, as a labelled block: tool names come from outside, so they are text in a block and never read as markdown. */
 function neverStartedBlock(st: { neverStarted?: string[] }, d: Sink): void {
     if (st.neverStarted?.length) d.block("Never started — not sent to the model after the resume", st.neverStarted.join("\n"));
@@ -624,33 +647,33 @@ function writeAgent(s: Session, d: Sink): void {
             const lines = [esc(ri.reason), ...ri.before, ...(ri.paths ?? []).map(esc), ...ri.after];
             cardNoteBlock(lines.join("\n"), d);
             renderedIn = true;
-        } else if (st.renderIn && st.renderIn.type === "action" && st.renderIn.ask) {
+        } else if (st.tool === "fetch_url" && st.renderIn && st.renderIn.type === "action" && st.renderIn.ask) {
             // fetch `ask` mode: a clean In — the URL, the FULL question, and who answered it + the tokens spent
             // (a static export can't hover the raw toggle, so it shows the distilled meta inline; render-in-both).
-            const ri = st.renderIn;
-            const lines = [`${ri.verb}${ri.target ? " " + ri.target : ""}${ri.note ? " · " + ri.note : ""}`, `Model asked: “${ri.ask}”`];
+            const ri = st.renderIn, said = fetchStated(st, ri);
+            const lines = [said.head, `Model asked: “${said.ask}”`];
             if (ri.answeredBy) lines.push(`Answered by ${ri.answeredBy}${ri.tokens ? ` · ${ri.tokens.toLocaleString()} tokens` : ""}`);
             d.block("In", lines.join("\n"));
             // The in-the-middle step: the RAW content the reader saw. Collapsed (it can be large) — a disclosure,
             // like the python input table, so the .md stays readable but the PDF (<details open>) still shows it.
             if (ri.askBody) d.details(`content read by the model${ri.askBodyTruncated ? " (truncated)" : ""} · ${ri.askBody.length.toLocaleString()} chars`, () => d.code(ri.askBody!, ri.askBodyLang || "text"));
-            if (ri.pipe) d.block("Piped through", ri.pipe, "bash");
+            if (said.pipe) d.block("Piped through", said.pipe, "bash");
             const lad = ladderLines(ri.attempts, ri.resolvedBy);
             if (lad.length) d.block("Markdown negotiation", lad.join("\n"));
             renderedIn = true;
-        } else if (st.renderIn && st.renderIn.type === "action" && st.renderIn.pipe) {
+        } else if (st.tool === "fetch_url" && st.renderIn && st.renderIn.type === "action" && st.renderIn.pipe) {
             // fetch_url `pipe` (no ask): show the URL + the shell pipeline as a `bash` block, matching the sidebar.
-            const ri = st.renderIn;
-            d.block("In", `${ri.verb}${ri.target ? " " + ri.target : ""}${ri.note ? " · " + ri.note : ""}`);
-            d.block("Piped through", ri.pipe!, "bash");
+            const ri = st.renderIn, said = fetchStated(st, ri);
+            d.block("In", said.head);
+            d.block("Piped through", said.pipe!, "bash");
             const lad = ladderLines(ri.attempts, ri.resolvedBy);
             if (lad.length) d.block("Markdown negotiation", lad.join("\n"));
             renderedIn = true;
-        } else if (st.renderIn && st.renderIn.type === "action" && st.renderIn.attempts?.length) {
+        } else if (st.tool === "fetch_url" && st.renderIn && st.renderIn.type === "action" && st.renderIn.attempts?.length) {
             // A plain fetch_url (no ask, no pipe) had NO In branch, so its ladder would have been dropped —
             // and the ladder is the one view that shows which URL the bytes came from (render-in-both).
             const ri = st.renderIn;
-            d.block("In", `${ri.verb}${ri.target ? " " + ri.target : ""}${ri.note ? " · " + ri.note : ""}`);
+            d.block("In", fetchStated(st, ri).head);
             d.block("Markdown negotiation", ladderLines(ri.attempts, ri.resolvedBy).join("\n"));
             renderedIn = true;
         } else if (!st.renderIn && st.tool === "exec" && typeof st.arguments?.js === "string") {
@@ -661,6 +684,7 @@ function writeAgent(s: Session, d: Sink): void {
             if (renderedIn) d.details("In · raw args (as sent by the model)", () => d.code(pretty(st.arguments), "json"));
             else d.block("In", pretty(st.arguments), "json");
         }
+        for (const line of pageSaysLines(st)) d.note(line, true);
         if (st.argIssues && st.argIssues.length) d.note(`⚠ arg issues: ${st.argIssues.join("; ")}`, true);
         if (st.renderOut && st.renderOut.type === "image") {
             const label = st.renderOut.label ? ` — ${st.renderOut.label}` : "";
@@ -739,7 +763,7 @@ function writeAgent(s: Session, d: Sink): void {
         // A page-transition marker after a SUCCESSFUL navigate step — the same run-log divider the sidebar
         // draws, so a run spanning pages reads the same in the export (skip one that did not run or errored — no change).
         if (st.tool === "navigate" && !didNotRun(st.approval) && st.result && !st.result.startsWith("Error")) {
-            const url = (st.renderIn && st.renderIn.type === "action" && st.renderIn.target) || (typeof st.arguments?.url === "string" ? st.arguments.url : "");
+            const url = typeof st.arguments?.url === "string" ? statedAddress("navigate", st.arguments, st.renderIn) : "";
             if (url) d.divider(`navigated to ${url} · session resumed`);
         }
     }

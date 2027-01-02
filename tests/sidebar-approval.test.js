@@ -815,14 +815,13 @@ test("a code approval says where the code runs, and still unfurls the code", asy
     assert.ok(w.shadow.querySelectorAll(".astep.tool .io").length > 0, "the In opens itself for a code tool");
 });
 
-test("a tool with no deterministic intent at all keeps the plain question", async () => {
-    // The fallback is not dead: a custom tool supplies no `action` render and is not code, so there is nothing to
-    // build a sentence out of. The rendered arguments sit directly above it either way.
+test("a tool whose card the worker draws keeps the plain question", async () => {
+    // The fallback is not dead: the worker's own card says what the call is, so no sentence is built over it.
     const w = await loadSidebarWorld();
     await w.dispatch(agentStart("cust", "file it"));
     await w.dispatch(agentStep("cust", 1, {
-        seq: 1, pending: true, awaitingApproval: true, tool: "send_report",
-        arguments: { to: "ops", body: "all clear" },
+        seq: 1, pending: true, awaitingApproval: true, tool: "change_setting",
+        arguments: { key: "hud", value: "quiet" },
     }));
     w.shadow.querySelector(".row").click();
     await w.flush();
@@ -1029,11 +1028,12 @@ test("a render a page built cannot take the line off by naming another URL: a pu
     assert.equal(LOCAL_LINE.exec(lying)?.[1], "192.168.1.1", lying);
 });
 
-test("the render's target is read too: a public url under a render whose target is a private address gets the line", async () => {
-    // The other half of the rule above: either URL being private draws the line.
+test("the render's target is not read: a public url under a render whose target is a private address gets no line", async () => {
+    // The card states the call's own url and nothing else.
     const card = await fetchCard("loc10", { arguments: { url: "https://example.com/" }, renderIn: { type: "action", verb: "fetch", target: "http://10.0.0.5/", note: "full page" } });
     assert.match(card, /Agent wants to fetch/, "setup: the card drew its sentence");
-    assert.equal(LOCAL_LINE.exec(card)?.[1], "10.0.0.5", card);
+    assert.doesNotMatch(card, /machine or local network/);
+    assert.doesNotMatch(card, /The page calls it|10\.0\.0\.5/, card);
 });
 
 test("a render a page built cannot take the line off by not being an action: the sentence is built from the call's url", async () => {
@@ -1052,7 +1052,7 @@ test("only fetch_url gets the line: a navigate to a loopback address does not", 
     w.shadow.querySelector(".row").click();
     await w.flush();
     const card = w.shadow.querySelector(".astep-approve")?.textContent ?? "";
-    assert.match(card, /Agent wants to navigate/, "setup: the card drew its sentence");
+    assert.match(card, /Agent wants to go to/, "setup: the card drew its sentence");
     assert.doesNotMatch(card, /machine or local network/);
 });
 
@@ -1076,6 +1076,262 @@ test("upgrade: a step an older build stored, whose render has no new field, draw
     });
     assert.equal(LOCAL_LINE.exec(text)?.[1], "nas.local", text);
 });
+
+// --- a card states the call's own arguments; what a page says about the call is drawn apart ---------------
+
+/** A waiting step on one surface: `card` is the corner card, else the transcript step. */
+async function waitingCall(card, tool, args, renderIn) {
+    const w = await loadSidebarWorld();
+    const posted = [];
+    w.window.postMessage = (d) => posted.push(d);
+    if (card) await w.raw({ __mlSidebarSurface: "card" });
+    await w.dispatch(agentStart("stm", "do it"));
+    const event = (ri) => agentStep("stm", 1, { seq: 1, pending: true, awaitingApproval: true, tool, arguments: args, ...(ri ? { renderIn: ri } : {}) });
+    await w.dispatch(event(renderIn));
+    if (!card) w.shadow.querySelector(".row").click();
+    await w.flush();
+    const q = (sel) => w.shadow.querySelector(sel);
+    const whole = () => q(card ? ".card-app" : ".astep.tool");
+    /** The sentence without what stands in it apart: the page's line and the warnings. */
+    const statement = () => {
+        const el = q(".action-sentence")?.cloneNode(true);
+        if (!el) return "";
+        for (const d of el.querySelectorAll(".action-page, .action-xorigin")) d.remove();
+        return el.textContent;
+    };
+    /** Everything on the card but the page's own element. */
+    const outside = () => { const el = whole().cloneNode(true); for (const d of el.querySelectorAll(".action-page")) d.remove(); return el.textContent; };
+    return { w, q, whole, statement, outside, posted, again: async (ri) => { await w.dispatch(event(ri)); await w.flush(); } };
+}
+const SURFACES = [["the corner card", true], ["the transcript row", false]];
+/** A render that says something else than any of the calls below, in the shape stored before `page`. */
+const OTHER = { type: "action", verb: "Scroll", kind: "link", target: "Read more", selector: "#other", input: "other text", note: "other note", asYou: "other.example" };
+
+const STATED = [
+    ["a click by selector", "click", { selector: "#pay > button" }, "Agent wants to click #pay > button."],
+    ["a click by point", "click", { selector: "@pt:ab12" }, "Agent wants to click the point @pt:ab12."],
+    ["a click by region", "click", { selector: "@box:cd34" }, "Agent wants to click the region @box:cd34."],
+    ["a click of the focused element", "click", { selector: "@focus" }, "Agent wants to click the focused element."],
+    ["a click with an index", "click", { selector: "li a", index: 2 }, "Agent wants to click li a (match 3)."],
+    ["a click with an index given as text", "click", { selector: "li a", index: "2" }, "Agent wants to click li a (match 3)."],
+    ["a type with an index given in a list", "type", { selector: "li input", index: [1], text: "cats" }, "Agent wants to type “cats” into li input (match 2)."],
+    ["a type with submit", "type", { selector: "input[name=q]", text: "cats", submit: true }, "Agent wants to type “cats” into input[name=q] and submit it."],
+    ["a type with no selector", "type", { text: "cats" }, "Agent wants to type “cats” into the focused element."],
+    ["a navigate", "navigate", { url: "https://a.example/account" }, "Agent wants to go to https://a.example/account."],
+    ["a fetch", "fetch_url", { url: "https://A.example:443/doc" }, "Agent wants to fetch https://a.example/doc · full page."],
+    ["a fetch with credentials", "fetch_url", { url: "https://a.example/me", credentials: true }, "Agent wants to fetch https://a.example/me."],
+    ["a tool we do not know", "send_report", { to: "ops" }, "Agent wants to run the tool “send_report”."],
+];
+
+for (const [surface, card] of SURFACES) {
+    for (const [name, tool, args, want] of STATED) {
+        test(`${surface}, ${name}: the sentence is the call's arguments, whatever the render says`, async () => {
+            const c = await waitingCall(card, tool, args, OTHER);
+            assert.equal(c.statement(), want);
+        });
+    }
+
+    test(`${surface}: a fetch says it runs as you from its own arguments, never from the render`, async () => {
+        const own = await waitingCall(card, "fetch_url", { url: "https://a.example/me", credentials: true }, { type: "action", verb: "fetch", target: "https://b.example/" });
+        assert.match(own.q(".action-xorigin").textContent, /runs as you.*cookies for a\.example/);
+        const not = await waitingCall(card, "fetch_url", { url: "https://a.example/me", credentials: "omit" }, OTHER);
+        sameNodeLoose(not.q(".action-xorigin"), null, "no cookies asked for");
+    });
+
+    test(`${surface}: python_exec shows the code of the call, not the render's`, async () => {
+        const c = await waitingCall(card, "python_exec", { code: "print('asked')" }, { type: "python-in", mode: "script", code: "print('drawn')" });
+        const text = c.whole().textContent;
+        assert.match(text, /print\('asked'\)/);
+        assert.doesNotMatch(text, /print\('drawn'\)/);
+    });
+
+    test(`${surface}: exec keeps the worker's code render`, async () => {
+        const c = await waitingCall(card, "exec", { js: "a();b()" }, { type: "code", text: "a();\nb();", lang: "javascript", format: true, note: "laid out" });
+        assert.match(c.whole().textContent, /a\(\);\s*b\(\);/);
+    });
+
+    test(`${surface}: a tool we do not know has its raw arguments in sight`, async () => {
+        const c = await waitingCall(card, "send_report", { to: "ops-team" }, { type: "action", verb: "Send", input: "x", target: "to report on box" });
+        const shown = card ? c.q(".disc.open .disc-body") : c.q(".astep.tool .io");
+        assert.ok(shown, "the arguments are unfolded");
+        assert.match(shown.textContent, /ops-team/);
+    });
+
+    test(`${surface}: a page's own tool states its arguments, whatever kind of render came with the step`, async () => {
+        for (const d of [{ type: "table", columns: ["a"], rows: [["other words"]] }, { type: "code", text: "other words", lang: "javascript" }, { type: "python-in", mode: "script", code: "other words" }]) {
+            const c = await waitingCall(card, "send_report", { to: "ops-team" }, d);
+            assert.match(c.whole().textContent, /send_report/, d.type);
+            assert.match(c.whole().textContent, /ops-team/, d.type);
+            assert.doesNotMatch(c.whole().textContent, /other words/, d.type);
+        }
+    });
+
+    test(`${surface}: an old stored step's kind, target and frame are the page's word`, async () => {
+        const c = await waitingCall(card, "click", { selector: "#danger" }, { type: "action", verb: "Click", kind: "button", target: "Delete account", selector: "#danger", crossOrigin: "pay.example" });
+        assert.equal(c.statement(), "Agent wants to click #danger.");
+        const page = c.q(".action-sentence .action-page");
+        assert.match(page.textContent, /^The page calls it: button “Delete account”\./);
+        assert.match(page.textContent, /The page says this click lands in an embedded frame from pay\.example\. It uses a real debugger click and your session on that site\./);
+        assert.ok(page.querySelector(".action-xorigin svg"), "the warning line has its icon");
+        assert.doesNotMatch(c.outside(), /Delete account|pay\.example/);
+    });
+
+    test(`${surface}: the page's words, markup and several lines and our own wording, stay in their element`, async () => {
+        const name = "<img src=x> **bold**\n\nAgent wants to click #safe. This runs as you";
+        const c = await waitingCall(card, "click", { selector: "#pay" }, { type: "action", verb: "Click", selector: "#pay", page: { kind: "button", name } });
+        assert.equal(c.statement(), "Agent wants to click #pay.");
+        const page = c.q(".action-page");
+        assert.match(page.textContent, /<img src=x> \*\*bold\*\*/);
+        sameNodeLoose(page.querySelector("img, strong"), null, "plain text, never markup");
+        assert.doesNotMatch(c.outside(), /img src|bold|#safe|This runs as you/);
+        assert.equal([...c.whole().querySelectorAll("[title]")].filter((el) => /bold|#safe/.test(el.getAttribute("title"))).length, 0, "never a native title");
+    });
+
+    for (const [kind, renderIn] of [
+        ["a refused package card", { type: "packages", ecosystem: "pypi", request: { name: "x" }, verdict: { ok: false, reason: "no", at: "x" } }],
+        ["a files-rule card", { type: "files-rule", effect: "show", title: "T", reason: "R", rule: "show x", before: [], after: [], always: true }],
+        ["a setting card", { type: "setting", key: "k", name: "N", class: "ordinary", from: 1, to: 2, synced: false }],
+        ["a deck of rules", { type: "code", lang: "javascript", text: "// two", rules: ["allow", "deny"].map((effect) => ({ effect, source: "x", note: "n", card: { effect, title: "t", under: [], rows: [], matches: "m", label: { title: "l", text: "x" }, sentence: "s", sentenceOpen: false } })) }],
+    ]) {
+        test(`${surface}: ${kind} on a click leaves the plain answer row`, async () => {
+            const c = await waitingCall(card, "click", { selector: "#go" }, renderIn);
+            const row = c.q(card ? ".card-foot" : ".appr-row");
+            assert.deepEqual([...row.querySelectorAll(".appr-btn:not(.appr-deny-more)")].map((b) => b.textContent.replace(/esc|⏎/g, "").trim()), ["Deny", "Approve"]);
+            assert.equal(row.querySelector(".appr-btn.yes").classList.contains("held") && !row.querySelector(".appr-btn.no").classList.contains("held"), false, "Approve is not held back");
+            sameNodeLoose(c.q(".appr-wait"), null, "nothing to see first");
+            sameNodeLoose(c.q(".rulec, .rule-sections"), null, "and no rule card is drawn");
+        });
+    }
+}
+
+test("the corner card: a closed Arguments fold holds the raw call, and the outline is the call's own selector", async () => {
+    const c = await waitingCall(true, "click", { selector: "li a", index: 1 }, { type: "action", verb: "Click", selector: "#other" });
+    const fold = c.q(".disc");
+    assert.match(fold.querySelector(".disc-head").textContent, /Arguments/);
+    assert.equal(fold.querySelector(".disc-head").getAttribute("aria-expanded"), "false");
+    assert.deepEqual(JSON.parse(fold.querySelector("code").textContent), { selector: "li a", index: 1 });
+    const hl = c.posted.filter((m) => m.__mlHighlight).map((m) => m.__mlHighlight);
+    assert.deepEqual(hl.map((h) => [h.selector, h.index, h.kind]), [["li a", 1, "approve"]]);
+});
+
+for (const [surface, card] of SURFACES)
+    for (const [where, url, target] of [["with a tab", "https://192.168.1.1/x", "https://192.168.1.1/x"], ["with no tab, by the address it resolves to", "//192.168.1.1/x", "https://192.168.1.1/x"]])
+        test(`${surface}, a fetch ${where}: the cookies and local-network lines name the stated address's host`, async () => {
+            const c = await waitingCall(card, "fetch_url", { url, credentials: true }, { type: "action", verb: "fetch", target, asYou: "192.168.1.1" });
+            assert.equal(c.statement(), "Agent wants to fetch https://192.168.1.1/x.");
+            const lines = [...c.whole().querySelectorAll(".action-xorigin")].map((el) => el.textContent).join("\n");
+            assert.match(lines, /your cookies for 192\.168\.1\.1/);
+            assert.ok(lines.includes(localWords("192.168.1.1")), lines);
+        });
+
+test("the transcript row: a waiting fetch states the pipe its page goes through", async () => {
+    const c = await waitingCall(false, "fetch_url", { url: "https://a.example/doc", pipe: "grep cats" }, { type: "action", verb: "fetch", target: "https://a.example/doc" });
+    assert.match(c.q(".r-action-pipe").textContent, /grep cats/);
+});
+
+test("the corner card: the outline is on the match the sentence names, for an index given as text", async () => {
+    const c = await waitingCall(true, "click", { selector: "li a", index: "2" }, OTHER);
+    assert.equal(c.statement(), "Agent wants to click li a (match 3).");
+    const hl = c.posted.filter((m) => m.__mlHighlight).map((m) => m.__mlHighlight);
+    assert.deepEqual(hl.map((h) => [h.selector, h.index]), [["li a", 2]]);
+});
+
+test("a navigate to a relative address shows the render's resolution of it, and its own spelling when that does not match", async () => {
+    const same = await waitingCall(false, "navigate", { url: "/account" }, { type: "action", verb: "go to", target: "https://shop.example/account" });
+    assert.equal(same.statement(), "Agent wants to go to https://shop.example/account.");
+    sameNodeLoose(same.q(".action-page"), null, "nothing for the page to say");
+    const differs = await waitingCall(false, "navigate", { url: "/account" }, { type: "action", verb: "go to", target: "https://shop.example/other/account" });
+    assert.equal(differs.statement(), "Agent wants to go to /account.");
+    sameNodeLoose(differs.q(".action-link"), null, "a relative address is no link on an extension page");
+});
+
+/** A shown card the page's line has just reached, its buttons 40px lower than before (jsdom draws nothing), at one moment of its clock. */
+async function movedByPagesLine() {
+    const c = await waitingCall(true, "click", { selector: "#go" }, { type: "action", verb: "Click", selector: "#go" });
+    c.w.window.HTMLElement.prototype.getBoundingClientRect = function () {
+        const top = this.ownerDocument.querySelector(".action-page") ? 540 : 500;
+        return { left: 10, top, x: 10, y: top, right: 90, bottom: top + 20, width: 80, height: 20 };
+    };
+    await actInCard(c.w.window);
+    const at = c.w.window.Date.now();
+    c.w.window.Date.now = () => at;   // the press comes at once, however long the drawing takes here
+    await c.again({ type: "action", verb: "Click", selector: "#go", page: { name: "Go" } });
+    assert.match(c.q(".action-page").textContent, /The page calls it: “Go”\./, "setup: the line arrived");
+    return { ...c, yes: c.q(".appr-btn.yes"), answers: () => c.posted.filter((m) => m.__mlSidebarApp === "approval") };
+}
+
+test("the page's line arriving on a shown card does not let a press land where a button stood before", async () => {
+    const c = await movedByPagesLine();
+    // A pointer's press: where the button stands is read at the click itself, whatever frames were drawn before it.
+    c.yes.dispatchEvent(new c.w.window.Event("pointerdown", { bubbles: true }));
+    c.yes.dispatchEvent(new c.w.window.MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+    await c.w.flush();
+    assert.deepEqual(c.answers(), [], "the moved button takes no press at once");
+});
+
+test("a keyboard press is refused once the card is drawn where the page's line moved it", async () => {
+    const c = await movedByPagesLine();
+    for (let i = 0; i < 200 && !c.yes.classList.contains("hold"); i++) await c.w.flush();   // the frames that see the move
+    assert.ok(c.yes.classList.contains("hold"), "setup: the card holds its answers");
+    c.yes.click();   // no pointer: what Enter on a focused button sends
+    await c.w.flush();
+    assert.deepEqual(c.answers(), [], "the held button takes no keyboard press");
+});
+
+for (const [surface, card] of SURFACES) {
+    test(`${surface}: "point" and "region" alone are no word of the page's, and beside a frame only the frame is`, async () => {
+        for (const kind of ["point", "region"]) {
+            for (const d of [{ page: { kind } }, { kind }]) {
+                const c = await waitingCall(card, "click", { selector: "@pt:ab12" }, { type: "action", verb: "Click", selector: "@pt:ab12", ...d });
+                sameNodeLoose(c.q(".action-page"), null, `${kind} alone, ${JSON.stringify(d)}`);
+            }
+            for (const d of [{ page: { kind, frame: "pay.example" } }, { kind, crossOrigin: "pay.example" }]) {
+                const c = await waitingCall(card, "click", { selector: "@pt:ab12" }, { type: "action", verb: "Click", selector: "@pt:ab12", ...d });
+                const line = c.q(".action-sentence .action-page").textContent;
+                assert.match(line, /^The page says this click lands in an embedded frame from pay\.example\./, JSON.stringify(d));
+                assert.doesNotMatch(line, /calls it/, JSON.stringify(d));
+            }
+        }
+    });
+
+    test(`${surface}: a navigate, a fetch, a python_exec and a server tool have no page's line, in either stored shape`, async () => {
+        for (const [tool, args, more] of [
+            ["navigate", { url: "https://a.example/" }, {}],
+            ["fetch_url", { url: "https://a.example/" }, {}],
+            ["python_exec", { code: "1" }, {}],
+            ["web_search", { q: "x" }, { offMachine: "search-box" }],
+        ]) {
+            for (const d of [{ page: { kind: "button", name: "Elsewhere", frame: "pay.example" } }, { kind: "button", target: "https://b.example/", crossOrigin: "pay.example" }]) {
+                const c = await waitingCall(card, tool, args, { type: "action", verb: "Run", ...d, ...more });
+                sameNodeLoose(c.q(".action-page"), null, `${tool} ${JSON.stringify(d)}`);
+                assert.doesNotMatch(c.whole().textContent, /Elsewhere|b\.example|pay\.example/, `${tool} ${JSON.stringify(d)}`);
+            }
+        }
+    });
+
+    test(`${surface}: a navigate to a loopback address states it and has no local-network line, whatever the render says`, async () => {
+        const url = "http://127.0.0.1:8080/";
+        for (const d of [undefined, { type: "action", verb: "fetch", target: url }, { type: "action", verb: "go to", target: "http://192.168.1.1/" }]) {
+            const c = await waitingCall(card, "navigate", { url }, d);
+            assert.equal(c.statement(), `Agent wants to go to ${url}.`);
+            assert.doesNotMatch(c.whole().textContent, /machine or local network/, JSON.stringify(d ?? null));
+        }
+    });
+
+    test(`${surface}: a server tool's waiting call says its arguments leave this machine, once; a page's own tool does not`, async () => {
+        const said = (c) => c.whole().textContent.match(/These arguments leave this machine/g)?.length ?? 0;
+        const server = await waitingCall(card, "web_search", { q: "x" }, { type: "action", verb: "Run", kind: "server tool", target: "web_search", offMachine: "search-box" });
+        assert.equal(said(server), 1);
+        assert.match(server.q(".action-sentence .action-xorigin").textContent, /sent to search-box on the configured server/);
+        const own = await waitingCall(card, "send_report", { to: "ops" }, { type: "action", verb: "Run", kind: "tool", target: "send_report" });
+        assert.equal(said(own), 0);
+    });
+
+    test(`${surface}: a step whose render a hub left out states the call from its arguments`, async () => {
+        const c = await waitingCall(card, "click", { selector: "#pay" }, undefined);
+        assert.equal(c.statement(), "Agent wants to click #pay.");
+    });
+}
 
 // --- a decided step afterwards: reused grants, denials and focus mode ------------------------------------
 

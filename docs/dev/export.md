@@ -299,6 +299,10 @@ model)", then a sentence that the result was not waited for, then the model's te
 accepts more, so `x-schemaVersion` stays 1. Where output was skipped because it came too fast, the 6,144 characters after
 the gap are not kept, as in a task's output, and the gap line counts them. `tests/stopped-call-step.test.mjs`.
 
+**Schema widening, 2027-01-01 (no version bump).** `ExportStep.renderInFrom` (`"page"`) is new and optional: the step's `renderIn` holds what the page said about the call in the fields used before `page`.
+
+**A step's render and its arguments.** An export prints a step's render as stored, with the call's raw arguments beside it.
+
 **Schema widening, 2027-01-01 (no version bump).** `ExportStep.approval` takes a new value, `refused`: the call did not
 run and no person's Deny decided it (a policy, an unattended run, or the extension itself); `denied` is a person's or the
 approvals channel's answer. The Markdown/PDF export writes `refused (not by the user)`. In a run stored before, a refusal
