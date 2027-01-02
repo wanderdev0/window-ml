@@ -4,7 +4,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { IDBFactory } from "fake-indexeddb";
-import { AgentFiles, PYTHON_STATE } from "../src/session/agent-files.ts";
+import { AgentFiles } from "../src/session/agent-files.ts";
 import { SnapshotStore } from "../src/python/snapshot-host.ts";
 import { SnapshotRuns, restoredLine } from "../src/python/snapshot-runs.ts";
 
@@ -34,9 +34,9 @@ test("the next worker gets the state, its marks before anything is posted, and t
     doc.marks = { outside: true, bridged: true };
     await save();   // the write is still going
     posts = [];
-    assert.deepEqual(await before(), { at: 0, clean: true, cells: 0 });
+    assert.deepEqual(await before(), { at: 0, clean: true, cells: 0, bridged: true });
     assert.deepEqual(posts, ["marks", "restore"]);
-    assert.deepEqual(doc.set, { outside: true, bridged: true });
+    assert.deepEqual(doc.set, { outside: true, bridged: true, libraries: false });
     assert.deepEqual(notes, []);
 });
 
@@ -54,15 +54,15 @@ test("cells after the save are counted, a refused try is not, and a document tha
     for (let i = 0; i < 3; i++) await runs.cell("r");
     runs.uncount("r");
     doc.started = false;
-    assert.deepEqual(await before(), { at: 0, clean: false, cells: 2 });
+    assert.deepEqual(await before(), { at: 0, clean: false, cells: 2, bridged: false });
     open();
-    assert.deepEqual(await before(), { at: 0, clean: false, cells: null });
+    assert.deepEqual(await before(), { at: 0, clean: false, cells: null, bridged: false });
 });
 
 // --- nothing restored ---
 
 test("with the setting off an image found is deleted, with a record, and nothing is posted", async () => {
-    await save(); await runs.forget("none");
+    await save();
     posts = [];
     assert.equal(await before({ ...WISH, on: false }), null);
     assert.deepEqual([posts, notes, await there()], [[], [["snapshot-refused", "setting-off"]], false]);
@@ -100,6 +100,17 @@ test("a wheel of the image that cannot be read refuses it before a worker is sta
     assert.deepEqual([posts, notes], [[], [["snapshot-refused", "loads"]]]);
 });
 
+test("a library removed while the restore waited refuses an image that holds one, and no other", async () => {
+    const lib = { kind: "library", name: "l", sha256: "1", names: ["f"] }, libraries = [{ name: "l", sha256: "1", names: ["f"], source: "" }];
+    answer = { ok: true, saved: { image: image([lib]), packed: new Blob(["x"]) } };
+    (await runs.take("r"))();
+    posts = [];
+    assert.equal(await before({ ...WISH, libraries, stale: () => true }), null);
+    assert.deepEqual([posts, notes], [[], [["snapshot-refused", "loads"]]]);
+    await save();
+    assert.ok(await before({ ...WISH, stale: () => true }));
+});
+
 // --- nothing saved ---
 
 test("a worker that gives no image leaves the one before it, with a record unless a cell came", async () => {
@@ -113,8 +124,7 @@ test("a worker that gives no image leaves the one before it, with a record unles
 
 test("a session that goes away during the write leaves no file behind it", async () => {
     await save();
-    await runs.forget("r");
-    await files.systemDelete("r", PYTHON_STATE);
+    await runs.drop("r");
     await new Promise((r) => setTimeout(r, 20));
     assert.equal(await there(), false);
 });

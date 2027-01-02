@@ -8,7 +8,7 @@ import type { ImageLimits, NotSaved, WorkerImage } from "./snapshot-worker";
 import type { Refused, Skipped, SnapshotStore } from "./snapshot-host";
 
 /** What the service worker sends with a run's message while it can hold Python: the person's setting, and what a restore is checked against. */
-export interface StateWish { on: boolean; libraries: StateLibrary[]; installs: unknown }
+export interface StateWish { on: boolean; libraries: StateLibrary[]; installs: unknown; /** Whether a library was removed since this was sent: then the list is not what is approved now. */ stale?(): boolean }
 /** An approved tier 3 library, as the worker is given it. */
 export interface StateLibrary { name: string; source: string; sha256: string; names: string[] }
 
@@ -16,7 +16,7 @@ export interface StateLibrary { name: string; source: string; sha256: string; na
 export interface StateAnswer { ok: boolean; saved?: { image: WorkerImage; packed: Blob } | { notSaved: NotSaved }; restore?: { restored: true } | { refused: "loads" | "layout"; why: string; library?: string } }
 
 /** A restore that succeeded, for the line the run's next cell opens with. `cells`: how many came after the save, null when not known. */
-export interface Restored { at: number; clean: boolean; cells: number | null }
+export interface Restored { at: number; clean: boolean; cells: number | null; bridged: boolean }
 
 /** What {@link SnapshotRuns} needs of the document. */
 export interface SnapshotRunsDeps {
@@ -27,7 +27,7 @@ export interface SnapshotRunsDeps {
     /** The marks of the run's live worker. */
     marks(run: string): { outside: boolean; bridged: boolean };
     /** Put an image's marks on the run's worker, starting it: before anything is posted to it. */
-    setMarks(run: string, marks: { outside: boolean; bridged: boolean }): void;
+    setMarks(run: string, marks: { outside: boolean; bridged: boolean; libraries: boolean }): void;
     /** The bytes of these wheels for the run's worker, checked, or null when one cannot be read. */
     wheels(run: string, loads: { name: string; sha256: string }[], installs: unknown): Promise<{ bytes: ArrayBuffer }[] | null>;
     /** End the run's worker: it holds half an image. */
@@ -93,13 +93,15 @@ export class SnapshotRuns {
         if (!wheels) { await store.refuse(run, "loads"); return null; }
         // On disk first: a document that closes from here on leaves an image the next one will not try again.
         await store.restoring(run, o, true);
-        this.d.setMarks(run, { outside: o.record.outside, bridged: o.record.bridged });
+        // No await from here to the post: a library removed from now on ends the worker that was given it.
+        if (wish.stale?.() && image.loads.some((l) => l.kind === "library")) { await store.refuse(run, "loads"); return null; }
+        this.d.setMarks(run, { outside: o.record.outside, bridged: o.record.bridged, libraries: image.loads.some((l) => l.kind === "library") });
         const packed = o.packed.buffer;
         const answer = await this.d.ask(run, { restore: { run, image, packed, wheels, libraries: wish.libraries } }, [packed, ...wheels.map((w) => w.bytes)]);
         const r = answer?.ok ? answer.restore : undefined;
         if (r && "restored" in r) {
             await store.restoring(run, o, false);
-            return { at: o.record.takenAt, clean: o.clean, cells: o.clean ? 0 : this.since.get(run) ?? null };
+            return { at: o.record.takenAt, clean: o.clean, cells: o.clean ? 0 : this.since.get(run) ?? null, bridged: o.record.bridged };
         }
         await store.refuse(run, r ? r.refused as Refused : "restore-unfinished", r?.library);
         this.d.end(run);   // whatever it holds, the run's next worker starts from nothing
@@ -119,14 +121,16 @@ export class SnapshotRuns {
         if (n) this.since.set(run, n - 1);
     }
 
-    /** The run's session is going away: a save under way stores nothing. Resolves when it has ended. */
-    async forget(run: string): Promise<void> {
+    /** The run's session is going away: its image is deleted, and a save or a restore under way leaves none. */
+    async drop(run: string): Promise<void> {
         this.since.delete(run);
         const write = this.writing.get(run);
+        if (write) this.gone.add(run);
+        await this.d.store.remove(run);
         if (!write) return;
-        this.gone.add(run);
         await write;
         this.gone.delete(run);
+        await this.d.store.remove(run);
     }
 }
 
