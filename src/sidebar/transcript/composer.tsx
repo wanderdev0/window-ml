@@ -330,7 +330,10 @@ function useNarrowScreen(): boolean {
 /** THE COMPOSER — where you send the next message into a session: the text box, pasted images, an
  *  element you picked off the page, the model/vision toggles and the run controls. Sending INTO a run is
  *  the one thing that needs a reverse channel, so the DevTools panel routes it through the background. */
-export function Composer({ s, multiline, tools, keys }: { s: Session; multiline?: boolean; tools?: ComponentChildren;
+export function Composer({ s, multiline, tools, keys, plus }: { s: Session; multiline?: boolean; tools?: ComponentChildren;
+    /** drawn in place of the "＋" button, where the page has more to offer than the file chooser: `upload` opens the
+     *  chooser (call it inside the person's click) and `uploadLabel` says what it takes */
+    plus?: (p: { uploadLabel: string; upload: () => void }) => ComponentChildren;
     /** the page's rule for the send hint: has this device shown it knows the keys, and a way to count each use */
     keys?: { learned: boolean; used: (key: "send" | "newline") => void } }) {
     const r = rev.value;   // subscribe: `s.status` is mutated in place (same ref), so without a signal read this
@@ -443,7 +446,9 @@ export function Composer({ s, multiline, tools, keys }: { s: Session; multiline?
             <div class={`composer-row${stacked ? " stacked" : ""}`}>
                 <input ref={att.fileRef} type="file" accept={att.fileAccept} multiple style="display:none"
                     onChange={e => { att.addFiles((e.target as HTMLInputElement).files); (e.target as HTMLInputElement).value = ""; }} />
-                <button class="tt cbtn" onClick={() => att.fileRef.current?.click()} aria-label={att.canFiles ? "Attach a file" : "Attach an image"}>＋<span class="tt-pop left above" role="tooltip">{att.canFiles ? "Attach an image or a text file (or paste or drop one)" : "Attach an image (or paste one into the box)"}</span></button>
+                {plus
+                    ? plus({ uploadLabel: att.acceptsFiles ? "Upload a file" : "Upload an image", upload: () => att.fileRef.current?.click() })
+                    : <button class="tt cbtn" onClick={() => att.fileRef.current?.click()} aria-label={att.canFiles ? "Attach a file" : "Attach an image"}>＋<span class="tt-pop left above" role="tooltip">{att.canFiles ? "Attach an image or a text file (or paste or drop one)" : "Attach an image (or paste one into the box)"}</span></button>}
                 {/* A PAGE's composer is a box you can write a paragraph in; a panel's is one line, because a
                     drawer beside a page has no room for more. Enter still sends and Shift+Enter still makes a
                     line — that was already true of the key handler, and the single-line `input` was simply

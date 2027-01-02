@@ -75,7 +75,7 @@ export interface FilesSelection {
  */
 export function useFilesSelection(body: { current: HTMLDivElement | null }, scope: string, grid: boolean, initial?: readonly string[], actsFor?: (keys: readonly string[]) => SelectionActs, onAct?: () => void): FilesSelection {
     const [held, setHeld] = useState<{ scope: string; sel: Selection }>(() => ({ scope, sel: initial ? { keys: new Set(initial), anchor: initial[0] ?? null } : NO_SELECTION }));   // state: ui (the selected rows of this panel; not kept)
-    const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);   // state: ui (where the menu of several rows is open)
+    const [menuPos, setMenuPos] = useState<{ x: number; y: number; anchor: Element } | null>(null);   // state: ui (where the menu of several rows is open, and on what)
     const sel = held.scope === scope ? held.sel : NO_SELECTION;
     const latest = useRef({ sel, scope });   // state: plumbing (what a timer or a handler reads between renders)
     latest.current = { sel, scope };
@@ -115,7 +115,7 @@ export function useFilesSelection(body: { current: HTMLDivElement | null }, scop
             e.preventDefault();
             e.stopPropagation();
             const r = button.getBoundingClientRect();
-            setMenuPos({ x: r.left, y: r.bottom + 4 });
+            setMenuPos({ x: r.left, y: r.bottom + 4, anchor: button });
         },
         onClick: (e) => {
             const row = rowAt(e.target), from = down.current;
@@ -156,7 +156,7 @@ export function useFilesSelection(body: { current: HTMLDivElement | null }, scop
             onAct?.();
             if (!latest.current.sel.keys.has(key)) put(selectOne(key));
             const at = { x: e.clientX, y: e.clientY };
-            if (latest.current.sel.keys.size > 1) { e.preventDefault(); setMenuPos(at); return; }
+            if (latest.current.sel.keys.size > 1) { e.preventDefault(); setMenuPos({ ...at, anchor: row }); return; }
             const button = menuButtonOf(row);
             if (button) { e.preventDefault(); send(button, MENU_EVENT, at); }
         },
@@ -224,7 +224,7 @@ export function useFilesSelection(body: { current: HTMLDivElement | null }, scop
     const buttons = menuPos ? hideAll() : [];
     const many = menuPos && sel.keys.size > 1 ? actsFor?.(ordered()) : undefined;
     const menu = menuPos && sel.keys.size > 1
-        ? <SelectionMenu at={menuPos} count={sel.keys.size} onClose={() => setMenuPos(null)} onMove={many?.move} onDelete={many?.remove}
+        ? <SelectionMenu at={menuPos} anchor={menuPos.anchor} count={sel.keys.size} onClose={() => setMenuPos(null)} onMove={many?.move} onDelete={many?.remove}
             onHide={buttons.every((b) => b?.getAttribute("data-action") === "hide") ? () => { for (const b of buttons) send(b!, HIDE_EVENT); } : undefined} />
         : null;
 

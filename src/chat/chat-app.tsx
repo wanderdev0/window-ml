@@ -16,7 +16,7 @@ import { hiddenFor, onWindowDrained } from "../sidebar/transcript/transcript-win
 import { Composer } from "../sidebar/transcript/composer";
 import { RUN_LOG_ABOUT } from "../log/run-log";
 import { useDismissAt } from "../sidebar/use-dismiss";
-import { IconBack, IconBench, IconBrain, IconCopy, IconCamera, IconClose, IconExport, IconFile, IconLog, IconMore, IconRows, IconSave, IconVram } from "../sidebar/icons";
+import { IconBack, IconBench, IconBrain, IconCopy, IconCamera, IconGlobe, IconClose, IconExport, IconFile, IconLog, IconMore, IconRows, IconSave, IconVram } from "../sidebar/icons";
 import { ContextMenu, CursorTipLayer, cursorTipOn } from "../sidebar/ui-kit";
 import { SessionsDrawer } from "./sessions-drawer";
 import { Hash } from "../sidebar/copy-hash";
@@ -27,6 +27,8 @@ import { WAIT_SILENT_MS, type ChatStore } from "./chat-store";
 import { approvalsToAnswer, mayCommand, resumableHere } from "./grants";
 import { noTabText, mayBringHere } from "./no-tab";
 import { pagePickState } from "./page-pick-state";
+import type { PagePickState } from "./page-pick";
+import { PlusMenu } from "./plus-menu";
 import { ResumeSession, startableOn, type StartKind } from "./new-session";
 import { START_GRACE_MS, StartPage, startFieldShown, useHeldTrue } from "./start-page";
 import { AttentionButton, AttentionPage, useAttention, useOwnCert } from "./attention-page";
@@ -159,6 +161,13 @@ function composerTools(store: ChatStore, rt: RuntimeInfo | undefined, summary: S
     return tasks || eye || picker ? <>{tasks}{eye}{picker}</> : undefined;
 }
 
+/** The composer's "+" menu, where the session has a page to choose; without one "+" stays the file chooser. A run on a
+ *  tab it cannot leave has nothing to choose: the header's chip names that tab. */
+function composerPlus(pick: PagePickState | null, sessionKey: SessionKey, onPage: () => void) {
+    if (!pick || (pick.onTab && !pick.detachTab)) return undefined;
+    return (p: { uploadLabel: string; upload: () => void }) => <PlusMenu key={sessionKey} {...p} page={pick} onPage={onPage} />;
+}
+
 /** Sessions whose runtime answered `unsupported` to a switch: their loop runs in a page, whose script owns the model. */
 const pageOwnsModel = signal<ReadonlySet<SessionKey>>(new Set());
 
@@ -187,14 +196,14 @@ function ModelTop({ store, rt, model, sessionKey, summary, quiet }: { store: Cha
 }
 
 /** The camera button in a wide header. */
-function PagePeek({ peek }: { peek: { busy: boolean; peek: () => void; why?: string } }) {
+function PagePeek({ peek }: { peek: ReturnType<typeof usePeek> }) {
     // A BUTTON still just goes, where the menu's row stays and says why: there is nothing beside a lone icon to
     // carry a reason, and a dead one in the header is worse than none.
     if (peek.why) return null;
     return (
-        <button class="tt hbtn chat-peek" aria-label="Look at the page" disabled={peek.busy} onClick={peek.peek}>
-            <IconCamera />
-            <span class="tt-pop left" role="tooltip">Look at the page this run is on, as it is now</span>
+        <button class="tt hbtn chat-peek" aria-label={peek.label} disabled={peek.busy} onClick={peek.peek}>
+            {peek.local ? <IconGlobe /> : <IconCamera />}
+            <span class="tt-pop left" role="tooltip">{peek.local ? "Bring this run's tab to the front" : "Look at the page this run is on, as it is now"}</span>
         </button>
     );
 }
@@ -674,7 +683,8 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
                         <span class="chat-resume-what">The tab this run worked in has closed.</span><span class="chat-resume-go">Resume on a page</span>
                     </button>
             ) : s && canDrive && !(noTab && canResume) ? <HistoryPaint.Provider value={!ready || firstPaint}><Composer s={s} multiline keys={{ learned: knowsKeys(keyUse.value), used: noteKeyUse }}
-                tools={composerTools(store, rt, summary, sessionKey, modelBelow)} /></HistoryPaint.Provider>
+                tools={composerTools(store, rt, summary, sessionKey, modelBelow)}
+                plus={composerPlus(pagePickState(rt, sessionKey, summary, store.host.self), sessionKey, () => setAttaching(true))} /></HistoryPaint.Provider>
                 : s && rt && !(noTab && canDrive) ? <div class="chat-readonly">{!rt.online ? `${rt.name} is offline. You can read this session, and send to it once it is back.` : `This device may watch sessions on ${rt.name}, not drive them.`}</div>
                     : null}
             {/* The attach form is a dialog OVER the composer, beside it rather than in its place: in its place, opening

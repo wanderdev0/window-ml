@@ -8,13 +8,13 @@
 import { signal } from "@preact/signals";
 import { useEffect, useRef, useState, useLayoutEffect } from "preact/hooks";
 import type { ArchiveCapability, RuntimeInfo, SessionId, SessionKey, SessionSummary } from "../session/session-host";
-import { IconCamera, IconCompose, IconCopy, IconExport, IconFile, IconInfo, IconMore, IconPin, IconTrash } from "../sidebar/icons";
+import { IconCamera, IconCompose, IconGlobe, IconCopy, IconExport, IconFile, IconInfo, IconMore, IconPin, IconTrash } from "../sidebar/icons";
 import { summaryFor, summaryTab } from "./session-summary";
 import { truncate } from "../sidebar/format";
 import type { ChatStore } from "./chat-store";
 import { Dialog } from "../sidebar/dialog";
 import { mayCommand } from "./grants";
-import { MenuItem } from "./menu";
+import { closeOnAnchorScroll, MenuItem } from "./menu";
 import { addPin, dropPin, pinned } from "./view-mode";
 import { forgetDraft } from "../sidebar/drafts";
 import { forgetInGroups, GroupPage, GroupRows } from "./session-groups-ui";
@@ -76,6 +76,9 @@ async function setPin(store: ChatStore, s: SessionSummary, rt: RuntimeInfo, on: 
  *
  * `onExport` is the one honest difference and the phone draws the same one: a chat is written out of the transcript
  * the page is holding, so it can only be offered where the session is OPEN. Everything else works from either place.
+ *
+ * @group chat
+ * @gallery none the rows ask a live chat store and runtime what they may do; each row is a MenuItem, which has its own
  */
 export function SessionActions({ store, s, rt, title, onExport, onPicked, withGroups, files }: {
     store: ChatStore; s: SessionSummary; rt: RuntimeInfo; title: string;
@@ -96,22 +99,29 @@ export function SessionActions({ store, s, rt, title, onExport, onPicked, withGr
     const act = (run: () => void) => () => { onPicked(); run(); };
     return (
         <>
+            {/* FOUR GROUPS, a thin rule between them: the session as it is now, how it is filed, copying it out, and deleting
+                it. The first three always have a row, so a rule goes with the fourth only where there is one. */}
             <MenuItem icon={<IconInfo />} label="Summary" onPick={act(() => { summaryTab.value = "summary"; summaryFor.value = key; })} />
             {files ? <MenuItem icon={<IconFile />} label="Files" detail={files.detail} onPick={act(files.toggle)} /> : null}
-            <MenuItem icon={<IconPin />} label={pinnedNow ? "Unpin" : "Pin to the top"} onPick={act(() => void setPin(store, s, rt, !pinnedNow))} />
-            {withGroups ? <GroupRows sessionKey={key} onOpen={() => setPage("groups")} onPicked={onPicked} /> : null}
-            {mayRename(rt) ? <MenuItem icon={<IconCompose />} label="Rename…" onPick={act(() => { renaming.value = { s, rt, title }; })} /> : null}
             {/* KEPT AND GREYED rather than dropped. A row that disappears teaches nothing and makes the menu a
                 different shape every time; one that stays says what is in the way, which is usually something the
                 reader can change (bring the runtime back, open the run on a tab). */}
-            <MenuItem icon={<IconCamera />} label="Look at the page" off={!!peek.why} note={peek.why}
+            <MenuItem icon={peek.local ? <IconGlobe /> : <IconCamera />} label={peek.label} off={!!peek.why} note={peek.why}
                 onPick={act(peek.peek)} />
+            <MenuRule />
+            <MenuItem icon={<IconPin />} label={pinnedNow ? "Unpin" : "Pin to the top"} onPick={act(() => void setPin(store, s, rt, !pinnedNow))} />
+            {withGroups ? <GroupRows sessionKey={key} onOpen={() => setPage("groups")} onPicked={onPicked} /> : null}
+            {mayRename(rt) ? <MenuItem icon={<IconCompose />} label="Rename…" onPick={act(() => { renaming.value = { s, rt, title }; })} /> : null}
+            <MenuRule />
             {onExport ? <MenuItem icon={<IconExport />} label="Export chat…" onPick={act(onExport)} /> : null}
             <MenuItem icon={<IconCopy />} label="Copy session id" onPick={act(() => void copyText(s.id.hash).catch(() => {}))} />
-            {mayDelete(rt) ? <MenuItem icon={<IconTrash />} label="Delete…" onPick={act(() => { confirming.value = { s, rt, title }; })} /> : null}
+            {mayDelete(rt) ? <><MenuRule /><MenuItem icon={<IconTrash />} label="Delete…" onPick={act(() => { confirming.value = { s, rt, title }; })} /></> : null}
         </>
     );
 }
+
+/** The line between two groups of the menu's rows: not a row, so Tab and a reader's arrows pass over it. */
+const MenuRule = () => <div class="menu-rule" role="separator" />;
 
 /** A row's `⋮` and the small menu it opens. The menu is placed FIXED from the button's own rect, because the list
  *  scrolls and clips, and a menu on the last row would otherwise open into nothing. */
@@ -138,13 +148,11 @@ export function RowMenu({ store, s, rt, title }: { store: ChatStore; s: SessionS
         document.addEventListener("pointerdown", onDown);
         window.addEventListener("resize", close);
         // The list scrolling under an open menu would leave it pointing at a different row.
-        // The menu's own scrolling (a long list of groups) is not the list scrolling away from under it.
-        const onScroll = (e: Event) => { if (!menu.current?.contains(e.target as Node)) close(); };
-        document.addEventListener("scroll", onScroll, true);
+        const unscroll = closeOnAnchorScroll(close, () => btn.current, () => menu.current);
         return () => {
             document.removeEventListener("pointerdown", onDown);
             window.removeEventListener("resize", close);
-            document.removeEventListener("scroll", onScroll, true);
+            unscroll();
         };
     }, [!!at]);
     const open = () => {
@@ -268,25 +276,41 @@ function RenameCard({ store, r }: { store: ChatStore; r: NonNullable<typeof rena
 }
 
 /**
- * What the tab looks like RIGHT NOW, into the same full-size view an image in a transcript opens in.
+ * The "look at the page" row, by WHO is showing the menu.
  *
- * Offered only where there is still a TAB to capture — `page.tabId` absent is the tell that the one the run worked
- * in has closed, the same tell `resumableHere` reads — and where the runtime says it can capture and this client
- * holds the scope for it. The browser can only
- * capture the tab its window is SHOWING, so a run working in a background tab answers `conflict` and the store puts
- * the runtime's own sentence on screen — which is the rule stated once, where it is met, rather than a button that
- * quietly does nothing.
+ * On the browser that OWNS the run (`store.isLocal`: the host's own knowledge that this page runs in that runtime's
+ * browser, never the runtime's report) a picture of a tab one click from the tab is the wrong answer, so the row says
+ * "Open current tab" and sends `tab.focus`: the worker activates the tab and focuses its window, the same command the page
+ * chip sends. Anywhere else (the phone, another browser through the hub) it is what it was: the tab's capture, in the
+ * same full-size view an image in a transcript opens in.
+ *
+ * Offered only where there is still a TAB — `page.tabId` absent is the tell that the one the run worked in has
+ * closed, the same tell `resumableHere` reads. The capture also needs the runtime to say it can take one and this
+ * client to hold the scope; the browser can only capture the tab its window is SHOWING, so a run in a background tab
+ * answers `conflict` and the store puts the runtime's own sentence on screen — the rule stated where it is met.
+ *
+ * Returns the row's words too (`label`, `icon`), so the menu, the wide header's button and the tests say one thing.
+ * `why` is set when it cannot be done: the reason, never just "unavailable".
  */
-/** Look at the page a run is on, as it is now: its capture, shown full size. Null where it cannot be (no tab, the runtime
- *  offline or without screenshots, or this client without the grant to ask). */
-export function usePeek(store: ChatStore, id: SessionId | null, rt: RuntimeInfo | undefined, sessionKey: SessionKey, summary?: SessionSummary): { busy: boolean; peek: () => void; why?: string } {
+export function usePeek(store: ChatStore, id: SessionId | null, rt: RuntimeInfo | undefined, sessionKey: SessionKey, summary?: SessionSummary): { busy: boolean; peek: () => void; why?: string; local: boolean; label: string } {
     const [busy, setBusy] = useState(false);
+    const local = !!rt && store.isLocal(rt.id);
+    const label = local ? "Open current tab" : "Look at the page";
     // WHY, not whether. This returned null for five different situations and the row simply vanished; offered as a
     // greyed row instead, "it is not available" with no reason is a worse answer than no row at all. Each branch
     // names the one thing that is in the way, in the words of the thing the reader can do something about.
-    const no = (why: string) => ({ busy: false, peek: () => {}, why });
+    const no = (why: string) => ({ busy: false, peek: () => {}, why, local, label });
     if (!id || !rt) return no("This session has no runtime to ask.");
-    if (summary?.page?.tabId == null) return no("This run is not on a tab — there is no page to look at.");
+    const tabId = summary?.page?.tabId;
+    if (tabId == null) return no(local ? "This run is not on a tab." : "This run is not on a tab — there is no page to look at.");
+    if (local) {
+        if (!rt.capabilities.tabs) return no(`${rt.name} cannot bring a tab forward.`);
+        if (!mayCommand(rt, "tab.focus")) return no(`This device may only watch ${rt.name}, and bringing a tab forward has to be asked for.`);
+        return { busy, local, label, peek: () => {
+            setBusy(true);
+            void store.send({ type: "tab.focus", runtime: rt.id, tabId }).finally(() => setBusy(false));
+        } };
+    }
     if (!rt.online) return no(`${rt.name} is offline, so it cannot take a picture of the page.`);
     if (!rt.capabilities.screenshots) return no(`${rt.name} does not offer screenshots.`);
     if (!mayCommand(rt, "tab.screenshot", { key: sessionKey, summary }, store.host.self)) return no(`This device may only watch ${rt.name}, and a capture has to be asked for.`);
@@ -296,5 +320,5 @@ export function usePeek(store: ChatStore, id: SessionId | null, rt: RuntimeInfo 
             .then((r) => { if (r.ok) services().openLightbox(r.data.image); })
             .finally(() => setBusy(false));
     };
-    return { busy, peek };
+    return { busy, peek, local, label };
 }

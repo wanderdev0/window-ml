@@ -12,17 +12,27 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import { IconBack, IconCheck, IconChevron } from "../sidebar/icons";
 import { useDismiss } from "../sidebar/use-dismiss";
-import { useLayout } from "./narrow";
+import { useLayout, useNoHover } from "./narrow";
+import { cursorTipPlain } from "../sidebar/ui-kit";
+
+let noteSeq = 0;
 
 /** One row. A toggle (`on` given) says its state with a tick rather than by changing its words. `detail` is a quiet
  *  word at the right — WHICH thing the row acts on, where the label alone would not say. It is the slot the theme
  *  row already used for its current choice (`.chat-menu-val`), so a row that must name a device says it the same
- *  way rather than growing the label into a sentence. */
+ *  way rather than growing the label into a sentence.
+ *
+ * @group chat
+ * @gallery plain {"label": "Copy session id", "icon": null}
+ * @gallery cannot be used {"label": "Open current tab", "icon": null, "off": true, "note": "This run is not on a tab."}
+ */
 export function MenuItem({ icon, label, drawn, detail, note, on, radio, sub, off, onPick }: { icon: ComponentChildren; label: string; detail?: string;
     /** drawn in place of `label`: a name from outside, with its invisible characters marked */
     drawn?: ComponentChildren;
-    /** a dim second LINE under the label. Where `off` is set this is the reason, which is the whole point of showing
-     *  a row that cannot be used: a tooltip would be pointer-only, and a disabled control is not hoverable anyway. */
+    /** a dim second LINE under the label. Where `off` is set this is the reason, and on a surface with a pointer it is
+     *  the row's TOOLTIP instead (`cursorTipPlain`: it may carry words from the runtime, drawn as text) and the row
+     *  stays one line; where there is no hover (`(hover: none)`, a phone) nothing could show a tip, so it stays drawn.
+     *  Either way it is the row's `aria-describedby`, so a reader hears it. */
     note?: string; on?: boolean;
     /** one of several exclusive choices: `menuitemradio`, ticked while `on` (a theme, say) */
     radio?: { on: boolean };
@@ -32,18 +42,47 @@ export function MenuItem({ icon, label, drawn, detail, note, on, radio, sub, off
     /** cannot be used from here. `aria-disabled` rather than `disabled`, so it keeps its place in the tab order and
      *  a reader still hears the row and its reason instead of meeting a hole where an option used to be. */
     off?: boolean; onPick: () => void }) {
+    const noHover = useNoHover();
+    const id = useRef<string>();
+    if (!id.current) id.current = `chat-menu-note-${++noteSeq}`;
+    const tip = !!note && !noHover;
+    const tipOn = tip ? cursorTipPlain(note) : null;
+    // The tip is raised by the pointer; a person who reaches the row with the keyboard gets the same one, at the row's foot.
+    const onFocus = (e: FocusEvent) => {
+        const el = e.currentTarget as HTMLElement;
+        if (!el.matches(":focus-visible")) return;
+        const r = el.getBoundingClientRect();
+        tipOn?.onPointerMove({ currentTarget: el, clientX: r.left + r.width / 2, clientY: r.bottom } as unknown as PointerEvent);
+    };
     return (
         <button class={`chat-menu-item${sub ? " chat-menu-sub" : ""}${off ? " off" : ""}`} role={radio ? "menuitemradio" : on === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={radio ? radio.on : on}
             {...(sub ? { tabIndex: sub.open ? 0 : -1 } : {})} aria-disabled={off || undefined}
-            aria-label={detail ? `${label} — ${detail}` : undefined} onClick={off ? undefined : onPick}>
+            aria-label={detail ? `${label} — ${detail}` : undefined} aria-describedby={note ? id.current : undefined}
+            {...tipOn} {...(tipOn ? { onFocus, onBlur: tipOn.onPointerLeave } : {})} onClick={off ? undefined : onPick}>
             {/* A child row carries no glyph: its group's own row above it already said what these are, and an icon
                 there pushed the label 30px past every other child's. */}
             {icon ? <span class="chat-menu-ico" aria-hidden="true">{icon}</span> : null}
-            <span class="chat-menu-label">{drawn ?? label}{note ? <span class="chat-menu-note">{note}</span> : null}</span>
+            <span class="chat-menu-label">{drawn ?? label}{note ? <span id={id.current} class={`chat-menu-note${tip ? " tip" : ""}`}>{note}</span> : null}</span>
             {detail ? <span class="chat-menu-val">{detail}</span> : null}
             {on || radio?.on ? <span class="chat-menu-on" aria-hidden="true"><IconCheck /></span> : null}
         </button>
     );
+}
+
+/**
+ * Close an open menu on a scroll that moves what it was opened on: a scroll of a box holding its anchor, the document
+ * included, leaves the menu pointing at the wrong place. The menu's own scrolling and an unrelated box's (a transcript
+ * growing while a reply streams) leave it open. With no anchor, or one no longer on the page, every scroll but the
+ * menu's own closes it. Returns the listener's removal.
+ */
+export function closeOnAnchorScroll(close: () => void, anchor: () => Element | null | undefined, menu: () => Element | null): () => void {
+    const onScroll = (e: Event) => {
+        const box = e.target as Node, at = anchor();
+        if (menu()?.contains(box) || (at?.isConnected && !box.contains(at))) return;
+        close();
+    };
+    document.addEventListener("scroll", onScroll, true);
+    return () => document.removeEventListener("scroll", onScroll, true);
 }
 
 // state: ui

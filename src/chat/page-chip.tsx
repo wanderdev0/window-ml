@@ -36,7 +36,7 @@ function WaitNote({ what }: { what: string }) {
 }
 
 /**
- * THE PAGE A SESSION'S NEXT TURN WORKS ON, beside send (TABLESS_RUN.md, "Resuming with no page"). On a run with a tab it
+ * THE PAGE A SESSION'S NEXT TURN WORKS ON, in the header's sub-line (TABLESS_RUN.md, "Resuming with no page"). On a run with a tab it
  * is that tab's title, read-only: the header's {@link PageChip} is the way to it. On a run with none it reads
  * `page: none ▾` and opens the form that attaches the run to a tab (`onPick`); without that the next message runs with
  * no page. Between turns only: a run that is going says it waits for the turn to end, because the move is made between

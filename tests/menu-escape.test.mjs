@@ -98,7 +98,7 @@ const rt = { id: "r", name: "R", kind: "browser", online: false, grants: [], cap
 const session = { id: { runtime: "r", hash: "a" } };
 
 test("a session row's menu hears Escape in the step that draws it, and gives the focus back to its ⋮", async () => {
-    draw(h(RowMenu, { store: {}, s: session, rt, title: "t" }));
+    draw(h(RowMenu, { store: { isLocal: () => false }, s: session, rt, title: "t" }));
     await escapeAtOnce({ sel: ".chat-row-menu", show: () => $(".chat-row-more").click(), opener: ".chat-row-more" });
 });
 
@@ -129,7 +129,7 @@ const type = (field, text) => {
 
 for (const renamed of [false, true]) test(`a session's new name typed at once is the one sent, over ${renamed ? "a name the person gave" : "the model's title"}`, async () => {
     const sent = [];
-    const store = { send: async (c) => { sent.push(c); return { ok: true }; } };
+    const store = { isLocal: () => false, send: async (c) => { sent.push(c); return { ok: true }; } };
     const online = { ...rt, online: true, grants: [{ scope: "drive" }] };
     draw(h("div", {}, h(RowMenu, { store, s: { ...session, renamed }, rt: online, title: "Old name" }), h(RenameDialog, { store })));
     $(".chat-row-more").click();

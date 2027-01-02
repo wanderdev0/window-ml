@@ -181,10 +181,11 @@ is not in those words is the lane's proposal.
      only: while a turn runs the control says it waits for the turn to end, until MOVE_RUN slice 2 moves a running
      turn.
 - **That control is not in the composer and not in a bubble.** Anything typed into the composer reads as a message
-  to the model, and this is not one. Its surface is a page chip beside the composer ("page: none ▾", or the tab's
-  title once attached) that opens the open-tabs picker (`useTargetPick`), always visible, so the person can see the
-  run has no page. For now it is the chip alone, with no `/page` command in this build (RULED, Shane through the
-  coordinator, 2026-11-17).
+  to the model, and this is not one. Its surface is the page pick in the session header's sub-line
+  ("page: none ▾", or the tab's title once attached), always visible, so the person can see the run has no page, and
+  the page row of the composer's "+" menu, which is a button beside the message and never text in it. Both open the
+  open-tabs picker (`useTargetPick`). There is no `/page` command in this build (RULED, Shane through the coordinator,
+  2026-11-17).
 - **The contract.** `session.resume` names a TARGET today, a tab or a blank one. Resuming detached is a third target
   (`{ kind: "detached" }`), additive. The coordinator reads the diff before it is built, and the Chat Page lane
   draws its "No tab" and the chip; the hub relays the sealed command unread and has nothing to agree. The phone and
@@ -338,9 +339,10 @@ Shane asked for it by name (2026-11-23, through the coordinator), ahead of steps
   release whose offscreen document then closed reached no cell.
 - **The chat page** (chat-page.md, "Resuming a saved run on another page"): on a runtime with
   `capabilities.detachedResume` the closed-tab bar is gone and the composer stays; the first send resumes detached and
-  then sends, and a refused resume sends nothing and leaves the text in the composer. The page chip beside send
-  (`PagePick`) reads `page: none ▾` and opens the tab pick (`ResumeSession` with `attach`: no step budget, no turn), or
-  the tab's title on a run with a tab; between turns only, saying while a turn runs that picking waits for it to end.
+  then sends, and a refused resume sends nothing and leaves the text in the composer. The header's page
+  pick (`PagePick`) reads `page: none ▾`, or the tab's title on a run with a tab. It and the "+" menu's page row open
+  the tab pick (`ResumeSession` with `attach`: no step budget, no turn); between turns only, saying while a turn runs
+  that picking waits for it to end.
   The no-tab banner loses "Bring it here". `detachedResume` is a new capability, because `detached` shipped meaning
   `agent.start` only; a runtime without it keeps the bar. The phone keeps the bar for now.
 - **An eviction between the resume and the next send** takes the hold: `bgRuns` and its note (`run.moved`, lost on
