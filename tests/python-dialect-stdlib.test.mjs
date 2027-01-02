@@ -592,6 +592,42 @@ def _unread(n):
 json.dumps([n for n in ${JSON.stringify(listed)} if _unread(n)])`)), []);
 });
 
+test("collections: a numpy function whose signature cannot be read is looked at in every argument after the first", T, async (t) => {
+    if (skip) return t.skip(skip);
+    // No function of the shipped numpy is one, so `max`, whose signature cannot be read, stands in, and its check is kept
+    // here instead of in the gate.
+    const got = JSON.parse(py.runPython(`
+import collections, inspect, json, numpy, restricted, types
+def _look():
+    try:
+        inspect.signature(max)
+        return "max has a signature"
+    except ValueError:
+        pass
+    checks, d = {}, collections.defaultdict(list)
+    gate = types.SimpleNamespace(allow_call=lambda f, lift, check: checks.update({id(f): check}))
+    numpy.stands_in = max
+    try:
+        why = restricted._ml_read_csv_check.__globals__["_ml_out_args"](gate, restricted, ["stands_in"])
+    finally:
+        del numpy.stands_in
+    if why:
+        return why
+    def said(*args, **kwargs):
+        restricted._ml_defaults.append(d)
+        try:
+            checks[id(max)](max, None, args, kwargs)
+            return ""
+        except restricted.NotInDialect as e:
+            return str(e)
+        finally:
+            restricted._ml_defaults.clear()
+    return [said(1, d), said(1, 2, d), said(1, 2, 3, d), said(1, dtype=d), said(1, 2, 3), dict(d)]
+json.dumps(_look())`));
+    const asks = "not in dialect: stands_in() is handed a defaultdict the cell does not own";
+    assert.deepEqual(got, [asks, asks, asks, asks, "", {}]);
+});
+
 test("collections: a method handed a zone it does not take beside a defaultdict the cell does not own asks for the zone", T, async (t) => {
     if (skip) return t.skip(skip);
     const ns = fresh();

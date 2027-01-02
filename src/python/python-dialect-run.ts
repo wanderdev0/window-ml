@@ -744,8 +744,8 @@ def _ml_out_args(_restricted, restricted, _names):
             if _own is not None:
                 _own(func, self, args, kwargs)
         _restricted.allow_call(_f, True, _check)
-    # The other numpy functions the dialect lists that take a dtype. Where the signature cannot be read (array), every
-    # argument after the first is looked at.
+    # The other numpy functions the dialect lists that take a dtype. Where a numpy gives no signature that can be read,
+    # every argument after the first is looked at; the one shipped gives one for each of them.
     import sys
     _np, _done = sys.modules.get("numpy"), [_n for _m, _n, _p in json.loads(${JSON.stringify(JSON.stringify(DIALECT_OUT_ARGS))}) if _m == "numpy"]
     for _name in _names if _np is not None else ():
